@@ -807,10 +807,26 @@ class Backlog:
 
     def may_admit(self):
         return (not self.draining.is_set() and (self.pool / 'paused').is_file()
+                and not (self.pool.parent / 'meta-supervisor/application-paused').exists()
                 and not (self.state_dir / 'stop-standing').exists())
 
 
-def main():
+def run_hosts(backlog, heartbeat=None):
+    """Drain both hosts together on a pin change, shutdown or host failure."""
+    with ThreadPoolExecutor(max_workers=len(HOSTS)) as executor:
+        pending = {executor.submit(backlog.run_host, host) for host in HOSTS}
+        try:
+            while pending:
+                if heartbeat:
+                    heartbeat(backlog.draining)
+                done, pending = wait(pending, timeout=60 if heartbeat else None, return_when=FIRST_COMPLETED)
+                for future in done:
+                    future.result()
+        finally:
+            backlog.draining.set()
+
+
+def main(argv=None, *, heartbeat=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
     parser.add_argument('--state-dir', type=Path, required=True)
@@ -818,7 +834,7 @@ def main():
     parser.add_argument('--creative-eligibility', action='store_true')
     parser.add_argument('--creative-share', type=int, help='Target percentage of standing starts for creative scenarios')
     parser.add_argument('--trial-mix-file', type=Path, help='Read the trial mix for each fresh admission')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.creative_eligibility:
         print(json.dumps(creative_eligibility(args.qa_home, read_json(args.plan))))
         return
@@ -830,9 +846,7 @@ def main():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: backlog.draining.set())
         print('Standing benchmark archives verified. Waiting for admission.', flush=True)
-        with ThreadPoolExecutor(max_workers=len(HOSTS)) as executor:
-            for future in [executor.submit(backlog.run_host, host) for host in HOSTS]:
-                future.result()
+        run_hosts(backlog, heartbeat)
 
 
 if __name__ == '__main__':

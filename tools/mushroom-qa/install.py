@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from application import LABEL
-from supervisor import JAVA_JOB, QA_HOME, RETAIL_JOB, SERVER_JOB, SWITCH_JOB, inspect_job, write_json
+from supervisor import JAVA_JOB, NOELLE_JOB, QA_HOME, RETAIL_JOB, SERVER_JOB, SWITCH_JOB, inspect_job, write_json
 from incident_candidates import stage_sources
 
 LEGACY_JOBS = {
@@ -116,6 +116,14 @@ def fold_retail_timer(agents, home):
                                                       'ProgramArguments': ['/usr/bin/python3', str(lane / 'runner.py')]})
 
 
+def fold_noelle_timer(agents, home):
+    lane = home.parent / 'noelle-lane/source/tools/mushroom-bench'
+    fold_experiment_timer(agents, home, NOELLE_JOB, 'noelle-lane/runner.lock',
+                          'standalone-noelle.plist', {'WorkingDirectory': str(lane),
+                                                      'ProgramArguments': ['/usr/bin/python3', '-uB',
+                                                                           str(lane / 'noelle_lane.py')]})
+
+
 def fold_experiment_timer(agents, home, label, lease, backup, required):
     """Keep the native job available on demand. Only the app owns its schedule."""
     plist = agents / f'{label}.plist'
@@ -194,6 +202,7 @@ def main():
     fold_java_timer(agents, home)
     fold_server_timer(agents, home)
     fold_retail_timer(agents, home)
+    fold_noelle_timer(agents, home)
     print(home)
 
 
