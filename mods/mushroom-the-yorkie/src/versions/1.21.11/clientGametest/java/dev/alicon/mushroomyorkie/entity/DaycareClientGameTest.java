@@ -76,6 +76,7 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			settings.setProperty("simulation-distance", "4");
 		}
 		settings.setProperty("motd", "Mushroom Daycare Client GameTest");
+		CupcakeVisit visit;
 		try (var server = context.worldBuilder().createServer(settings); var connection = server.connect()) {
 			connection.getClientWorld().waitForChunksRender();
 			var walkerId = context.computeOnClient(client -> client.player.getUUID());
@@ -99,7 +100,7 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 						context.waitTick();
 					}
 				}
-				walkBorrowedDog(context, server, walkerId, soakSeconds, activeOwner);
+				visit = walkBorrowedDog(context, server, walkerId, soakSeconds, activeOwner);
 			} catch (AssertionError | RuntimeException failure) {
 				context.takeScreenshot("daycare-client-failure");
 				throw failure;
@@ -108,9 +109,10 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 					.disconnect(Component.literal("Daycare test complete")));
 			context.waitTicks(10);
 		}
+		if (visit != null) visit.reopen(context, settings);
 	}
 
-	private static void walkBorrowedDog(ClientGameTestContext context, TestDedicatedServerContext server,
+	private static CupcakeVisit walkBorrowedDog(ClientGameTestContext context, TestDedicatedServerContext server,
 			UUID walkerId, int soakSeconds, boolean activeOwner) {
 		var ownerId = server.computeOnServer(mc -> mc.getPlayerList().getPlayerByName(DOG_OWNER).getUUID());
 		var useTicks = new HashMap<UUID, Long>();
@@ -221,8 +223,12 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			soakWalks(context, server, walkerId, ownerId, dog, walkerStart.x(), soakSeconds);
 		}
 		if (activeOwner && "1".equals(System.getenv("MUSHROOM_DAYCARE_GUEST_REJOIN"))) {
+			var visit = "1".equals(System.getenv("MUSHROOM_DAYCARE_CUPCAKE"))
+					? CupcakeVisit.chase(context, server, ownerId, walkerId, dog) : null;
 			verifyGuestRejoin(context, server, ownerId, walkerId, dog);
+			return visit;
 		}
+		return null;
 	}
 
 	private static void driveOwner(ClientGameTestContext context) {
