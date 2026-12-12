@@ -1639,8 +1639,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       progressing = true;
       continue;
     }
-    // kPY8bt: a defense interruption leaves a productive trunk worth finishing after retreat.
-    if (progressing && mined?.reason?.startsWith('interrupted: defending against ')) return { interruptedLog: pos };
+    // cd7h0O, kPY8bt: defense pauses the chop even on the first log. Recheck safety before resuming.
+    if (mined?.reason?.startsWith('interrupted: defending against ')) return { interruptedLog: pos };
     if (mined?.reason?.includes('took damage')) {
       const player = await action('observe');
       if (player?.inWorld && !player.dead) {
