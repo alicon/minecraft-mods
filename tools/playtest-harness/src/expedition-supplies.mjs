@@ -3170,7 +3170,8 @@ async function replayLatePortalLava(prepare, stageFlow, mode) {
     if (mode === 'force-crossing' && visibleLava && name === 'observe' && result?.dimension === OVERWORLD) {
       await reportStatus('cast-lava-crossed');
       // The server owns the fault verdict and will stop this deliberately unsafe replay.
-      await awaitNativeProof('native-cast-lava-refused', companion, 'The server did not reject the forced crossing');
+      await awaitNativeProof('native-cast-lava-crossed', companion, 'No server confirmation of the forced crossing');
+      assert.fail('The player crossed the return portal despite freshly surveyed lava at 14,38,-5');
     }
     return result;
   };

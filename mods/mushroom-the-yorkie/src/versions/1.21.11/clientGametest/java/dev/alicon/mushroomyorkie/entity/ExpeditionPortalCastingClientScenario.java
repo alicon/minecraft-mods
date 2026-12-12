@@ -338,7 +338,7 @@ final class ExpeditionPortalCastingClientScenario {
 				verifyOnReopen.accept(lava);
 			} else if ("force-crossing".equals(mode)) {
 				await(ctx, status, "cast-lava-crossed", 600);
-				lava.rejectForcedCrossing(server);
+				lava.rejectForcedCrossing(server, status);
 			}
 		}
 		await(ctx, status, "finished", roundTrip ? 4_000 : 24_000);

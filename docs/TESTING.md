@@ -1143,7 +1143,10 @@ For the delayed lava return replay (#891, `iUayJG`), use seed
 `-209774603423261108` with the same open-bank round trip. Set
 `MUSHROOM_EXPEDITION_CAST_RETURN_LAVA=refusal` to stage a flow into
 `[14,38,-5]` after the cooldown. The report should show the dry arrival,
-the flowing block, a safe refusal and `Native portal return lava replay reopened`.
+the flowing block, a safe refusal, 80 dry ticks after draining the staged flow
+and `Native portal return lava replay reopened`. The test separates the natural
+lavafall from this single delayed flow. It does not prove a retreat from a
+second advancing source.
 Set `MUSHROOM_EXPEDITION_CAST_RETURN_LAVA=force-crossing` on a second disposable
 run to bypass the guard. The expected failure is
 `The player crossed the return portal despite freshly surveyed lava at 14,38,-5`.

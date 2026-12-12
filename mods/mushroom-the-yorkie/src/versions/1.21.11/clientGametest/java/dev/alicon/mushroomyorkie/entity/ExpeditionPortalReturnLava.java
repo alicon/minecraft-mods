@@ -121,7 +121,7 @@ final class ExpeditionPortalReturnLava {
 		throw new AssertionError("Native portal replay did not prove a safe refusal");
 	}
 
-	void rejectForcedCrossing(TestServerContext server) {
+	void rejectForcedCrossing(TestServerContext server, Path status) throws IOException {
 		server.runOnServer(minecraft -> {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var fluid = minecraft.getLevel(Level.NETHER).getFluidState(FRONT);
@@ -129,8 +129,9 @@ final class ExpeditionPortalReturnLava {
 					|| fluid.isSource()) {
 				throw new AssertionError("The portal fault control did not cross while the staged flow was live");
 			}
-			throw new AssertionError("The player crossed the return portal despite freshly surveyed lava at 14,38,-5");
 		});
+		Files.writeString(status.resolveSibling("native-cast-lava-crossed"), dogId.toString());
+		throw new AssertionError("The player crossed the return portal despite freshly surveyed lava at 14,38,-5");
 	}
 
 	void verifyReunion(TestServerContext server) {
