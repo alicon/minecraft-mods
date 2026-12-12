@@ -938,6 +938,27 @@ test('a water exit follows the surface around a cliff to a dry supporting block'
   assert.deepEqual(waterExitWaypoint(basin.slice(0, -1), [0, 59, 0], 65), { surface: 62, waypoint: null });
 });
 
+test('a scout skips a swim back to the bank it can walk along (utLUeg)', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const entry = [134, 63, 16];
+  const nearBank = [132, 63, 16];
+  const farBank = [130, 63, 30];
+  // Keep the two-step dry walk and both landings from survey 724.
+  const dryLink = cell(133, 62, 16, 'red_sand');
+  const shore = [
+    cell(134, 62, 16, 'red_sand'), dryLink, cell(132, 62, 16, 'red_sand'),
+    cell(131, 62, 16, 'red_sand'), cell(130, 62, 30, 'red_sand'), cell(129, 62, 30, 'red_sand'),
+    cell(133, 62, 17, 'water'), cell(132, 62, 17, 'water'),
+    ...Array.from({ length: 14 }, (_, i) => cell(134, 62, 17 + i, 'water')),
+    ...[131, 132, 133].map(x => cell(x, 62, 30, 'water')),
+  ];
+  const acceptBank = landing => [nearBank, farBank].some(bank => String(bank) === String(landing));
+  const plan = cells => waterExitWaypoint(cells, entry, 69, { fromShore: true, acceptBank });
+  assert.deepEqual(plan(shore), { surface: 62, waypoint: [134, 20], bank: farBank });
+  assert.deepEqual(plan(shore.filter(block => block !== dryLink)),
+    { surface: 62, waypoint: [134, 17], bank: nearBank });
+});
+
 test('a known tree guides the dry approach to a crossing (MEvXM6)', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const start = [14, 64, -77];
