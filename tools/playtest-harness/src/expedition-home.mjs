@@ -15,7 +15,7 @@ import {
 } from './expedition-navigation.mjs';
 import { craftTorchBatch } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
-import { campCookingFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, openFurnace, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
+import { campCookingFuel, charcoalFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, openFurnace, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
@@ -5790,7 +5790,7 @@ export function hasShelterLightingSupplies(stock) {
   const hasPlanks = minimum => stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= minimum);
   const hasLogs = stock.slots.some(stack => stack.id.endsWith('_log') && stack.count >= 1);
   return (count(stock, 'minecraft:stick') > 0 || hasPlanks(2 + Number(needsFuel)) || (!needsFuel && hasLogs))
-    && (!needsFuel || (count(stock, FURNACE) > 0 && hasPlanks(1) && hasLogs));
+    && (!needsFuel || (count(stock, FURNACE) > 0 && Boolean(charcoalFuel(stock.slots)) && hasLogs));
 }
 
 export function lightOverworldShelter(action) {

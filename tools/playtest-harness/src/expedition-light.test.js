@@ -83,25 +83,41 @@ test('3hE218: use one spare torch at an unlit field bed and still sleep at dusk'
   }
 });
 
-test('f0AnHA: make a torch for the field bed only if the charcoal batch fits before dusk', async () => {
+test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits before dusk', async t => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
-  const bed = [5, 87, 50];
-  for (const start of [4673, 11101]) {
+  const cases = [
+    { trial: 'f0AnHA', start: 4673, planks: 2, sticks: 3, lit: true },
+    { trial: 'f0AnHA', start: 11101, planks: 2, sticks: 3, lit: false },
+    { trial: 'AjZ2cf', start: 8417, sticks: 3, lit: true },
+    { trial: 'AjZ2cf with one stick missing', start: 8417, sticks: 2, lit: false },
+  ];
+  for (const { trial, start, planks, sticks, lit } of cases) await t.test(`${trial} at tick ${start}`, async () => {
+    const ravine = trial.startsWith('AjZ2cf');
+    const bed = ravine ? [-496, 80, 431] : [5, 87, 50];
+    const placement = ravine ? [-496, 80, 432] : [6, 87, 51];
+    const torchSpot = ravine ? placement : [5, 87, 49];
+    const position = ravine ? { x: -494.522, y: 81, z: 433.566 } : { x: 5.35, y: 87, z: 51.5 };
     let time = start;
     const pick = { id: 'minecraft:stone_pickaxe', count: 1, damage: 1, maxDamage: 131, slot: 8 };
     const furnace = { id: 'minecraft:furnace', count: 1, slot: 0 };
     const slots = [furnace, pick, { id: 'minecraft:mutton', count: 2, slot: 1 },
-      { id: 'minecraft:acacia_log', count: 5, slot: 2 }, { id: 'minecraft:acacia_planks', count: 2, slot: 3 },
-      { id: 'minecraft:stick', count: 3, slot: 7 }];
-    const cells = [5, 6].map(x => ({ x, y: 87, z: 50, b: 'minecraft:brown_bed' }));
-    cells.push({ x: 5, y: 86, z: 49, b: 'minecraft:grass_block' }, { x: 6, y: 86, z: 51, b: 'minecraft:grass_block' });
+      { id: ravine ? 'minecraft:oak_log' : 'minecraft:acacia_log', count: ravine ? 10 : 5, slot: 2 },
+      { id: 'minecraft:stick', count: sticks, slot: 7 }];
+    if (planks) slots.push({ id: 'minecraft:acacia_planks', count: planks, slot: 3 });
+    if (ravine) slots.push({ id: 'minecraft:birch_log', count: 4, slot: 12 });
+    const [bedX, bedY, bedZ] = bed;
+    const cells = [bedX, bedX + 1].map(x => ({ x, y: bedY, z: bedZ,
+      b: ravine ? 'minecraft:red_bed' : 'minecraft:brown_bed' }));
+    for (const [x, y, z] of new Set([placement, torchSpot])) cells.push({ x, y: y - 1, z, b: 'minecraft:grass_block' });
     const placed = [];
+    const burned = [];
     let hand = pick;
+    let cursor;
     let crosshair;
     const action = async (name, args) => {
       switch (name) {
         case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [], crosshair,
-          dimension: 'minecraft:overworld', gameTime: time, timeOfDay: time, position: { x: 5.35, y: 87, z: 51.5 } };
+          dimension: 'minecraft:overworld', gameTime: time, timeOfDay: time, position };
         case 'get_entities': return { entities: time ? [] : [{ name: 'Mushroom', uuid: 'pup' }] };
         case 'get_inventory': return { slots, mainHand: hand };
         case 'get_blocks': return { cells };
@@ -122,22 +138,37 @@ test('f0AnHA: make a torch for the field bed only if the charcoal batch fits bef
           return { screenOpened: 'InBedChatScreen' };
         case 'get_container': return { type: 'minecraft:furnace', containerId: 4, slots: time === start
           ? slots.map(stack => ({ ...stack, section: 'player' })) : [{ section: 'result', id: 'minecraft:charcoal' }] };
-        case 'click_slot': return {};
+        case 'click_slot':
+          if (args.action === 'left') cursor = cursor ? undefined : slots.find(stack => stack.slot === args.slot);
+          else {
+            assert(cursor?.count > 0);
+            if (args.slot === 1) burned.push(cursor.id);
+            cursor.count--;
+          }
+          return {};
         case 'stop': time = start + 200; return {};
         case 'transfer_items': slots.push({ id: args.item, count: 1 }); return { moved: 1 };
         case 'look': crosshair = { pos: args.at, block: furnace.id }; return {};
         case 'break_block': cells.pop(); return { broken: true };
         case 'go_to': furnace.count++; return { arrived: true };
-        case 'craft': slots.push({ id: args.item, count: args.count, slot: 4 }); return { success: true };
+        case 'craft': {
+          assert.deepEqual(args, { item: 'minecraft:torch', count: 4 });
+          const stick = slots.find(stack => stack.id === 'minecraft:stick');
+          assert(stick.count >= 1);
+          stick.count--;
+          slots.push({ id: args.item, count: args.count, slot: 4 });
+          return { success: true };
+        }
         default: assert.fail(name);
       }
     };
     action.idlePulse = async () => {
-      assert.deepEqual(placed, start === 4673 ? [[furnace.id, [6, 87, 51]], ['minecraft:torch', [5, 87, 49]]] : []);
+      assert.deepEqual(placed, lit ? [[furnace.id, placement], ['minecraft:torch', torchSpot]] : []);
+      assert.deepEqual(burned, !lit ? [] : planks ? ['minecraft:acacia_planks'] : ['minecraft:stick', 'minecraft:stick']);
       assert.equal(furnace.count, 1);
-      time = 12597;
+      time = ravine ? 12604 : 12597;
       return { job: 'survey' };
     };
     assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'pup');
-  }
+  });
 });
