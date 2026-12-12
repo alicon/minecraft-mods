@@ -223,11 +223,22 @@ def due_reviews(state, now):
         snapshot = json.loads((directory / 'snapshot.json').read_text())
         if snapshot.get('unavailable') or not 0 <= now - snapshot['observed_at'] <= 1200:
             return []
-        sent = set(state.get('reviews_sent', []))
+        # Delivery is not completion. Share one retry with a later wake, never another paid turn.
+        sent = state.get('reviews_sent', [])
+        times = state.get('review_sent_at', {})
+        path = directory / 'reviews.json'
+        reviews = json.loads(path.read_text()) if path.exists() else {}
+        def due(t):
+            key = t['key']
+            if reviews.get(str(t['number']), {}).get('key') == key:
+                return False
+            return key not in sent or (sent.count(key) == 1 and
+                                       now - times.get(key, state.get('review_batch_at', 0)) >= 7200)
+
         return [(t['number'], t['key']) for t in snapshot.get('handoffs', [])
                 if type(t['number']) is int and t['number'] > 0 and isinstance(t['key'], str)
                 and len(t['key']) == 24 and all(c in '0123456789abcdef' for c in t['key'])
-                and t['key'] not in sent][:5]
+                and due(t)][:5]
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return []
 
@@ -334,6 +345,9 @@ def tick():
     sent_at = time.time()
     if reviews:
         state['reviews_sent'] = (state.get('reviews_sent', []) + [key for _, key in reviews])[-2048:]
+        times = state.get('review_sent_at', {})
+        times.update({key: sent_at for _, key in reviews})
+        state['review_sent_at'] = {k: times[k] for k in state['reviews_sent'] if k in times}
         state['review_batch_at'] = sent_at
     if stalled:
         state['escalations_sent'] = sorted(handed_off.union(stalled))

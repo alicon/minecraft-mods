@@ -84,6 +84,6 @@ python3 "$HOME/Library/Application Support/MushroomQA/tight-loop/app/backlog.py"
   --next 'Concrete next check' --evidence 'Public run or issue comment' --hours 12
 ```
 
-The review retains the responsible role and sets a new deadline. No GitHub write or automatic closure occurs. A sent wake leaves the review overdue until the chief supplies a disposition. A failed queue submission retains the ticket for retry. A changed issue body or reopening invalidates the old disposition on the next scan.
+The review retains the responsible role and sets a new deadline. No GitHub write or automatic closure occurs. A sent wake leaves the review overdue until the chief supplies a disposition. A failed queue submission retains the ticket for retry. If the chief records no decision within two hours of delivery, another ordinary wake can carry the same ticket once. After a further two hours the app escalates the missing decision to the chief. A late result can still satisfy the original ticket once. A changed issue body or reopening invalidates the old disposition on the next scan.
 
 Bug workers use public reports and checked release content. A stale pending experiment is superseded before spending. Two equivalent completed attempts without resolution go to the chief for a different experiment. Receipts remain on disk. Changing the mode in backlog/settings.json to observe stops new assignments and keeps reconciliation and existing receipts. The pilot mode restricts bug jobs to the configured numbers and omits general review tickets.

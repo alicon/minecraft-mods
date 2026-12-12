@@ -79,6 +79,34 @@ class Inventory(unittest.TestCase):
         b.atomic(self.out / 'settings.json', dict(mode='observe'))
         self.assertFalse(scan()['handoffs'])
 
+    def test_lost_review_twice_escalates_but_still_accepts_one_late_result(self):
+        self.out.mkdir()
+        b.atomic(self.out / 'settings.json', dict(mode='active'))
+        def scan():
+            return self.refresh(page([issue(1)]), page([], name='pullRequests'))
+        scan()
+        self.now += 22000
+        task, = scan()['handoffs']
+        key = task['key']
+        chief = self.home / 'chief-of-staff'
+        chief.mkdir()
+        b.atomic(chief / 'trial-wake.json', dict(reviews_sent=[key, key], review_sent_at={key: self.now}))
+        self.assertEqual('triage', scan()['items'][0]['state'])
+        self.now += 7300
+        for _ in range(2):
+            row = scan()['items'][0]
+            self.assertEqual(('escalated', 'Chief of staff'), (row['state'], row['owner']))
+            self.assertIn('two', row['blocker'])
+        pause = self.out.parent / 'PAUSE'
+        pause.touch()
+        with self.assertRaises(ValueError):
+            b.record_review(self.out, 1, key, 'Paused', 'late receipt', 2, self.now)
+        pause.unlink()
+        b.record_review(self.out, 1, key, 'Replay', 'late receipt', 2, self.now)
+        result = scan()
+        self.assertEqual('triage', result['items'][0]['state'])
+        self.assertFalse(result['handoffs'])
+
     def test_live_pr_formats_block_a_collision_without_claiming_every_mention(self):
         bodies = [
             ("Codex for @alicon. Refs #891 and #1534. Compare the fossil detour to #748.", {891, 1534}),
