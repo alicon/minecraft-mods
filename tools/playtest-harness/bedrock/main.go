@@ -18,6 +18,7 @@ import (
 )
 
 func run() error {
+	guest := flag.Bool("guest", false, "use a second stable guest on disposable loopback BDS only")
 	port := flag.Int("bds-port", 0, "port of a disposable loopback Bedrock dedicated server")
 	realm := flag.Int("test-realm-id", 0, "numeric ID of the designated test Realm")
 	setup := flag.Bool("setup-realm-login", false, "interactively provision the macOS QA account")
@@ -25,6 +26,9 @@ func run() error {
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
+	if *guest && (*realm != 0 || *setup || *port <= 0) {
+		return errors.New("-guest requires disposable loopback BDS")
+	}
 	if *walk && *port <= 0 {
 		return errors.New("-walk-forward requires a disposable loopback BDS")
 	}
@@ -59,6 +63,10 @@ func run() error {
 			IdentityData: login.IdentityData{DisplayName: "PicklesBot", Identity: "bb853193-b7fb-461f-9e20-c46d4ef0171f"},
 			// Keep the same local profile across separate loopback visits.
 			ClientData: login.ClientData{SelfSignedID: "eebc65f2-f066-4876-aa1d-18fb2a40c494"},
+		}
+		if *guest {
+			d.IdentityData = login.IdentityData{DisplayName: "PoppyGuest", Identity: "47a9ed12-565a-47d7-8750-11d7c8283936"}
+			d.ClientData.SelfSignedID = "637f4ae6-80bd-462f-808b-a0e28ec26043"
 		}
 		conn, err = d.DialContextNetwork(ctx, minecraft.NetherNet{Dialer: nethernet.Dialer{AllowIdentitylessServer: true}}, fmt.Sprintf("http://127.0.0.1:%d", *port))
 		if err != nil {

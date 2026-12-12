@@ -253,8 +253,11 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(worker.call_args_list, [
                 call(home, revision, directory), call(home, revision, directory, avatar_walk=True),
                 call(home, revision, directory, companion_bundle=(bundle, addon)),
+                call(home, revision, directory, companion_bundle=(bundle, addon), paired=True),
             ])
             self.assertTrue(report["portal_rejoin_passed"])
+            self.assertTrue(report["paired_rejoin_passed"])
+            self.assertFalse(report["retail"])
             self.assertEqual(report["portal_addon_sha256"], addon)
             self.assertEqual(read_json(home / "rotation.json")["rejoin_next_at"], 100 + rejoin.CADENCE)
 
@@ -517,3 +520,22 @@ class BackgroundBedrockTest(unittest.TestCase):
         self.assertFalse(verified_observation("survival-feed", {**valid, "endTick": 99}))
         full = {**valid, "healthBefore": 20, "healthAfter": 20, "startedFullHealth": True}
         self.assertTrue(verified_observation("survival-feed", full))
+
+
+class PairedRejoin(unittest.TestCase):
+    def test_rejects_missed_walk_identity_swap_missing_terrain_or_no_restart(self):
+        client = dict(route='loopback NetherNet', gameVersion='1.26.70', protocol=2259, dimension=0,
+                      chunk=[1,0], world='local')
+        point = dict(x=1, y=2, z=1)
+        before = dict(owner='a', dog='d', health=20, players=1, rejoined=False,
+                      start=point, end=dict(point,z=4))
+        guest = dict(before, players=2, guest='b')
+        first = dict(owner=client, guest=client, owner_walk=before, guest_walk=guest)
+        second = dict(first, owner_walk=dict(before,rejoined=True), guest_walk=dict(guest,rejoined=True))
+        self.assertTrue(rejoin.verified_pair([first,second]))
+        for change in (dict(guest='a'), dict(guest='c'), dict(owner='other'), dict(dog='new'), dict(health=0),
+                       dict(end=point),dict(players=1),dict(rejoined=False),dict(end=dict(point,z=float('nan')))):
+            self.assertFalse(rejoin.verified_pair([first,dict(second,guest_walk=dict(second['guest_walk'],**change))]))
+        self.assertFalse(rejoin.verified_pair([first,dict(second,guest=dict(client,chunk=[]))]))
+        self.assertFalse(rejoin.verified_pair([first,dict(second,owner=dict(client,route='test Realm'))]))
+        self.assertFalse(rejoin.verified_pair([first]))

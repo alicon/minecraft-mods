@@ -263,7 +263,7 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish, *, compan
     rotation["rejoin_next_at"] = now + rejoin.RETRY
     write_json(rotation_path, rotation)
     publish("running", "Checking two visits and a separate avatar walk on disposable Bedrock servers.", **details)
-    joined = walked = portal = False
+    joined = walked = portal = paired = False
     try:
         joined = rejoin.run(home, revision, directory)
         if joined:
@@ -274,16 +274,23 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish, *, compan
                 portal = rejoin.run(home, revision, directory, companion_bundle=companion_bundle)
                 reason = ("Both visits, avatar movement and the same dog after a Nether portal and server restart passed."
                           if portal else "Both visits and the avatar walk passed. The portal rejoin lacked verified evidence.")
+                if portal:
+                    paired = rejoin.run(home, revision, directory, companion_bundle=companion_bundle, paired=True)
+                    reason = ("Owner and guest both walked before and after restart with the original dog. "
+                              "The single-owner portal rejoin also passed." if paired
+                              else "Portal passed. The paired guest walk lacked verified restart evidence.")
         else:
             reason = "The rejoin smoke lacked complete client and server evidence."
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         reason = f"The headless Bedrock worker could not finish ({type(error).__name__})."
-    passed = joined and walked and (companion_bundle is None or portal)
+    passed = joined and walked and (companion_bundle is None or (portal and paired))
     if passed:
         rotation["rejoin_next_at"] = now + rejoin.CADENCE
         write_json(rotation_path, rotation)
     if companion_bundle is not None:
-        details.update(portal_rejoin_passed=portal, portal_addon_sha256=companion_bundle[1])
+        details.update(portal_rejoin_passed=portal, portal_addon_sha256=companion_bundle[1],
+                       paired_rejoin_passed=paired, route="loopback NetherNet", input="forward",
+                       clients="two independent headless clients", retail=False)
     result = publish("passed" if passed else "blocked", reason,
                      next_at=datetime.fromtimestamp(rotation["rejoin_next_at"], timezone.utc).isoformat(),
                      rejoin_passed=joined, avatar_walk_passed=walked, **details)

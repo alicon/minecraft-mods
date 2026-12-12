@@ -33,11 +33,15 @@ addon_sha="$5"
 set -- "$3" --artifacts-dir "$evidence"
 if [ "$mode" = avatar ]; then
     set -- "$@" --avatar-walk
-elif [ "$mode" = portal ]; then
+elif [ "$mode" = portal ] || [ "$mode" = pair ]; then
     addon="$evidence/mushroom.mcaddon"
     cat > "$addon"
     printf '%s  %s\n' "$addon_sha" "$addon" | sha256sum --check --status
-    set -- "$@" --companion-travel-addon "$addon"
+    if [ "$mode" = pair ]; then
+        set -- "$@" --paired-addon "$addon"
+    else
+        set -- "$@" --companion-travel-addon "$addon"
+    fi
 fi
 status=0
 env -u MUSHROOM_BEDROCK_SERVER_PREFIX BEDROCK_VISIT_BIN="$PWD/bedrock-visit" \
@@ -46,6 +50,8 @@ if [ "$mode" = avatar ]; then
     set -- "$evidence/avatar-report.json"
 elif [ "$mode" = portal ]; then
     set -- "$evidence/portal-owner-rejoin.json"
+elif [ "$mode" = pair ]; then
+    set -- "$evidence/paired-rejoin.json"
 else
     set -- "$evidence"/bedrock-rejoin-*/report.json
 fi
@@ -115,18 +121,50 @@ def pinned_companion_addon(home, bundle, addon_digest):
     return addon
 
 
-def run(home, revision, directory, *, avatar_walk=False, companion_bundle=None):
+def verified_pair(visits):
+    """Both clients received terrain and moved while the server retained the same family."""
+    if not isinstance(visits, list) or len(visits) != 2:
+        return False
+    try:
+        baseline = visits[0]["guest_walk"]
+        identities = tuple(baseline[k] for k in ("owner", "guest", "dog"))
+        if not all(isinstance(v, str) and v for v in identities) or len(set(identities)) != 3:
+            return False
+        for i, visit in enumerate(visits):
+            for role in ("owner", "guest"):
+                client, walk = visit[role], visit[role + "_walk"]
+                if (client["route"] != "loopback NetherNet" or not client["gameVersion"]
+                        or len(client["chunk"]) != 2 or client["world"] != visits[0]["owner"]["world"]
+                        or client["protocol"] != visits[0]["owner"]["protocol"] or client["dimension"] != 0):
+                    return False
+                if (walk["owner"] != identities[0] or walk["dog"] != identities[2]
+                        or walk["rejoined"] is not bool(i) or not 0 < walk["health"] <= 20
+                        or (role == "guest" and (walk["guest"] != identities[1] or walk["players"] != 2))):
+                    return False
+                start, end = walk["start"], walk["end"]
+                if not all(math.isfinite(p[axis]) for p in (start, end) for axis in "xyz"):
+                    return False
+                if end["z"] - start["z"] < 2 or any(abs(end[k] - start[k]) > 0.25 for k in "xy"):
+                    return False
+        return True
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
+def run(home, revision, directory, *, avatar_walk=False, companion_bundle=None, paired=False):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Expected an exact Bedrock rejoin source revision")
     worker = linux_worker(home)
     root = worker.root / CASE
-    if avatar_walk and companion_bundle is not None:
+    if (avatar_walk and companion_bundle is not None) or (paired and companion_bundle is None):
         raise ValueError("Choose one Bedrock smoke mode")
     mode, prefix, addon, addon_digest = "rejoin", "", None, ""
     if avatar_walk:
         mode, prefix = "avatar", "avatar-"
     if companion_bundle is not None:
         mode, prefix = "portal", "portal-"
+        if paired:
+            mode, prefix = "pair", "pair-"
         addon = pinned_companion_addon(home, *companion_bundle)
         addon_digest = companion_bundle[1]
     arguments = ("bash", "-c", RUN, CASE, root / revision, ARCHIVE_SHA256, root / ARCHIVE, mode, addon_digest)
@@ -141,6 +179,8 @@ def run(home, revision, directory, *, avatar_walk=False, companion_bundle=None):
     else:
         staged.unlink()
         value = {}
+    if paired:
+        return result.returncode == 0 and verified_pair(value)
     if avatar_walk:
         return result.returncode == 0 and verified_avatar_walk(value)
     if companion_bundle is not None:
