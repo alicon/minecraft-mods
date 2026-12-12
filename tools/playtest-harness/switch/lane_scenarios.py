@@ -148,8 +148,11 @@ def assert_idle(runner, *, stopped_lan_join=False):
             recovered_home = True
             deadline = time.monotonic() + 12
             continue
-        if phase == "joining" and not waited_for_loading:
-            runner.record("waiting-for-minecraft-loading", screen)
+        # The Switch can fade to black for longer than the Back-button retry
+        # window. Wait through that transition once, without sending input.
+        returning = dismissed_disconnect and not screen.strip() and runner.black
+        if (phase == "joining" or returning) and not waited_for_loading:
+            runner.record("waiting-for-menu-return" if returning else "waiting-for-minecraft-loading", screen)
             deadline = time.monotonic() + (15 if stopped_lan_join else 45)
             waited_for_loading = True
         if time.monotonic() >= deadline:

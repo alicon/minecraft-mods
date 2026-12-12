@@ -155,8 +155,12 @@ def user_picker(screen):
 
 
 def nethernet_disconnect(screen):
-    return (contains(screen, "Multiplayer Connection Failed") and contains(screen, "Back to menu")
-            and any(contains(screen, marker) for marker in ("NetherNet", "connection to multiplayer services")))
+    if not (contains(screen, "Multiplayer Connection Failed") and contains(screen, "Back to menu")):
+        return False
+    # On a dimmed dock the explanation can be unreadable while the quoted
+    # help code and both buttons are still clear.
+    return (contains(screen, "NetherNet") or contains(screen, "connection to multiplayer services")
+            or ('"Door"' in screen and contains(screen, "Show details")))
 
 
 def lan_disconnect_code(screen):
