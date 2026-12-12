@@ -635,7 +635,7 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   if (creeper) {
     dodgingCreeper = true;
     try {
-      if (await retreatFromCloseCreeper(playerAction, lastPlayer).catch(() => false)) {
+      if (await retreatFromCloseCreeper(playerAction, lastPlayer, args.pos).catch(() => false)) {
         return { arrived: false, reason: 'backed away from a creeper' };
       }
     } finally {
