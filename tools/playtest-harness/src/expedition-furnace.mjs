@@ -140,6 +140,14 @@ export async function cookExpeditionFood(action, meat, count, pos) {
   throw new Error('The native furnace did not finish the ration batch');
 }
 
+export function charcoalFuel(slots) {
+  const plank = slots.find(stack => stack.id.endsWith('_planks'));
+  if (plank) return { stack: plank, items: 1 };
+  // AjZ2cf: two sticks finish one charcoal batch. Keep one for the torch recipe.
+  const sticks = slots.find(stack => stack.id === 'minecraft:stick' && stack.count >= 3);
+  if (sticks) return { stack: sticks, items: 2 };
+}
+
 export async function makeExpeditionCharcoal(action, { canContinue, pos } = {}) {
   const furnace = await action('get_container');
   if (canContinue && (furnace?.type !== 'minecraft:furnace'
@@ -147,10 +155,10 @@ export async function makeExpeditionCharcoal(action, { canContinue, pos } = {}) 
   assert.equal(furnace?.type, 'minecraft:furnace');
   assert.ok(furnace.slots.every(slot => slot.section === 'player'), 'Expected the expedition furnace to be empty');
   const log = furnace.slots.find(stack => stack.id.endsWith('_log'));
-  const fuel = furnace.slots.find(stack => stack.id.endsWith('_planks'));
-  assert.ok(log && fuel, 'Need a log and planks to make charcoal');
+  const fuel = charcoalFuel(furnace.slots);
+  assert.ok(log && fuel, 'Need a log and enough fuel to make charcoal');
   await putInSlot(action, log, 0, 1);
-  await putInSlot(action, fuel, 1, 1);
+  await putInSlot(action, fuel.stack, 1, fuel.items);
   const batch = await scheduleFurnace(action, furnace, pos, {
     input: log.id, output: CHARCOAL, amount: 1, canContinue, activity: 'charcoal',
   });
