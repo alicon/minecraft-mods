@@ -6993,7 +6993,8 @@ async function quarryStoneKit(playerAction, craft, camp,
   const protectedGround = new Set();
   const rejectedClimbs = new Set();
   let missedStone = 0;
-  let abandonedQuarries = 0;
+  let bestCobblestone = count(initial, COBBLESTONE);
+  let stalledQuarries = 0;
   let nextSleepCheck = 0;
   for (let attempt = 0; attempt < 70; attempt++) {
     const inventory = await action('get_inventory');
@@ -7061,7 +7062,12 @@ async function quarryStoneKit(playerAction, craft, camp,
         await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
         stairs.length = 0;
         missedStone = 0;
-        if (++abandonedQuarries >= 3) break;
+        // QqDSpb: stop after three consecutive quarries without a new high in carried cobblestone.
+        const carried = count(await action('get_inventory'), COBBLESTONE);
+        if (carried > bestCobblestone) {
+          bestCobblestone = carried;
+          stalledQuarries = 0;
+        } else if (++stalledQuarries >= 3) break;
       }
     }
     progressing = false;

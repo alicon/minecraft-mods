@@ -16569,6 +16569,37 @@ test('a watcher takeover waits until the stone quarry stops producing (yAcm0E)',
   ]);
 });
 
+test('keep mining until three consecutive quarries yield no more cobblestone (QqDSpb)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', count: 1, damage: 10, maxDamage: 59, slot: 6 };
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 6289,
+    position: { x: 27.025, y: 99, z: 116.478 } };
+  const exits = [];
+  let aimed;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { mainHand: pickaxe, slots: [pickaxe,
+        { id: 'minecraft:cobblestone', count: exits.at(-1) ?? 0 }] };
+      case 'observe': return { ...player, crosshair: { pos: aimed,
+        block: aimed?.[1] === 99 ? 'minecraft:short_grass' : 'minecraft:grass_block' } };
+      case 'select_slot': return {};
+      case 'get_blocks':
+        if (args.size[0] !== 7) return { cells: [] };
+        return { cells: [cell(27, 98, 116), cell(27, 97, 117, 'dirt'), cell(27, 98, 117),
+          cell(27, 99, 117, 'short_grass')] };
+      case 'look': aimed = args.at; return {};
+      case 'break_block':
+        if (args.pos[1] === 99) return { broken: true };
+        exits.push(exits.length ? 7 : 2);
+        return { broken: false };
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, () => assert.fail('Still four cobblestone short'),
+    { bed: [27, 98, 104], table: [25, 97, 105] }, { beforeNight: true, returnPoint: [27, 99, 116] });
+  assert.deepEqual(exits, [2, 7, 7, 7, 7]);
+});
+
 test('a carried stone pickaxe leaves only the eight-block furnace recipe (2d0Uoy)', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const pickaxe = { id: 'minecraft:stone_pickaxe', count: 1, damage: 8, maxDamage: 131 };
