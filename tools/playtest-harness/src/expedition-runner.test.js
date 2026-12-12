@@ -819,6 +819,18 @@ test('the starter scout takes the higher fork toward an oak above the ledge (dCS
   assert.deepEqual(firstStep, [27, 133, 145]);
 });
 
+test('the starter scout stays high for an oak one block above the fork (Tk4MIf)', { timeout: 25_000 }, async t => {
+  const stone = [[62, 86, -49],
+    [62, 85, -50], [62, 84, -51], [61, 84, -51], [60, 84, -51], [59, 84, -51], [58, 83, -51],
+    [61, 87, -49], [60, 87, -49], [59, 88, -49], [59, 87, -50]];
+  const firstStep = await firstStarterScoutStep(t, {
+    position: { x: 62.64727, y: 87, z: -48.52084 }, yaw: 84.285, food: 20, stage: 'stone',
+    timber: [{ name: 'minecraft:oak_log', positions: [[56, 88, -54], [56, 89, -54], [56, 90, -54]] }],
+    cells: stone.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:stone' })),
+  });
+  assert.deepEqual(firstStep, [59, 89, -49]);
+});
+
 test('the starter scout takes the fresh grassy fork out of the dunes (7nXz2q)', { timeout: 25_000 }, async t => {
   // Dry forks from the survey centered at [-4, 65, -10].
   const sand = [...Array.from({ length: 8 }, (_, i) => [i - 3, 64, -10]),
