@@ -172,6 +172,13 @@ visual issues and reviews. The worst filed visual issue is the open measurement
 case with the most distinct observed trials, with recency breaking ties.
 An absent score-versus-screen example means no qualifying public evidence was found.
 
+The startup entry records the first application start seen on the current Mac boot.
+The first observation establishes a baseline. A later boot changes the session
+digest. Restarting the app on that same boot preserves the first start.
+Completed tasks have a successful exit in the current app session. Shared main
+requires matching live Java pins with main qualifications on both hosts after
+that first start. Check the menu and launchd separately before signing off on a reboot.
+
 After posting a pre-score declaration, the gate controller atomically writes its
 public aggregate location and roster commitments to
 `MushroomQA/meta-supervisor/declared-round.json`. This file is runtime state and

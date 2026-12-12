@@ -294,3 +294,65 @@ class OwnerMeasureTest(unittest.TestCase):
         qualification['target'] = 'mac-java'
         measure.write_json(work / 'qualification.json', qualification)
         self.assertNotIn('revision', measure.shipped(self.home, 'linux', pin))
+
+    def app_report(self, boot='4a52b147-107c-494d-a6b8-fc88d8776f14', **changes):
+        started = '2026-12-12T08:00:00Z'
+        exited = {task: dict(code=0, at='2026-12-12T08:05:00Z') for task in
+                  ('coordinator', 'java_experiment', 'trial_judgment', 'ship', 'measure')}
+        app = dict(pid=500, boot_session=boot, started_at=started, state='running', last_exit=exited)
+        measure.write_json(self.meta / 'application-status.json', {**app, **changes})
+        return app
+
+    def test_digest_distinguishes_a_new_boot_from_an_application_restart(self):
+        app = self.app_report()
+        first = measure.reconcile(self.home)['startup']
+        self.assertFalse(first['boot_changed'])
+        self.assertNotIn(app['boot_session'], json.dumps(first))
+        self.app_report(pid=700, started_at='2026-12-12T08:10:00Z')
+        restarted = measure.reconcile(self.home)['startup']
+        self.assertEqual(first['first_start'], restarted['first_start'])
+        self.assertFalse(restarted['boot_changed'])
+        self.assertEqual(restarted['completed'], [])
+        other = '8de08247-9499-40be-a906-85052d85b886'
+        self.app_report(other, pid=701, started_at='2026-12-12T08:20:00Z')
+        now = measure.reconcile(self.home)['startup']
+        self.assertTrue(now['boot_changed'])
+        self.assertEqual(now['first_start'], '2026-12-12T08:20:00Z')
+        self.app_report(other, pid=702, started_at='2026-12-12T08:25:00Z')
+        self.assertEqual(measure.reconcile(self.home)['startup']['first_start'], now['first_start'])
+
+    def test_startup_reports_only_successful_work_and_matching_new_main_pins(self):
+        app = self.app_report()
+        phases = app['last_exit']
+        phases['trial_judgment']['code'] = 1
+        self.app_report(last_exit=phases)
+        mac = dict(revision=self.candidate, at='2026-12-12T08:02:00Z')
+        linux = dict(mac, at='2026-12-12T08:03:00Z')
+        for host in ('linux', 'mac'):
+            folder = self.home / 'releases' / (host + '-java-' + self.candidate)
+            folder.mkdir(parents=True)
+            measure.write_json(folder / 'qualification.json', dict(source='main', revision=self.candidate,
+                                                                    target=host + '-java'))
+        def digest(other):
+            with patch.object(measure, 'shipped', side_effect=[mac, other]):
+                return measure.reconcile(self.home)['startup']
+        row = digest(linux)
+        self.assertEqual(row['completed'], ['coordinator', 'java_experiment', 'ship', 'measure'])
+        self.assertEqual(row['shared_main'], self.candidate)
+        for wrong in ({}, dict(linux, at='2026-12-12T07:59:00Z'), dict(linux, revision='d' * 40)):
+            self.assertNotIn('shared_main', digest(wrong))
+        measure.write_json(folder / 'qualification.json', dict(source='gate'))
+        self.assertNotIn('shared_main', digest(linux))
+
+    def test_startup_does_not_accept_partial_or_linked_reports(self):
+        for boot in (None, '', 'unavailable'):
+            self.app_report(boot)
+            self.assertNotIn('startup', measure.reconcile(self.home))
+        self.app_report(state='paused')
+        self.assertNotIn('startup', measure.reconcile(self.home))
+        self.app_report()
+        status = self.meta / 'application-status.json'
+        original = self.home / 'other-report.json'
+        status.rename(original)
+        status.symlink_to(original)
+        self.assertNotIn('startup', measure.reconcile(self.home))
