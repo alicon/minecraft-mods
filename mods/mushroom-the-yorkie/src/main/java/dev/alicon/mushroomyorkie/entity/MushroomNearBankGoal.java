@@ -1,6 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import java.util.EnumSet;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.ai.goal.Goal;
@@ -39,6 +40,20 @@ final class MushroomNearBankGoal extends Goal {
 		if (offset.y < -0.75D || offset.y > 1.0D || offset.horizontalDistanceSqr() > MAX_REACH_SQUARED
 				|| !MushroomExpeditionFooting.standable(level, this.dog, owner.blockPosition())) {
 			return false;
+		}
+		// Finish stepping onto the bank already under one paw. Aiming through a nearby owner
+		// can push the dog straight back over the water on every stroke.
+		if (this.dog.onGround() && !this.dog.isInWater()) {
+			var bounds = this.dog.getBoundingBox();
+			int y = this.dog.blockPosition().getY();
+			for (var pos : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, y, bounds.minZ),
+					BlockPos.containing(bounds.maxX, y, bounds.maxZ))) {
+				var center = Vec3.atBottomCenterOf(pos);
+				if (this.dog.distanceToSqr(center) < this.dog.distanceToSqr(target)
+						&& MushroomExpeditionFooting.standable(level, this.dog, pos)) {
+					target = center;
+				}
+			}
 		}
 		this.landing = target;
 		return true;
