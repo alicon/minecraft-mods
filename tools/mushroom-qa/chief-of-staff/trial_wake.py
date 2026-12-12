@@ -263,6 +263,16 @@ def tick():
                                     queue_depth=queue_depth, queue_blocked=True, now=now)
             return
     prompt = [WAKE]
+    # Batch these into a normal wake. Never create an extra paid turn or acknowledge on queue failure.
+    escalations = QA / 'tight-loop/escalations'
+    handed_off = set(state.get('escalations_sent', []))
+    stalled = sorted(path.stem for path in escalations.glob('*.json')
+                     if path.stem not in handed_off and len(path.stem) == 24
+                     and all(c in '0123456789abcdef' for c in path.stem))[:BATCH]
+    if stalled:
+        prompt.append(f"Review stalled claims in {escalations} for #1534. "
+                      "Inspect each claim and public evidence, change the hypothesis or repair setup, "
+                      "then record a next owner and review time. Claim IDs " + ', '.join(stalled))
     digest = QA / "meta-supervisor/owner-digest.json"
     if digest.is_file():
         prompt.append(f"Read the current ship, measurement and public frame evidence in {digest}.")
@@ -290,6 +300,8 @@ def tick():
                                 queue_depth=queue_depth, queue_blocked=True, now=time.time())
         raise
     sent_at = time.time()
+    if stalled:
+        state['escalations_sent'] = sorted(handed_off.union(stalled))
     if standing:
         state['standing_batch'] = {'reports': list(map(str, standing)), 'offset': offset, 'sent_at': sent_at}
     elif not batch:

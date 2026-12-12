@@ -915,15 +915,31 @@ class Loop:
                     )
                 reclaim_completed_checkout(WORKTREES / job['claim'], job['public_only'])
                 return
-            if not allowed or time.time() < job.get('retry_after', 0):
+            if not allowed:
                 return
             now = time.time()
-            if job.get('bug'):
-                if job.get('attempts', 0) >= 2:
-                    reason = 'Two attempts ended without a receipt for the same evidence'
+            previous = job.get('attempts', 0)
+            if previous >= 2:
+                # A legacy checkout failure never reached inference. Reattachment is a different
+                # recovery, once only. Keep the cumulative attempt count and the original claim.
+                recover = (not job.get('bug') and not job['public_only'] and not job.get('checkout_recovery_after')
+                           and not (folder / 'attempted').exists() and not (WORKTREES / job['claim']).exists()
+                           and (REPO / '.git').exists() and surviving_branch(job))
+                if recover:
+                    job = self.put(job, checkout_recovery_after=previous, retry_after=0)
+                else:
+                    reason = 'Repeated attempts ended without a receipt for the same evidence'
+                    escalation = STATE / 'escalations'
+                    escalation.mkdir(exist_ok=True)
+                    save(escalation / (job['claim'] + '.json'), dict(id=job['id'], at=now, attempts=previous,
+                         issue=(job.get('bug') or {}).get('number'), reason=reason, owner='Chief of staff'))
                     self.put(job, state='escalated', reason=reason, owner='Chief of staff', lease_until=None)
-                    self.log(event='bug-escalated', claim=job['claim'], issue=job['bug']['number'], reason=reason)
+                    self.log(event='bug-escalated' if job.get('bug') else 'worker-escalated', claim=job['claim'],
+                             issue=(job.get('bug') or {}).get('number'), reason=reason)
                     return
+            if now < job.get('retry_after', 0):
+                return
+            if job.get('bug'):
                 if not self.can_run_bug(job, now):
                     self.put(job, state='pending', lease_until=None)
                     return
@@ -1033,6 +1049,36 @@ class Loop:
              if (STATE / 'plateaus.json').exists() else [], workers={j['claim']: j['id'] for j in self.jobs.values() if j['state'] == 'claimed'}))
 
 
+def surviving_branch(job):
+    try:
+        return bool(git(REPO, 'branch', '--list', 'tl/' + job['claim']))
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def worker_checkout(job):
+    branch = 'tl/' + job['claim']
+    tree = WORKTREES / job['claim']
+    with (STATE / 'worktree.lock').open('a') as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        if not (REPO / '.git').exists():
+            REPO.parent.mkdir(parents=True, exist_ok=True)
+            gh('repo', 'clone', PROJECT, str(REPO))
+        if not (tree / '.git').exists():
+            WORKTREES.mkdir(parents=True, exist_ok=True)
+            git(REPO, 'fetch', '-q', 'origin', 'main')
+            if job['public_only']:
+                git(REPO, 'worktree', 'add', '--detach', str(tree), 'origin/main')
+            elif git(REPO, 'branch', '--list', branch):
+                # Never force a branch owned by another checkout, or reset unpublished work.
+                git(REPO, 'worktree', 'add', str(tree), branch)
+                if not git(tree, 'rev-list', '--max-count=1', 'origin/main..HEAD'):
+                    git(tree, 'merge', '--ff-only', 'origin/main')
+            else:
+                git(REPO, 'worktree', 'add', '-b', branch, str(tree), 'origin/main')
+    return tree
+
+
 def worker(job, folder, lock_fd):
     timeout_s = job.get('timeout_s', WORKER_TIMEOUT_S)
     trial = Path(job['trial'])
@@ -1053,18 +1099,8 @@ def worker(job, folder, lock_fd):
         receipt(urls.splitlines()[0])
         return
     answer = folder / 'answer.txt'
+    tree = worker_checkout(job)
     branch = 'tl/' + job['claim']
-    tree = WORKTREES / job['claim']
-    with (STATE / 'worktree.lock').open('a') as guard:
-        fcntl.flock(guard, fcntl.LOCK_EX)
-        if not (REPO / '.git').exists():
-            REPO.parent.mkdir(parents=True, exist_ok=True)
-            gh('repo', 'clone', PROJECT, str(REPO))
-        if not (tree / '.git').exists():
-            WORKTREES.mkdir(parents=True, exist_ok=True)
-            git(REPO, 'fetch', '-q', 'origin', 'main')
-            options = ['--detach'] if job['public_only'] else ['-b', branch]
-            git(REPO, 'worktree', 'add', *options, str(tree), 'origin/main')
     harness = worker_harness()
     harness_label = 'Antigravity (agy)' if harness == 'agy' else 'Codex'
     if not answer.exists() or not answer.read_text().strip():
