@@ -468,8 +468,9 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   // zPG1IK: clear leaves in the headroom of a surveyed stair out of the hollow.
+  const foothold = block => quarryBlock(block, false) || block === 'minecraft:snow_block';
   const removable = block => LEAVES.test(block) || block === 'minecraft:dirt_path' || block === 'minecraft:snow'
-    || quarryBlock(block, false) && (!allowHandRock || !block.endsWith('_ore'));
+    || foothold(block) && (!allowHandRock || !block.endsWith('_ore'));
   // ksZ1it: sand beside a cut stays put when we can see the base of the entire column.
   const exposed = (cx, cz, heights) => [[0, 0], ...CARDINAL].some(([dx, dz]) => heights.some(height => {
     const block = at(cx + dx, height, cz + dz);
@@ -490,7 +491,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     const tx = x + dx;
     const tz = z + dz;
     const landing = [tx, y + 1, tz];
-    if (rejected.has(String(landing)) || !quarryBlock(at(tx, y, tz), false)) continue;
+    if (rejected.has(String(landing)) || !foothold(at(tx, y, tz))) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
     if (!clear.length || !clear.every(height => removable(at(tx, height, tz)))) continue;
     if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;

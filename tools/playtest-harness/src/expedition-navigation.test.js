@@ -335,6 +335,24 @@ test('an outward portal survey holds its sector across repeated path calculation
   }
 });
 
+test('a trapped scout can use a solid snow step and clear the next snowy ledge (3oDHVR)', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const start = [-4, 129, 10];
+  const slope = [
+    cell(-4, 128, 10, 'snow_block'), cell(-4, 129, 10, 'snow'),
+    cell(-5, 129, 10, 'snow_block'), cell(-5, 130, 10, 'snow'),
+    cell(-5, 130, 9, 'dirt'), cell(-5, 131, 9, 'snow_block'), cell(-5, 132, 9, 'snow'),
+    ...Array.from({ length: 7 }, (_, i) => cell(-6 - i, 131, 9, 'snow_block')),
+  ];
+  const exit = cells => scoutingStairExit(cells, start, new Set(), undefined,
+    { onlyIfTrapped: true, allowHandRock: true });
+  assert.deepEqual(exit(slope)?.map(step => step.landing), [[-5, 130, 10], [-5, 131, 9]]);
+  for (const index of [2, 5]) {
+    const powder = slope.map((block, i) => i === index ? { ...block, b: 'minecraft:powder_snow' } : block);
+    assert.equal(exit(powder), undefined);
+  }
+});
+
 test('a blocked portal scout picks the stair that connects the ledge to open ground', async () => {
   const { scoutingStairExit } = await import('./expedition-navigation.mjs');
   const start = [0, 64, 0];
