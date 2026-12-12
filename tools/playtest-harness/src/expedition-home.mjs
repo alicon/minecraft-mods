@@ -3848,7 +3848,8 @@ export async function forageExpeditionMeal(action, {
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
     const inventory = await action('get_inventory');
     if (dogMealCount(inventory) >= minimum) return true;
-    const player = await action('observe');
+    // VC9KPQ: finish the step before deciding whether Mushroom can catch up.
+    const player = keepCompanion && !regroup ? await observeAfterLanding(action) : await action('observe');
     if (!player?.inWorld || player.dead || player.health < 8) return false;
     if (nearbyCompanion) {
       if (!await canForageNearby(player)) return false;

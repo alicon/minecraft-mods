@@ -18524,17 +18524,24 @@ test('VlIOzc: pause a safe food walk for the original dog to catch up', async ()
   const dog = { uuid: 'original', distance: 12.97, pos: [-125.73, 65, -299.06], health: 12 };
   const close = { ...dog, distance: 3, pos: [-116, 64, -295] };
   const drop = { id: 81, distance: 2, pos: [-111.8, 64, -294.4], item: { id: 'minecraft:beef' } };
-  for (const returning of [true, false]) {
+  // VC9KPQ: a short walk to loose food ended just above the ground with Mushroom 17.79 blocks back.
+  for (const [returning, airborne] of [[true, false], [false, false], [true, true], [false, true]]) {
+    const trailing = airborne ? { ...dog, distance: 17.79, pos: [-131.59, 64, -294.4] } : dog;
+    let landed = !airborne;
     let checks = 0;
     let stocked = false;
     const action = async (name, args) => {
       switch (name) {
         case 'get_inventory': return { slots: stocked ? [{ id: drop.item.id, count: 1 }] : [] };
-        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 520,
-          dimension: 'minecraft:overworld', position: { x: -113.8, y: 64, z: -294.4 }, threats: [] };
+        case 'observe': {
+          const onGround = landed;
+          landed = true;
+          return { inWorld: true, onGround, health: 20, food: 6, timeOfDay: 68,
+            dimension: 'minecraft:overworld', position: { x: -113.8, y: onGround ? 64 : 64.00133, z: -294.4 }, threats: [] };
+        }
         case 'get_entities':
           if (!args.type) return { entities: [drop] };
-          if (++checks === 1) return { entities: args.radius >= dog.distance ? [dog] : [] };
+          if (++checks === 1) return { entities: args.radius >= trailing.distance ? [trailing] : [] };
           return { entities: [{ ...close, uuid: returning ? dog.uuid : 'other' }] };
         case 'go_to':
           assert.ok(returning && checks >= 2);
