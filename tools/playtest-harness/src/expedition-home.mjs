@@ -2906,25 +2906,22 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       || entity.pos?.every((value, axis) => Math.abs(value - pos[axis] - 0.5) <= 1.5)));
     if (dropped) await action('go_to', { entityId: dropped.id, stopDistance: 0.3, maxTicks: 45 });
     let remaining = count(await action('get_inventory'), item);
-    if (table && !remaining) {
-      // The inventory and block updates can arrive on different client ticks.
+    if ((table || bed) && !remaining) {
+      // 2Iahrm: a predicted placement can return to inventory after the first empty scan.
       for (let retry = 0; retry < 4 && !remaining; retry++) {
         await setTimeout(300);
-        const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
-        if (observed?.cells?.some(block => block.b === item)) return pos;
+        // rCkiHW: look for both bed halves, even if the bed landed facing another way.
+        const observed = await action('get_blocks', { center: pos, size: bed ? [5, 3, 5] : [1, 1, 1], format: 'json' });
+        const found = observed?.cells?.find(({ x, y, z, b }) => b === item
+          && (!bed || hasPlacedBed(observed.cells, [x, y, z], item)));
+        if (found) return bed ? [found.x, found.y, found.z] : pos;
         remaining = count(await action('get_inventory'), item);
       }
-      if (!remaining && replaceTable && await replaceTable()) {
+      if (table && !remaining && replaceTable && await replaceTable()) {
         return placeBeside(action, item, { avoidColumns: [...avoidColumns, pos], required, placementAllowed });
       }
     }
     if (!remaining || (gravel && remaining < before)) {
-      if (bed) {
-        // A bed is two blocks and can land facing either way: look for it before calling it lost (rCkiHW).
-        const around = await action('get_blocks', { center: pos, size: [5, 3, 5], format: 'json' });
-        const found = around?.cells?.find(({ x, y, z, b }) => b === item && hasPlacedBed(around.cells, [x, y, z], item));
-        if (found) return [found.x, found.y, found.z];
-      }
       // Optional placements (a field bed, a spare table) never end the run.
       if (!required) return undefined;
       throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
