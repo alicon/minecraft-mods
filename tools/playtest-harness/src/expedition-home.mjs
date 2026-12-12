@@ -3449,7 +3449,8 @@ export async function withCompanionMealReserved(action, offerMeal) {
   const restoreAutoEat = (await action('set_reflexes'))?.autoEat;
   try {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
-    return await offerMeal();
+    // Grc9Vb: finish finding and offering the meal before following a structure scent.
+    return await withScentTargets([], offerMeal);
   } finally {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: true });
   }

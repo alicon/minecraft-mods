@@ -11941,6 +11941,40 @@ test('the last companion meal stays reserved from pickup through the offer (yeVw
   assert.equal(autoEat, true);
 });
 
+test('a structure scent waits until Mushroom gets his meal (Grc9Vb)', async () => {
+  const { withCompanionMealReserved } = await import('./expedition-home.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  const dog = { uuid: 'original', pos: [206.44, 64, 642.43], health: 12, sitting: false, sleeping: false };
+  const owner = { inWorld: true, onGround: true, health: 20, food: 14, timeOfDay: 40,
+    position: { x: 209.562, y: 65, z: 645.498 } };
+  let now = 10_000;
+  const pursuits = [];
+  const followScent = createScentFollower({
+    now: () => now,
+    readNotice: async () => ({ at: now, target: 'structure.mushroom_yorkie.trial_chambers' }),
+    action: async name => {
+      assert.equal(name, 'get_entities');
+      return { entities: [dog] };
+    },
+    followMoving: async () => ({ player: owner, reason: 'test ended' }),
+    report: (name, event) => {
+      if (event.state === 'started') pursuits.push(event.target);
+    },
+  });
+  const action = async name => {
+    assert.equal(name, 'set_reflexes');
+    return { autoEat: false };
+  };
+
+  await withCompanionMealReserved(action, async () => {
+    await followScent(owner, dog.uuid);
+    assert.deepEqual(pursuits, [], 'The Trial Chambers scent can wait for the meal');
+  });
+  now += 1_001;
+  await followScent(owner, dog.uuid);
+  assert.deepEqual(pursuits, ['structure.mushroom_yorkie.trial_chambers']);
+});
+
 test('a missed first meal can regroup beyond the bed radius before retrying Use', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', id: 17, health: 9, pos: [32.5, 64, 0.5] };
