@@ -257,6 +257,7 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
     if seed_tag.startswith("s") and seed_tag[1:].isdigit() and scenario.get("assignment_id"):
         report["assignment_id"] = scenario["assignment_id"]
     args = SimpleNamespace(report_dir=directory, controller_host=config["controller_host"],
+                           addon_dir=runtime / "addons",
                            recovery_profile=runtime / "recovery-profile.png", qa_account=config.get("qa_account"),
                            **scenario)
     runner = None
