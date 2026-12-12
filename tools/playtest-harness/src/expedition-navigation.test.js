@@ -6289,6 +6289,14 @@ test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall
 });
 
 test('the dugout scout checks footing and resumes a stair cut interrupted by combat', async () => {
+  await verifyInterruptedDugoutExit(false);
+});
+
+test('PSrzMN: finish defending the stair before retrying a cut through the opening', async () => {
+  await verifyInterruptedDugoutExit(true);
+});
+
+async function verifyInterruptedDugoutExit(obstruction) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const cap = [-108, 71, -97];
   const firstStep = [-108, 70, -96];
@@ -6309,6 +6317,7 @@ test('the dugout scout checks footing and resumes a stair cut interrupted by com
   let landingSamples = 0;
   let interruptedCut;
   let retriedCut = false;
+  let waited = 0;
   const action = async (name, args) => {
     switch (name) {
       case 'set_reflexes': return { evadeCreepers: false };
@@ -6327,15 +6336,21 @@ test('the dugout scout checks footing and resumes a stair cut interrupted by com
           player.onGround = true;
           player.position = { x: -107.7101336274139, y: 70.1212968405392, z: -95.30000001192093 };
         }
-        return { ...player, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
+        const threats = obstruction && interruptedCut && waited < 1_000
+          ? [{ type: 'minecraft:witch', distance: 1.3, lineOfSight: true }] : [];
+        return { ...player, threats, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
       case 'break_block':
         if (walks.length === 1 && !interruptedCut) {
           interruptedCut = args.pos;
+          if (obstruction) return { broken: false, reason: 'interrupted: defending against minecraft:witch' };
           player.health = 16;
           return { broken: false, reason: 'interrupted: took damage from minecraft:skeleton #3570 (health 16.0)' };
         }
-        if (walks.length === 1 && String(args.pos) === String(interruptedCut)) retriedCut = true;
+        if (walks.length === 1 && String(args.pos) === String(interruptedCut)) {
+          assert.ok(!obstruction || waited >= 1_000, 'The witch is still in the opening');
+          retriedCut = true;
+        }
         assert.ok(terrain.delete(String(args.pos)));
         if (!capped) player.position.y = args.pos[1];
         if (String(args.pos) !== String(firstStep)) return { broken: true };
@@ -6360,10 +6375,11 @@ test('the dugout scout checks footing and resumes a stair cut interrupted by com
       default: assert.fail(name);
     }
   };
-  assert.equal(await shelterUnderRangedFire(action, player), true);
+  const wait = async ms => { if (interruptedCut && !retriedCut) waited += ms; };
+  assert.equal(await shelterUnderRangedFire(action, player, { wait }), true);
   assert.ok(retriedCut, 'Finish the interrupted cut from the same stair before moving');
   assert.deepEqual(walks, [firstStep, [-108, 71, -95], [-108, 72, -94]]);
-});
+}
 
 test('a creeper at fourteen blocks diverts the next scouting walk before the fuse', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');

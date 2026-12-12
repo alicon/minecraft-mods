@@ -6132,9 +6132,17 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
       if (!removed?.broken && /^interrupted: (?:defending against|took damage from) minecraft:/.test(removed?.reason ?? '')) {
         // jUnTUk and dATVjH: resume the stair cut once from the last verified landing after combat interrupted it.
         if (await settleOnDryStep(action, footing, wait, true, 8, feet, { allowNudge: false })) {
-          const settled = await action('observe');
-          if (settled?.inWorld && settled.onGround && !settled.dead && !settled.inWater && !settled.onFire && settled.health >= 8
-              && String(feet(settled)) === String(footing)) removed = await breakVisible(action, block);
+          // PSrzMN: standing still doesn't mean the fight at the opening is over.
+          for (let poll = 0; poll <= 32; poll++) {
+            const settled = await action('observe');
+            if (!settled?.inWorld || !settled.onGround || settled.dead || settled.inWater || settled.onFire
+                || !(settled.health >= 8) || String(feet(settled)) !== String(footing)) break;
+            if (!settled.threats?.some(threat => threat.distance <= 3 && threat.lineOfSight !== false)) {
+              removed = await breakVisible(action, block);
+              break;
+            }
+            if (poll < 32) await wait(250);
+          }
         }
       }
       if (removed?.broken) continue;
