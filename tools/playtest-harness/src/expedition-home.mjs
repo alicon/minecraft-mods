@@ -1164,19 +1164,22 @@ export async function stepOut(action, player, visited, destination, preferredGro
       }
     }
   }
-  const wrongHeight = result?.arrived && Math.abs(result.position?.[1] - pos[1]) >= 0.9
-    && !await settleOnDryStep(action, pos);
+  // cF0g1k: let a surveyed step finish falling before treating the rim as a blocked landing.
+  const needsLanding = result?.reason?.startsWith('landed at y ')
+    || (result?.arrived && Math.abs(result.position?.[1] - pos[1]) >= 0.9);
+  if (needsLanding && await settleOnDryStep(action, pos, setTimeout, false, 8, feet,
+    { onLanding: onDryArrival })) return true;
   // Downhill momentum can carry an overland walker past the exact tile.
   // Replan from the grounded observation instead of banning a usable exit.
-  if (wrongHeight && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
+  if (needsLanding && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
   // hjGb9g: movement up to a refused drop leaves that approach blocked.
   const moved = !stoppedAtDrop && !terrainBlocked(result) && (result?.arrived || displacement >= 0.6);
-  if (onDryArrival && !wrongHeight && moved && result?.arrived && result.player?.onGround && !result.player.inWater
+  if (onDryArrival && !needsLanding && moved && result?.arrived && result.player?.onGround && !result.player.inWater
       && result.position?.every((value, axis) => Math.floor(value) === pos[axis])) {
     onDryArrival(result.position);
   }
-  if (wrongHeight || (!moved && result?.reason)) rejectedSteps.add(dryStepKey(center, pos));
-  return !wrongHeight && moved;
+  if (needsLanding || (!moved && result?.reason)) rejectedSteps.add(dryStepKey(center, pos));
+  return !needsLanding && moved;
 }
 
 async function clearOverlappingFence(action, center, fence) {
@@ -4676,15 +4679,18 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
 }
 
 export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8,
-  footing = feet, { allowNudge = true } = {}) {
+  footing = feet, { allowNudge = true, onLanding } = {}) {
   const target = landing.join(',');
   let previous;
   for (let attempt = 0; attempt < (confirmStopped ? 14 : 8); attempt++) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < minimumHealth || player.inWater) return false;
     if (player.onGround && footing(player).join(',') === target) {
-      const { x, z } = player.position;
-      if (!confirmStopped || (previous && Math.hypot(x - previous.x, z - previous.z) < 0.025)) return true;
+      const { x, y, z } = player.position;
+      if (!confirmStopped || (previous && Math.hypot(x - previous.x, z - previous.z) < 0.025)) {
+        onLanding?.([x, y, z]);
+        return true;
+      }
       previous = player.position;
     } else if (previous && player.onGround) {
       // A first grounded sample can still have enough momentum to leave the stair.
