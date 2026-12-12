@@ -6682,29 +6682,32 @@ test('safe waiting at a bed follows native daylight even at a slow server tick r
   assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'older', priorDog: 'mushroom' }), 'mushroom');
 });
 
-test('t4Khsp: retreat from a skeleton before waiting at the field bed', async () => {
+for (const { name, initialTime, health, distance } of [
+  { name: 't4Khsp: retreat from a skeleton before waiting at the field bed', initialTime: 7264, health: 20, distance: 14.9 },
+  { name: 'aZoMBB: retreat from a skeleton before retrying sleep while wounded', initialTime: 16_400, health: 12.4, distance: 8.7 },
+]) test(name, async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-48, 84, -9];
   const initial = { x: -46.50112180777972, y: 84, z: -8.419098959732766 };
-  const skeleton = { id: 1620, type: 'minecraft:skeleton', distance: 14.9, lineOfSight: true };
+  const skeleton = { id: 1620, type: 'minecraft:skeleton', distance, lineOfSight: true };
   const terrain = [
     cell(-47, 83, -9, 'grass_block'), cell(-47, 82, -10, 'grass_block'),
     cell(...bed, 'white_bed'), cell(-48, 84, -8, 'white_bed'),
   ];
   let position = initial;
-  let timeOfDay = 7264;
+  let timeOfDay = initialTime;
   let slept = false;
   const action = async (name, args) => {
     switch (name) {
       case 'look': case 'set_reflexes': return {};
-      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19,
+      case 'observe': return { inWorld: true, onGround: true, health, food: 19,
         timeOfDay, gameTime: timeOfDay, dimension: 'minecraft:overworld', position,
         threats: [{ ...skeleton, lineOfSight: position === initial }] };
       case 'get_entities':
         if (args.type === 'mushroom_yorkie:mushroom_yorkie') {
           return { entities: slept ? [{ uuid: 'mushroom', health: 12 }] : [] };
         }
-        return { entities: [{ ...skeleton, hostile: true, pos: [-46.5, 84, 6.48] }] };
+        return { entities: [{ ...skeleton, hostile: true, pos: [-46.5, 84, initial.z + distance] }] };
       case 'get_inventory': return { slots: [] };
       case 'get_blocks': return { cells: terrain };
       case 'go_to':
@@ -6713,6 +6716,7 @@ test('t4Khsp: retreat from a skeleton before waiting at the field bed', async ()
         return { arrived: true, position: Object.values(position) };
       case 'interact_block':
         assert.deepEqual(args.pos, bed);
+        assert.notStrictEqual(position, initial, 'Move out of the firing lane before attempting sleep');
         slept = true;
         return { screenOpened: 'InBedChatScreen' };
       default: assert.fail(name);
