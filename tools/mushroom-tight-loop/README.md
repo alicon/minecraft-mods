@@ -29,3 +29,48 @@ ledger records `native-replay-pass` separately from fresh trials and identifies
 whether the replay started on the recorded production pin. Candidate replay
 evidence can end the investigation hold. Use a separate pinned run and a
 fresh start to measure production behavior and transfer.
+
+### Review a backlog resolution (#1534)
+
+The supervisor reads the public GitHub inventory every ten minutes. In the QA home,
+`tight-loop/backlog/settings.json` uses `mode` of `observe`, `pilot` or `active`.
+Omitting the file disables paid issue work. A pilot limits issue work to the
+`issues` list. Active mode includes other eligible public Mushroom bug reports.
+Both respect the ordinary fleet limit, holds, `daily_attempts`, `model`, `effort`
+and `timeout_s`. Restore observe mode to stop additional dispatch while preserving
+completed and pending claims. The regular Java pause is independent.
+
+After checking the native artifacts, the chief can explicitly adjudicate one
+issue. Use the issue number as a key in `plans.json`. Set `node` to its GitHub
+node ID, `pr` and `merge` to the merged PR number and full commit, `targets` to
+the affected release names, and `checks` to a mapping of file paths to required
+text. Include `owner`, `next_action`, Unix `review_at`, `acceptance`, `original`,
+`regression` and `trigger`. For a harness issue choose its observed `failure`
+(`setup-failure` or `bot-failure`). Mod issues default to `mod-defect`.
+
+Prepare a separate local packet after reviewing all outstanding cases. Never
+copy a packet from a report or issue body. Only public evidence goes into it.
+Every replay needs a unique run ID and an actual sighting of the trigger.
+Example fields for one target follow.
+
+```json
+{
+  "number": 123, "action": "close", "updated_at": "2026-12-10T00:00:00Z",
+  "reviewed": true, "complete": true,
+  "replays": [{
+    "target": "linux-java", "revision": "full installed commit", "run": "public run ID",
+    "public": true, "exposed": true, "trigger": "missed cue",
+    "outcome": "pass", "evidence": "Same owned dog stood and followed at 12 HP."
+  }]
+}
+```
+
+Preview with `python3 -I verdict.py packet.json --home "$QA" --repo "$REPO" --gh "$GH"`.
+The checkout must contain the target revisions. Confirm the preview, put the
+issue in the explicit scope list and repeat with `--apply`. Use the exact same
+packet after an interrupted write. The tool records an intent before the
+transition, then checks GitHub for its unique marker on retries. Reopening
+requires `action` of `reopen` and a fresh run reproducing the specific failure
+after a managed closure. External and disputed closures go to the chief for
+review. Visual comparisons stay with `class_outcomes.py`. The unattended
+inventory has no issue mutation path.

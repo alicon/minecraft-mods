@@ -150,3 +150,33 @@ cat "$STUB/model.json" > "$2"
             else:
                 self.assertEqual(json.loads((trial / 'visual-review.json').read_text()), review)
                 self.assertIn(review['rule'], (folder / 'public.md').read_text())
+
+
+class ParallelScans(unittest.TestCase):
+    def test_one_public_claim_across_simultaneous_service_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            state = home / 'tight-loop'
+            folder = state / 'backlog'
+            folder.mkdir(parents=True)
+            (home / 'strategy.json').write_text('{"strategy":"off"}')
+            trial = home / 'bench/runs' / ('a'*40) / 'S0-adopt/seed-1/stamp/expedition-survival.hello'
+            trial.mkdir(parents=True)
+            (state / 'seen.txt').write_text(str(trial) + '\n')
+            (folder / 'settings.json').write_text(json.dumps(dict(mode='pilot', issues=[214])))
+            issue = dict(number=214, labels=['mushroom-bug'], state='triage', prs=[], checkouts=0,
+                         title='Mushroom M7-stay', report=str(trial), body='')
+            (folder / 'snapshot.json').write_text(json.dumps(dict(observed_at=time.time(), items=[issue])))
+            env = dict(os.environ, TIGHT_LOOP_HOME=str(home), TIGHT_LOOP_REPO=str(home/'empty'),
+                       TIGHT_LOOP_GH='/usr/bin/false', TIGHT_LOOP_FILER=str(home/'missing'))
+            processes = [subprocess.Popen([sys.executable, '-B', str(APP), 'tick'], env=env, stderr=subprocess.PIPE)
+                         for _ in range(4)]
+            for process in processes:
+                _, err = process.communicate(timeout=30)
+                if process.returncode:
+                    self.assertIn(b'BlockingIOError', err)
+            self.assertTrue(any(p.returncode == 0 for p in processes))
+            claim, = (state / 'claims').glob('*.json')
+            self.assertEqual('hello', json.loads(claim.read_text())['id'])
+            rows = [json.loads(line) for line in (state / 'ledger.jsonl').read_text().splitlines()]
+            self.assertEqual([214], [r['issue'] for r in rows if r['event'] == 'bug-queued'])
