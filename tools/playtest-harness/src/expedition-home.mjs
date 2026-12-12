@@ -5646,6 +5646,12 @@ async function waitAtShelterForDaylight(action, bed, report, {
   }
 }
 
+export function canShelterTimberScout(player) {
+  return Boolean(player?.inWorld && !player.dead && player.onGround && !player.inWater && !player.onFire
+    && player.health >= 8 && player.health < 14 && isBedtime(player)
+    && Array.isArray(player.threats) && !player.threats.some(isImmediateShelterThreat));
+}
+
 export async function shelterUnderRangedFire(action, player, {
   report, waitThroughNight = false, allowNearbySite = false, tendShelter, wait = setTimeout,
 } = {}) {
@@ -5687,11 +5693,16 @@ export async function shelterUnderRangedFire(action, player, {
   const stock = await action('get_inventory');
   const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)
     ?? stock.slots.find(stack => /^minecraft:\w+_planks$/.test(stack.id) && stack.count > 0)?.id;
-  if (!material) return false;
 
   // MVDePC: verify that the pickaxe can finish the exit before opening a terracotta shaft.
   const cuts = new Set([...plan.dig, ...plan.exit.flatMap(({ clear }) => clear)].map(String));
   const cutBlocks = volume.cells.filter(({ x, y, z }) => cuts.has(String([x, y, z]))).map(({ b }) => b);
+  if (!material) {
+    // An empty-handed scout can use the first turf block as a lid only on a hand-diggable route.
+    const surface = volume.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(plan.cap));
+    if (!waitThroughNight || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
+        || cutBlocks.some(requiresPickaxe)) return false;
+  }
   if (cutBlocks.some(block => TERRACOTTA.test(block))) {
     const pickaxeUses = [material, ...cutBlocks].filter(requiresPickaxe).length;
     const remaining = stock.slots.filter(({ id }) => TOOL_TIERS.some(tier => id === `minecraft:${tier}_pickaxe`))
@@ -5738,6 +5749,17 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     assert.ok(removed?.broken && await settleOnDryStep(action, block, setTimeout, false, 0),
       'Could not reach verified footing in the emergency dugout');
     footing = block;
+    if (!material) {
+      // The first step is still shallow enough to climb out if the drop was lost.
+      for (let poll = 0; poll < 12; poll++) {
+        if (count(await action('get_inventory'), 'minecraft:dirt')) {
+          material = 'minecraft:dirt';
+          break;
+        }
+        await wait(125);
+      }
+      if (!material) return false;
+    }
   }
   await hold(action, material);
   assert.equal((await action('place_block', { pos: plan.cap }))?.blockAtPos, material,
