@@ -9,6 +9,7 @@ import socket
 import subprocess
 import time
 
+from lane_addon import MARKER as ADDON_MARKER, pack_bytes
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
 from realm_smoke import (
@@ -160,11 +161,26 @@ def lan(runner, check_pause, *, server_run=None):
     def record_stop():
         runner.report["server_stop_verified"] = "Quit correctly" in read_log(logs["bds"])
 
+    runner.report.pop("addon_sha256", None)
+    digest = config.get("addon_sha256")
+    try:
+        addon = pack_bytes(runner.args.addon_dir, digest)
+    except (OSError, ValueError) as error:
+        raise Blocked(f"Cannot stage the selected LAN add-on. {error}") from error
+    request = f"{server_run or runner.directory.name}@{digest}@{len(addon)}"
     with ExitStack() as stack:
         stack.callback(record_stop)
         server = stack.enter_context(service(
-            [*ssh(config["server"]), server_run or runner.directory.name], logs["bds"], stop_command=b"stop\n",
+            [*ssh(config["server"]), request], logs["bds"], stop_command=b"stop\n",
         ))
+        try:
+            server.stdin.write(addon)
+            server.stdin.flush()
+        except OSError as error:
+            raise Blocked("The LAN server did not receive the selected Switch add-on.") from error
+        marker = f"{ADDON_MARKER} {digest}\n"
+        await_log(server, logs["bds"], marker, "Switch add-on installation", 25, check_pause)
+        runner.report["addon_sha256"] = digest
         relay_ssh = ssh(config["relay"])
         relay = stack.enter_context(service(
             [*relay_ssh[:-1], "-tt", relay_ssh[-1], "timeout --kill-after=5s 275s python3 -u "
@@ -486,7 +502,7 @@ def sample_causeway_start(sample):
 def verify_causeway(runner, check_pause):
     runner.report.update(
         movement_checks=[], direction_outcomes=[], server_version=runner.args.lan["server_version"],
-        addon_sha256=runner.args.lan["addon_sha256"],
+        requested_addon_sha256=runner.args.lan["addon_sha256"],
     )
     with joined_lan(runner, check_pause) as (log, joined):
         with leave_owned(runner):

@@ -130,3 +130,19 @@ python3 -m unittest discover -s tools/playtest-harness/switch -v
 Useful setup evidence includes an up-to-date screenshot at the failed state,
 pack information when shown, and the capture log. Keep local screenshots,
 credentials, Realm backups and exported saves out of Git.
+
+### Pin the disposable LAN server
+
+Install `lane_server.sh`, `lane_media.py`, `lane_addon.py` and the shared
+`scripts/bedrock_smoke.py` in the guest's
+`~/.local/share/MushroomQA/switch-lane/` before enabling the Mac runner.
+Keep the reviewed templates and companion probe in place. The existing SSH
+launcher handles both causeway templates and all companion scenarios.
+
+Each LAN scenario selects `addons/mushroom-<sha256>.mcaddon` in the Mac
+supervisor directory. The client sends the checked bytes at the start of the
+existing server connection. The guest checks their length and digest and
+installs both packs into the new disposable copy, preserving the test probe.
+The Mac records `requested_addon_sha256` before connecting and only records
+`addon_sha256` when the guest reports the matching installation. An older
+guest, missing archive or bad transfer stops the trial before the LAN join.

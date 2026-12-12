@@ -18,6 +18,14 @@ if [[ $run == probe-discovery ]]; then
     fi
     exit
 fi
+# Older launchers request the reviewed template without a payload.
+# A pinned launch must finish installing its exact pack before BDS starts.
+addon=""
+if [[ $run =~ ^([^@]+)@([0-9a-f]{64})@([1-9][0-9]{0,7})$ ]]; then
+    run=${BASH_REMATCH[1]}
+    addon=${BASH_REMATCH[2]}
+    length=${BASH_REMATCH[3]}
+fi
 run_pattern='^supervised-(causeway(-candidate)?|companion-(feed|stay|rescue))-[0-9]{8}T[0-9]{12}Z(-s[0-9]{1,9})?$'
 if [[ ! $run =~ $run_pattern ]]; then
     echo 'Expected a generated disposable causeway run ID.' >&2
@@ -71,6 +79,9 @@ mkdir "$directory"
 touch "$directory/.lane-copy"
 cp -a "$template/." "$directory/"
 cd "$directory"
+if [[ -n $addon ]]; then
+    timeout 20s python3 -I "$root/lane_addon.py" "$addon" "$length"
+fi
 if [[ -n $case_id ]]; then
     if [[ $run =~ -s([0-9]{1,9})$ ]]; then
         seed=${BASH_REMATCH[1]}

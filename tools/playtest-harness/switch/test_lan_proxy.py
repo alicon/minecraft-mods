@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -31,12 +32,16 @@ class LanProxyTests(unittest.TestCase):
             yield Mock()
 
         with TemporaryDirectory() as folder, patch("lane_lan.service", service), \
-                patch("lane_lan.await_log", side_effect=[None, None, ServiceNotReady("bind"), None]), \
+                patch("lane_lan.await_log", side_effect=[None, None, None, ServiceNotReady("bind"), None]), \
                 patch("socket.socket") as socket:
             route = socket.return_value.__enter__.return_value
             route.getsockname.side_effect = [("192.168.1.30", 50000), ("192.168.1.31", 50001)]
             runner = SimpleNamespace(directory=Path(folder), args=self.args, report={})
+            self.args.addon_dir = Path(folder)
+            digest = self.config["addon_sha256"] = sha256(b"tested").hexdigest()
+            (self.args.addon_dir / f"mushroom-{digest}.mcaddon").write_bytes(b"tested")
             with lan(runner, Mock()):
+                self.assertEqual(runner.report["addon_sha256"], digest)
                 self.assertEqual(launches, [
                     [arg.replace("192.168.1.12", address) for arg in self.command]
                     for address in ("192.168.1.30", "192.168.1.31")
