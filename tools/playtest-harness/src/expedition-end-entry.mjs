@@ -524,8 +524,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     // to the bank. Recovery checks each next step for hazards, support and stock.
     const continuingRoute = goals && (walkNeedsStair(rejected, here) || onPlacedFooting(rejected, here));
     if (continuingRoute && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
+    // FrNCuq: a newly opened wall doesn't make a failed walk back to it useful again.
     const fresh = goals && opened.size
-      && strongholdPassage(room.cells, here, goals, new Set(), new Set(), opened.values(), visited);
+      && strongholdPassage(room.cells, here, goals, rejected, new Set(), opened.values(), visited);
     if (fresh?.segment) {
       if (await advance(fresh.segment)) continue;
     } else if (fresh) {

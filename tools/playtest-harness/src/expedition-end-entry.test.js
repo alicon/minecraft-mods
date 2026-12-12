@@ -1386,3 +1386,36 @@ test('recoverWalkRoute does not dig out footing it previously placed (#644)', as
   await recoverWalkRoute(action, [3, 63, 0], [], rejected, 'stronghold');
   assert.ok(!broken.some(pos => String(pos) === '1,63,0'), 'Must never break recently placed footing');
 });
+
+test('FrNCuq: a new side passage cannot revive the hallway step that already led us back', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const { walkHandoff } = await import('./walk-progress.mjs');
+  const { dryStepKey } = await import('./expedition-navigation.mjs');
+  const ahead = [0, 64, 3];
+  const here = [0, 64, 7];
+  const back = [0, 64, 8];
+  const floor = [3, 4, 5, 6, 7, 8, 9].map(z => cell(0, 63, z, 'stone_bricks'));
+  floor.push(cell(1, 63, 8, 'stone_bricks'), cell(2, 63, 8, 'stone_bricks'));
+  let position = { x: 0.5, y: 64, z: 9.5 };
+  const next = new Error('Second approach');
+  let turns = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position,
+      dimension: 'minecraft:overworld', gameTime: 0 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') {
+      if (turns) walkHandoff().rejected.add(dryStepKey(here, back));
+      return { cells: [...frame, ...floor, ...(turns ? [] : [cell(1, 64, 8, 'stone_bricks')])] };
+    }
+    if (name === 'go_to') {
+      if (turns++) {
+        assert.deepEqual(args.pos, ahead);
+        throw next;
+      }
+      position = { x: 0.5, y: 64, z: 7.5 };
+      return { arrived: true, position: [0.5, 64, 7.5] };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), error => error === next);
+});
