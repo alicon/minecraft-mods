@@ -2545,12 +2545,16 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
               continue;
             }
           }
-          // XJrGFT: nearby sheep in a distant flock share the stalled approach.
+          // XJrGFT, xCRnrj: follow neighbor links so the far end of the same flock shares the stalled approach.
           if (flock) {
-            for (const animal of nearby.entities) {
-              if (animal.distance > LIVESTOCK_HUNT_RANGE && canPursue(animal, 8)
-                  && Math.hypot(...animal.pos.map((value, axis) => value - flock.pos[axis])) < LIVESTOCK_REAPPROACH_MOVEMENT) {
-                deferredAnimals.set(animal.id, { pos: animal.pos, distance: animal.distance, from: here.position });
+            const connected = new Set([flock]);
+            for (const member of connected) {
+              deferredAnimals.set(member.id, { pos: member.pos, distance: member.distance, from: here.position });
+              for (const animal of nearby.entities) {
+                if (!connected.has(animal) && animal.distance > LIVESTOCK_HUNT_RANGE && canPursue(animal, 8)
+                    && Math.hypot(...animal.pos.map((value, axis) => value - member.pos[axis])) < LIVESTOCK_REAPPROACH_MOVEMENT) {
+                  connected.add(animal);
+                }
               }
             }
           } else if (target) {
