@@ -162,6 +162,118 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(request('GET', '/local-test/api/control')[1]['can_manage'], False)
         self.assertEqual(request('POST', '/local-test' + endpoint)[0], 403)
 
+    def test_readonly_cloudflare_viewer_can_read_but_cannot_mutate_or_read_owner_endpoints(self):
+        from base64 import urlsafe_b64encode
+        import time as time_module
+        import access_origin
+
+        audience = 'a' * 64
+        gate = access_origin.Access(
+            'mushroom.example', 'test-team', audience, 'owner@mushroom.example',
+            readonly_emails=('Viewer@Example.com', 'owner@mushroom.example'),
+        )
+        self.assertEqual(gate.readonly_emails, frozenset({'viewer@example.com'}))
+
+        def make_jwt(email):
+            encode = lambda obj: urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip('=')
+            header = encode({'alg': 'RS256', 'kid': 'k1'})
+            payload = encode({
+                'iss': 'https://test-team.cloudflareaccess.com',
+                'aud': [audience],
+                'email': email,
+                'type': 'app',
+                'exp': time_module.time() + 300,
+                'nbf': time_module.time() - 60,
+            })
+            return f'{header}.{payload}.c2ln'
+
+        with patch.object(access_origin, 'certificate_for', return_value='CERT'), \
+                patch.object(access_origin, 'verify_signature', return_value=True):
+            self.assertEqual(gate.authenticate('mushroom.example', make_jwt('owner@mushroom.example')), 'owner')
+            self.assertEqual(gate.authenticate('mushroom.example', make_jwt('viewer@example.com')), 'viewer')
+            self.assertIsNone(gate.authenticate('mushroom.example', make_jwt('stranger@example.com')))
+            self.assertTrue(gate.allows('mushroom.example', make_jwt('viewer@example.com')))
+
+        class RoleAccess:
+            hostname = 'mushroom.example'
+            email = 'owner@mushroom.example'
+
+            def authenticate(self, host, token):
+                if host != self.hostname:
+                    return None
+                return {'test-owner': 'owner', 'test-viewer': 'viewer'}.get(token)
+
+            def allows(self, host, token):
+                return self.authenticate(host, token) is not None
+
+        httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.AuditHTTP)
+        httpd.cloudflare = RoleAccess()
+        httpd.access = 'local-test'
+        worker = Thread(target=httpd.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        import audit as audit_mod
+        audit = self.home / 'readonly-test.sqlite3'
+        connect = server.connect
+        with connect(audit) as db:
+            db.executescript(audit_mod.SCHEMA)
+            approvals.submit(db, dict(id='owner-only-req', agent='QA', action='Raise cap',
+                                      scope='job', boundary='cap', reason='test'))
+
+        def call(method, path, token, payload=None, extra_headers=None):
+            with patch.object(server, 'QA_HOME', self.home), \
+                    patch.object(server, 'connect', side_effect=lambda: connect(audit)):
+                conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+                try:
+                    hdrs = {'Host': RoleAccess.hostname, 'Origin': 'https://' + RoleAccess.hostname,
+                            'Cf-Access-Jwt-Assertion': token}
+                    if extra_headers:
+                        hdrs.update(extra_headers)
+                    body = None
+                    if method == 'POST':
+                        hdrs.setdefault('Content-Type', 'application/json')
+                        body = json.dumps(payload or {})
+                    conn.request(method, path, body, hdrs)
+                    resp = conn.getresponse()
+                    return resp.status, json.loads(resp.read())
+                finally:
+                    conn.close()
+
+        # Viewer can read dashboard/control/overview/jobs with can_manage=False and read_only=True
+        code, ctrl = call('GET', '/api/control', 'test-viewer')
+        self.assertEqual((code, ctrl['can_manage'], ctrl['read_only']), (200, False, True))
+        code, ov = call('GET', '/api/overview', 'test-viewer')
+        self.assertEqual((code, ov['can_manage'], ov['read_only']), (200, False, True))
+        code, jobs = call('GET', '/api/qa/jobs', 'test-viewer')
+        self.assertEqual((code, jobs['can_manage'], jobs['read_only']), (200, False, True))
+
+        # Viewer is blocked from owner-only GET endpoints
+        for owner_get in ('/api/approvals', '/api/control/pokes', '/api/control/poke-image?id=x'):
+            self.assertEqual(call('GET', owner_get, 'test-viewer')[0], 403, owner_get)
+
+        # Viewer is blocked from ALL POST mutations
+        for path, hdrs, body in (
+            ('/api/control/actions', {'X-Multiverse': 'control'}, command('coordinator', 'check')),
+            ('/api/control/approval', {'X-Multiverse': 'control'}, {'id': 'owner-only-req', 'state': 'approved'}),
+            ('/api/control/poke', {'X-Multiverse': 'control'}, {'note': 'hi'}),
+            ('/api/control/jobs', {'X-Multiverse': 'control'}, {'objective': 'test'}),
+            ('/api/feedback', {'X-Multiverse': 'review'}, {'key': 'r1', 'kind': 'question', 'body': 'hi'}),
+            ('/api/feedback/resolve', {'X-Multiverse': 'review'}, {'id': 1, 'state': 'resolved'}),
+            ('/api/qa/bugs', {'X-Multiverse': 'qa'}, {'title': 'bug'}),
+            ('/api/qa/fixes', {'X-Multiverse': 'qa'}, {'bug_id': '1'}),
+            ('/api/qa/assignments', {'X-Multiverse': 'qa'}, {'platform': 'Mac · Java'}),
+        ):
+            self.assertEqual(call('POST', path, 'test-viewer', body, hdrs)[0], 403, path)
+
+        # Owner still has full read/write permissions
+        code, owner_ctrl = call('GET', '/api/control', 'test-owner')
+        self.assertEqual((code, owner_ctrl['can_manage'], owner_ctrl['read_only']), (200, True, False))
+        self.assertEqual(call('GET', '/api/approvals', 'test-owner')[0], 200)
+        self.assertEqual(call('POST', '/api/control/actions', 'test-owner',
+                              command('coordinator', 'check'), {'X-Multiverse': 'control'})[0], 202)
+
 
 if __name__ == '__main__':
     unittest.main()

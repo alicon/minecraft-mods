@@ -148,12 +148,27 @@ class AuditHTTP(BaseHTTPRequestHandler):
         with path.open("rb") as stream:
             shutil.copyfileobj(stream,self.wfile)
 
+    def is_owner(self):
+        return self.server.cloudflare is not None and getattr(self, "access_role", None) == "owner"
+
+    def is_readonly(self):
+        return self.server.cloudflare is not None and getattr(self, "access_role", None) == "viewer"
+
     def route(self):
+        self.access_role = None
         parsed = urlsplit(self.path)
         if self.server.cloudflare:
-            if not self.server.cloudflare.allows(self.headers.get("Host"),self.headers.get("Cf-Access-Jwt-Assertion")):
+            origin = self.server.cloudflare
+            host = self.headers.get("Host")
+            token = self.headers.get("Cf-Access-Jwt-Assertion")
+            if hasattr(origin, "authenticate"):
+                role = origin.authenticate(host, token)
+            else:
+                role = "owner" if origin.allows(host, token) else None
+            if role is None:
                 self.json({"error":"Cloudflare Access authentication required."},403)
                 return None,{}
+            self.access_role = role
             return parsed.path.lstrip("/"),parse_qs(parsed.query,keep_blank_values=True)
         candidate, trailing, route = parsed.path.lstrip("/").partition("/")
         if not hmac.compare_digest(candidate.encode(),self.server.access.encode()):
@@ -272,7 +287,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 self.wfile.write(pixels)
             return
         if route == "api/control":
-            self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))
+            self.json(dict(control_status(QA_HOME, can_manage=self.is_owner()), read_only=self.is_readonly()))
             return
         if route in ('api/qa/attempt-receipt', 'api/qa/comparison-receipt'):
             try:
@@ -295,21 +310,21 @@ class AuditHTTP(BaseHTTPRequestHandler):
             except ControlError as error:
                 self.json({"error":str(error)}, error.code)
             else:
-                self.json(dict(result, can_manage=self.server.cloudflare is not None,
+                self.json(dict(result, can_manage=self.is_owner(), read_only=self.is_readonly(),
                                **({'release_queue': release_status(QA_HOME)} if not job_id else {})))
             return
         if route == 'api/qa/scenario-browser':
-            self.json(dict(qa_team.scenario_browser(QA_HOME, scenario_catalog()), can_manage=self.server.cloudflare is not None))
+            self.json(dict(qa_team.scenario_browser(QA_HOME, scenario_catalog()), can_manage=self.is_owner(), read_only=self.is_readonly()))
             return
         if route in ('api/qa/agent-browser', 'api/qa/live-lanes'):
             with connect() as db:
-                manage = self.server.cloudflare is not None
+                manage = self.is_owner()
                 result = (live_lanes(db) if route.endswith('live-lanes') else
                           qa_team.agent_browser(QA_HOME, manage, incidents=incident_queue(db)['items']))
-            self.json(dict(result, can_manage=manage))
+            self.json(dict(result, can_manage=manage, read_only=self.is_readonly()))
             return
         if route in ('api/control/pokes', 'api/control/poke-image'):
-            if self.server.cloudflare is None:
+            if not self.is_owner():
                 self.json({'error': 'Sign in as the Multiverse owner.'}, 403)
                 return
             request_id = query.get('id', [None])[0]
@@ -326,12 +341,12 @@ class AuditHTTP(BaseHTTPRequestHandler):
         fields = {key:values[0] for key,values in query.items()}
         with connect() as db:
             if route == "api/approvals":
-                if self.server.cloudflare is None:
+                if not self.is_owner():
                     self.json({"error":"Sign in as the Multiverse owner."}, 403)
                     return
                 result = approvals.listing(db, QA_HOME)
             elif route == "api/overview":
-                result = dict(overview(db), can_manage=self.server.cloudflare is not None)
+                result = dict(overview(db), can_manage=self.is_owner(), read_only=self.is_readonly())
             elif route in {"api/qa/credit", "api/qa/scenarios", "api/qa/assignments"}:
                 try:
                     if route.endswith("credit"):
@@ -364,7 +379,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 if result is None:
                     self.json({"error":"Record unavailable"},404)
                     return
-                result["can_manage"] = self.server.cloudflare is not None
+                result["can_manage"] = self.is_owner()
+                result["read_only"] = self.is_readonly()
             elif route == "api/feedback":
                 result = review_queue(db,fields.get("q",""))
             elif route == "api/export":
@@ -378,9 +394,14 @@ class AuditHTTP(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route,_ = self.route()
+        if route is None:
+            return
+        if self.is_readonly():
+            self.json({"error": "Read-only Multiverse viewers cannot modify state."}, 403)
+            return
         if route == "api/control/approval":
             origin = self.server.cloudflare
-            if origin is None or self.headers.get("Origin") != "https://" + origin.hostname:
+            if not self.is_owner() or self.headers.get("Origin") != "https://" + origin.hostname:
                 self.json({"error":"Use the signed-in owner panel."}, 403)
                 return
             if self.headers.get_content_type() != "application/json" or self.headers.get("X-Multiverse") != "control":
@@ -448,7 +469,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
 
     def control_action(self, route):
         origin = self.server.cloudflare
-        if origin is None or self.headers.get('Origin') != 'https://' + origin.hostname:
+        if not self.is_owner() or self.headers.get('Origin') != 'https://' + origin.hostname:
             self.json({'error': 'Use the signed-in Multiverse site to manage runners.'}, 403)
             return
         if self.headers.get_content_type() != 'application/json' or self.headers.get('X-Multiverse') != 'control':
@@ -487,15 +508,19 @@ def main():
     parser.add_argument("--bind",default="127.0.0.1")
     parser.add_argument("--port",type=int,default=8764)
     parser.add_argument("--cloudflare",nargs=4,metavar=("HOST","TEAM","AUD","EMAIL"))
+    parser.add_argument("--readonly-email",action="append",default=[],
+                        help="Cloudflare Access email allowed read-only viewing")
     args = parser.parse_args()
     if args.cloudflare and args.bind != "127.0.0.1":
         parser.error("The Cloudflare origin must bind to loopback.")
+    if args.readonly_email and not args.cloudflare:
+        parser.error("--readonly-email requires --cloudflare.")
     initialize()
     if not TOKEN.exists():
         TOKEN.write_text(secrets.token_urlsafe(24)+"\n")
     with ThreadingHTTPServer((args.bind,args.port),AuditHTTP) as server:
         server.access = TOKEN.read_text().strip()
-        server.cloudflare = Access(*args.cloudflare) if args.cloudflare else None
+        server.cloudflare = Access(*args.cloudflare, readonly_emails=args.readonly_email) if args.cloudflare else None
         stopping = Event()
         server.stopping = stopping
         if server.cloudflare:

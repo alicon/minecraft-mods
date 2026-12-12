@@ -418,7 +418,7 @@ function controlView(snapshot) {
       el("span",{},`${pretty(row.state)} · ${date(row.updated_at)}`),el("p",{},row.detail)))):
       el("p",{class:"muted"},"No runner actions recorded."));
   return [el("div",{class:"heading-row"},el("h2",{},"Runner control"),button("Refresh",render,"secondary")),
-    !snapshot.can_manage&&el("p",{class:"muted"},"Sign in at mushroommultiverse.com to queue actions."),
+    !snapshot.can_manage&&el("p",{class:"muted"},snapshot.read_only?"Read-only access.":"Sign in at mushroommultiverse.com to queue actions."),
     intake,cards,message,history];
 }
 
@@ -825,9 +825,9 @@ function reviewForm(key, parent = null) {
     }},el("div",{class:"actions"},el("label",{},"Name",author),!parent&&el("label",{},"Feedback type",kind)),
     body,el("div",{class:"actions"},submit,output));
 }
-function thread(entry, replies) {
-  const replyToggle=el("details",{},el("summary",{},"Reply"),reviewForm(entry.record_id,entry.id));
-  const controls=el("div",{class:"actions"},button(entry.state==="open"?"Resolve":"Reopen",async()=>{
+function thread(entry, replies, readOnly = false) {
+  const replyToggle=!readOnly&&el("details",{},el("summary",{},"Reply"),reviewForm(entry.record_id,entry.id));
+  const controls=!readOnly&&el("div",{class:"actions"},button(entry.state==="open"?"Resolve":"Reopen",async()=>{
     try {
       await api("feedback/resolve",{id:entry.id,state:entry.state==="open"?"resolved":"open"});
       await refreshStats();await showRecord(entry.record_id,false);
@@ -981,9 +981,10 @@ async function showRecord(key,resetScroll = true) {
       : link(record.source,isRun?"Open project issue":"Open source evidence"),record.run_id&&button("Filter timeline to this run",()=>{
       dialog.close();navigate("timeline",{kind:"",run:record.run_id});
     },"secondary"));
-    const review=el("details",{class:"run-evidence",open:!isRun || threads.length ? "" : null},
+    const review=(!record.read_only || threads.length) && el("details",{class:"run-evidence",open:!isRun || threads.length ? "" : null},
       el("summary",{},threads.length ? "Feedback · "+num(threads.length) : "Leave feedback"),
-      threads.map(entry=>thread(entry,record.feedback.filter(reply=>reply.parent===entry.id))),reviewForm(key));
+      threads.map(entry=>thread(entry,record.feedback.filter(reply=>reply.parent===entry.id),record.read_only)),
+      !record.read_only&&reviewForm(key));
     const prior = record.resumed_from;
     const continuations = record.continuations || [];
     const campaign = (prior || continuations.length) && el("section",{},el("h3",{},"Campaign attempts"),
