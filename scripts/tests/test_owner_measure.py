@@ -219,6 +219,45 @@ class OwnerMeasureTest(unittest.TestCase):
             fcntl.flock(stream, fcntl.LOCK_EX)
             self.assertIsNone(active())
 
+    def test_current_arm_uses_the_comparison_process_and_its_held_linux_seat(self):
+        pool = self.home / 'dads-beast'
+        pool.mkdir()
+        seat = pool / 'bench-linux-2.lock'
+        owner_file = pool / (seat.name + '.owner.json')
+        progress = dict(base=self.spec['base'], candidate=self.candidate, pairs={self.stage: 2})
+        status = dict(pid=300, updated_at='2026-12-12T17:16:16Z')
+        fixture = 'seed--423-a9270188e85c7bd4'
+        since = '2026-12-12T17:17:02Z'
+        for side in ('candidate', 'base'):
+            key = f'{self.stage}-{fixture}-{side}'
+            work = self.home / key
+            work.mkdir()
+            owner = dict(pid=300, role='release-compare', owner_script='java_autopilot.py', lock=seat.name,
+                         slot=2, host='linux', revision=progress[side], target=key, acquired_at=since)
+            request = dict(segment=self.stage, fixture=fixture, revision=progress[side], slot=2)
+            job = work / 'linux-job.json'
+            measure.write_json(job, dict(request=request, slot=2))
+            measure.write_json(owner_file, owner)
+
+            def arm():
+                return measure.current_arm(self.home, self.home, progress, status)
+
+            with seat.open('w') as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX)
+                self.assertEqual(arm(), dict(stage=self.stage, side=side, since=since))
+                for change in (dict(pid=400), dict(revision='a' * 40), dict(role='gate'),
+                               dict(target='../private'), dict(slot=3), dict(acquired_at='2025-01-01T12:12:12Z')):
+                    measure.write_json(owner_file, dict(owner, **change))
+                    self.assertIsNone(arm())
+                measure.write_json(owner_file, owner)
+                measure.write_json(job, dict(request=dict(request, segment='other'), slot=2))
+                self.assertIsNone(arm())
+                measure.write_json(job, dict(request=request, slot=2))
+                (work / 'scored.json').touch()
+                self.assertIsNone(arm())
+                (work / 'scored.json').unlink()
+            self.assertIsNone(arm(), 'a stale owner file must not imply a running game')
+
     def test_bedrock_digest_matches_current_pins_and_separates_partial_comparisons(self):
         mac, linux = self.home / 'mac-bedrock', self.home / 'background-bedrock'
         releases = self.home / 'releases'

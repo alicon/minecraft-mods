@@ -207,6 +207,49 @@ def ship_comparison_progress(home, pins):
     return progress
 
 
+def held_lock(home, lock):
+    if not lock.is_file() or lock.resolve() != home.resolve() / lock.relative_to(home):
+        return False
+    try:
+        with lock.open('rb') as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def current_arm(home, directory, progress, status):
+    # The comparison can also be waiting for a seat or generating starts. Only a held
+    # seat with a matching public launch establishes which side is actually playing.
+    for path in (home / 'dads-beast').glob('bench-linux-*.lock.owner.json'):
+        owner = aggregate(home, path)
+        slot, key, since = (owner.get(k) for k in ('slot', 'target', 'acquired_at'))
+        if (type(slot) is not int or path.name != f'bench-linux-{slot}.lock.owner.json'
+                or owner.get('host') != 'linux' or owner.get('role') != 'release-compare'
+                or owner.get('owner_script') != 'java_autopilot.py' or owner.get('pid') != status.get('pid')
+                or type(owner.get('pid')) is not int or owner['pid'] <= 0
+                or not epoch(since) >= epoch(status.get('updated_at')) > 0
+                or not matches(r'[a-zA-Z0-9_-]+', key)
+                or not held_lock(home, path.with_name(f'bench-linux-{slot}.lock'))):
+            continue
+        root = directory / key
+        job = aggregate(home, root / 'linux-job.json')
+        request = job.get('request')
+        if not isinstance(request, dict) or job.get('slot') != slot or request.get('slot') != slot:
+            continue
+        stage, fixture = request.get('segment'), request.get('fixture')
+        side = key.rsplit('-', 1)[-1]
+        if (matches(SLUG, stage) and stage in progress['pairs'] and side in ('base', 'candidate')
+                and matches(r'seed--?[0-9]+-[0-9a-f]{16}', fixture) and key == f'{stage}-{fixture}-{side}'
+                and request.get('revision') == owner.get('revision') == progress[side]
+                and not (root / 'scored.json').exists()):
+            return dict(stage=stage, side=side, since=since)
+    return None
+
+
 def active_ship_comparison(home, pins):
     # The queue can finish an older pair after main advances. Its status file also outlives the worker.
     status = aggregate(home, home / 'release-autopilot/compare-status.json')
@@ -220,20 +263,12 @@ def active_ship_comparison(home, pins):
     progress = ship_comparison_progress(home, {host: dict(previous=base, revision=candidate)}).get(host)
     if not progress or progress['state'] == 'queued' or status.get('step') != 'pairs:' + ','.join(progress['pairs']):
         return None
-    lock = comparison_directory(home, base, candidate, progress['pairs']) / 'comparison.lock'
-    if not lock.is_file() or lock.resolve() != home.resolve() / lock.relative_to(home):
+    directory = comparison_directory(home, base, candidate, progress['pairs'])
+    if not held_lock(home, directory / 'comparison.lock'):
         return None
-    try:
-        with lock.open('rb') as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                current = [lane for lane, pin in pins.items()
-                           if (pin.get('previous'), pin.get('revision')) == (base, candidate)]
-                return dict(progress, state='running', current_for=current)
-    except OSError:
-        pass
-    return None
+    current = [lane for lane, pin in pins.items()
+               if (pin.get('previous'), pin.get('revision')) == (base, candidate)]
+    return dict(progress, state='running', current_for=current, arm=current_arm(home, directory, progress, status))
 
 
 def candidate_queue(home):
