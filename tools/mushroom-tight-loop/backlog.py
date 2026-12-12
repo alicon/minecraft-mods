@@ -9,8 +9,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 PROJECT = 'alicon/minecraft-mods'
 INTERVAL = 600
@@ -110,12 +113,39 @@ def references(pr):
     return numbers
 
 
-def workspace(repo):
+def workspace(repo, reviewed=None):
     # An old checkout is a lead, never proof of an active lease.
     result = subprocess.run(['git', '-C', str(repo), 'worktree', 'list', '--porcelain'],
                             capture_output=True, check=True, text=True, timeout=20)
-    return [line.removeprefix('branch refs/heads/') for line in result.stdout.splitlines()
-            if line.startswith('branch refs/heads/')]
+    branches = []
+    for entry in result.stdout.strip().split('\n\n'):
+        details = dict(line.split(' ', 1) for line in entry.splitlines() if ' ' in line)
+        branch = details.get('branch', '').removeprefix('refs/heads/')
+        if not branch:
+            continue
+        # Only disregard a previously reviewed checkout while the commit and working tree still match.
+        if reviewed and branch in reviewed and reviewed[branch] == details.get('HEAD'):
+            status = subprocess.run(['git', '--no-optional-locks', '-C', details['worktree'], 'status', '--porcelain'],
+                                    capture_output=True, text=True, timeout=15)
+            if status.returncode == 0 and not status.stdout:
+                continue
+        branches.append(branch)
+    return branches
+
+
+def usage(log):
+    """Read bounded CLI metadata, never publish raw prompts, answers or paths."""
+    if not log.is_file():
+        return {}
+    with log.open('rb') as f:
+        header = f.read(1024).decode(errors='replace')
+        f.seek(max(0, f.seek(0, 2) - 65536))
+        tail = f.read().decode(errors='replace')
+    model = re.search(r'^model: ([\w.-]+)$', header, re.M)
+    effort = re.search(r'^reasoning effort: ([\w.-]+)$', header, re.M)
+    tokens = re.findall(r'^tokens used\n([\d,]+)$', tail, re.M)
+    return dict(model=model[1] if model else None, effort=effort[1] if effort else None,
+                tokens=int(tokens[-1].replace(',', '')) if tokens and tokens[-1].strip(',') else None)
 
 
 def local_state(home, branches):
@@ -140,17 +170,21 @@ def local_state(home, branches):
         job = read(f)
         number = (job.get('bug') or {}).get('number')
         if number:
+            observed = usage(home / 'tight-loop/workers' / f.stem / 'worker.log')
             claims[number].append(dict(claim=f.stem, state=job['state'], run=job['id'],
                                        revision=job.get('revision'), attempts=job.get('attempts', 0),
                                        checkout='tl/' + f.stem in running, queued=job['queued'],
                                        receipt=job.get('result'), fix=job.get('rung_fix'),
                                        retry_at=job.get('retry_after'), reason=job.get('reason'),
-                                       model=job.get('model'), lease_until=job.get('lease_until')))
+                                       model=observed.get('model') or job.get('model'), effort=observed.get('effort') or job.get('effort'),
+                                       last_tokens=observed.get('tokens'), lease_until=job.get('lease_until'),
+                                       created_at=job.get('created_at'), finished_at=job.get('finished_at')))
     pins = {}
     for path in (home / 'releases').glob('production-*.json'):
         receipt = read(path)
         pins[path.stem.removeprefix('production-')] = dict(revision=receipt.get('revision'),
-                                                          at=receipt.get('at'))
+                                                          at=receipt.get('at'),
+                                                          installed=(receipt.get('pin') or {}).get('exact_revision'))
     return dict(visual=visual, claims=claims, rigs=rigs, checkouts=checkouts, pins=pins)
 
 
@@ -207,6 +241,9 @@ def describe(issue, local, prs, previous, now):
     if jobs:
         state = 'needs-replay'
         action = 'Review the last attempt and verify the unresolved cases on an affected build'
+    if jobs and jobs[-1]['state'] == 'escalated':
+        state, owner, blocker = 'escalated', 'Chief of staff', jobs[-1]['reason']
+        action = 'Change the hypothesis or collect fresh evidence before retrying'
     if case:
         state, blocker = 'needs-replay', case['status']
     if rig and rig['held']:
@@ -244,7 +281,59 @@ def describe(issue, local, prs, previous, now):
                 checkouts=local['checkouts'].get(number, 0), body_hash=hashlib.sha256(body.encode()).hexdigest())
 
 
-def reconcile(home, repo, call, old, now):
+def check_deployments(repo, pins, fix):
+    """Compare actual file blobs on every named target. Never infer content solely from ancestry."""
+    def git(*args):
+        return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True,
+                              text=True, timeout=10).stdout.strip()
+
+    targets = {}
+    for host in fix['targets']:
+        pin = pins.get(host, {})
+        rev = pin.get('revision')
+        state = 'unverified'
+        files = {}
+        if rev and pin.get('installed') == rev and re.fullmatch('[0-9a-f]{40}', rev):
+            try:
+                git('merge-base', '--is-ancestor', fix['merge'], rev)
+                for name, fragment in fix['checks'].items():
+                    content = git('show', rev + ':' + name)
+                    files[name] = dict(blob=git('rev-parse', rev + ':' + name), found=fragment in content)
+                state = 'present' if files and all(x['found'] for x in files.values()) else 'changed'
+            except subprocess.CalledProcessError as error:
+                state = 'missing' if error.returncode == 1 else 'unverified'
+        targets[host] = dict(revision=rev, state=state, files=files)
+    return targets
+
+
+def apply_plan(row, plan, repo, pins, before, now):
+    row['evidence'] = plan.get('evidence', [])
+    row['acceptance'] = plan['acceptance']
+    row['fix_pr'] = plan.get('pr')
+    if row['state'] not in ('needs-replay', 'triage', 'awaiting-deployment', 'awaiting-replay', 'working'):
+        return
+    working = row['state'] == 'working'
+    row.update(owner=plan['owner'], next_action=plan['next_action'], review_at=plan['review_at'])
+    if 'merge' not in plan:
+        return
+    targets = check_deployments(repo, pins, plan)
+    row['deployments'] = targets
+    if not targets or any(x['state'] != 'present' for x in targets.values()):
+        row.update(state='awaiting-deployment', blocker='Verify target pins and the fix in each installed revision')
+        return
+    row['state'] = 'working' if working else 'awaiting-replay'
+    # A new release alone is not a reason to buy another worker. Compare the affected file contents.
+    signature = {host: v['files'] for host, v in targets.items()}
+    row['content_id'] = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+    if before.get('content_id') == row['content_id']:
+        row['replay_build'] = before.get('replay_build')
+    elif before.get('content_id') or plan.get('queue_initial'):
+        row['replay_build'] = ', '.join(f"{host} {v['revision']}" for host, v in targets.items())
+
+
+def reconcile(home, repo, call, old, now, directory):
+    settings = read(directory / 'settings.json')
+    plans = read(directory / 'plans.json')
     issues = collect(call, 'issues')
     pulls = collect(call, 'pullRequests')
     changes = departed(call, old, issues)
@@ -252,29 +341,36 @@ def reconcile(home, repo, call, old, now):
     for pr in pulls.values():
         for number in references(pr):
             refs[number].append(pr['number'])
-    branches = workspace(repo)
+    reviewed = settings.get('reviewed_checkouts')
+    branches = workspace(repo, reviewed)
     if (home / 'tight-loop').is_dir():
         source = Path.home() / 'Documents/Codex/2026-11-24/yo/minecraft-mods-git'
         if home == Path.home() / 'Library/Application Support/MushroomQA' and source != repo and (source / '.git').exists():
-            branches.extend(workspace(source))
+            branches.extend(workspace(source, reviewed))
     local = local_state(home, branches)
     prior = {item['number']: item for item in old.get('items', [])}
     items = [describe(issue, local, sorted(refs[n]), prior.get(n, {}), now) for n, issue in issues.items()]
     dependents = Counter(d for row in items for d in row['dependencies'])
     for row in items:
         before = prior.get(row['number'], {})
+        if 'mushroom-bug' in row['labels']:
+            from tight_loop import bug_report
+            row['report'] = bug_report(issues[row['number']])
+        plan = plans.get(str(row['number']))
+        if plan:
+            apply_plan(row, plan, repo, local['pins'], before, now)
         row['changed_at'] = now if before.get('body_hash') != row['body_hash'] else before.get('changed_at', now)
         row['open_links'] = [n for n in row['linked'] if n in issues]
         row['priority'] += min(20, 5 * dependents[row['number']])
         pending = [n for n in row['dependencies'] if n in issues]
-        if pending and row['state'] == 'triage':
+        if pending and row['state'] in ('triage', 'needs-replay', 'awaiting-replay'):
             row.update(state='blocked', blocker='Waiting for ' + ', '.join(f'#{n}' for n in pending),
                        next_action='Review open dependencies and check whether the issue can proceed')
             if prior.get(row['number'], {}).get('state') == 'blocked':
                 row['review_at'] = prior[row['number']]['review_at']
     items.sort(key=lambda row: (-row['priority'], row['number']))
     # Reserve one review in five for the oldest waiting work, even if fresh incidents dominate priority.
-    waiting = [r for r in items if r['state'] in ('triage', 'needs-replay', 'planning')]
+    waiting = [r for r in items if r['state'] in ('triage', 'needs-replay', 'planning', 'awaiting-replay')]
     oldest = sorted(waiting, key=lambda r: (r['review_at'], r['created']))
     order = []
     while waiting:
@@ -282,7 +378,7 @@ def reconcile(home, repo, call, old, now):
         order.append(row['number'])
         oldest.remove(row)
         waiting.remove(row)
-    return dict(version=1, review_order=order, mode='observe', observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
+    return dict(version=1, review_order=order, mode=settings.get('mode', 'observe'), observed_at=now, pins=local['pins'], issues=len(items), prs=len(pulls),
                 counts=dict(Counter(row['state'] for row in items)), items=items,
                 history=old.get('history', []) + changes)
 
@@ -296,7 +392,7 @@ def refresh(home, directory, repo, call, now=None, force=False):
         if not force and now < status.get('next_at', 0):
             return
         try:
-            snapshot = reconcile(home, repo, call, read(directory / 'snapshot.json'), now)
+            snapshot = reconcile(home, repo, call, read(directory / 'snapshot.json'), now, directory)
             atomic(directory / 'snapshot.json', snapshot)
         except Exception as exc:
             failures = status.get('failures', 0) + 1

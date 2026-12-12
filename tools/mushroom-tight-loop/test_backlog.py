@@ -116,3 +116,133 @@ class Inventory(unittest.TestCase):
         issues.extend(issue(n, title='companion death') for n in range(2, 9))
         result = self.refresh(page(issues), page([], name='pullRequests'))
         self.assertEqual(1, result['review_order'][4])
+
+
+class Pilot(unittest.TestCase):
+    def setUp(self):
+        import tight_loop as tl
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.qa = Path(temp.name).resolve()
+        self.state = self.qa / 'tight-loop'
+        self.out = self.state / 'backlog'
+        self.out.mkdir(parents=True)
+        root = self.qa / 'bench/runs'
+        self.trial = root / ('a' * 40) / 'stage/seed-1/stamp/expedition-survival.Foo'
+        self.trial.mkdir(parents=True)
+        patcher = patch.multiple(tl, STATE=self.state, RUNS=root, QA=self.qa)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.loop = tl.Loop()
+        self.now = 1797051761
+        self.item = dict(number=887, title='Mushroom injury', labels=['mushroom-bug'],
+                         state='needs-replay', prs=[], checkouts=0, report=str(self.trial),
+                         review_at=self.now+500, next_action='Check the active pursuer')
+        self.config = dict(mode='pilot', issues=[887], daily_attempts=2, timeout_s=1800)
+        self.write()
+
+    def write(self):
+        b.atomic(self.out / 'snapshot.json', dict(items=[self.item], observed_at=self.now))
+        b.atomic(self.out / 'settings.json', self.config)
+
+    def test_observe_freshness_other_owners_and_pause(self):
+        for key, val in [('state', 'held'), ('state', 'assigned'), ('prs', [8]), ('checkouts', 1),
+                         ('number', 889)]:
+            with patch.dict(self.item, {key: val}):
+                self.write()
+                self.loop.scan_bugs(now=self.now)
+                self.assertFalse(self.loop.queue)
+        for mode in ('observe', 'unknown'):
+            with patch.dict(self.config, mode=mode):
+                self.write()
+                self.loop.scan_bugs(now=self.now)
+                self.assertFalse(self.loop.queue)
+        self.write()
+        self.loop.scan_bugs(now=self.now+3600)
+        self.assertFalse(self.loop.queue)
+        self.loop.scan_bugs(now=self.now)
+        job, = self.loop.queue
+        self.assertEqual('gpt-6.2-sol', job['model'])
+        self.assertEqual(1800, job['timeout_s'])
+        self.assertIn('Check the active pursuer', job['assignment'])
+        self.assertTrue(self.loop.can_run_bug(job, self.now))
+        self.config.update(mode='observe')
+        self.write()
+        self.assertFalse(self.loop.can_run_bug(job, self.now))
+
+    def test_due_review_and_relevant_build_deduplicate(self):
+        self.loop.scan_bugs(now=self.now)
+        job, = self.loop.queue
+        self.loop.put(job, state='done')
+        self.loop.scan_bugs(now=self.now+1)
+        self.assertEqual([], self.loop.queue)
+        self.item.update(replay_build='b'*40)
+        self.write()
+        self.loop.scan_bugs(now=self.now+10)
+        second, = self.loop.queue
+        self.assertNotEqual(second['claim'], job['claim'])
+        self.loop.put(second, state='done')
+        self.loop.scan_bugs(now=self.now+20)
+        self.assertEqual([], self.loop.queue)
+        self.loop.scan_bugs(now=self.now+510)
+        third, = self.loop.queue
+        self.loop.put(third, state='done')
+        self.loop.scan_bugs(now=self.now+520)
+        self.assertEqual([], self.loop.queue)
+
+    def test_abandoned_attempts_escalate_without_launching_again(self):
+        self.loop.scan_bugs(now=self.now)
+        job, = self.loop.queue
+        job = self.loop.put(job, state='claimed', attempts=2, attempt_times=[1, 2])
+        with patch('tight_loop.subprocess.Popen') as popen:
+            self.loop.launch(job, True)
+            popen.assert_not_called()
+        self.assertEqual('escalated', self.loop.jobs[job['claim']]['state'])
+        self.assertEqual('Chief of staff', self.loop.jobs[job['claim']]['owner'])
+
+    def test_unavailable_network_and_spending_limit_stop_launch(self):
+        self.loop.scan_bugs(now=self.now)
+        job, = self.loop.queue
+        b.atomic(self.out / 'status.json', dict(failures=1))
+        self.assertFalse(self.loop.can_run_bug(job, self.now))
+        b.atomic(self.out / 'status.json', dict(failures=0))
+        self.loop.put(job, attempt_times=[self.now - 60, self.now - 32])
+        self.assertFalse(self.loop.can_run_bug(job, self.now))
+
+    def test_cli_usage_is_evidence_without_a_price(self):
+        log = self.qa / 'worker.log'
+        log.write_text('model: gpt-6.2-sol\nreasoning effort: high\nuser\nsecret\ntokens used\n105,449\n')
+        self.assertEqual(b.usage(log), dict(model='gpt-6.2-sol', effort='high', tokens=105449))
+
+    def test_pin_receipt_requires_fix_ancestry_and_current_content_on_each_host(self):
+        import subprocess
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(self.qa), '-c', 'user.name=test',
+                                            '-c', 'user.email=test@example.org', *args], text=True).strip()
+
+        def commit(contents):
+            (self.qa / 'test.js').write_text(contents)
+            git('add', 'test.js')
+            git('commit', '-qm', 'fixture')
+            return git('rev-parse', 'HEAD')
+
+        git('init', '-q')
+        original = commit('original')
+        fix = commit('guard')
+        reverted = commit('removed')
+        plan = dict(owner='QA', next_action='Try it', review_at=self.now, acceptance='See recovery',
+                    merge=fix, targets=['mac', 'linux'], checks={'test.js': 'guard'})
+        pins = dict(mac=dict(revision=fix, installed=fix))
+        for rev, installed, state in [(original, original, 'missing'), (reverted, reverted, 'changed'),
+                                      (fix, original, 'unverified'), (fix, fix, 'present')]:
+            pins['linux'] = dict(revision=rev, installed=installed)
+            row = dict(state='triage')
+            b.apply_plan(row, plan, self.qa, pins, {}, self.now)
+            self.assertEqual(state, row['deployments']['linux']['state'])
+            self.assertEqual('awaiting-replay' if state == 'present' else 'awaiting-deployment', row['state'])
+        self.assertNotIn('replay_build', row)
+        updated = commit('better guard')
+        pins['linux'] = dict(revision=updated, installed=updated)
+        newer = dict(state='triage')
+        b.apply_plan(newer, plan, self.qa, pins, row, self.now)
+        self.assertIn(updated, newer['replay_build'])
