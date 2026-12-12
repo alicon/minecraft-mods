@@ -6,7 +6,7 @@ would plainly do differently with one general rule, runs the harness tests, open
 green. Merged main goes live through the existing release promotion. Workers run in parallel, one per rung at a
 time, each in its own git worktree, so two never chase the same failure.
 
-Runs under launchd (com.alicon.mushroom-tight-loop, KeepAlive), so it survives reboots and needs no open session.
+The QA application runs one judgment phase every 15 seconds. Workers keep their own claim leases.
 State lives in ~/Library/Application Support/MushroomQA/tight-loop:
   seen.txt        trial dirs already handled (one per line)
   ledger.jsonl    one line per trial decision and per worker result
@@ -1009,18 +1009,19 @@ class Loop:
     def file_violations(self, now=None):
         """Start one background filing sweep every FILE_EVERY_S; never block or fail the tick."""
         now = time.time() if now is None else now
-        if now - getattr(self, 'filed_at', 0) < FILE_EVERY_S or not FILER.is_file():
+        schedule = STATE / 'violation-sweep.json'
+        if not FILER.is_file() or now < read_strategy_config(schedule).get('next_at', 0):
             return
         running = getattr(self, 'filer', None)
         if running is not None and running.poll() is None:
             return
-        self.filed_at = now
         with (STATE / 'violation-filing.log').open('a') as log:
             log.write(time.strftime('%Y-%m-%dT%H:%M:%S sweep\n'))
             log.flush()
             self.filer = subprocess.Popen([sys.executable, str(FILER), '--sweep'], cwd=str(FILER.parent),
                                           env={**os.environ, 'MUSHROOM_GH': GH}, stdout=log,
                                           stderr=subprocess.STDOUT, start_new_session=True)
+        save(schedule, dict(next_at=now + FILE_EVERY_S))
 
     def post_digest(self, now=None):
         """#881: once a day, a short digest comment on #699 for the owner. Failures never block the tick."""
@@ -1056,16 +1057,17 @@ class Loop:
         if child is not None and child.poll() is None:
             return
         now = time.time()
-        if now < getattr(self, 'next_poll', 0):
+        schedule = STATE / 'backlog-poll.json'
+        if now < read_strategy_config(schedule).get('next_at', 0):
             return
-        self.next_poll = now + 60
         folder = STATE / 'backlog'
         status = folder / 'status.json'
         if status.exists() and now < json.loads(status.read_text()).get('next_at', 0):
             return
         self.observer = subprocess.Popen([sys.executable, '-I', str(HERE / 'backlog.py'),
                                           '--home', str(QA), '--repo', str(REPO),
-                                          '--output', str(folder), '--gh', GH])
+                                          '--output', str(folder), '--gh', GH], start_new_session=True)
+        save(schedule, dict(next_at=now + 60))
 
     def tick(self):
         self.scan()
@@ -1329,11 +1331,5 @@ if __name__ == '__main__':
                 loop.scan()
                 print(json.dumps(loop.queue, indent=1))
             else:
-                while True:
-                    try:
-                        loop.tick()
-                    except Exception as error:
-                        loop.log(event='error', error=repr(error))
-                    if sys.argv[1:] == ['tick']:
-                        break
-                    time.sleep(15)
+                # The QA application owns retries, cadence and pause. No process sleeps between passes.
+                loop.tick()

@@ -261,6 +261,69 @@ class ApplicationTest(unittest.TestCase):
         app.tick(1906)
         self.assertEqual(len(passes), 2)
 
+    def test_trial_judgment_is_a_single_pass_only_after_staging_and_while_enabled(self):
+        script = self.home / 'tight-loop/app/tight_loop.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        reviews = []
+
+        def spawn(command, **options):
+            child = Child(54)
+            if str(script) in command:
+                self.assertEqual(command[1:], ['-I', str(script), 'phase'])
+                self.assertEqual(options['env']['TIGHT_LOOP_HOME'], str(self.home))
+                reviews.append(child)
+            else:
+                child.code = 0
+            return child
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.tick(102)
+        self.assertFalse(reviews)
+        (script.parent / 'phase-ready').touch()
+        app.tick(104)
+        app.tick(120)
+        self.assertEqual(len(reviews), 1)
+        reviews[0].code = 1
+        app.tick(121)
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(app.exits['trial_judgment']['code'], 1)
+        reviews[-1].code = 0
+        app.tick(129)
+        self.assertEqual(len(reviews), 2)
+        set_enabled(self.home, False)
+        app.tick(137)
+        self.assertEqual(len(reviews), 2)
+        set_enabled(self.home, True)
+        app.tick(139)
+        self.assertEqual(len(reviews), 3)
+
+    def test_installer_retires_judgment_only_when_staged_and_drained(self):
+        from install import JUDGMENT_JOB
+        agents = self.home / 'LaunchAgents'
+        agents.mkdir()
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir()
+        old = agents / (JUDGMENT_JOB + '.plist')
+        old.write_text('old review service')
+        script = self.home / 'tight-loop/app/tight_loop.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        running = True
+        with (patch('install.inspect_job', side_effect=lambda name: running if name == JUDGMENT_JOB else None),
+              patch('install.subprocess.run') as ctl):
+            with self.assertRaisesRegex(RuntimeError, 'Stage'):
+                install_job(agents, meta)
+            (script.parent / 'phase-ready').touch()
+            with self.assertRaisesRegex(RuntimeError, 'finishing'):
+                install_job(agents, meta)
+            ctl.assert_not_called()
+            running = False
+            install_job(agents, meta)
+        self.assertFalse(old.exists())
+        self.assertEqual((meta / 'standalone-tight-loop.plist').read_text(), 'old review service')
+
     def test_installer_preserves_the_retired_strategy_launch_agent(self):
         agents = self.home / 'LaunchAgents'
         agents.mkdir()

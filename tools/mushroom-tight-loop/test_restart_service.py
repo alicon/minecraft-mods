@@ -30,7 +30,10 @@ class RestartService(unittest.TestCase):
     def test_targeted_quick_pass_reuses_worker_and_recovers_one_receipt(self):
         self.exercise_restart(targeted=True)
 
-    def exercise_restart(self, *, targeted):
+    def test_app_pass_hands_off_one_claim_and_one_receipt_to_later_passes(self):
+        self.exercise_restart(targeted=False, phase=True)
+
+    def exercise_restart(self, *, targeted, phase=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             qa = root / 'qa'
@@ -100,19 +103,22 @@ cat "$STUB/model.json" > "$2"
                 return subprocess.Popen([sys.executable, str(APP), *args], env=env)
 
             def tick():
-                self.assertEqual(service('tick').wait(timeout=20), 0)
+                self.assertEqual(service('phase' if phase else 'tick').wait(timeout=20), 0)
 
             def stop(proc):
                 proc.send_signal(signal.SIGKILL)
                 proc.wait(timeout=10)
 
-            proc = service()
+            proc = service('phase') if phase else service()
+            if phase:
+                self.assertEqual(proc.wait(timeout=20), 0)
             try:
                 wait_for(lambda: (state / 'heartbeat.json').exists())
                 wait_for(lambda: (state / 'backlog/status.json').exists())
                 self.assertEqual(json.loads((state / 'backlog/snapshot.json').read_text())['issues'], 0)
             finally:
-                stop(proc)
+                if not phase:
+                    stop(proc)
             claim_path, = (state / 'claims').glob('*.json')
             def job():
                 return json.loads(claim_path.read_text())
@@ -122,12 +128,15 @@ cat "$STUB/model.json" > "$2"
             tick()
             self.assertEqual(job()['state'], 'pending')
             (state / 'PAUSE').unlink()
-            proc = service()
+            proc = service('phase') if phase else service()
+            if phase:
+                self.assertEqual(proc.wait(timeout=20), 0)
             try:
                 wait_for(lambda: (root / 'invocations').exists())
                 self.assertEqual(job()['state'], 'claimed')
             finally:
-                stop(proc)
+                if not phase:
+                    stop(proc)
             tick()  # The surviving worker owns the lock.
             (root / 'continue').touch()
             wait_for(lambda: (root / 'result').exists())

@@ -93,6 +93,37 @@ class Verification(unittest.TestCase):
 
 
 class SupervisorInstall(unittest.TestCase):
+    def test_judgment_follows_the_current_app_only_with_a_fresh_pass_and_matching_files(self):
+        import hashlib
+        import os
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = {'tools/mushroom-tight-loop/tight_loop.py': 'tight-loop/app/tight_loop.py',
+                     'tools/mushroom-tight-loop/backlog.py': 'tight-loop/app/backlog.py',
+                     'tools/mushroom-qa/application.py': 'meta-supervisor/application.py',
+                     'tools/mushroom-qa/chief-of-staff/trial_wake.py': 'chief-of-staff/trial_wake.py'}
+            for path in paths.values():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text('ok')
+            (root / 'tight-loop/heartbeat.json').touch()
+            receipt = root / 'tight-loop/backlog/installation.json'
+            receipt.parent.mkdir()
+            b.atomic(receipt, dict(revision='a'*40, phase='trial_judgment', pid=0,
+                                   files={k: hashlib.sha256(b'ok').hexdigest() for k in paths}))
+            def check(state='running', code=0, at=None):
+                result = dict(code=code, at=at or datetime.now(timezone.utc).isoformat())
+                b.atomic(root / 'meta-supervisor/application-status.json',
+                         dict(pid=os.getpid(), state=state, last_exit=dict(trial_judgment=result)))
+                return b.local_state(root, [])['pins']['mac-supervisor']['installed']
+            self.assertEqual(check(), 'a'*40)
+            self.assertIsNone(check('paused'))
+            self.assertIsNone(check(code=1))
+            self.assertIsNone(check(at='2000-01-01T00:00:00+00:00'))
+            (root / 'meta-supervisor/application.py').write_text('changed')
+            self.assertIsNone(check())
+
+
     def test_dead_supervisor_changed_file_or_stale_heartbeat_revokes_install(self):
         import hashlib
         import os

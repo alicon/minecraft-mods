@@ -1,8 +1,9 @@
 # Mushroom tight loop
 
-The launchd service reviews finished trials. Failures, slow passes and stuck runs get a durable claim and a headless Codex worker. The worker reads the contact sheet and trial logs. By default it can fix the controller in its own worktree and submit a PR. The service publishes the worker’s disposition on #553.
+The Mushroom QA application reviews finished trials every 15 seconds while enabled. Failures, slow passes and stuck runs get a durable claim and a headless Codex worker. The worker reads the contact sheet and trial logs. By default it can fix the controller in its own worktree and submit a PR. The service publishes the worker’s disposition on #553.
 
-- Install or update with `tools/mushroom-tight-loop/install.sh`.
+- Stage or update with `tools/mushroom-tight-loop/install.sh`. On first install or migration, install the QA application with `python3 tools/mushroom-qa/install.py` after the old review service stops. The app retires the legacy launch agent and preserves the original plist.
+- Each `phase` invocation scans and dispatches once. A worker keeps the exclusive lock on its claim until it finishes. A later pass reads its receipt. The app pause stops new passes and leaves existing workers alone.
 - The Mushroom QA menu writes `MushroomQA/strategy.json`. Choose `tight-loop-one` for one concurrent review, `tight-loop-fleet` for parallel rungs, or `off` to keep recording without launching workers.
 - Under `~/Library/Application Support/MushroomQA/tight-loop/`, create `PAUSE` to suspend dispatch. Create `REVIEW_ONLY` to give newly claimed trials a read-only Codex review and publish the next action for #553. Each claim retains its original mode through retries.
 - Inspect `claims/<claim>.json` for the trial, disposition and public URL, and `workers/<claim>/worker.log` for worker errors. Provider failures retry with backoff up to an hour. Existing worker leases survive service restarts. Before publishing, the service checks #553 for its stable claim marker under the authenticated account.
