@@ -605,10 +605,10 @@ def promote_mac_bedrock(home, revision, files, checks, *, force=False, change_or
         home, MAC_TARGET, revision, base=base or None, change_origin=change_origin,
     )
     release.require_main_ancestry(revision)
-    addon_changed = force or not has_production or matches_paths(files, ('mods/mushroom-the-yorkie/bedrock/',))
-    trail_changed = force or not has_production or matches_paths(
-        files, ('mods/mushroom-the-yorkie/bedrock/', 'tools/mushroom-qa/mac-bedrock/companion-trail.js'),
-    )
+    previous = release.load(production_path(home, MAC_TARGET), {})
+    addon_changed = force or not previous.get('addon_sha256') or matches_paths(
+        files, ('mods/mushroom-the-yorkie/bedrock/', 'scripts/build-bedrock-addon.py'))
+    trail_changed = addon_changed or matches_paths(files, ('tools/mushroom-qa/mac-bedrock/companion-trail.js',))
     window_changed = matches_paths(files, ('tools/mushroom-qa/mac-bedrock/Window.swift',))
 
     with (lane / 'runner.lock').open('a') as lease:
@@ -624,9 +624,18 @@ def promote_mac_bedrock(home, revision, files, checks, *, force=False, change_or
         installed_hashes['bedrock_source.py'] = hashlib.sha256(helper).hexdigest()
         release.save(lane / 'bench-source.json', {'revision': revision, 'files': installed_hashes})
 
+        # A runner update still ships a specific pack and set of worlds. Keep their verified identities.
         refreshed = {}
-        addon_sha = None
-        if addon_changed or trail_changed:
+        addon_sha = previous.get('addon_sha256')
+        for key, digest in previous.get('fixtures', {}).items():
+            if addon_changed or (trail_changed and key != 'fixture'):
+                continue
+            entry = config if key == 'fixture' else config.get('scenario_fixtures', {}).get(key, {})
+            path = Path(entry['fixture']) if entry.get('fixture') else None
+            if not path or not path.is_file() or release.sha(path) != digest:
+                raise ValueError(f'Installed Mac world differs from its release receipt: {key}')
+            refreshed[key] = digest
+        if trail_changed:
             with tempfile.TemporaryDirectory(prefix='mac-bedrock-addon-') as scratch:
                 addon_path, addon_sha = build_addon_from_revision(revision, Path(scratch))
                 base_fixture = Path(config['fixture']) if config.get('fixture') else None
@@ -727,19 +736,21 @@ def promote_switch_bedrock(home, revision, files, checks, *, force=False, change
     installed_hashes['bedrock_source.py'] = hashlib.sha256(helper).hexdigest()
     bedrock_source.write_manifest(source_dir, revision, installed_hashes)
 
-    addon_sha = None
-    addon_changed = force or not has_production or matches_paths(files, ('mods/mushroom-the-yorkie/bedrock/',))
-    if addon_changed:
-        with tempfile.TemporaryDirectory(prefix='switch-bedrock-addon-') as scratch:
-            addon_path, addon_sha = build_addon_from_revision(revision, Path(scratch))
-            addons_dir = lane / 'addons'
-            addons_dir.mkdir(parents=True, exist_ok=True)
-            release.atomic(addons_dir / f'mushroom-{addon_sha}.mcaddon', addon_path.read_bytes())
-        config = release.load(config_path, {})
-        for scenario in config.get('scenarios', []):
-            lan = scenario.get('lan')
-            if isinstance(lan, dict) and 'addon_sha256' in lan:
-                lan['addon_sha256'] = addon_sha
+    # Source-only updates must name the actual pack too, including after an older null receipt.
+    with tempfile.TemporaryDirectory(prefix='switch-bedrock-addon-') as scratch:
+        addon_path, addon_sha = build_addon_from_revision(revision, Path(scratch))
+        installed = lane / 'addons' / f'mushroom-{addon_sha}.mcaddon'
+        if not installed.is_file() or release.sha(installed) != addon_sha:
+            installed.parent.mkdir(parents=True, exist_ok=True)
+            release.atomic(installed, addon_path.read_bytes())
+    config = release.load(config_path, {})
+    changed = False
+    for scenario in config.get('scenarios', []):
+        lan = scenario.get('lan')
+        if isinstance(lan, dict) and 'addon_sha256' in lan and lan['addon_sha256'] != addon_sha:
+            lan['addon_sha256'] = addon_sha
+            changed = True
+    if changed:
         release.save(config_path, config)
 
     prod_path = production_path(home, SWITCH_TARGET)
