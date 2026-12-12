@@ -2875,7 +2875,7 @@ export function carriedWoodInPlanks(inventory) {
   }, 0);
 }
 
-function quarryCraftingSupplies(inventory, placedTable = false) {
+export function quarryCraftingSupplies(inventory, placedTable = false) {
   const needsTable = !placedTable && !count(inventory, 'minecraft:crafting_table');
   const needsSticks = count(inventory, 'minecraft:stick') < 2;
   const planksNeeded = 4 * Number(needsTable) + 2 * Number(needsSticks);

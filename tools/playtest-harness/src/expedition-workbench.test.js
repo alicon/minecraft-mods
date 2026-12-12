@@ -119,3 +119,52 @@ test('recover a dropped workbench behind the leaves that block its pickup', asyn
   assert.equal(await recoverWorkbench(action, pos), true);
   assert.deepEqual(broken, [pos, leaves]);
 });
+
+test('P4crJa carries the reachable table into a food search when sticks leave only three planks', async () => {
+  const { packCampTableForForage } = await import('./expedition-workbench.mjs');
+  const pos = [-180, 89, -252];
+  const table = 'minecraft:crafting_table';
+  const camp = { table: pos, bed: [-179, 90, -250] };
+  const slots = [{ id: 'minecraft:oak_planks', count: 5 }, { id: 'minecraft:stick', count: 1 }];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: -178.5, y: 89.5, z: -252.42 }, crosshair: { pos, block: table } };
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, pos);
+      return { cells: [{ b: table }] };
+    }
+    if (name === 'look') return {};
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, pos);
+    slots.push({ id: table, count: 1 });
+    return { broken: true };
+  };
+  assert.equal(await packCampTableForForage(action, camp), true);
+  assert.deepEqual(camp, { bed: [-179, 90, -250] });
+  assert.equal(slots.at(-1).id, table);
+});
+
+test('a stocked, distant or unsafe player leaves camp intact and never swings at a stale table site', async () => {
+  const { packCampTableForForage } = await import('./expedition-workbench.mjs');
+  const pos = [0, 64, 0];
+  for (const { slots = [], player = {}, block = 'minecraft:crafting_table' } of [
+    { slots: [{ id: 'minecraft:oak_planks', count: 6 }] },
+    { slots: [{ id: 'minecraft:stone_pickaxe' }, { id: 'minecraft:furnace' }] },
+    { slots: [{ id: 'minecraft:crafting_table', count: 1 }] },
+    { player: { position: { x: 12, y: 64, z: 0 } } },
+    { player: { threats: [{ distance: 5 }] } },
+    { block: 'minecraft:oak_planks' },
+  ]) {
+    const camp = { table: pos };
+    const action = async name => {
+      if (name === 'get_inventory') return { slots };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 0, y: 64, z: 1 }, ...player };
+      if (name === 'get_blocks') return { cells: [{ b: block }] };
+      assert.fail(name);
+    };
+    assert.equal(await packCampTableForForage(action, camp), false);
+    assert.equal(camp.table, pos);
+  }
+});

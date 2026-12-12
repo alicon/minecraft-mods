@@ -1,11 +1,30 @@
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, clearPickupLeaves, WOOD_LOGS } from './expedition-home.mjs';
+import { breakVisible, clearPickupLeaves, quarryCraftingSupplies, WOOD_LOGS } from './expedition-home.mjs';
 
 const TABLE = 'minecraft:crafting_table';
 const hasTable = stock => stock.slots.some(stack => stack.id === TABLE);
 const interrupted = result => result?.reason?.startsWith('interrupted:');
 const safeToPack = player => player?.inWorld && player.onGround && !player.dead && !player.inWater
   && !player.onFire && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
+
+// P4crJa: a food search can take us well beyond camp before the first quarry.
+export async function packCampTableForForage(action, camp) {
+  if (!camp.table) return false;
+  const inventory = await action('get_inventory');
+  const has = id => inventory.slots.some(stack => stack.id === id);
+  if (has('minecraft:stone_pickaxe') && has('minecraft:furnace')) return false;
+  const { needsTable, planksNeeded, wood } = quarryCraftingSupplies(inventory);
+  if (!needsTable || wood >= planksNeeded) return false;
+  const player = await action('observe');
+  if (!safeToPack(player)) return false;
+  const { x, y, z } = player.position;
+  const [tx, ty, tz] = camp.table;
+  if (Math.hypot(x - tx - 0.5, y - ty, z - tz - 0.5) > 3.5) return false;
+  const view = await action('get_blocks', { center: camp.table, size: [1, 1, 1], format: 'json' });
+  if (!view?.cells?.some(cell => cell.b === TABLE) || !await recoverWorkbench(action, camp.table)) return false;
+  delete camp.table;
+  return true;
+}
 
 export async function recoverOrReplaceWorkbench(action, pos, replace) {
   if (await recoverWorkbench(action, pos)) return true;
