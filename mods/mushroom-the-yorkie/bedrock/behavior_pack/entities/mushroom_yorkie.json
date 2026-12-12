@@ -706,7 +706,6 @@
       },
       "minecraft:inventory": {
         "inventory_size": 1,
-        "container_type": "inventory",
         "private": false,
         "restrict_to_owner": true
       }

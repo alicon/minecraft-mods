@@ -91,7 +91,7 @@ jobs:
           if [[ "$PLAY_CASE" != mixed ]]; then args+=(--play-case "$PLAY_CASE"); fi
           python3 -u scripts/smoke-mushroom-bedrock.py "$RUNNER_TEMP/bedrock-server.zip" "$MUSHROOM" \
             --with-addon "$COPS" --with-addon "$NARWHAL" \
-            --verify-care-persistence --verify-fetch --verify-adoption --verify-flight \
+            --verify-care-persistence --verify-fetch --verify-adoption --verify-stay-walk --verify-flight \
             --verify-expedition-travel --verify-expedition-vest --verify-expedition-camp \
             --verify-expedition-trail --verify-expedition-dragon --verify-expedition-victory \
             --verify-boat --verify-woodland \
