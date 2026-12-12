@@ -271,6 +271,30 @@ class SwitchComparisonTest(unittest.TestCase):
         self.assertTrue(runner.report['supplies_recovered']['supplies'])
         self.assertIn('strafe-right', [c.args[0] for c in runner.control.press.call_args_list])
 
+    def test_rescue_finishes_a_slow_approach_with_drop_in_reach_of_safe_endpoint(self):
+        drop = {'x': 5.617, 'y': 105, 'z': 268.73}
+        start = {'tick': 0, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},
+                 'supplies': False, 'suppliesPosition': drop, 'dogHealth': 10,
+                 'dogPosition': {'x': 9.5, 'y': 105, 'z': 268.5}}
+        runner = Mock(args=SimpleNamespace(rescue_settle_ticks=0), report={})
+        x = 15.5
+
+        def press(action, *, duration):
+            nonlocal x
+            self.assertEqual(action, 'back')
+            # The Switch was still at x=8.19 after the normal approach budget.
+            x -= min(.4063, duration * 4.5)
+            self.assertGreaterEqual(x, 6.5)
+
+        def sample(after):
+            return {**start, 'tick': after + 5, 'position': {**drop, 'x': x},
+                    'supplies': x - drop['x'] <= 1}
+
+        runner.control.press.side_effect = press
+        with patch('lane_companion.gameplay_receipt'):
+            escort_across_ice(runner, start, sample, Mock())
+        self.assertTrue(runner.report['supplies_recovered']['supplies'])
+
     def test_rescue_allows_ice_momentum_to_finish_a_nearby_observed_pickup(self):
         start = {'tick': 0, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},
                  'supplies': False, 'suppliesPosition': {'x': 6.469, 'y': 105, 'z': 267.787},
