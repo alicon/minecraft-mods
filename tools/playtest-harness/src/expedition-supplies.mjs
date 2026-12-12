@@ -3595,8 +3595,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           await narrate('Decision', descendingRidge ? 'No timber in sight. Leave the high ground by a dry route.'
             : 'No timber in sight. Look for fresh ground and a rise to scout from.');
         }
-        // uPafd0: cross the valley before matching a distant tree's height on the far bank.
-        const distantTree = !companion && target && trunkRange(target, positionAtStart.position) > scanArgs.radius;
+        // dCSfaw, uPafd0: climb toward surveyed trees. Cross the valley first for trees beyond that survey.
+        const distantTree = !companion && target && trunkRange(target, positionAtStart.position) > widerRadius;
         const terrain = !distantTree && target?.[1] > y ? 'elevation' : descendingRidge ? 'downhill'
           : sustainedSearch ? 'timber' : 'surface';
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
