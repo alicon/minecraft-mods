@@ -5709,6 +5709,14 @@ test('qV6gyL: the controller reassesses when native movement takes over a retrea
   assert.equal(observations, 1);
 });
 
+test('2HXOT5: open space from both zombies before turning across their path', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [-40, -41, -42].flatMap(x => [-96, -97, -98, -99].map(z => cell(x, 70, z)));
+  const threats = [[-38.52, 71, -93.45], [-47.32, 71, -94.49], [-31.23, 72, -96.16]];
+  const step = dryWaypoint(floor, [-40, 71, -96], [], [-48, 71, -104], undefined, new Set(), threats);
+  assert.deepEqual(step, [-40, 71, -99]);
+});
+
 test('retreat navigation rejects a route whose first step would approach the threat', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [cell(0, 63, 0), cell(1, 63, 0), cell(2, 63, 0)];
