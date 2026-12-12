@@ -5,6 +5,28 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('TwHOl4: replan a retreat from the lower bank after a hit carries us past the landing', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const attacker = { id: 38, type: 'minecraft:pillager', pos: [-12.96, 86, -5.13],
+    distance: 5.2, hostile: true, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: -16.31, y: 84, z: -8.5 },
+    health: 17.33, timeOfDay: 507, threats: [attacker] };
+  const lower = { ...player, position: { x: -16.7, y: 81, z: -10.3 }, health: 11 };
+  let escaped;
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [attacker] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells: [cell(-17, 83, -9), cell(-17, 82, -10), cell(-17, 80, -11)] };
+    if (name === 'observe') return lower;
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [-17, 83, -10]);
+    return { arrived: true, position: [-16.31, 84.28, -9.28] };
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set(), undefined, undefined, undefined,
+    { onEscape: hazards => { escaped = hazards; } }), true, 'Recheck footing before resuming the scout');
+  assert.deepEqual(escaped, [attacker.pos]);
+});
+
 test('VhKwmu: turn uphill after backing out of a dead end under fire', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 93, type: 'minecraft:pillager', hostile: true, lineOfSight: true,
