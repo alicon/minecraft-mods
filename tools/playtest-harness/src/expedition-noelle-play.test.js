@@ -1001,3 +1001,62 @@ test('vh2f19: scout before leaving camp, stay out of the overhang and leave wet 
     assert.ok(state.walks.every(([x]) => x <= 1));
   }
 });
+
+test('TmBlIL: after backing away mid-outing, return to Mushroom before taking another dry trail', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  let backedAway = false;
+  const scout = async (name, args) => {
+    if (name === 'go_to' && args.pos[0] === 24) {
+      assert.equal(backedAway, false);
+      backedAway = true;
+      state.player = [10, 64, 0];
+      return { arrived: false, reason: 'backed away from a creeper' };
+    }
+    return action(name, args);
+  };
+  const reunited = [];
+  const pet = async () => {
+    reunited.push(state.player);
+    return helpers.pet();
+  };
+  assert.equal(await playLikeNoelle(scout, UUID, [0, 64, 0], 'stay-wander', { ...helpers, pet }), true);
+  assert.ok(backedAway);
+  assert.deepEqual(state.walks.slice(0, 5).map(([x]) => x), [8, 16, 8, 0, -8]);
+  assert.ok(state.walks.some(([x]) => x <= -40));
+  assert.deepEqual(reunited, [[0, 64, 0]]);
+  assert.equal(state.sitting, false);
+  assert.ok(state.player[0] <= -12 && state.dog[0] < 0);
+});
+
+test('a failed step still fails, and a second dangerous trail ends the outing', async () => {
+  const { playLikeNoelle } = await load();
+  for (const [reason, expected] of [['blocked', /next step on the way out/],
+    ['backed away from a creeper', /danger on the alternate trail/]]) {
+    const { state, action, helpers } = world();
+    const scout = async (name, args) => {
+      if (name === 'go_to' && Math.abs(args.pos[0]) === 24) {
+        state.player = [Math.sign(args.pos[0]) * 10, 64, 0];
+        return { arrived: false, reason };
+      }
+      return action(name, args);
+    };
+    await assert.rejects(playLikeNoelle(scout, UUID, [0, 64, 0], 'stay-wander', helpers), expected);
+    assert.equal(state.sitting, true);
+  }
+});
+
+test('a retreat on the first step still measures the outing from the stay spot', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  const scout = async (name, args) => {
+    if (name === 'go_to' && args.pos[0] === 8) {
+      state.player = [-6, 64, 0];
+      return { arrived: false, reason: 'backed away from a creeper' };
+    }
+    return action(name, args);
+  };
+  await playLikeNoelle(scout, UUID, [0, 64, 0], 'stay-wander', helpers);
+  assert.deepEqual(state.walks[0], [0, 64, 0]);
+  assert.equal(Math.min(...state.walks.map(([x]) => x)), -40);
+});

@@ -70,12 +70,17 @@ async function walk(action, pos, wait, stopDistance = 1) {
 const onDryPlayGround = player => player?.position && player.inWorld && !player.dead
   && player.onGround && !player.inWater && !player.onFire;
 
+async function walkPlayStep(action, pos, wait) {
+  const moved = await moveForPlay(action, { pos, stopDistance: 0.3, maxTicks: 55 }, wait);
+  if (moved?.reason === 'backed away from a creeper') return 'retreated';
+  // kzX6On: settle into a planned step down when the walker stops over its edge.
+  const atLanding = moved?.arrived || moved?.reason?.startsWith('landed at y ');
+  return atLanding && await settleOnDryStep(action, pos, wait) ? 'reached' : 'blocked';
+}
+
 async function walkPlayTrail(action, route, wait) {
   for (const pos of route) {
-    const moved = await moveForPlay(action, { pos, stopDistance: 0.3, maxTicks: 55 }, wait);
-    // kzX6On: settle into a planned step down when the walker stops over its edge.
-    const atLanding = moved?.arrived || moved?.reason?.startsWith('landed at y ');
-    if (!atLanding || !await settleOnDryStep(action, pos, wait)) return false;
+    if (await walkPlayStep(action, pos, wait) !== 'reached') return false;
   }
   return true;
 }
@@ -174,16 +179,18 @@ async function wanderAndReturn(action, wait, avoid) {
   }
   if (!route) throw new Error('Noelle could not find a dry 40-block route back to the stay spot');
   const stops = trailStops(start, route);
+  const turnBack = async (i, danger) => {
+    // Retrace the known dry trail before taking one more look for a safe route.
+    const home = stops.slice(0, Math.max(1, i - 1)).reverse();
+    if (!await walkPlayTrail(action, home, wait)) {
+      throw new Error('Noelle could not retreat from danger on the play trail');
+    }
+    if (avoid) throw new Error('Noelle turned back from danger on the alternate trail');
+    return wanderAndReturn(action, wait, danger);
+  };
   for (let i = 1; i < stops.length; i++) {
     const danger = await dangerAhead(action, stops[i]);
-    if (danger) {
-      // Retrace the known dry trail before taking one more look for a safe route.
-      if (!await walkPlayTrail(action, stops.slice(0, i - 1).reverse(), wait)) {
-        throw new Error('Noelle could not retreat from danger on the play trail');
-      }
-      if (avoid) throw new Error('Noelle turned back from danger on the alternate trail');
-      return wanderAndReturn(action, wait, danger);
-    }
+    if (danger) return turnBack(i, danger);
     if (step && String(stops[i]) === String(step)) {
       const view = await action('get_blocks', { center: step, size: [3, 3, 3], format: 'json' });
       if (!view?.cells?.some(({ x, y, z, b }) => String([x, y, z]) === String(step) && b === 'minecraft:sand')
@@ -192,9 +199,11 @@ async function wanderAndReturn(action, wait, avoid) {
         throw new Error('Noelle could not make a safe step up the sand bank');
       }
     }
-    if (!await walkPlayTrail(action, [stops[i]], wait)) {
-      throw new Error('Noelle could not reach the next step on the way out');
-    }
+    const result = await walkPlayStep(action, stops[i], wait);
+    // TmBlIL: the escape moved us to safety. Avoid the interrupted step on
+    // the new trail without guessing where the creeper is.
+    if (result === 'retreated') return turnBack(i, [{ pos: stops[i], radius: 0 }]);
+    if (result !== 'reached') throw new Error('Noelle could not reach the next step on the way out');
   }
   await wait(3000);
   if (!await walkPlayTrail(action, stops.slice(0, -1).reverse(), wait)) {
