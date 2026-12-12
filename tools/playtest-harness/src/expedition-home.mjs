@@ -6498,14 +6498,24 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // Right over or under the goal (WC8zbZ ping-ponged across a portal stance one tile off): dig straight up or down.
     const lean = Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && Math.abs(dy) >= 1 ? [0, 0]
       : useX ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
-    const climb = Math.abs(dy) >= 1 ? Math.sign(dy) : 0;
+    let climb = Math.abs(dy) >= 1 ? Math.sign(dy) : 0;
     const next = [here[0] + lean[0], here[1] + climb, here[2] + lean[1]];
+    // Check the whole cut, including the ceiling above a possible level crossing.
+    const volume = await action('get_blocks', { center: [next[0], next[1] - 1, next[2]],
+      size: [3, climb < 0 ? 9 : 7, 3], format: 'json' });
+    if (!volume?.cells || volume.stats?.unloadedChunks) return null;
+    const supported = () => volume.cells.some(cell => cell.x === next[0] && cell.y === next[1] - 1
+      && cell.z === next[2] && !/air$/.test(cell.b ?? ''));
+    const missingStep = climb < 0 && !supported();
+    // TQrMzh: stay level across a gap. Digging downhill here would remove the bridge itself.
+    if (missingStep && lean.some(Boolean)) {
+      climb = 0;
+      next[1] = here[1];
+    }
     // Back on a tile already stood on three times is going in circles, not getting closer.
     const key = String(next);
     trodden.set(key, (trodden.get(key) ?? 0) + 1);
     if (trodden.get(key) > 3) return null;
-    // Look four blocks down too: yBRBUc cut into the open portal room and fell three blocks into its lava pool.
-    const volume = await action('get_blocks', { center: [next[0], next[1] - 1, next[2]], size: [3, 7, 3], format: 'json' });
     // Lava matters where the player steps (the column under the next tile) or where it can pour into the cut (beside
     // or above the two cleared blocks). One lava cell in a corner of the box is not in the way (38H1bw stood 3 minutes
     // eight blocks from the portal stance refusing every dig because of a single lava block off to the side).
@@ -6514,20 +6524,17 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     // While still dry, water touching the cut is a hazard too: a player doesn't breach an aquifer from a dry tunnel
     // (CHQUM6 cut into a flooded pocket under deepslate and drowned; 2lyyqF, already standing in water, still digs on).
     const hazard = player.inWater ? TUNNEL_HAZARD : TUNNEL_WATER_HAZARD;
-    if (!volume?.cells || volume.cells.some(cell => hazard.test(cell.b ?? '') && touches(cell))) return null;
-    // A player never steps onto air while tunnelling: lay a block under the next step first, or stop.
-    const floorAt = [next[0], next[1] - 1, next[2]];
-    const floored = volume.cells.some(cell => cell.x === floorAt[0] && cell.y === floorAt[1] && cell.z === floorAt[2]
-      && !/air$/.test(cell.b ?? ''));
+    if (volume.cells.some(cell => hazard.test(cell.b ?? '') && touches(cell))) return null;
     // 8fBTq1: When the downhill step has no footing, check for a short drop through the canopy beneath us.
-    if (!floored && climb < 0 && safeCompanionWait(player)
+    if (missingStep && safeCompanionWait(player)
         && await descendExpeditionCanopy(action, player, { maxDrop: Math.floor(player.position.y) - Math.ceil(dog.pos[1]) })) {
       failures = 0;
       reached = null;
       continue;
     }
     await wallOffLavaDrops(action, volume, placed, here, next);
-    if (!floored && climb >= 0) {
+    if (climb >= 0 && !supported()) {
+      const floorAt = [next[0], next[1] - 1, next[2]];
       if (!await holdBuildingBlock(action)) return null;
       // A floor the game refused is still air (3U86oP: "no solid neighbor" six times, walked on anyway, dropped two
       // blocks into the portal room and burned to death in its lava).

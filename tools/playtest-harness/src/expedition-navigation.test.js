@@ -11478,6 +11478,65 @@ test('regrouping reaches Mushroom below a surveyed three-block canopy landing', 
   assert.ok(reunited.distance <= 2.5);
 });
 
+test('TQrMzh: cross the existing bridge, extend it over air, then descend onto solid stairs', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const goal = [823, -1, 1297];
+  const cells = [cell(823, -1, 1303, 'stone_bricks'), cell(823, -1, 1302, 'stone_bricks'),
+    cell(823, -2, 1300, 'stone_brick_stairs')];
+  let position = [823.43, 0, 1303.46];
+  const floors = [], walked = [], cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, threats: [],
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:stone_bricks', slot: 1, count: 2 }] };
+      case 'select_slot': return { selectedSlot: 1, mainHand: { id: 'minecraft:stone_bricks', count: 2 } };
+      case 'break_block':
+        cuts.push(args.pos);
+        return { broken: false };
+      case 'place_block':
+        floors.push(args.pos);
+        cells.push(cell(...args.pos, 'stone_bricks'));
+        return { placed: true, blockAtPos: 'minecraft:stone_bricks' };
+      case 'go_to':
+        walked.push(args.pos);
+        position = args.pos.map((value, axis) => value + (axis === 1 ? 0 : 0.5));
+        return { arrived: true, position };
+      default: assert.fail(name);
+    }
+  };
+  await tunnelTowardCompanion(action, async () => ({ pos: goal,
+    distance: Math.hypot(...goal.map((value, axis) => value - position[axis])) }), 3);
+  assert.ok(!cuts.some(pos => String(pos) === '823,-1,1302'), 'Keep the bridge block under the next step');
+  assert.deepEqual(floors, [[823, -1, 1301]]);
+  assert.deepEqual(walked, [[823, 0, 1302], [823, 0, 1301], [823, -1, 1300]]);
+});
+
+test('an unsupported downhill crossing stops on a refused bridge or an unsafe survey', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  for (const hazard of ['refused', 'lava', 'unloaded']) {
+    let placements = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, position: { x: 0.5, y: 10, z: 0.5 }, onGround: true, health: 20 };
+        case 'get_blocks': return { cells: hazard === 'lava' ? [cell(1, 11, 1, 'lava')] : [],
+          stats: { unloadedChunks: Number(hazard === 'unloaded') } };
+        case 'get_inventory': return { slots: [{ id: 'minecraft:cobblestone', slot: 1, count: 2 }] };
+        case 'select_slot': return { mainHand: { id: 'minecraft:cobblestone' } };
+        case 'place_block':
+          placements++;
+          assert.deepEqual(args.pos, [1, 9, 0]);
+          return { placed: false, reason: 'out_of_range' };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await tunnelTowardCompanion(action, async () => ({ pos: [7, 9, 0], distance: 7 }), 1), null);
+    assert.equal(placements, Number(hazard === 'refused'));
+  }
+});
+
 test('regrouping can drop through the canopy when the next downhill step has no support', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', pos: [-2.28, 65, -228.47], health: 12 };
