@@ -48,6 +48,21 @@ class Verification(unittest.TestCase):
     def send(self):
         return v.deliver(self.out, self.plan, self.targets, self.decision, self.call, apply=True)
 
+    def test_pending_work_prevents_a_live_verdict_before_any_network_call(self):
+        from unittest.mock import patch
+        import time
+        folder = self.out / 'tight-loop/backlog'
+        folder.mkdir(parents=True)
+        b.atomic(folder / 'plans.json', {'19': self.plan})
+        b.atomic(folder / 'snapshot.json', dict(observed_at=time.time(), items=[dict(number=19, state='queued')]))
+        b.atomic(folder / 'settings.json', dict(mode='active', issues=[19]))
+        packet = self.out / 'packet.json'
+        b.atomic(packet, self.decision)
+        args = ['verdict', str(packet), '--home', str(self.out), '--repo', str(self.out), '--apply']
+        with patch('sys.argv', args), patch.object(b, 'github', side_effect=AssertionError('premature request')):
+            with self.assertRaisesRegex(SystemExit, 'outstanding work'):
+                v.main()
+
     def test_close_lost_reply_controlled_fault_reopen_and_retry(self):
         self.drop = True
         with self.assertRaises(TimeoutError):

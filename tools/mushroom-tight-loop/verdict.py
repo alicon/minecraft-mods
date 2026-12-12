@@ -183,7 +183,7 @@ def main():
     if args.apply and (snapshot.get('unavailable') or not 0 <= time.time() - snapshot.get('observed_at', 0) <= 1200
                        or b.read(directory / 'status.json').get('failures')
                        or (row and (row.get('prs') or row.get('blocker') or row.get('checkouts')
-                                    or row['state'] in ('assigned', 'working', 'held') or row.get('visual')))):
+                                    or row['state'] in ('assigned', 'queued', 'working', 'held') or row.get('visual')))):
         raise SystemExit('Refresh inventory and review outstanding work')
     if args.apply and (config.get('mode') not in ('pilot', 'active') or number not in config.get('issues', [])
                        or (directory.parent / 'PAUSE').exists()):
