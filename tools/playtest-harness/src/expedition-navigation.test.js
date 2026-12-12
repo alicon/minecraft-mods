@@ -16649,17 +16649,20 @@ test('packs a bench and sticks before leaving camp to earn stone (p25pa0)', asyn
   }, { table, bed: [228, 63, -166] }), error => error === reachStoneSurvey);
 });
 
-test('crafts the earned stone kit on supported ground when the camp table is far away', async () => {
+for (const { title, beforeNight } of [
+  { title: 'crafts the earned stone kit on supported ground when the camp table is far away', beforeNight: false },
+  { title: 'Sh5HaN: use the carried log for a field table during daylight camp chores', beforeNight: true },
+]) test(title, async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
-  const campTable = [42, 71, -30];
+  const campTable = beforeNight ? [28, 79, -16] : [42, 71, -30];
   const fieldTable = [29, 78, -6];
   const tableId = 'minecraft:crafting_table';
-  const player = { inWorld: true, onGround: true, inWater: false, health: 17,
+  const player = { inWorld: true, onGround: true, inWater: false, health: 17, timeOfDay: 6378,
     position: { x: 27.5, y: 78, z: -5.5 }, threats: [] };
   const items = [
     { id: 'minecraft:cobblestone', count: 11 },
     { id: 'minecraft:stick', count: 5 },
-    { id: tableId, slot: 1, count: 1 },
+    { id: beforeNight ? 'minecraft:birch_log' : tableId, slot: 1, count: 1 },
   ];
   const crafts = [];
   let placed = false;
@@ -16682,6 +16685,10 @@ test('crafts the earned stone kit on supported ground when the camp table is far
         assert.deepEqual(args.pos, fieldTable);
         open = true;
         return { screenOpened: 'CraftingScreen' };
+      case 'go_to':
+        assert.ok(beforeNight);
+        assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+        return { arrived: true };
       case 'stop':
         open = false;
         return {};
@@ -16689,9 +16696,18 @@ test('crafts the earned stone kit on supported ground when the camp table is far
     }
   };
   await earnStoneKit(action, async item => {
+    if (beforeNight && item === 'minecraft:birch_planks') {
+      items[2] = { id: item, slot: 1, count: 4 };
+      return;
+    }
+    if (beforeNight && item === tableId) {
+      assert.equal(items[2].id, 'minecraft:birch_planks');
+      items[2] = { id: item, slot: 1, count: 1 };
+      return;
+    }
     assert.ok(open);
     crafts.push(item);
-  }, { table: campTable, bed: [37, 72, -32] });
+  }, { table: campTable, bed: [37, 72, -32] }, { beforeNight });
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 

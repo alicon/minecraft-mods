@@ -7103,11 +7103,12 @@ async function quarryStoneKit(playerAction, craft, camp,
   let fieldTable;
   let nearbyTable;
   const player = await action('observe');
-  if (!beforeNight && safeCompanionWait(player)) {
+  // Sh5HaN: use wood already in the pack when daylight chores end across a quarry.
+  if (safeCompanionWait(player) && (!beforeNight || player.timeOfDay < 11_000)) {
     const here = feet(player);
     if (Math.hypot(...here.map((axis, index) => axis - table[index])) > 8) {
       nearbyTable = await openNearbyExpeditionTable(action);
-      if (!nearbyTable && await packQuarryCraftingKit(action, craft, { camp: here })) {
+      if (!nearbyTable && await packQuarryCraftingKit(action, craft, { camp: here, carriedOnly: beforeNight })) {
         fieldTable = await placeBeside(action, 'minecraft:crafting_table', { required: false });
       }
     }
