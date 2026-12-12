@@ -2605,9 +2605,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const food = entities.filter(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20))
         // eKICcJ: save repeat chases for urgent hunger while scouting for wool.
         .filter(entity => urgent || !triedAnimals.has(entity.id))
-        // YbGnpA: unless hunger is urgent, chase backup food only if it brings us closer to the flock.
+        // YbGnpA, YJDwWy: unless hunger is urgent, at least half the food trip must close the gap to the flock.
         .filter(entity => !sheep || urgent
-          || Math.hypot(...entity.pos.map((value, axis) => value - sheep.pos[axis])) < sheep.distance)
+          || Math.hypot(...entity.pos.map((value, axis) => value - sheep.pos[axis])) <= sheep.distance - entity.distance / 2)
         .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
       if (food && (!sheep || food.distance + (urgent ? 0 : 5) < sheep.distance)) target = food;
     }
