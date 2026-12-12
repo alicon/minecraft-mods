@@ -384,32 +384,40 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
 }
 
 // z3Du5E: a guarded lid stays shut. Only tunnel through solid ground to another verified stair.
-export function planCoveredExit(cells, [x, y, z], hazards) {
+export function planCoveredExit(cells, [x, startY, z], hazards) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const solid = (x, y, z) => SHELTER_BLOCK.test(blocks.get(String([x, y, z])));
   const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
-  const options = [];
-  for (const [dx, dz] of CARDINAL) {
-    const passage = [];
-    // Leave four more blocks in the survey for the three stairs and their neighbors.
-    for (let step = 1; step <= 8; step++) {
-      const tx = x + dx * step, tz = z + dz * step;
-      if (!solid(tx, y - 1, tz) || !solid(tx, y + 2, tz)
-          || ![y, y + 1].every(h => quarryBlock(blocks.get(String([tx, h, tz])))
-            && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx))) break;
-      passage.push([tx, y, tz]);
-      if (!clear([tx, y, tz])) continue;
-      const plan = planEmergencyDugout(cells, [tx, y + 3, tz], exit => {
-        // The block behind us was dug out. It cannot support the first stair.
-        const [sx, , sz] = exit[0].landing;
-        return (sx !== tx - dx || sz !== tz - dz) && exit.every(({ landing }) => clear(landing));
-      });
-      if (!plan) continue;
-      options.push({ ...plan, passage });
-      break;
+  // MgbwrA: if the hillside falls away, take one step down to stay under a solid roof.
+  for (const y of [startY, startY - 1]) {
+    const options = [];
+    for (const [dx, dz] of CARDINAL) {
+      const passage = [];
+      // Leave four more blocks in the survey for the three stairs and their neighbors.
+      for (let step = 1; step <= 8; step++) {
+        const tx = x + dx * step, tz = z + dz * step;
+        const head = step === 1 ? startY + 1 : y + 1;
+        const cut = head === y + 1 ? [y, y + 1] : [y, y + 1, head];
+        if (!solid(tx, y - 1, tz) || !solid(tx, head + 1, tz)
+            || !cut.every(h => quarryBlock(blocks.get(String([tx, h, tz])))
+              && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx))) break;
+        passage.push([tx, y, tz]);
+        // At a drop the first cut has three blocks of headroom. Its top cannot be our lid.
+        if (y < startY && (step === 1 || !gap(blocks.get(String([tx, y + 3, tz]))))) continue;
+        if (!clear([tx, y, tz])) continue;
+        const plan = planEmergencyDugout(cells, [tx, y + 3, tz], exit => {
+          // The block behind us was dug out. It cannot support the first stair.
+          const [sx, , sz] = exit[0].landing;
+          return (sx !== tx - dx || sz !== tz - dz) && exit.every(({ landing }) => clear(landing));
+        });
+        if (!plan) continue;
+        options.push({ ...plan, passage });
+        break;
+      }
     }
+    if (options.length) return options.sort((a, b) => a.passage.length - b.passage.length)[0];
   }
-  return options.sort((a, b) => a.passage.length - b.passage.length)[0] ?? null;
+  return null;
 }
 
 export function quarryBlock(id, masonry = false) {
