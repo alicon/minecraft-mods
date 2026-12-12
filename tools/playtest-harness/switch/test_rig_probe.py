@@ -94,18 +94,19 @@ class DockRecovery(unittest.TestCase):
             probe.control.press.assert_not_called()
 
     @patch("rig_probe.wait_for_controller")
-    def test_all_software_home_wraps_right_to_minecraft(self, handshake):
+    def test_all_software_home_steps_left_through_software_row_to_minecraft(self, handshake):
         all_software = "9:05 PM\nAll Software\nOK"
+        other_game = "9:07PM\nDonkey Kong Country Returns HD\nOptions\nStart"
         focused = "Minecraft for Nintendo Switch\nClose Software"
         worlds = "Play\nWorlds\nCreate new world"
         with tempfile.TemporaryDirectory() as folder:
             probe = self.make_probe(folder)
             probe.args.controller_host = "esp.local"
             probe.record = Mock()
-            probe.screen = Mock(side_effect=[focused, worlds])
+            probe.screen = Mock(side_effect=[other_game, focused, worlds])
             self.assertEqual(probe.recover(all_software), worlds)
             self.assertEqual([item.args for item in probe.control.press.call_args_list],
-                             [("right",), ("a",)])
+                             [("left",), ("left",), ("a",)])
             handshake.assert_called_once_with("esp.local")
 
     @patch("rig_probe.wait_for_controller")

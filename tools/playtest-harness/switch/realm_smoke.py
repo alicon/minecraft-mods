@@ -137,10 +137,11 @@ def switch_home(screen):
 
 
 def browsing_switch_home(screen):
-    clock = re.search(r"(?m)^\s*(?:[01]?\d|2[0-3]):[0-5]\d\b", screen)
+    clock = re.search(r"(?im)^\s*(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[ap]m)?\b", screen)
     toolbar = (contains(screen, "System Settings") or contains(screen, "Nintendo Switch Online")
                or contains(screen, "All Software"))
-    return bool(clock) and (toolbar or (matches_world(screen, "Online") and contains(screen, "Playing")))
+    software_row = contains(screen, "Options") and (contains(screen, "Start") or contains(screen, "Continue"))
+    return bool(clock) and (toolbar or software_row or (matches_world(screen, "Online") and contains(screen, "Playing")))
 
 
 def local_worlds(screen):

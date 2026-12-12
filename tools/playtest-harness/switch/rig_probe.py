@@ -87,18 +87,25 @@ class RigProbe(Smoke):
         return self.until_visible(lambda response: self.black or classify_screen(response) != "unverified",
                                   "a recognized Switch or Minecraft screen", 10)
 
+    def wait_for_hdmi(self, response, samples=18):
+        for _ in range(samples):
+            if not (self.black or capture_no_signal(response)):
+                return response
+            time.sleep(.5)
+            response = self.screen()
+        return response
+
     def focus_minecraft_on_home(self, response):
         wait_for_controller(self.args.controller_host)
         self.record("switch-home-browsing", response)
-        # From the toolbar, Up enters the recent software row; All Software wraps
-        # right to the leftmost tile. Read the focused software name before sending A.
-        if contains(response, "All Software"):
-            route = ("right",)
-        else:
-            route = () if contains(response, "Options") else ("up",)
-        for button in route + ("left",) * 7:
+        # From the toolbar, Up enters the recent software row. All Software and
+        # software tiles already sit on the row and step left up to 12 tiles.
+        on_row = contains(response, "Options") or contains(response, "All Software")
+        route = () if on_row else ("up",)
+        steps = 12 if on_row else 7
+        for button in route + ("left",) * steps:
             self.control.press(button)
-            response = self.screen()
+            response = self.wait_for_hdmi(self.screen())
             phase = classify_screen(response)
             if phase in {"home", "minecraft_closed"}:
                 return response
@@ -112,11 +119,7 @@ class RigProbe(Smoke):
         if self.black or capture_no_signal(response):
             # Capture dongles behind an HDMI splitter can emit black or No Signal
             # frames for ~6-7s after opening /dev/video0 before locking HDMI.
-            for _ in range(18):
-                time.sleep(.5)
-                response = self.screen()
-                if not (self.black or capture_no_signal(response)):
-                    break
+            response = self.wait_for_hdmi(response)
             while (self.black or capture_no_signal(response)) and self.wakes_left:
                 response = self.home_wake(response)
             if self.black or capture_no_signal(response):
