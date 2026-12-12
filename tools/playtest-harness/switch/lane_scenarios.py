@@ -179,13 +179,19 @@ def gameplay_receipt(runner, name, screen):
 
 @contextmanager
 def leave_owned(runner):
-    def leave():
+    def leave(*, failed=False):
         screen = runner.wait(
             lambda s: (player_died(s) or has_hud(s) or paused(s) or inventory_open(s)
                        or container_inventory_open(s) or runner.worlds_screen(s)
                        or classify_screen(s) == "disconnected"),
             25, "the owned world or Worlds before cleanup", allow_death=True,
         )
+        if failed and has_hud(screen):
+            # After Save & Quit the final screenshot only shows the Worlds list.
+            try:
+                runner.record("owned-world-failure", screen)
+            except Exception as error:
+                runner.report["failure_capture_error"] = str(error) or type(error).__name__
         if classify_screen(screen) == "disconnected":
             runner.record("owned-world-disconnected-before-save", screen)
             raise Blocked("The disposable session disconnected before Save & Quit could be verified.")
@@ -207,7 +213,7 @@ def leave_owned(runner):
         yield
     except (Exception, KeyboardInterrupt):
         try:
-            leave()
+            leave(failed=True)
         except (Exception, KeyboardInterrupt) as error:
             runner.report["save_and_quit_error"] = str(error) or type(error).__name__
         raise

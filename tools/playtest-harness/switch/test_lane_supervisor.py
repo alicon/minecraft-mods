@@ -1466,6 +1466,32 @@ class SwitchSupervisor(unittest.TestCase):
                 self.assertFalse(inventory_open(screen.replace(label, "")))
         self.assertFalse(inventory_open(screen.replace("Equipment", "Inventory")))
 
+    def test_failed_interaction_keeps_the_hud_before_leaving_the_world(self):
+        hud = "Position: 15, 105, 268\nFeed Mushroom\nInventory"
+        runner = Mock(report={})
+        runner.wait.return_value = hud
+        runner.worlds_screen.return_value = False
+        with self.assertRaisesRegex(AssertionError, "unchanged health"):
+            with leave_owned(runner):
+                raise AssertionError("unchanged health")
+        runner.record.assert_called_once_with("owned-world-failure", hud)
+        self.assertLess(runner.method_calls.index(call.record("owned-world-failure", hud)),
+                        runner.method_calls.index(call.leave_local()))
+        runner.prove_native_action.assert_not_called()
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
+    def test_a_broken_capture_cannot_block_cleanup_or_replace_the_original_failure(self):
+        runner = Mock(report={})
+        runner.wait.return_value = "Position: 15, 105, 268\nInventory"
+        runner.worlds_screen.return_value = False
+        runner.record.side_effect = OSError("evidence unavailable")
+        with self.assertRaisesRegex(AssertionError, "unchanged health"):
+            with leave_owned(runner):
+                raise AssertionError("unchanged health")
+        runner.leave_local.assert_called_once()
+        self.assertEqual(runner.report["failure_capture_error"], "evidence unavailable")
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
     def test_owned_lan_cleanup_leaves_the_misread_inventory_before_saving(self):
         runner = Mock(report={})
         runner.wait.return_value = MISREAD_INVENTORY
