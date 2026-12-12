@@ -73,6 +73,57 @@ class DockRecovery(unittest.TestCase):
                 ("press", ("a",)),
             ])
 
+    @patch("rig_probe.time.sleep")
+    def test_splitter_warmup_black_and_no_signal_waits_without_sending_home(self, _sleep):
+        worlds = "Play\nWorlds\nCreate new world"
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.black = True
+            probe.record = Mock()
+            frames = [
+                (True, ""),
+                (True, ""),
+                (False, "无信号\nNo Signal"),
+                (False, worlds),
+            ]
+            def next_screen():
+                probe.black, text = frames.pop(0)
+                return text
+            probe.screen = Mock(side_effect=next_screen)
+            self.assertEqual(probe.recover(""), worlds)
+            probe.control.press.assert_not_called()
+
+    @patch("rig_probe.wait_for_controller")
+    def test_all_software_home_wraps_right_to_minecraft(self, handshake):
+        all_software = "9:05 PM\nAll Software\nOK"
+        focused = "Minecraft for Nintendo Switch\nClose Software"
+        worlds = "Play\nWorlds\nCreate new world"
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.args.controller_host = "esp.local"
+            probe.record = Mock()
+            probe.screen = Mock(side_effect=[focused, worlds])
+            self.assertEqual(probe.recover(all_software), worlds)
+            self.assertEqual([item.args for item in probe.control.press.call_args_list],
+                             [("right",), ("a",)])
+            handshake.assert_called_once_with("esp.local")
+
+    @patch("rig_probe.wait_for_controller")
+    def test_controller_prompt_waits_for_handshake_before_reassignment(self, handshake):
+        controller = "Game controller required\nEach player requires a Pro Controller"
+        worlds = "Play\nWorlds\nCreate new world"
+        events = []
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.args.controller_host = "esp.local"
+            handshake.side_effect = lambda host, stable_samples=1: events.append(("wait", host, stable_samples))
+            probe.recover_controller = Mock(side_effect=lambda screen: (events.append(("recover", screen)), worlds)[1])
+            self.assertEqual(probe.recover(controller), worlds)
+            self.assertEqual(events, [
+                ("wait", "esp.local", 3),
+                ("recover", controller),
+            ])
+
     @patch("rig_probe.wait_for_controller")
     def test_home_recovery_does_not_open_another_game(self, _handshake):
         unfocused = "Nintendo Switch Online\nSystem Settings\n19:04"

@@ -138,7 +138,8 @@ def switch_home(screen):
 
 def browsing_switch_home(screen):
     clock = re.search(r"(?m)^\s*(?:[01]?\d|2[0-3]):[0-5]\d\b", screen)
-    toolbar = contains(screen, "System Settings") or contains(screen, "Nintendo Switch Online")
+    toolbar = (contains(screen, "System Settings") or contains(screen, "Nintendo Switch Online")
+               or contains(screen, "All Software"))
     return bool(clock) and (toolbar or (matches_world(screen, "Online") and contains(screen, "Playing")))
 
 
