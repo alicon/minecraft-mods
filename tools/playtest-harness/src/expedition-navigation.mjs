@@ -870,6 +870,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       const tx = px + n * Math.sign(dx);
       const tz = pz + n * Math.sign(dz);
       crossed.push([tx, y, tz]);
+      // yLE40r: count the trail when a scout would cross it from the side.
+      // Walking back along the same ridge can still be the best route out.
+      if (preferPasture) visit(`${tx},${tz},${dx ? 'z' : 'x'}`);
       if (tx === start[0] && tz === start[2] && (dx ? previous[2] !== tz : previous[0] !== tx)) {
         rejoined = true;
       }
@@ -949,7 +952,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           best = route;
           break search;
         }
-        const routeRepeatCost = repeatCost + Math.min(12, visits.get(`${tx},${tz}`) ?? 0);
+        const visitsHere = visits.get(`${tx},${tz}`) ?? (preferPasture ? visits.get(`${tx},${tz},${dx ? 'x' : 'z'}`) : 0);
+        const routeRepeatCost = repeatCost + Math.min(12, visitsHere ?? 0);
         const risk = scoreShoreRisk && surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
         const routeShoreCost = shoreCost + risk;
         const routeZoneCost = Math.max(zoneCost, explorationState ? failedZonePenalty(step) + stallSpotPenalty(step) : 0);
