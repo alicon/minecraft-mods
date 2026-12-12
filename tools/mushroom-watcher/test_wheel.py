@@ -69,6 +69,30 @@ class SkillTimingTests(unittest.TestCase):
 
 
 class WheelTests(unittest.TestCase):
+    def test_refused_batches_release_the_wheel_despite_intervening_observations(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as bridge, patch('wheel.ask_for_wheel'), \
+                patch('wheel.brainstem'), patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            (report / wheel.GRANT).touch()
+            bridge.return_value.call.return_value = {'structuredContent': {'inWorld': True, 'health': 20}}
+
+            def reply(name, **args):
+                return {'tool_calls': [{'id': name, 'function': {'name': name, 'arguments': json.dumps(args)}}]}
+
+            chat.side_effect = [
+                reply('batch', steps=[{'tool': 'break_block', 'args': {'pos': [-572, 70, 300]}}]),
+                reply('observe'),
+                reply('batch', steps=[{'tool': 'move', 'args': {'back': True, 'ticks': 6}}]),
+                reply('observe'),
+                reply('batch', steps=[{'tool': 'move', 'args': {'back': True, 'ticks': 4}}]),
+                {},
+            ]
+            reason = wheel.drive(report, 'key', 'm', 'find open ground', lambda: None, print)
+            self.assertEqual(reason, 'repeated batches refused')
+            self.assertEqual(chat.call_count, 5)
+
+
     def test_the_watcher_drives_with_bridge_tools_until_it_hands_back(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), FakeBridge)
         threading.Thread(target=server.serve_forever, daemon=True).start()
