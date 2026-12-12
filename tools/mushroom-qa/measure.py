@@ -305,6 +305,42 @@ def bedrock_status(home):
     return result
 
 
+def startup(home, previous, pins):
+    """Record evidence since the first observed app start on this Mac boot."""
+    app = aggregate(home, home / 'meta-supervisor/application-status.json')
+    boot = app.get('boot_session')
+    started = app.get('started_at')
+    if (app.get('state') != 'running' or not epoch(started)
+            or not matches(r'(?i)[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', boot)):
+        return None
+    tag = sha256(boot.lower().encode()).hexdigest()
+    old = previous if isinstance(previous, dict) else {}
+    same = old.get('session') == tag
+    first = old.get('first_start') if same else started
+    if not 0 < epoch(first) <= epoch(started):
+        first = started
+    changed = old.get('boot_changed') is True if same else bool(matches(DIGEST, old.get('session')))
+    exits = app.get('last_exit')
+    completed = []
+    for name in ('coordinator', 'java_experiment', 'trial_judgment', 'ship', 'measure'):
+        row = exits.get(name) if isinstance(exits, dict) else None
+        if (isinstance(row, dict) and type(row.get('code')) is int and row['code'] == 0
+                and epoch(row.get('at')) >= epoch(started)):
+            completed.append(name)
+    evidence = dict(session=tag, boot_changed=changed, first_start=first, app_start=started, completed=completed)
+    revision = pins['mac'].get('revision')
+    if matches(SHA, revision) and pins['linux'].get('revision') == revision:
+        for host in ('mac', 'linux'):
+            lane = host + '-java'
+            receipt = aggregate(home, home / 'releases' / f'{lane}-{revision}' / 'qualification.json')
+            if (epoch(pins[host].get('at')) <= epoch(first) or receipt.get('source') != 'main'
+                    or receipt.get('revision') != revision or receipt.get('target') != lane):
+                break
+        else:
+            evidence['shared_main'] = revision
+    return evidence
+
+
 def reconcile(home):
     meta = home / 'meta-supervisor'
     with (meta / 'measure.lock').open('a') as lock:
@@ -319,10 +355,14 @@ def reconcile(home):
                       latest_completed_ship_comparison=latest_comparison(home), worst_public_issue=worst,
                       score_vs_screen=drift, latest_visual_outcome=latest_visual_outcome(meta))
         path = meta / 'owner-digest.json'
+        previous = aggregate(home, path)
+        evidence = startup(home, previous.get('startup'), released)
+        if evidence:
+            result['startup'] = evidence
         backlog = aggregate(home, home / 'chief-of-staff/standing-review-backlog.json')
         if backlog:
             result['standing_visual_review_backlog'] = backlog
-        if result != read_json(path):
+        if result != previous:
             write_json(path, result)
         return result
 
