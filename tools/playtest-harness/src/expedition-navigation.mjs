@@ -383,6 +383,31 @@ export function planEmergencyDugout(cells, [x, y, z]) {
   return coveredExit ?? null;
 }
 
+// z3Du5E: a guarded lid stays shut. Only tunnel through solid ground to another verified stair.
+export function planCoveredExit(cells, [x, y, z], hazards) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const solid = (x, y, z) => SHELTER_BLOCK.test(blocks.get(String([x, y, z])));
+  const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
+  const options = [];
+  for (const [dx, dz] of CARDINAL) {
+    const passage = [];
+    // Leave four more blocks in the survey for the three stairs and their neighbors.
+    for (let step = 1; step <= 8; step++) {
+      const tx = x + dx * step, tz = z + dz * step;
+      if (!solid(tx, y - 1, tz) || !solid(tx, y + 2, tz)
+          || ![y, y + 1].every(h => quarryBlock(blocks.get(String([tx, h, tz])))
+            && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx))) break;
+      passage.push([tx, y, tz]);
+      if (!clear([tx, y, tz])) continue;
+      const plan = planEmergencyDugout(cells, [tx, y + 3, tz]);
+      if (!plan || !plan.exit.every(({ landing }) => clear(landing))) continue;
+      options.push({ ...plan, passage });
+      break;
+    }
+  }
+  return options.sort((a, b) => a.passage.length - b.passage.length)[0] ?? null;
+}
+
 export function quarryBlock(id, masonry = false) {
   return QUARRY_BLOCK.test(id ?? '') || TERRACOTTA.test(id) || (masonry && STRONGHOLD_MASONRY.test(id ?? ''));
 }
