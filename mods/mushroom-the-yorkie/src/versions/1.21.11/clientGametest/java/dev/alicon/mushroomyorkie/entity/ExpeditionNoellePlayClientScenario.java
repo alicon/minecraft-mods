@@ -49,8 +49,11 @@ final class ExpeditionNoellePlayClientScenario {
 			var level = minecraft.overworld();
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var start = owner.blockPosition();
-			var meadowMin = start.offset(-8, 0, -14);
-			var meadowMax = start.offset(56, 0, 14);
+			// Leave room for a companion on both sides of the 40-block walk. The first
+			// loop around Cupcake reaches eight blocks west before the sheep even moves.
+			int margin = 16;
+			var meadowMin = start.offset(-margin, 0, -margin);
+			var meadowMax = start.east(40).offset(margin, 0, margin);
 			int meadowY = start.getY() + 7;
 			// Pick the height before changing terrain. A fixed lift from a cave spawn can put the meadow below flowing water.
 			for (BlockPos column : BlockPos.betweenClosed(meadowMin.offset(-1, 0, -1), meadowMax.offset(1, 0, 1))) {
