@@ -9,6 +9,7 @@ const KIND = MUSHROOM + "vest_kind";
 const CRACKED = MUSHROOM + "vest_cracked";
 const SAVED_DOG = "vest_saved_dog";
 const SAVED_OWNER = "vest_saved_owner";
+const SAVED_AT = "vest_saved_at";
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
@@ -108,7 +109,13 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const dimension = world.getDimension("overworld");
     const from = { x: 1, y: 230, z: 1 };
     const to = { x: 15, y: 236, z: 15 };
-    await world.tickingAreaManager.createTickingArea("mushroom_vest", { dimension, from, to });
+    // The wearer can wander into a neighboring chunk before shutdown (#1574).
+    const saved = world.getDynamicProperty(SAVED_AT);
+    const area = saved ? {
+      from: { x: Math.floor(saved.x) - 2, y: from.y, z: Math.floor(saved.z) - 2 },
+      to: { x: Math.floor(saved.x) + 2, y: to.y, z: Math.floor(saved.z) + 2 },
+    } : { from, to };
+    await world.tickingAreaManager.createTickingArea("mushroom_vest", { dimension, ...area });
     if (world.getDynamicProperty(SAVED_DOG)) return await reopen();
     world.gameRules.doMobSpawning = false;
     world.setTimeOfDay(1000);
@@ -174,9 +181,20 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await damage(dog, 10, EntityDamageCause.entityAttack, 9);
     await damage(dog, 10, EntityDamageCause.entityAttack, 10);
     expect(dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId === owner.id, "The original Yorkie changed owner");
+    // Exercise the cross-chunk lookup on every run, even if the dog stayed beside the owner.
+    const landing = { x: 24.5, y: 231, z: 24.5 };
+    const corner = { x: 20, y: 230, z: 20 };
+    const far = { x: 28, y: 236, z: 28 };
+    await world.tickingAreaManager.createTickingArea("mushroom_vest_save", { dimension, from: corner, to: far });
+    dimension.fillBlocks(new BlockVolume(corner, { ...far, y: corner.y }), "minecraft:stone");
+    owner.teleport({ ...landing, z: landing.z - 2 });
+    dog.teleport(landing);
+    await system.waitTicks(3);
+    expect(dog.location.x >= 16 && dog.location.z >= 16, "Save did not exercise a different chunk");
+    world.setDynamicProperty(SAVED_AT, dog.location);
     world.setDynamicProperty(SAVED_DOG, dog.id);
     world.setDynamicProperty(SAVED_OWNER, owner.id);
-    console.warn("MUSHROOM_EXPEDITION_VEST_PASS " + dog.id);
+    console.warn("MUSHROOM_EXPEDITION_VEST_PASS " + dog.id + " at " + JSON.stringify(dog.location));
   } catch (error) {
     console.warn("MUSHROOM_TEST_FAIL " + String(error) + "\n" + (error.stack ?? ""));
   }
