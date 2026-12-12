@@ -445,6 +445,11 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:arena_32", maxTicks = 200)
+	public void scentRejoinsOwnerWhoLeavesDigCue(GameTestHelper helper) {
+		StructureScentDigCueScenarios.rejoinsOwnerWhoLeavesDigCue(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:arena_32", maxTicks = 200)
 	public void scentYieldsToFollowWhenOwnerIsFar(GameTestHelper helper) {
 		StructureScentDigCueScenarios.rejoinsStationaryOwnerAfterLosingScentLead(helper);
 	}

@@ -153,9 +153,9 @@ final class StructureScentGoal extends Goal {
 			return;
 		}
 
-		// A close lead waits for a trailing owner, then yields to ordinary follow if the owner leaves.
+		// Even on a surface trail, a dig cue is only useful while the owner stays to dig.
 		double ownerDistanceSqr = this.yorkie.distanceToSqr(owner);
-		boolean ownerLeftCloseLead = this.scent.target().keepsOwnerClose()
+		boolean ownerLeftCloseLead = (this.digSpot != null || this.scent.target().keepsOwnerClose())
 				&& ownerDistanceSqr >= CLOSE_LEAD_RETURN_DISTANCE_SQR;
 		if (ownerLeftCloseLead || ownerDistanceSqr >= MushroomTrailFollowingGoal.SURVIVAL_WALK_RETURN_RANGE_SQR) {
 			this.deferSearchUntilOwnerIsClose |= ownerLeftCloseLead;
@@ -192,10 +192,6 @@ final class StructureScentGoal extends Goal {
 				this.failedRoomPaths = 0;
 				this.movement.reset();
 				this.yorkie.structureScent.update("leading", this.scent, null);
-			} else if (this.yorkie.distanceToSqr(owner) > SEARCH_OWNER_DISTANCE_SQR) {
-				this.digSpot = null;
-				this.digCueTicks = 0;
-				this.yorkie.structureScent.update("rejoining", this.scent, null);
 			} else {
 				this.yorkie.structureScent.update("dig_cue", this.scent, this.digSpot.wallPos());
 				this.debugState("dig_wall", "message.mushroom_yorkie.scent_debug_dig_wall", false);
