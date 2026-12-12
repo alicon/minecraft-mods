@@ -279,7 +279,7 @@ export function buildingSpotsWithGroundCover(cells, player, bed, allowAdjacent =
 
 export function exitObstruction(cells, [x, y, z], destination) {
   const block = new Map(cells.map(cell => [`${cell.x},${cell.y},${cell.z}`, cell.b]));
-  const removable = id => LEAVES.test(id) || destination && id === 'minecraft:crafting_table';
+  const removable = id => LEAVES.test(id) || id === 'minecraft:bamboo' || destination && id === 'minecraft:crafting_table';
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
     const tz = z + dz;
