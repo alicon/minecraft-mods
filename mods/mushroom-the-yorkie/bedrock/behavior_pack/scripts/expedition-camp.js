@@ -15,6 +15,8 @@ const ASSIGN_RADIUS = 12;
 const CAMP_RANGE = 24;
 const RECALL_RANGE = 2;
 const STEP_TICKS = 3;
+// Use the available dry path before the next pulse of lingering damage.
+const ESCAPE_SPEED = 0.45;
 const REPLAN_TICKS = 15;
 const DAMAGE_COOLDOWN = 40;
 const CREEPER_WARNING_RANGE = 7;
@@ -141,10 +143,21 @@ function sendToMat(dog) {
   owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue" });
 }
 
-function holdPosition(dog) {
-  if (!dog.isOnGround) return;
+function holdPosition(dog, braking = false) {
+  if (!dog.isOnGround && !braking) return;
   const { x, z } = dog.getVelocity();
   if (x || z) dog.applyImpulse({ x: -x, y: 0, z: -z });
+}
+
+// Knockback can keep a small dog off the ground for an entire damage
+// interval. Keep steering along the dry route underneath him without
+// changing his vertical motion or crossing a gap.
+function groundBelow(dog) {
+  const floor = Math.floor(dog.location.y);
+  for (const y of [floor, floor - 1]) {
+    const feet = { ...dog.location, y };
+    if (dog.location.y - y <= 1.25 && dryCampFooting(dog.dimension, feet)) return feet;
+  }
 }
 
 function updateRetreat(dog, tick) {
@@ -159,7 +172,11 @@ function updateRetreat(dog, tick) {
   const clouds = dragonClouds(dog);
   const creeper = visibleCreeper(dog);
   const attackerLocation = creeper?.location ?? activeAttackerLocation(dog, state);
-  const threatened = !!creeper || !outsideClouds(clouds, dog.location)
+  const inCloud = !outsideClouds(clouds, dog.location);
+  const feet = inCloud ? groundBelow(dog) : dog.isOnGround ? dog.location : undefined;
+  // Stop our horizontal push on the first safe block, even mid-jump.
+  if (state?.dashing && (!inCloud || !feet)) holdPosition(dog, true);
+  const threatened = !!creeper || inCloud
     || !outsideAttackerRange(attackerLocation, dog.location)
     || tick < (state?.hurtUntil ?? 0);
   if (!holding && !threatened) {
@@ -171,6 +188,8 @@ function updateRetreat(dog, tick) {
     retreat.creeper = creeper;
     retreat.nextPlan = 0;
   }
+  if (inCloud && !retreat.dashing) retreat.nextPlan = 0;
+  retreat.dashing = inCloud && !!feet;
   retreats.set(dog.id, retreat);
   if (!holding) {
     dog.triggerEvent(storage("home_camp"));
@@ -178,7 +197,7 @@ function updateRetreat(dog, tick) {
     if (owner?.dimension.id === dog.dimension.id) {
       owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.retreat" });
     }
-    return;
+    if (!inCloud) return;
   }
   const camp = campRefuge(dog, clouds, attackerLocation);
   const arrived = camp && distanceSquared(dog.location, camp) < 0.6 ** 2;
@@ -191,21 +210,23 @@ function updateRetreat(dog, tick) {
     retreats.delete(dog.id);
     return;
   }
-  if (!dog.isOnGround) return;
+  if (!feet) return;
   if (arrived) {
-    holdPosition(dog);
+    holdPosition(dog, inCloud);
     return;
   }
   if (tick >= retreat.nextPlan) {
-    retreat.route = findRetreat(dog.dimension, dog.location, camp, clouds, attackerLocation);
+    retreat.route = findRetreat(dog.dimension, feet, camp, clouds, attackerLocation);
     retreat.nextPlan = tick + REPLAN_TICKS;
   }
   const step = retreat.route[0];
-  if (step && distanceSquared(dog.location, step) < 0.28 ** 2) retreat.route.shift();
+  if (step && distanceSquared(feet, step) < 0.28 ** 2) retreat.route.shift();
   const next = retreat.route[0];
   const canStep = (from, to) => canStepTo(dog.dimension, clouds, from, to, attackerLocation);
-  if (!next || !canStep(dog.location, next) || !nudgeToward(dog, next, false, canStep)) {
-    holdPosition(dog);
+  const sprint = inCloud ? { feet, speed: ESCAPE_SPEED } : undefined;
+  if (!next || !canStep(feet, next) || !nudgeToward(dog, next, false, canStep, sprint)) {
+    if (inCloud && next) retreat.nextPlan = 0;
+    holdPosition(dog, inCloud);
   }
 }
 
@@ -239,10 +260,13 @@ export function installExpeditionCamp() {
     retreats.set(dog.id, state);
   }, { entityTypes: [YORKIE] });
   system.runInterval(() => {
+    const regular = system.currentTick % STEP_TICKS === 0;
+    if (!regular && ![...retreats.values()].some(state => state.dashing)) return;
     const loaded = new Set();
-    for (const id of ["overworld", "nether", "the_end"]) {
+    for (const id of regular ? ["overworld", "nether", "the_end"] : ["the_end"]) {
       for (const dog of world.getDimension(id).getEntities({ type: YORKIE })) {
         loaded.add(dog.id);
+        if (!regular && !retreats.get(dog.id)?.dashing) continue;
         try {
           updateRetreat(dog, system.currentTick);
         } catch (error) {
@@ -250,8 +274,9 @@ export function installExpeditionCamp() {
         }
       }
     }
+    if (!regular) return;
     for (const id of retreats.keys()) {
       if (!loaded.has(id)) retreats.delete(id);
     }
-  }, STEP_TICKS);
+  }, 1);
 }
