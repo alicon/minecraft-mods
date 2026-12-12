@@ -2413,9 +2413,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     if (lookForFood) {
       // gjUrAO: weigh the climb or descent before leaving the wool route for food.
+      const urgent = player.food <= 8;
       const food = entities.filter(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20))
+        // YbGnpA: unless hunger is urgent, chase backup food only if it brings us closer to the flock.
+        .filter(entity => !sheep || urgent
+          || Math.hypot(...entity.pos.map((value, axis) => value - sheep.pos[axis])) < sheep.distance)
         .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
-      if (food && (!sheep || food.distance + (player.food <= 8 ? 0 : 5) < sheep.distance)) target = food;
+      if (food && (!sheep || food.distance + (urgent ? 0 : 5) < sheep.distance)) target = food;
     }
     if (target?.id !== pursuit?.id) pursuit = undefined;
     if (target?.distance <= LIVESTOCK_HUNT_RANGE) {
