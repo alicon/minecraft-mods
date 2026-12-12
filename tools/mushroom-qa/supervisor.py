@@ -28,9 +28,11 @@ QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 JAVA_JOB = 'com.alicon.mushroom-qa-pool'
 SWITCH_JOB = 'com.alicon.mushroom-switch-supervisor'
 SERVER_JOB = 'com.alicon.mushroom-background-bedrock'
+RETAIL_JOB = 'com.alicon.mushroom-mac-bedrock'
 EXPERIMENT_JOBS = {
     'switch_experiment': (SWITCH_JOB, 'switch-supervisor/source/lane_supervisor.py', 'switch-supervisor/config.json'),
     'java_experiment': (JAVA_JOB, 'dads-beast/pool_supervisor.py', 'dads-beast/pool-config.json'),
+    'retail_experiment': (RETAIL_JOB, 'mac-bedrock/runner.py', 'mac-bedrock/config.json'),
     'server_experiment': (SERVER_JOB, 'background-bedrock/runner.py', 'background-bedrock/config.json'),
 }
 EXPERIMENT_LABELS = {job for job, _, _ in EXPERIMENT_JOBS.values()}

@@ -172,18 +172,17 @@ def install():
     install_runner(source, home)
     agents = Path.home() / "Library/LaunchAgents"
     plist = agents / (LABEL + ".plist")
-    plist.write_bytes(plistlib.dumps({
-        "Label": LABEL, "RunAtLoad": True, "StartInterval": 30, "WorkingDirectory": str(home),
-        "ProgramArguments": ["/usr/bin/python3", str(home / "runner.py")],
-        "StandardOutPath": str(home / "runner.log"), "StandardErrorPath": str(home / "runner.err"),
-    }))
     domain = f"gui/{os.getuid()}"
     service = f"{domain}/{LABEL}"
     installed = subprocess.run(["/bin/launchctl", "print", service], capture_output=True, timeout=8)
     if installed.returncode:
+        plist.write_bytes(plistlib.dumps({
+            "Label": LABEL, "WorkingDirectory": str(home),
+            "ProgramArguments": ["/usr/bin/python3", str(home / "runner.py")],
+            "EnvironmentVariables": {"DEVELOPER_DIR": "/Library/Developer/CommandLineTools"},
+            "StandardOutPath": str(home / "runner.log"), "StandardErrorPath": str(home / "runner.err"),
+        }))
         run("/bin/launchctl", "bootstrap", domain, plist)
-    else:
-        run("/bin/launchctl", "kickstart", service)
 
     control = qa / "meta-supervisor/config.json"
     config = read_json(control)

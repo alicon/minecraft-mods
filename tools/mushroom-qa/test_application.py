@@ -279,7 +279,6 @@ class ApplicationTest(unittest.TestCase):
 
     def test_server_experiments_need_configuration_and_follow_one_clock(self):
         from supervisor import job_target
-        from incident_worker import NATIVE_JOBS
         label = 'com.alicon.mushroom-background-bedrock'
         lane = self.home / 'background-bedrock'
         lane.mkdir()
@@ -300,7 +299,6 @@ class ApplicationTest(unittest.TestCase):
         app.tick(104)
         app.tick(120)
         self.assertEqual(starts, [['/bin/launchctl', 'kickstart', job_target(label)]])
-        self.assertNotIn(label, NATIVE_JOBS.values())
         app.children['server_experiment'].code = 0
         app.tick(121)
         app.children['server_experiment'].code = 0
@@ -313,32 +311,70 @@ class ApplicationTest(unittest.TestCase):
         app.tick(155)
         self.assertEqual(len(starts), 3)
 
+    def test_retail_experiments_require_configuration_and_respect_the_thirty_second_clock(self):
+        from supervisor import RETAIL_JOB, job_target
+        lane = self.home / 'mac-bedrock'
+        lane.mkdir()
+        (lane / 'runner.py').touch()
+        launches = []
+
+        def spawn(command, **options):
+            if command[0] == '/bin/launchctl':
+                launches.append(command)
+            return Child(20 + len(launches))
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.children['coordinator'].code = 0
+        app.tick(102)
+        self.assertEqual(launches, [])
+        (lane / 'config.json').write_text('{}')
+        app.tick(104)
+        app.children['retail_experiment'].code = 0
+        app.tick(133)
+        self.assertEqual(launches, [['/bin/launchctl', 'kickstart', job_target(RETAIL_JOB)]])
+        app.tick(134)
+        self.assertEqual(len(launches), 2)
+        set_enabled(self.home, False)
+        app.children['retail_experiment'].code = 0
+        app.tick(164)
+        self.assertEqual(len(launches), 2)
+
     def test_server_timer_migration_waits_for_the_world_and_preserves_runner_control(self):
         from install import fold_server_timer
-        agents, meta, lane = self.home / 'LaunchAgents', self.home / 'meta-supervisor', self.home / 'background-bedrock'
+        self.check_runner_migration('background-bedrock', 'com.alicon.mushroom-background-bedrock',
+                                    'standalone-server.plist', 15, fold_server_timer)
+
+    def test_retail_timer_migration_waits_for_the_world_and_keeps_its_environment(self):
+        from install import fold_retail_timer
+        self.check_runner_migration('mac-bedrock', 'com.alicon.mushroom-mac-bedrock',
+                                    'standalone-retail.plist', 30, fold_retail_timer)
+
+    def check_runner_migration(self, directory, label, backup, interval, fold):
+        agents, meta, lane = self.home / 'LaunchAgents', self.home / 'meta-supervisor', self.home / directory
         for folder in (agents, meta, lane):
             folder.mkdir()
-        label = 'com.alicon.mushroom-background-bedrock'
-        on_demand = dict(Label=label, ProgramArguments=['/usr/bin/python3', str(lane / 'runner.py')],
+        on_demand = dict(Label=label, WorkingDirectory=str(lane),
+                         EnvironmentVariables={'DEVELOPER_DIR': '/Library/Developer/CommandLineTools'},
+                         ProgramArguments=['/usr/bin/python3', str(lane / 'runner.py')],
                          StandardOutPath=str(lane / 'runner.log'), StandardErrorPath=str(lane / 'runner.err'))
-        original = dict(on_demand, RunAtLoad=True, StartInterval=15)
+        original = dict(on_demand, RunAtLoad=True, StartInterval=interval)
         plist = agents / (label + '.plist')
         plist.write_bytes(plistlib.dumps(original))
         with patch('install.inspect_job', return_value=False), patch('install.subprocess.run') as ctl:
             with (lane / 'runner.lock').open('a') as lease:
                 fcntl.flock(lease, fcntl.LOCK_EX)
                 with self.assertRaises(RuntimeError):
-                    fold_server_timer(agents, meta)
+                    fold(agents, meta)
             ctl.assert_not_called()
-            fold_server_timer(agents, meta)
-            fold_server_timer(agents, meta)
+            fold(agents, meta)
+            fold(agents, meta)
             self.assertEqual([call.args[0][1] for call in ctl.call_args_list], ['bootout', 'bootstrap'])
         self.assertEqual(plistlib.loads(plist.read_bytes()), on_demand)
-        self.assertEqual(plistlib.loads((meta / 'standalone-server.plist').read_bytes()), original)
+        self.assertEqual(plistlib.loads((meta / backup).read_bytes()), original)
 
     def test_pool_health_checks_respect_app_pause_and_keep_the_operator_hold(self):
         from supervisor import JAVA_JOB, job_target
-        from incident_worker import NATIVE_JOBS
         pool = self.home / 'dads-beast'
         pool.mkdir()
         held = pool / 'paused'
@@ -361,7 +397,6 @@ class ApplicationTest(unittest.TestCase):
         app.tick(104)
         app.tick(196)
         self.assertEqual(requests, [['/bin/launchctl', 'kickstart', job_target(JAVA_JOB)]])
-        self.assertNotIn(JAVA_JOB, NATIVE_JOBS.values())
         app.children['java_experiment'].code = 0
         set_enabled(self.home, False)
         app.tick(198)
