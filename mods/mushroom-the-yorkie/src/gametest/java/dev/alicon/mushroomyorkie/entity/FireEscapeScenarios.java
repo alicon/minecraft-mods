@@ -36,6 +36,12 @@ final class FireEscapeScenarios {
 				.thenExecuteAfter(15, () -> {
 					helper.assertTrue(horizontalDistance(dog.position(), absFire) >= 4.3D && !dog.isOnFire(),
 							"Mushroom walked back into the fire while owner stayed at lookout");
+					// A growing fire can advance another block while the owner is still on lookout.
+					BlockPos next = firePos.east();
+					helper.setBlock(next.below(), Blocks.NETHERRACK);
+					helper.setBlock(next, Blocks.FIRE);
+					helper.assertTrue(horizontalDistance(dog.position(), helper.absolutePos(next)) >= 5.0D,
+							"Mushroom stopped without room for the next block to catch fire: " + dog.position());
 					owner.setPos(helper.absoluteVec(Vec3.atBottomCenterOf(assembly)));
 					// A new trail appears in the opposite direction just as the owner reaches safety.
 					dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.RUINED_PORTAL,

@@ -21,7 +21,8 @@ final class MushroomFireEscapeGoal extends Goal {
 	private static final int MIN_SAFE_HOLD_TICKS = 24;
 	private static final double FIRE_MARGIN = 1.6D;
 	private static final double TRIGGER_DISTANCE = 3.8D;
-	private static final double SAFE_CLEARANCE = 5.0D;
+	// Leave a five-block gap even if the next block catches fire while we wait.
+	private static final double SAFE_CLEARANCE = 6.0D;
 	private static final double OWNER_SAFE_CLEARANCE = 4.1D;
 	private static final double FIRE_MARGIN_SQR = FIRE_MARGIN * FIRE_MARGIN;
 	private static final double ESCAPE_SPEED = 1.45D;
@@ -71,8 +72,7 @@ final class MushroomFireEscapeGoal extends Goal {
 		if (hazards.isEmpty()) {
 			return false;
 		}
-		double dogClearance = nearestHorizontalDistance(this.dog.position(), hazards);
-		if (dogClearance < SAFE_CLEARANCE || this.safeHoldTicks < MIN_SAFE_HOLD_TICKS) {
+		if (!this.onClearTile(hazards) || this.safeHoldTicks < MIN_SAFE_HOLD_TICKS) {
 			return true;
 		}
 		return this.dog.getOwner() instanceof Player owner && owner.level() == level && owner.isAlive()
@@ -106,7 +106,7 @@ final class MushroomFireEscapeGoal extends Goal {
 		List<BlockPos> hazards = scanFires(level, this.dog.blockPosition(), true);
 		boolean burning = this.dog.isOnFire();
 		double currentClearance = nearestHorizontalDistance(this.dog.position(), hazards);
-		if (!burning && currentClearance >= SAFE_CLEARANCE
+		if (!burning && this.onClearTile(hazards)
 				&& MushroomExpeditionFooting.standable(level, this.dog, this.dog.blockPosition())) {
 			this.safeHoldTicks++;
 			this.destination = this.dog.blockPosition();
@@ -134,6 +134,11 @@ final class MushroomFireEscapeGoal extends Goal {
 			return;
 		}
 		this.tryReachOpenGround(level, hazards, currentClearance);
+	}
+
+	// Navigation finishes on the selected tile, often a fraction short of its center.
+	private boolean onClearTile(List<BlockPos> hazards) {
+		return nearestHorizontalDistance(Vec3.atBottomCenterOf(this.dog.blockPosition()), hazards) >= SAFE_CLEARANCE;
 	}
 
 	private boolean destinationStillValid(ServerLevel level, BlockPos pos, List<BlockPos> hazards, boolean burning) {
