@@ -7,6 +7,7 @@ that isn't already watched. A watcher exits by itself when its run finishes.
 """
 
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,13 @@ def status_paths(qa_home):
                 yield from job.glob('reports/expedition-survival.*/status')
     else:
         for root in ('bench/runs', 'mac-java-reports', 'dojo'):
-            yield from (qa_home / root).glob('**/status')
+            # A report is a leaf. Its screenshots and archived worlds can
+            # contain millions of files but never another live client.
+            for folder, children, files in os.walk(qa_home / root):
+                if 'status' in files:
+                    yield Path(folder) / 'status'
+                if os.path.basename(folder).startswith('expedition-survival.') or 'live-view-enabled' in files:
+                    children.clear()
 
 
 def running_reports(qa_home=QA_HOME, max_age=86400):
@@ -139,14 +146,26 @@ def publish_status(qa_home, watching, started_at, *, scan_ms, max_watchers, budg
         return False
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--scan', type=float, default=3)
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
     parser.add_argument('--max', type=int, default=12, help='most watchers at once')
     parser.add_argument('--every', default='12')
     parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', budget.FAST_MODEL))
-    args = parser.parse_args()
+    parser.add_argument('--until-idle', action='store_true', help='return control to the QA app when no games remain')
+    args = parser.parse_args(argv)
+    brain = args.qa_home / 'brain'
+    brain.mkdir(parents=True, exist_ok=True)
+    with (brain / 'watch-all.lock').open('a') as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        watch_games(args)
+
+
+def watch_games(args):
     watching = {}
     started_at = {}
     while True:
@@ -155,28 +174,27 @@ def main():
             if process.poll() is not None:
                 del watching[report]
                 started_at.pop(report, None)
-        for report in running_reports(args.qa_home):
-            if report in watching or len(watching) >= args.max:
-                continue
-            with (report / 'watcher.out').open('a') as log:
-                process = subprocess.Popen([sys.executable, str(HERE / 'watch.py'), '--report', str(report),
-                                            '--every', args.every, '--model', args.model],
-                                           stdout=log, stderr=subprocess.STDOUT)
-            watching[report] = process
-            started_at[report] = time.time()
-            print(f'watching {report.name} ({len(watching)} live)', flush=True)
-        for report in running_switch_reports(args.qa_home):
-            if report in watching or len(watching) >= args.max:
-                continue
-            with (report / 'watcher.out').open('a') as log:
-                process = subprocess.Popen([sys.executable, str(HERE / 'switch_watch.py'), '--report', str(report),
-                                            '--every', args.every, '--model', args.model],
-                                           stdout=log, stderr=subprocess.STDOUT)
-            watching[report] = process
-            started_at[report] = time.time()
-            print(f'watching switch {report.name} ({len(watching)} live)', flush=True)
+        paused = args.until_idle and (args.qa_home / 'meta-supervisor/application-paused').is_file()
+        if not paused:
+            for discover, script in ((running_reports, 'watch.py'), (running_switch_reports, 'switch_watch.py')):
+                for report in discover(args.qa_home):
+                    if report in watching or len(watching) >= args.max:
+                        continue
+                    try:
+                        log = (report / 'watcher.out').open('a')
+                    except FileNotFoundError:
+                        continue  # The completed game was archived during discovery.
+                    with log:
+                        process = subprocess.Popen([sys.executable, str(HERE / script), '--report', str(report),
+                                                    '--every', args.every, '--model', args.model],
+                                                   stdout=log, stderr=subprocess.STDOUT)
+                    watching[report] = process
+                    started_at[report] = time.time()
+                    print(f'watching {report.name} ({len(watching)} live)', flush=True)
         scan_ms = (time.monotonic() - scan_started) * 1000.0
         publish_status(args.qa_home, watching, started_at, scan_ms=scan_ms, max_watchers=args.max)
+        if args.until_idle and not watching:
+            return
         time.sleep(args.scan)
 
 
