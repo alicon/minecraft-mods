@@ -124,6 +124,7 @@ class PublishBedrockReleaseTests(unittest.TestCase):
 
         workflow = (REPO / ".github/workflows/publish-bedrock.yml").read_text(encoding="utf-8")
         self.assertIn("scripts/publish-bedrock-release.py", workflow)
+        self.assertIn("npm --prefix tools/bedrock ci", workflow)
         self.assertIn(PINNED_BDS_ARCHIVE, workflow)
         self.assertIn(PINNED_BDS_SHA256, workflow)
         self.assertIn("workflow_dispatch:", workflow)

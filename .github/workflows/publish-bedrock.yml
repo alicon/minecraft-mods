@@ -38,6 +38,10 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
+      - name: Install Bedrock Creator Tools and check scripts
+        run: |
+          npm --prefix tools/bedrock ci
+          npm --prefix tools/bedrock run check
       - name: Download Bedrock Dedicated Server 1.26.70.3
         run: |
           curl --fail --silent --show-error --location --retry 2 --max-time 120 \
