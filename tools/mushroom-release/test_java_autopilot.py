@@ -37,6 +37,46 @@ class ComparisonRuntimeTest(unittest.TestCase):
             self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, priority=True), expected)
             prepare.assert_called_once_with(home, 'base', ['candidate'])
 
+    def test_live_comparison_recovers_evicted_arms_from_matching_inputs_only(self):
+        with (TemporaryDirectory() as directory,
+              patch.object(java_autopilot, 'LinuxBenchmark') as benchmark,
+              patch.object(java_autopilot, 'catalog'),
+              patch.object(java_autopilot, 'prepare_linux_revisions') as prepare):
+            home = Path(directory)
+            work = home / 'comparison'
+            release.save(release.pool_config(home), {'linux_benchmark': {}})
+            release.save(home / 'releases/production-linux-java.json', {'revision': 'live'})
+            expected = {'portal': {'pairs': 5}}
+            release.save(work / 'summary.json', expected)
+            inputs = {'bridge_sha256': 'bridge', 'baritone_sha256': 'baritone'}
+            installed = {'candidate': inputs, 'live': inputs}
+            benchmark.return_value.worker.side_effect = lambda _, revision: installed.get(revision)
+            candidate = {'based_on': 'base', 'revision': 'candidate',
+                         'before_pin': {'exact_revision': 'base', 'walking_profile': inputs}}
+            evidence = {'stages': [], **inputs}
+
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence), expected)
+            prepare.assert_not_called()
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, priority=True), expected)
+            prepare.assert_called_once_with(home, 'candidate', ['base'])
+            prepare.reset_mock()
+            del installed['candidate']
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, priority=True), expected)
+            prepare.assert_called_once_with(home, 'live', ['base', 'candidate'])
+            prepare.reset_mock()
+
+            for key in inputs:
+                installed['live'] = {**inputs, key: 'different'}
+                with self.assertRaises(RuntimeError):
+                    java_autopilot.compare(home, work, candidate, evidence, priority=True)
+            installed['candidate'] = inputs
+            for previous in ({}, {'exact_revision': 'other', 'walking_profile': inputs},
+                             {'exact_revision': 'base', 'walking_profile': {**inputs, 'bridge_sha256': 'old'}}):
+                with self.assertRaises(RuntimeError):
+                    java_autopilot.compare(home, work, {**candidate, 'before_pin': previous}, evidence, priority=True)
+            prepare.assert_not_called()
+            self.assertEqual(release.load(work / 'summary.json'), expected)
+
     def test_restarts_a_missing_arm_and_keeps_the_previous_local_record(self):
         with TemporaryDirectory() as directory, \
                 patch.object(java_autopilot, 'admit_workers') as admit, \
