@@ -106,6 +106,11 @@ def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now, snapshot=None
         replay = [r for r in items if r['state'] in ('awaiting-replay', 'needs-replay')]
         lines.append(f'- Backlog · {len(items)} open · {len(overdue)} overdue · {len(held)} held or blocked · '
                      f'{len(replay)} need replay. Inventory at {snapshot.get("as_of", "last scan")}.')
+        closed = [c for c in snapshot.get('history', []) if c.get('check_pr') and c.get('owner')
+                  and not c.get('decision')]
+        if closed:
+            lines.append(f"- PR closures awaiting review · {len(closed)} · " +
+                         ', '.join(f"#{c['number']} (PR #{c['check_pr']})" for c in closed[:5]))
         for name, g in sorted(snapshot.get('effort', {}).items()):
             elapsed = g['median_resolution_s']
             time_label = 'pending' if elapsed is None else f'{elapsed / 60:.1f} min'
