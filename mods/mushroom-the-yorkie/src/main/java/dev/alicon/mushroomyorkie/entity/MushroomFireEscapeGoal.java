@@ -21,7 +21,8 @@ final class MushroomFireEscapeGoal extends Goal {
 	private static final int MIN_SAFE_HOLD_TICKS = 24;
 	private static final double FIRE_MARGIN = 1.6D;
 	private static final double TRIGGER_DISTANCE = 3.8D;
-	private static final double SAFE_CLEARANCE = 5.0D;
+	// Leave a five-block gap even if the next block catches fire while we wait.
+	private static final double SAFE_CLEARANCE = 6.0D;
 	private static final double OWNER_SAFE_CLEARANCE = 4.1D;
 	private static final double FIRE_MARGIN_SQR = FIRE_MARGIN * FIRE_MARGIN;
 	private static final double ESCAPE_SPEED = 1.45D;
