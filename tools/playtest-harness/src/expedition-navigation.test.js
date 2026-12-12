@@ -5747,6 +5747,33 @@ test('a creeper at fourteen blocks diverts the next scouting walk before the fus
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
 });
 
+test('ohSDdb: flee west along the beach to gain ground on both the skeleton and the zombies', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const entities = [
+    { id: 430, type: 'minecraft:skeleton', hostile: true, pos: [1003.18, 68, 417.3] },
+    { id: 431, type: 'minecraft:creeper', hostile: true, pos: [1007.56, 67.14, 418.47] },
+    { id: 333, type: 'minecraft:zombie', hostile: true, pos: [1002.33, 68, 434.37] },
+    { id: 332, type: 'minecraft:zombie', hostile: true, pos: [1001.52, 68, 437.71] },
+  ];
+  const player = { position: { x: 997.075, y: 69.466, z: 422.382 }, health: 16, timeOfDay: 14317,
+    threats: [{ id: 430, type: 'minecraft:skeleton', distance: 8, lineOfSight: true }] };
+  const cells = [422, 423, 424, 425, 426].flatMap(z =>
+    Array.from({ length: 8 }, (_, i) => cell(990 + i, i === 0 && z === 422 ? 67 : 68, z, 'sand')));
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      return { arrived: true, position: args.pos };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.deepEqual(walks, [[990, 68, 422]]);
+});
+
 test('LBTaby: retreat sideways when a spider and skeleton block the way away from a zombie', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const entities = [
