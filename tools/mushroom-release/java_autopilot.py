@@ -337,20 +337,32 @@ def compare(home, work, candidate, evidence, *, priority=False):
     scope = catalog(home)
     settings = release.load(release.pool_config(home))['linux_benchmark']
     worker = LinuxBenchmark(settings)
-    base_runtime = worker.worker('runtime', previous)
-    if not base_runtime:
-        if not priority:
+    # Only a live plan may restore an evicted arm. A historical plan waits
+    # for cached runtimes, even if it already has some scored pairs.
+    runtimes = {}
+    for revision in (previous, current):
+        runtimes[revision] = worker.worker('runtime', revision)
+        if not priority and not runtimes[revision]:
             return results
-        raise RuntimeError('The saved Linux comparison runtime is unavailable')
-    if not worker.worker('runtime', current):
-        # Historical pairs can use spare capacity while both runtimes are
-        # cached. Only a live comparison can rebuild an evicted runtime.
-        if not priority:
-            return results
-        if (base_runtime['bridge_sha256'], base_runtime.get('baritone_sha256')) != (
-                evidence['bridge_sha256'], evidence['baritone_sha256']):
+    missing = [revision for revision, runtime in runtimes.items() if not runtime]
+    if missing:
+        inputs = ('bridge_sha256', 'baritone_sha256')
+        if previous in missing:
+            pin = candidate.get('before_pin') or {}
+            profile = pin.get('walking_profile') or {}
+            if pin.get('exact_revision') != previous or any(profile.get(k) != evidence[k] for k in inputs):
+                raise RuntimeError('Cannot reconstruct the exact previous comparison inputs')
+        # Reuse the surviving arm, or the Linux production runtime if both
+        # were evicted. Only the toolchain is shared. Git supplies each SHA.
+        source = next((rev for rev, runtime in runtimes.items() if runtime), None)
+        if not source:
+            source = release.load(home / 'releases/production-linux-java.json', {}).get('revision')
+            if source and source not in runtimes:
+                runtimes[source] = worker.worker('runtime', source)
+        donor = runtimes.get(source)
+        if not donor or any(donor.get(k) != evidence[k] for k in inputs):
             raise RuntimeError('The exact changed bridge runtime must be staged on Linux')
-        prepare_linux_revisions(home, previous, [current])
+        prepare_linux_revisions(home, source, missing)
     for name in evidence['stages']:
         if results.get(name, {}).get('complete'):
             continue
