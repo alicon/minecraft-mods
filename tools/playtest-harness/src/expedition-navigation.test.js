@@ -1553,6 +1553,19 @@ test('a quarry stair skips leaf litter above headroom and still removes the soli
     { landing: [318, 68, 288], clear: [[318, 69, 288], [318, 68, 288]] });
 });
 
+test('a quarry can cut through a terracotta cap and stand on the next layer (B7X9kU)', async () => {
+  const { quarryStep, quarryLandingIsClear } = await import('./expedition-navigation.mjs');
+  const from = [121, 107, 203];
+  const floor = cell(122, 105, 203, 'terracotta');
+  const bank = [floor, cell(122, 106, 203, 'orange_terracotta'), cell(122, 107, 203)];
+  const landing = [122, 106, 203];
+  assert.deepEqual(quarryStep(bank, from, undefined, []),
+    { landing, clear: [[122, 107, 203], landing] });
+  assert.equal(quarryLandingIsClear([floor], landing), true);
+  assert.equal(quarryStep([...bank, cell(122, 108, 203, 'red_sand')], from, undefined, []), null);
+  assert.equal(quarryStep([...bank, cell(122, 106, 204, 'water')], from, undefined, []), null);
+});
+
 test('a stone kit quarry takes the stair that cuts recipe stone', async () => {
   const { quarryStep } = await import('./expedition-navigation.mjs');
   const start = [457, 59, 666];
