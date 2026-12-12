@@ -80,6 +80,7 @@ const FIELD_CAMP_WORK_END = 11_500;
 const CAMP_FURNACE_HANDLING_TICKS = 200;
 const SWIM_STROKE_TICKS = 14;
 const SWIM_TICKS_PER_BLOCK = 8;
+const WALK_TICKS_PER_BLOCK = 5;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
   'minecraft:cow': 'minecraft:beef',
@@ -1989,11 +1990,15 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         const dx = waypoint[0] + 0.5 - player.position.x;
         const dz = waypoint[1] + 0.5 - player.position.z;
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-        // pHWCkK: shorten strokes to nearby waypoints in water so the next stroke can turn from the right column.
-        const ticksToWaypoint = Math.ceil(Math.hypot(dx, dz) * SWIM_TICKS_PER_BLOCK);
-        const shortStroke = player.inWater && ticksToWaypoint < SWIM_STROKE_TICKS && cells?.some(({ x, y, z, b }) =>
-          x === waypoint[0] && y === route.surface && z === waypoint[1] && isWaterColumnBlock(b));
-        const ticks = shortStroke ? ticksToWaypoint : SWIM_STROKE_TICKS;
+        const distanceToWaypoint = Math.hypot(dx, dz);
+        let ticks = SWIM_STROKE_TICKS;
+        if (distanceToWaypoint * SWIM_TICKS_PER_BLOCK < SWIM_STROKE_TICKS) {
+          const target = cells?.find(({ x, y, z }) => x === waypoint[0] && y === route.surface && z === waypoint[1]);
+          // 7ZYvLv: when already standing at the bank's edge, walk just to the nearby dry block.
+          if (overWater && hasDrySupport(target?.b)) ticks = Math.ceil(distanceToWaypoint * WALK_TICKS_PER_BLOCK);
+          // pHWCkK: shorten strokes in water so the next stroke can turn from the right column.
+          if (player.inWater && isWaterColumnBlock(target?.b)) ticks = Math.ceil(distanceToWaypoint * SWIM_TICKS_PER_BLOCK);
+        }
         await action('move', { yaw, forward: true, jump: player.inWater, ticks });
         const advanced = await action('observe');
         if (!advanced?.position) return false;
