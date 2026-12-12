@@ -272,7 +272,7 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
     return readFile(join(cancels, handle), 'utf8').then(() => true, () => false);
   }
 
-  return async function runAtBoundary(action) {
+  return async function runAtBoundary(action, lastArrival = 0) {
     // ptqbo4: keep the current driver through reserved work, including the check after aiming at a dugout floor.
     if (busy || controllerWheelReason()) return false;
     busy = true;
@@ -289,6 +289,11 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
         if (prior || !Number.isFinite(request.at) || Math.abs(Date.now() - request.at) > MAX_QUEUE_AGE_MS
             || await cancelled(handle)) {
           await status('cancelled', { error: prior ? 'Controller restarted' : 'Cancelled or expired' });
+          continue;
+        }
+        // o8oEDS: a walk that finished while the watcher was planning can leave its waypoint behind us.
+        if (request.name === 'go_to' && request.at < lastArrival) {
+          await status('cancelled', { error: 'A walk finished. Choose a waypoint from the new position.' });
           continue;
         }
         if (!Object.hasOwn(skills, request.name) || !request.args || typeof request.args !== 'object'

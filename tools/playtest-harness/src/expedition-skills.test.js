@@ -158,3 +158,28 @@ test('the explicit retreat skill succeeds when the native bridge reaches cover',
   assert.deepEqual(calls.at(0), ['cover_retreat', { pos: [1, 64, 3], exposureTicks: 1 }]);
   assert.deepEqual(calls.at(-1), ['cover_retreat', { disarm: true }]);
 });
+
+test('o8oEDS discards queued walking directions after reaching a new viewpoint', async t => {
+  const { openSkillMailbox } = await import('./expedition-skills.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-skills-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const calls = [];
+  const run = await openSkillMailbox(report, () => {}, {
+    go_to: async (_, args) => calls.push(args.x),
+    eat: async () => calls.push('eat'),
+  });
+  const arrival = Date.now() - 1000;
+  const send = async (name, at, x) => {
+    const handle = x.toString(16).padStart(32, '0');
+    const root = join(report, 'skill-api');
+    await writeFile(join(root, 'requests', handle), JSON.stringify({ name, at, args: { x, y: 63, z: 34 } }));
+    await run(() => assert.fail('unexpected bridge request'), arrival);
+    return JSON.parse(await readFile(join(root, 'statuses', handle), 'utf8'));
+  };
+  const stale = await send('go_to', arrival - 1_888, 151);
+  assert.equal(stale.state, 'cancelled');
+  assert.match(stale.error, /new position/);
+  assert.equal((await send('eat', arrival - 500, 0)).state, 'succeeded');
+  assert.equal((await send('go_to', arrival + 500, 187)).state, 'succeeded');
+  assert.deepEqual(calls, ['eat', 187]);
+});
