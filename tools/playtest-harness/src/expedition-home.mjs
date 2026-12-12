@@ -5960,6 +5960,19 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   assert.equal((await action('place_block', { pos: plan.cap }))?.blockAtPos, material,
     'Could not close the top of the emergency dugout');
   await report?.('Closed the roof of the dugout. Waiting inside for daylight.');
+  // z3Du5E: sprinting in a sealed shaft only burns food. Restore evasion before opening the roof.
+  const evade = (await action('set_reflexes'))?.evadeCreepers;
+  let health;
+  try {
+    if (evade) await action('set_reflexes', { evadeCreepers: false });
+    health = await waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait });
+  } finally {
+    if (evade) await action('set_reflexes', { evadeCreepers: true });
+  }
+  return climbOutOfDugout(action, plan, health, wait);
+}
+
+async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
   let coveredHealth;
   let sawNight = !waitThroughNight;
   let triedLight = false;
@@ -5992,7 +6005,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
         return { ...threat, distance };
       }).filter(isImmediateShelterThreat);
     }
-    if (daylight && !nearby.length) break;
+    if (daylight && !nearby.length) return coveredHealth;
     assert.ok(Number.isFinite(hidden.gameTime) && Number.isFinite(hidden.timeOfDay),
       'The player has no readable Overworld clock in the emergency dugout');
     // aoBWoq: a slow night spent nearly every poll before sunrise. Give nearby mobs time to clear in world ticks.
@@ -6018,7 +6031,8 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       triedLight = true;
       try {
         if (await hold(action, 'minecraft:torch', { allowConsumed: true })) {
-          const support = [x, plan.floor[1] - 1, z];
+          const [x, y, z] = plan.floor;
+          const support = [x, y - 1, z];
           await action('interact_block', { pos: support, face: 'up' }, { allowPillar: false, retryOutOfRange: false });
         }
       } catch (error) {
@@ -6029,6 +6043,10 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     action.reportStationary?.('shelter', hidden.gameTime);
     await wait(2_500);
   }
+}
+
+async function climbOutOfDugout(action, plan, coveredHealth, wait) {
+  let footing = plan.floor;
   assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
