@@ -8615,6 +8615,40 @@ test('kEsenm: a missed sheep chase does not return to the ledge it fell from', a
   assert.ok(surveyedLanding);
 });
 
+test('Hxcq4A: a blocked hunt follows the detour around low branches to the animal', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const chicken = { id: 454, type: 'minecraft:chicken', pos: [78.78, 110, 113.5] };
+  const cells = [cell(81, 108, 110), cell(81, 111, 110, 'spruce_leaves'),
+    cell(80, 109, 110), cell(80, 111, 110, 'spruce_leaves'),
+    cell(80, 109, 111), cell(80, 111, 111, 'spruce_leaves')];
+  for (let x = 78; x <= 81; x++) cells.push(cell(x, 108, 109));
+  for (let z = 110; z <= 112; z++) cells.push(cell(78, 109, z));
+  let position = { x: 82.5, y: 109, z: 109.5 };
+  let direct = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [chicken] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 13, position,
+        crosshair: { type: 'miss' } };
+      case 'look': return {};
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        if (args.entityId === chicken.id) {
+          assert.equal(++direct, 1, 'Do not run straight back into the same ledge');
+          position = { x: 81.3, y: 109, z: 110.7 };
+          return { arrived: false, reason: 'blocked by minecraft:grass_block at 80,109,111 (feet)' };
+        }
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(position) };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, chicken, () => false, () => position.z < 112);
+  assert.deepEqual(position, { x: 78.5, y: 110, z: 112.5 });
+});
+
 test('X2rVd5: a blocked livestock chase near lava stays on surveyed footing', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const chicken = { id: 7252, type: 'minecraft:chicken', pos: [5.5, 65, 0.5] };

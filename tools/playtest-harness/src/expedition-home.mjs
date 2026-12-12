@@ -428,7 +428,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   const visited = [];
   const rejectedSteps = new Set();
   const approachRange = 1.65;
-  let routeAroundDrop = false;
+  let useSurveyedRoute = false;
   let blockedApproaches = 0;
   let plantClearances = 0;
   const findPrey = async () => (await action('get_entities', { type: animal.type, radius: 16 }))
@@ -442,11 +442,11 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const lowerGround = before?.position && before.position.y - present.pos[1] > 1;
     if (before && (before.dead || before.inWater || before.onGround === false)) return false;
     // A nearby animal can be below a cliff with no direct descent.
-    const directChase = !lowerGround && !routeAroundDrop;
+    const directChase = !lowerGround && !useSurveyedRoute;
     const movement = directChase
       ? await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 }) : null;
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
-    routeAroundDrop ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
+    useSurveyedRoute ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
     // The movement tolerance is tighter than the native attack reach.
     const aimed = await aimAtEntity(action, animal.id);
     if (canContinue && !await canContinue()) return false;
@@ -455,7 +455,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (!player?.inWorld || player.dead || player.health < 8) return false;
       // kEsenm: if a missed chase dropped us off a ledge, check for a dry route from the landing.
       if (directChase && before?.position && player.position && before.position.y - player.position.y > 1) {
-        routeAroundDrop = true;
+        useSurveyedRoute = true;
       }
       const hit = player.crosshair;
       // OXzo9w: clear verified headroom above our footing even when the animal is uphill.
@@ -476,13 +476,13 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       visited.push(start);
       let volume;
       let exactTargets;
-      if (routeAroundDrop || (livestock && movement?.reason?.startsWith('blocked by '))) {
+      if (useSurveyedRoute || (livestock && movement?.reason?.startsWith('blocked by '))) {
         volume = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });
         if (!volume?.cells || volume.stats?.unloadedChunks) return false;
         // X2rVd5: a blocked pursuit beside lava needs surveyed footing for the rest of the chase.
-        routeAroundDrop ||= volume.cells.some(cell => cell.b === 'minecraft:lava');
+        useSurveyedRoute ||= volume.cells.some(cell => cell.b === 'minecraft:lava');
       }
-      if (routeAroundDrop) {
+      if (useSurveyedRoute) {
         const [x, y, z] = target.pos;
         exactTargets = volume.cells.filter(cell => hasDrySupport(cell.b)
           && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= approachRange)
@@ -503,9 +503,9 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
         }
         return false;
       }
-      // WvzFnK: stick to surveyed footing after taking a detour around a drop.
-      // The animal can jump back into range while the drop is still in the way.
-      routeAroundDrop ||= Boolean(lowerGround);
+      // Hxcq4A, WvzFnK: follow the detour around a blockage or drop. Turning straight
+      // back toward the animal after the first step can undo that step.
+      useSurveyedRoute ||= Boolean(lowerGround || volume);
       continue;
     }
     blockedApproaches = 0;
