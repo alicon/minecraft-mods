@@ -1,5 +1,6 @@
 import { setTimeout } from 'node:timers/promises';
 import { breakVisible, clearPickupLeaves, quarryCraftingSupplies, WOOD_LOGS } from './expedition-home.mjs';
+import { withControllerWheel } from './expedition-wheel.mjs';
 
 const TABLE = 'minecraft:crafting_table';
 const hasTable = stock => stock.slots.some(stack => stack.id === TABLE);
@@ -37,6 +38,11 @@ export async function recoverOrReplaceWorkbench(action, pos, replace) {
 export async function recoverWorkbench(action, pos) {
   if (hasTable(await action('get_inventory'))) return true;
   if (!safeToPack(await action('observe'))) return false;
+  // dmqXUa: finish breaking and collecting the workbench before switching tasks.
+  return withControllerWheel('packing the workbench', () => breakAndCollectWorkbench(action, pos));
+}
+
+async function breakAndCollectWorkbench(action, pos) {
   let removed = await breakVisible(action, pos);
   if (interrupted(removed)) return false;
   if (!removed?.broken) {

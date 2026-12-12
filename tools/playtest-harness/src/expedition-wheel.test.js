@@ -83,6 +83,44 @@ test('20T3fI: finish the verified timber harvest and collect its drops before yi
   assert.equal(await yieldIfAsked(), true);
 });
 
+test('dmqXUa: finish picking up the workbench before switching tasks', async t => {
+  const { recoverWorkbench } = await import('./expedition-workbench.mjs');
+  const { watcherWheel, requestName } = await import('./expedition-wheel.mjs');
+  const report = await fixture(t);
+  const pending = join(report, requestName);
+  const at = '2026-12-12T09:03:00.053Z';
+  const request = id => writeFile(pending, JSON.stringify({ id, at }));
+  const yieldIfAsked = watcherWheel(report, { now: () => Date.parse(at), log: () => {}, wait: () => rm(pending) });
+  const pos = [4, 72, -19];
+  const table = { id: 'minecraft:crafting_table', count: 1 };
+  const slots = [];
+  let crosshair;
+  const action = async (name, args) => {
+    assert.equal(await yieldIfAsked(), false, 'handed off before collecting the table');
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: 6.26, y: 72, z: -17.55 }, crosshair };
+      case 'look':
+        // Leaves hid the center and top. The near face was visible at 38 degrees.
+        crosshair = args.pitch > 30 ? { pos, block: table.id } : { pos: [5, 73, -19], block: 'minecraft:oak_leaves' };
+        return {};
+      case 'break_block':
+        await request('back-out-of-leaves');
+        return { broken: true, ticks: 82 };
+      case 'go_to':
+        assert.deepEqual(args.pos, pos);
+        slots.push(table);
+        return { arrived: false, reason: 'blocked by minecraft:oak_leaves at 4,73,-19 (head)' };
+      case 'get_blocks': return { cells: [{ b: 'minecraft:oak_leaves' }] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recoverWorkbench(action, pos), true);
+  await request('fresh');
+  assert.equal(await yieldIfAsked(), true);
+});
+
 test('continuous heartbeats cannot extend the raw wheel time limit', async t => {
   const { watcherWheel } = await import('./expedition-wheel.mjs');
   const report = await fixture(t);
