@@ -35,6 +35,19 @@ class Inventory(unittest.TestCase):
         stream = iter(responses)
         return b.refresh(self.home, self.out, self.home, lambda *args: next(stream), self.now, force=True)
 
+    def test_sampler_reports_verified_application_even_after_judgment_exits(self):
+        local = b.local_state(self.home, [])
+        pin = local['pins']['mac-supervisor'] = dict(pid=7321)
+        with patch.object(b, 'local_state', return_value=local), patch.object(b.os, 'getppid', return_value=1):
+            def sample():
+                self.now += 1
+                return self.refresh(page([]), page([], name='pullRequests'))['samples'][-1]
+            self.assertEqual(7321, sample()['supervisor'])
+            pin['pid'] = 9132
+            self.assertEqual(9132, sample()['supervisor'])
+            pin['pid'] = None
+            self.assertIsNone(sample()['supervisor'])
+
     def test_unlabelled_failure_reports_rank_distinct_runs_without_storing_comment_text(self):
         root = 'https://github.com/alicon/minecraft-mods/actions/runs/'
         body = f'[Baseline failure archive]({root}101/artifacts/3) and [candidate failure archive]({root}102)'

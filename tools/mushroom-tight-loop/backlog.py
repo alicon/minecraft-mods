@@ -277,7 +277,7 @@ def local_state(home, branches):
                                                 for key, path in files.items()})
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        pins['mac-supervisor'] = dict(revision=receipt['revision'], at=receipt.get('at'),
+        pins['mac-supervisor'] = dict(revision=receipt['revision'], at=receipt.get('at'), pid=pid if live else None,
                                       installed=receipt['revision'] if live else None, files=receipt.get('files'))
     return dict(visual=visual, claims=claims, rigs=rigs, checkouts=checkouts, pins=pins)
 
@@ -612,7 +612,10 @@ def reconcile(home, repo, call, old, now, directory):
     play = digest.play_totals(digest.recent_ledger(home / 'tight-loop/ledger.jsonl', as_of))
     # Keep a week of bounded per-scan receipts so a restart cannot erase the unattended proof.
     heartbeat = read(home / 'tight-loop/heartbeat.json')
-    sample = dict(at=now, supervisor=os.getppid(), mode=settings.get('mode', 'observe'),
+    # The one-shot judgment process exits while the observer is still fetching GitHub.
+    # Its parent can already be launchd. Use the verified current app or record an unknown PID.
+    supervisor = local['pins'].get('mac-supervisor', {}).get('pid')
+    sample = dict(at=now, supervisor=supervisor, mode=settings.get('mode', 'observe'),
                   issues=len(items), missing_owners=sum(not r['owner'] for r in items),
                   overdue=sum(r['review_at'] <= now for r in items),
                   workers=len(heartbeat.get('workers', {})), heartbeat=heartbeat.get('at'),
