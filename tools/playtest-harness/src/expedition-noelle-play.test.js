@@ -637,6 +637,32 @@ test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
   ]);
 });
 
+test('RDu2v1: meet Mushroom at the water’s edge before running all the way home', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [-32, 78, -80];
+  let returning = false;
+  let caughtUp = false;
+  helpers.wait = async () => {
+    if (!returning || caughtUp) return;
+    assert.ok(state.player[0] < -14 && state.player[0] > -20, 'wait on dry ground close to the pond');
+    state.dog = [-15.2, 78, -80];
+    caughtUp = true;
+  };
+  const play = async (name, args) => {
+    if (name === 'go_to' && args.pos[0] === home[0]) {
+      assert.ok(caughtUp, 'do not leave the dog on the other side of the pond');
+    }
+    const result = await action(name, args);
+    if (name === 'go_to' && args.pos[0] === -4) returning = true;
+    if (returning && !caughtUp) state.dog = [-4.92, 78, -76.78];
+    return result;
+  };
+  assert.equal(await playLikeNoelle(play, UUID, home, 'pond-swim', helpers), true);
+  assert.ok(caughtUp);
+  assert.deepEqual(state.walks.at(-2), home);
+});
+
 test('hgCp9C: Noelle waits for Mushroom to reach each bank before walking on', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
@@ -737,7 +763,10 @@ for (const stall of pondStalls) test(`${stall.trial}: Noelle leads stalled Mushr
     if (name === 'go_to' && meetings.length) {
       assert.deepEqual(meetings, [scentStop]);
       assert.equal(slot, food.slot, 'show Mushroom the mutton before walking away');
-      if (args.pos[0] === home[0]) assert.deepEqual(state.player, center, 'the swim back still goes through the pond');
+      if (args.pos[0] === home[0]) {
+        assert.deepEqual(state.walks.at(-2), center, 'the swim back still goes through the pond');
+        assert.deepEqual(state.player, [63, 71, 160], 'meet on the dry bank first');
+      }
     }
     const result = await action(name, args);
     if (name === 'go_to' && args.pos[0] === farBank[0] && ++visits === 1) state.dog = scentStop;

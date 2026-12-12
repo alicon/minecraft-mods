@@ -456,7 +456,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
         }),
       });
     };
-    const farBank = offset(home, [28, 0, 0]);
+    const farBank = offset(home, [FAR_POND_EDGE + 3, 0, 0]);
     const pondCenter = offset(home, POND);
     // Wait for Mushroom on the destination bank, whether he swims or takes the dry path around.
     for (const waypoint of [offset(home, [16, 0, 0]), pondCenter, farBank]) {
@@ -465,7 +465,11 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     if (!await waitOnBank(farBank, x => x >= home[0] + FAR_POND_EDGE)) {
       throw new Error('Mushroom did not make it across the pond');
     }
-    if (!await walk(action, pondCenter, wait) || !await walk(action, home, wait)) {
+    // RDu2v1: stop on the near bank to let Mushroom catch up before running home.
+    const nearBank = offset(home, [NEAR_POND_EDGE - 3, 0, 0]);
+    if (!await walk(action, pondCenter, wait) || !await walk(action, nearBank, wait)
+        || !await waitOnBank(nearBank, x => x < home[0] + NEAR_POND_EDGE)
+        || !await walk(action, home, wait)) {
       throw new Error('Noelle could not return to the home bank');
     }
     if (!await waitOnBank(home, x => x < home[0] + NEAR_POND_EDGE)) {
