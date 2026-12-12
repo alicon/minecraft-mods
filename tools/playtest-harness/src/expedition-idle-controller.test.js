@@ -273,6 +273,32 @@ test('rAlSVd: the bridge accepts the walk to a sapling just beyond camp', async 
   assert.deepEqual(result, { job: 'gather', arrived: true, item: drop.item.id, gathered: 1 });
 });
 
+test('onj3Fb: step down for a nearby sapling only with a dry way back', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(8074, { timeOfDay: 8074, position: { x: -41.657, y: 74, z: 179.510 } });
+  const drop = { id: 2652, pos: [-44.46, 73, 180.07], item: { id: 'minecraft:oak_sapling', count: 1 } };
+  const cells = [-42, -43, -44, -45].map(x => ({
+    x, y: x < -43 ? 72 : 73, z: 179, b: 'minecraft:grass_block',
+  }));
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [drop] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true };
+  };
+  const attempt = () => doIdleWork(action, player, {
+    activity: 'before-bed', anchor: [-41.5, 74, 178.5], due: 11_500, tried: new Set(['look']), leash: 4,
+  });
+  await attempt();
+  assert.deepEqual(walks, [[-45, 73, 179]]);
+  cells.shift();
+  assert.equal(await attempt(), undefined, 'skip the descent without confirmed footing back at camp');
+});
+
 test('ijfNB1: idle woodcutting skips a visible log across a gap', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const acrossGap = [64, 97, 34];

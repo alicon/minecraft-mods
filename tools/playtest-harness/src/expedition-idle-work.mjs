@@ -48,12 +48,14 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   const origin = coords(pose).map(Math.floor);
   const area = await action('get_blocks', { center: origin, size: [9, 7, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks) return;
+  const direct = (cells, from, to) => String(dryWaypoint(cells, from, [], undefined, 'surface',
+    new Set(), undefined, [to], { searchSteps: 3 })) === String(to);
   const viable = (tile, cells = area.cells) => {
     const point = tileCenter(tile);
-    return tile[1] === origin[1] && range(point, anchor) <= leash
+    // onj3Fb: take a one-block step for a pickup when the dry walk works both ways.
+    return Math.abs(tile[1] - origin[1]) <= 1 && range(point, anchor) <= leash
       && (!companion || range(point, companion.pos) <= 5)
-      && String(dryWaypoint(cells, origin, [], undefined, 'surface', new Set(), undefined, [tile],
-        { searchSteps: 3 })) === String(tile);
+      && direct(cells, origin, tile) && (tile[1] === origin[1] || direct(cells, tile, origin));
   };
   const drops = await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
