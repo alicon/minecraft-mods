@@ -1246,7 +1246,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
     const hazards = avoid ?? await scoutHazards(action, player);
     if (hazards.length) {
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
-      pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
+      // VhKwmu: after backing out of a dead end, take a safer turn before retracing the same escape.
+      const turn = allowRetreatGap && recentScoutingReversal(visited);
+      if (turn) {
+        const exits = new Set([...rejectedSteps, dryStepKey(center, turn)]);
+        pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, hazards, exactTargets, routeFooting);
+      }
+      pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
         exactTargets, routeFooting);
       // UZLpFJ, sOJj3Q: a sidestep must stay clear of every mob and open more space beyond the first turn.
       if (!pos && (allowRetreatGap || hazards.length > 1) && !exactTargets && !volume.stats?.unloadedChunks) {
