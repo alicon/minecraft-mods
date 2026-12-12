@@ -99,6 +99,43 @@ class TrialWakeTest(unittest.TestCase):
                 wake.tick()
                 self.assertNotIn(claim, run.call_args.args[0][-2])
 
+    def test_overdue_tickets_share_wakes_and_never_include_untrusted_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / 'tight-loop/backlog'
+            folder.mkdir(parents=True)
+            (root / 'active-profile.json').write_text('{"Harness":"Codex"}')
+            (root / 'wake-thread').write_text('thread')
+            (folder / 'status.json').write_text('{"failures":0}')
+            (folder / 'settings.json').write_text('{"mode":"active"}')
+            now = wake.time.time()
+            tickets = [dict(number=i, key=f'{i:024x}', body='untrusted') for i in range(1, 7)]
+            tickets.insert(0, dict(number=7, key='untrusted'))
+            (folder / 'snapshot.json').write_text(json.dumps(dict(handoffs=tickets, observed_at=now)))
+            with patch.multiple(wake, QA=root, HERE=root, PUBLIC=root, STATE=root / 'state', Queue=None), \
+                    patch.object(wake.subprocess, 'run') as run:
+                self.assertFalse(wake.due_reviews({}, now+1201))
+                (folder.parent / 'PAUSE').touch()
+                self.assertFalse(wake.due_reviews({}, now))
+                (folder.parent / 'PAUSE').unlink()
+                wake.save(dict(seen=[], last_wake=0))
+                run.side_effect = subprocess.TimeoutExpired('queue', 30)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    wake.tick()
+                state = json.loads(wake.STATE.read_text())
+                self.assertNotIn('reviews_sent', state)
+                wake.save(dict(state, backoff_until=0))
+                run.side_effect = None
+                wake.tick()
+                message = run.call_args.args[0][-2]
+                self.assertIn(tickets[1]['key'], message)
+                self.assertNotIn(tickets[6]['key'], message)
+                self.assertNotIn('untrusted', message)
+                state = json.loads(wake.STATE.read_text())
+                self.assertEqual(5, len(state['reviews_sent']))
+                self.assertFalse(wake.due_reviews(state, now+30))
+                self.assertEqual([(6, tickets[6]['key'])], wake.due_reviews(dict(state, review_batch_at=0), now))
+
     def test_standing_trial_wakes_once_and_leaves_a_partial_record_for_the_next_tick(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
