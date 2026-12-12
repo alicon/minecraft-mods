@@ -84,6 +84,8 @@ class ActionTests(RuleTests):
             result(self.home, i, self.now - 3000 + (i - start) * 300, 'blocked', 'same block')
 
     def test_repeats_only_pause_the_installed_release(self):
+        # This assertion is exactly on the 900 s boundary. Match the receipt clock precision.
+        self.now = int(self.now)
         releases = self.home / 'releases'
         releases.mkdir()
         cutover = steward.datetime.fromtimestamp(self.now - 600, steward.timezone.utc).isoformat()

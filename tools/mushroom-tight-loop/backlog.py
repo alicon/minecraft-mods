@@ -28,7 +28,7 @@ PAGE = '''query($cursor:String) {
 }'''
 FIELDS = {
     'issues': '''assignees(first:10){nodes{login}} labels(first:50){nodes{name}}
-                 comments(last:1){nodes{url}}
+                 comments(last:5){nodes{url body}}
                  timelineItems(last:1,itemTypes:[REOPENED_EVENT]){nodes{... on ReopenedEvent {createdAt}}}''',
     'pullRequests': '''headRefName headRefOid closingIssuesReferences(first:50){
                        nodes{number repository{nameWithOwner}}}''',
@@ -306,6 +306,19 @@ ACTIONS = {
 }
 
 
+# Public reports affect ordering only. Do not count a green retry, job and artifact as separate failures.
+RUN_REPORT = re.compile(
+    r'\[([^\]\n]{1,160})\]\(https://github\.com/' + re.escape(PROJECT) +
+    r'/actions/runs/([0-9]+)(?:/[^)\s]*)?\)(\s*(?:failed|reproduced)\b)?', re.I)
+
+
+def sightings_in(body, comments):
+    runs = {m[2] for text in [body, *(c.get('body') or '' for c in comments)]
+            for m in RUN_REPORT.finditer(text)
+            if m[3] or re.search(r'\bfailure (archive|log|report)\b', m[1], re.I)}
+    return body.count('<!-- mushroom-evidence:') + len(runs)
+
+
 def describe(issue, local, prs, previous, now):
     number = issue['number']
     title, body = issue['title'], issue.get('body') or ''
@@ -348,7 +361,7 @@ def describe(issue, local, prs, previous, now):
     dependencies = sorted(set(map(int, re.findall(r'(?i)\b(?:blocked by|depends on|requires)\s+#(\d+)', body))))
     created = datetime.fromisoformat(issue['createdAt'].replace('Z', '+00:00')).timestamp()
     age = max(0, int((now - created) / 86400))
-    sightings = body.count('<!-- mushroom-evidence:')
+    sightings = sightings_in(body, issue['comments']['nodes'])
     priority = 20 * (kind == 'companion') + 10 * bool(re.search('(?i)death|lost|damage|drown|dragon|stuck', title))
     priority += min(sightings, 10) + min(age, 60)
     # A poll or an unrelated GitHub edit must not postpone an overdue review.
@@ -363,10 +376,10 @@ def describe(issue, local, prs, previous, now):
                 checkouts=local['checkouts'].get(number, 0), body_hash=hashlib.sha256(body.encode()).hexdigest())
 
 
-def check_deployments(repo, pins, fix):
+def check_deployments(repo, pins, fix, *, release_repo=None):
     """Compare actual file blobs on every named target. Never infer content solely from ancestry."""
     def git(*args):
-        return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True,
+        return subprocess.run(['git', '--no-replace-objects', '-C', str(checkout), *args], check=True, capture_output=True,
                               text=True, timeout=10).stdout.strip()
 
     targets = {}
@@ -376,13 +389,21 @@ def check_deployments(repo, pins, fix):
         state = 'unverified'
         files = {}
         if rev and pin.get('installed') == rev and re.fullmatch('[0-9a-f]{40}', rev):
+            checkout = repo
             try:
+                # The release service can advance while all worker checkouts are idle.
+                # Inspect the identical object in the local release clone, never a branch tip.
+                if release_repo and (release_repo / '.git').exists():
+                    try:
+                        git('cat-file', '-e', rev + '^{commit}')
+                    except subprocess.CalledProcessError:
+                        checkout = release_repo
                 git('merge-base', '--is-ancestor', fix['merge'], rev)
                 for name, fragment in fix['checks'].items():
                     content = git('show', rev + ':' + name)
                     found = fragment in content
                     if host == 'mac-supervisor':
-                        expected = subprocess.run(['git', '-C', str(repo), 'show', rev + ':' + name],
+                        expected = subprocess.run(['git', '--no-replace-objects', '-C', str(checkout), 'show', rev + ':' + name],
                                                   check=True, capture_output=True, timeout=10).stdout
                         found = found and pin['files'].get(name) == hashlib.sha256(expected).hexdigest()
                     files[name] = dict(blob=git('rev-parse', rev + ':' + name), found=found)
@@ -393,7 +414,7 @@ def check_deployments(repo, pins, fix):
     return targets
 
 
-def apply_plan(row, plan, repo, pins, before, now):
+def apply_plan(row, plan, repo, pins, before, now, *, release_repo=None):
     row['evidence'] = plan.get('evidence', [])
     row['acceptance'] = plan['acceptance']
     row['fix_pr'] = plan.get('pr')
@@ -405,7 +426,7 @@ def apply_plan(row, plan, repo, pins, before, now):
     row.update(owner=plan['owner'], next_action=plan['next_action'], review_at=plan['review_at'])
     if 'merge' not in plan:
         return
-    targets = check_deployments(repo, pins, plan)
+    targets = check_deployments(repo, pins, plan, release_repo=release_repo)
     row['deployments'] = targets
     if not targets or any(x['state'] != 'present' for x in targets.values()):
         row.update(state='awaiting-deployment', blocker='Verify target pins and the fix in each installed revision')
@@ -549,7 +570,7 @@ def reconcile(home, repo, call, old, now, directory):
             row['report'] = bug_report(issues[row['number']])
         plan = plans.get(str(row['number']))
         if plan:
-            apply_plan(row, plan, repo, local['pins'], before, now)
+            apply_plan(row, plan, repo, local['pins'], before, now, release_repo=repositories.get('release-autopilot'))
         row['changed_at'] = now if before.get('body_hash') != row['body_hash'] else before.get('changed_at', now)
         row['open_links'] = [n for n in row['linked'] if n in issues]
         row['priority'] += min(20, 5 * dependents[row['number']])

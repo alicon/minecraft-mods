@@ -1221,6 +1221,9 @@ async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:st
     put(x, 64, 0, wall);
     put(x, 65, 0, 'minecraft:stone_bricks');
   }
+  // A ceiling alone is no reason to spend a torch. Use the same light
+  // sample as normal walking even when the next block has to be dug.
+  put(0, 66, 0, 'minecraft:stone_bricks');
   let gameTime = 100;
   let fallingAt;
   if (gravel) {
@@ -1239,7 +1242,8 @@ async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:st
         return { gameTime, inWorld: true, dead: false, onGround: true, inWater: false, onFire: false,
           health: 20, dimension: 'minecraft:overworld', position: { ...player }, threats: [], crosshair };
       case 'get_blocks': {
-        if (String(args.size) === '9,9,9') surveys++; // Exclude the separate light check under a ceiling.
+        if (String(args.size) === '9,9,9') surveys++;
+        assert.notEqual(String(args.size), '9,5,9', 'a bright tunnel should not trigger a torch search');
         const [cx, cy, cz] = args.center;
         const [sx, sy, sz] = args.size;
         const cells = [];
@@ -1278,7 +1282,10 @@ async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:st
         return {};
     }
   };
+  const lightChecks = [];
+  action.lightAtWaypoint = () => lightChecks.push([player.x, broken.length]);
   const ok = await recoverWalkRoute(action, [6, 64, 0], [], new Set(), 'stronghold');
+  assert.deepEqual(lightChecks, [[0.5, 0]], 'check the light before the first cut in a tunnel batch');
   assert.equal(ok, true);
   assert.equal(surveys, 1, 'Expected one area survey for the tunnel batch');
   assert.equal(Math.floor(player.x), waterAhead ? 2 : 3);
