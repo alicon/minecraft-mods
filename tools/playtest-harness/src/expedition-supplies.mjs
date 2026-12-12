@@ -3478,8 +3478,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (!target && !lookElsewhere) {
         const wider = await action('scan_blocks', { ...scanArgs, radius: widerRadius, max: 192 });
         const matches = wider?.matches ?? [];
-        target = nearbyTrunk(matches, positionAtStart.position, rejectedTrunks)?.logs[0]
-          ?? await closestLog(matches, positionAtStart.position);
+        // W41DpT: choose distant trees by proximity. Check chopping height on the local approach.
+        target = await closestLog(matches, positionAtStart.position);
         // YFID0r: after leaving the ground we already searched, look to the sides again too.
         if (!target && !horizonTimber && lookouts.every(([lx, , lz]) =>
           Math.hypot(here[0] - lx, here[2] - lz) >= widerRadius)) {

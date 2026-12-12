@@ -801,6 +801,19 @@ async function replayStarterHandoff(t, { stage, gameTime, position, ground, tabl
   assert.deepEqual(crafted, [...preparation, 'wooden_pickaxe', 'wooden_sword']);
 }
 
+test('a rise does not pull the scout away from the nearer oak (W41DpT)', { timeout: 25_000 }, async t => {
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -55.35, y: 73, z: 3.5 }, yaw: 90, food: 20,
+    timber: [{ name: 'minecraft:oak_log', positions: [
+      [-69, 72, -28], [-69, 73, -28], [-69, 74, -28], [-54, 75, -20], [-54, 76, -20], [-54, 77, -20],
+    ] }],
+    cells: [[-56, 72, 3], [-55, 71, 3], [-54, 70, 3], [-53, 69, 3], [-56, 71, 2],
+      [-53, 68, 2], [-53, 68, 1], [-53, 67, 0], [-53, 66, -1], [-53, 65, -2], [-53, 65, -3]]
+      .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' })),
+  });
+  assert.deepEqual(next, [-56, 72, 2]);
+});
+
 test('the starter scout takes the dry step toward a tree beyond its local scans (Wq3OJH)', { timeout: 25_000 }, async t => {
   const oak = [40, 70, 302];
   const cells = [[-14, 81, 299], [-13, 80, 299], [-12, 80, 299],

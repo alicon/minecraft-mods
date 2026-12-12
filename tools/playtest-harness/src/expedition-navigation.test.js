@@ -915,12 +915,29 @@ test('starter scouting skips the entire dark oak support below the badlands', as
   assert.equal(surveys.length, 2);
 });
 
-test('starter timber above lava is approached along surveyed dry ground', async () => {
+test('hDpIHZ: a nearby oak across a stream needs reachable chopping ground', async () => {
+  const { approachStarterTrunk } = await import('./expedition-home.mjs');
+  const player = { position: { x: -42.43, y: 62, z: -48.5 }, onGround: true };
+  const logs = [63, 64, 65].map(y => [-48, y, -51]);
+  const cells = [
+    cell(-43, 61, -49), cell(-44, 60, -49), cell(-45, 59, -49),
+    cell(-46, 59, -49, 'water'), cell(-47, 56, -49, 'water'),
+    cell(-47, 62, -52), cell(-48, 62, -51),
+    ...logs.map(([x, y, z]) => cell(x, y, z, 'oak_log')),
+  ];
+  const action = async name => {
+    assert.equal(name, 'get_blocks');
+    return { cells, stats: { unloadedChunks: 0 } };
+  };
+  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), { nearby: true }), 'unreachable');
+});
+
+for (const fluid of ['lava', 'water']) test(`starter timber above ${fluid} is approached along surveyed dry ground`, async () => {
   const { approachStarterTrunk } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 74, z: 21.5 }, onGround: true };
   const logs = [72, 73, 74].map(y => [4, y, 17]);
   const cells = [
-    cell(2, 70, 20, 'lava'),
+    cell(2, 70, 20, fluid),
     ...[[0, 21], [0, 20], [0, 19], [0, 18], [1, 18], [2, 18]].map(([x, z]) => cell(x, 73, z)),
     ...logs.map(([x, y, z]) => cell(x, y, z, 'oak_log')),
   ];
@@ -947,7 +964,7 @@ test('hDpIHZ: approach a nearby oak on solid ground around the cut in the bank',
     ...[-49, -50, -51, -52, -53].map(z => cell(-43, 61, z)),
     ...[-44, -45, -46, -47].map(x => cell(x, 62, -53)),
     ...logs.map(([x, y, z]) => cell(x, y, z, 'oak_log')),
-    cell(-46, 56, -50, 'water'), cell(-47, 56, -50),
+    cell(-46, 56, -50), cell(-47, 56, -50),
   ];
   const moves = [];
   const action = async (name, { pos }) => {
@@ -9817,21 +9834,35 @@ test('a sheep hunt collects drops by the supported approach around a cliff', asy
   assert.deepEqual(location, route.at(-1));
 });
 
-test('VdtAsT: a hunt follows falling wool onto the surveyed step below', async () => {
+for (const { trial, sheep, wool, landing, floor, start, settled } of [
+  {
+    trial: 'VdtAsT',
+    sheep: { id: 5303, type: 'minecraft:sheep', pos: [43.24, 69, -103.68] },
+    wool: { id: 5630, pos: [40.55, 69, -106.03], item: { id: 'minecraft:black_wool', count: 1 } },
+    landing: [40, 68, -107],
+    floor: [...[-104, -105, -106].map(z => cell(40, 68, z)), cell(40, 67, -107)],
+    start: { x: 40.75766726521371, y: 69, z: -103.52335995779876 },
+  },
+  {
+    trial: 'uuM0l7',
+    sheep: { id: 193, type: 'minecraft:sheep', pos: [94.99, 77, -34.04] },
+    wool: { id: 991, pos: [96.23, 75.14, -35.22], item: { id: 'minecraft:brown_wool', count: 1 } },
+    landing: [96, 73, -36],
+    settled: [96.23, 73, -35.22],
+    floor: [cell(96, 74, -34), cell(96, 73, -35), cell(96, 72, -36),
+      cell(96, 74, -35, 'short_grass'), cell(96, 73, -36, 'short_grass')],
+    start: { x: 96.3, y: 75, z: -33.31 },
+  },
+]) test(`${trial}: a hunt follows falling wool onto surveyed footing`, async () => {
   const { hunt } = await import('./expedition-home.mjs');
-  const sheep = { id: 5303, type: 'minecraft:sheep', pos: [43.24, 69, -103.68] };
-  const wool = { id: 5630, pos: [40.55, 69, -106.03], item: { id: 'minecraft:black_wool', count: 1 } };
-  const landing = [40, 68, -107];
-  const floor = [-104, -105, -106].map(z => cell(40, 68, z));
-  floor.push(cell(40, 67, -107));
-  let position = { x: 40.75766726521371, y: 69, z: -103.52335995779876 };
+  let position = start;
   let struck = false;
   let collected = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return { slots: collected ? [wool.item] : [] };
       case 'get_entities':
-        if (args.type === 'item') return { entities: collected ? [] : [wool] };
+        if (args.type === 'item') return { entities: collected ? [] : [settled && args.radius === 12 ? { ...wool, pos: settled } : wool] };
         return { entities: struck ? [] : [sheep] };
       case 'observe': return { inWorld: true, health: 20, onGround: true, crosshair: { id: sheep.id }, position };
       case 'look': return {};
