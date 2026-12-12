@@ -812,6 +812,18 @@ test('the starter scout takes the dry step toward a tree beyond its local scans 
   assert.deepEqual(firstStep, [-12, 81, 299]);
 });
 
+test('the timber scout keeps the second spruce in sight when the near route stalls (1cbbCT)', { timeout: 25_000 }, async t => {
+  // The first horizon scan saw both spruces. Only the north fork approaches the other one.
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 16.5, y: 72, z: 0.5 }, yaw: 0, food: 20, stage: 'stone',
+    replayedLandings: [[20, 75, 11], [17, 72, 0], [17, 72, 1], [18, 72, 1], [18, 72, 0],
+      [19, 72, 0], [19, 72, 1], [20, 72, 1], [20, 72, 1]],
+    timber: [{ name: 'minecraft:spruce_log', positions: [[-51, 71, 30], [-59, 70, -61]] }],
+    cells: Array.from({ length: 19 }, (_, i) => ({ x: 20, y: 71, z: i - 6, b: 'minecraft:snow_block' })),
+  });
+  assert.ok(next[2] < 1, 'turn north toward the other known spruce instead of wandering south');
+});
+
 test('the scout checks the horizon again after crossing the earlier search area (YFID0r)', { timeout: 25_000 }, async t => {
   const cells = [
     ...Array.from({ length: 11 }, (_, i) => ({ x: 32 + i, y: 63, z: 0, b: 'minecraft:grass_block' })),
@@ -1012,6 +1024,18 @@ test('the timber scout follows a dry detour around a ravine to the oak (cDF6XT)'
     cells: ground.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' })),
   });
   assert.deepEqual(next, [32, 81, -42]);
+});
+
+test('the timber scout descends a dry bank toward a distant tree on higher ground (uPafd0)', { timeout: 25_000 }, async t => {
+  // Surveyed snow above the ice. The west step leads downhill, the east step climbs away from the spruce.
+  const bank = [[-1, 69, 32], [-2, 67, 32], [-2, 67, 33], [-2, 66, 34], [-2, 65, 35],
+    [0, 70, 32], [0, 70, 33], [-1, 71, 33]];
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -0.5, y: 69, z: 32.5 }, yaw: 90, food: 20, stage: 'stone',
+    cells: bank.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:snow_block' })),
+    timber: [{ name: 'minecraft:spruce_log', positions: [[-51, 71, 30]] }],
+  });
+  assert.deepEqual(step, [-2, 67, 32]);
 });
 
 test('the solo timber scout drops toward lower birches only with a dry way onward (k1gA0n)', { timeout: 25_000 }, async t => {

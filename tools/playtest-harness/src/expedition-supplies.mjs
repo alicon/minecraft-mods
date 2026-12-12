@@ -3317,6 +3317,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   let interruptedLog;
   let productiveColumn;
   let horizonTimber;
+  let horizonTrees = [];
   let timberApproach;
   const lookouts = [];
   let ascent;
@@ -3492,7 +3493,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             const horizon = await action('scan_blocks', { ...scanArgs, center, radius: widerRadius });
             distant.push(...(horizon?.matches ?? []));
           }
-          horizonTimber = await closestLog(distant, positionAtStart.position);
+          horizonTrees = distant;
+          horizonTimber = await closestLog(horizonTrees, positionAtStart.position);
           target = horizonTimber;
         }
         // Wq3OJH: check for timber ahead beyond the local scan, and keep its bearing through dry detours.
@@ -3530,16 +3532,27 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           continue;
         }
         rejectedTrunks.set(trunkColumn(target), { target, range: trunkRange(target, positionAtStart.position) });
-        lookElsewhereUntil = step + 10;
-        walksWithoutTimber = Math.max(walksWithoutTimber, 12);
-        await narrate('Decision', 'Cannot close distance to that distant tree across obstacles. Scouting another direction.');
+        // 1cbbCT: a blocked route to the nearest spruce doesn't erase the other trees we saw.
+        // Use each column only once per survey. A detour can put the old tree a step closer.
+        horizonTrees = horizonTrees.map(match => ({ ...match,
+          positions: match.positions.filter(pos => trunkColumn(pos) !== column) }));
+        horizonTimber = await closestLog(horizonTrees, positionAtStart.position);
+        if (horizonTimber) {
+          await narrate('Decision', 'The way to this tree is blocked. Try another tree I saw earlier.');
+        } else {
+          lookElsewhereUntil = step + 10;
+          walksWithoutTimber = Math.max(walksWithoutTimber, 12);
+          await narrate('Decision', 'Cannot close distance to that distant tree across obstacles. Scouting another direction.');
+        }
         positionAtStart = await action('observe');
         continue;
       }
       const higherTrail = !ascent && !companion
         ? timberScoutingRecovery(visited, target, walksWithoutTimber)?.anchor : undefined;
       const ascentAnchor = higherTrail ?? target;
-      if (!ascent && !companion && ascentAnchor && !rejectedAscents.has(String(ascentAnchor)) && recent.length === 8
+      // iH7ipC: steps aimed at the previous tree cannot establish a loop on this approach.
+      if (!ascent && !companion && ascentAnchor && !rejectedAscents.has(String(ascentAnchor))
+          && recent.length === 8 && (!target || timberApproach.trail.length >= recent.length)
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
           && y <= Math.min(...recent.map(tile => tile[1])) + 1
           && (higherTrail || target && ((!trunk && target[1] >= y + 4) || await underRock(x, y, z)))) {
@@ -3582,8 +3595,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           await narrate('Decision', descendingRidge ? 'No timber in sight. Leave the high ground by a dry route.'
             : 'No timber in sight. Look for fresh ground and a rise to scout from.');
         }
-        // dCSfaw, Tk4MIf: favor a dry route toward the log's height even when it's only one block above us.
-        const terrain = target?.[1] > y ? 'elevation' : descendingRidge ? 'downhill' : sustainedSearch ? 'timber' : 'surface';
+        // dCSfaw, uPafd0: climb toward surveyed trees. Cross the valley first for trees beyond that survey.
+        const distantTree = !companion && target && trunkRange(target, positionAtStart.position) > widerRadius;
+        const terrain = !distantTree && target?.[1] > y ? 'elevation' : descendingRidge ? 'downhill'
+          : sustainedSearch ? 'timber' : 'surface';
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
@@ -3600,7 +3615,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         // 7nXz2q: without a tree in sight, favor fresh open grass over another stretch of bare sand.
         // XHGu0y: after a fruitless bearing, scout the next direction on steps you can climb back up.
         // k1gA0n: a solo scout can follow lower timber down a clear drop with a dry way onward.
-        const downhillTimber = !companion && target?.[1] < here[1] - 1;
+        const downhillTimber = distantTree || (!companion && target?.[1] < here[1] - 1);
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, lastRetreat, 90,
           { avoidVisibleMobs: true, allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
             maxDrop: downhillTimber ? 3 : undefined,
