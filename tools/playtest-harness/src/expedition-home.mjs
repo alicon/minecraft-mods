@@ -843,6 +843,14 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         supportMaterial = buildingMaterial(stock);
         if (!supportMaterial) return null;
       }
+      // zA2tAS: a dog standing on the lip is a temporary obstruction. Don't
+      // push him over the edge or rule out this bridge for the whole run.
+      if (placement && fy === ty) {
+        const dogs = await action('get_entities', { type: DOG, radius: 3 });
+        const rimX = (fx + tx + 1) / 2, rimZ = (fz + tz + 1) / 2;
+        if (dogs?.entities.some(({ pos }) => pos && Math.abs(pos[1] - fy) < 1
+            && Math.hypot(pos[0] - rimX, pos[2] - rimZ) < 0.8)) return null;
+      }
       rejected.add(cut);
       const covered = checkLight && [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
         || !air(blocks.get(String([fx, fy + height, fz]))));
