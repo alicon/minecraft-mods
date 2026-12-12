@@ -4057,6 +4057,31 @@ test('a wool scout crosses to a bank closer to the flock after a dry loop (P3tmB
   assert.equal(x, bank + 0.5);
 });
 
+test('xA0Fgn: approach the river on the side toward the flock after a dry loop', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[136, 65, -222], [136, 63, -223], [135, 64, -223], [136, 63, -223],
+    [135, 64, -223], [134, 65, -223], [134, 63, -224]];
+  const sheep = { id: 9, type: 'minecraft:sheep', pos: [171, 63, -274], distance: 62.96 };
+  // Survey 267 had a one-step approach east and an eight-step approach west.
+  const cells = [cell(133, 63, -224), cell(134, 62, -224), cell(134, 62, -225, 'water'),
+    cell(132, 64, -224), cell(132, 64, -223), cell(131, 64, -223), cell(131, 64, -222),
+    cell(130, 64, -222), cell(129, 63, -222), cell(128, 62, -222), cell(127, 62, -222),
+    cell(127, 62, -223, 'water')];
+  const approach = new Error('Shore approach chosen');
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+      health: 20, food: 20, air: 300, timeOfDay: 1078, position: { x: 133.469, y: 64, z: -223.407 } };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [sheep] };
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [134, 63, -224]);
+    throw approach;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail),
+    error => error === approach);
+});
+
 test('a short river crossing advances a stalled wool pursuit (a8eUa3)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const shore = [18, 63, 19];

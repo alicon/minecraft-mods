@@ -2102,13 +2102,14 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       advancing: remaining <= closest - 0.5,
     };
   };
-  const crossScoutingShore = async (player, acceptBank) => {
+  const crossScoutingShore = async (player, toward, acceptBank) => {
     const tile = feet(player);
     if (!player.onGround || player.inWater || player.health < 12 || player.food <= 6 || isBedtime(player)
         || player.threats?.some(threat => threat.distance <= 12)
         || attemptedShoreDepartures.some(([x, , z]) => Math.hypot(tile[0] - x, tile[2] - z) < 8)) return false;
     attemptedShoreDepartures.push(tile);
-    if (!await leaveSearchedShore(action, player, acceptBank)) return false;
+    // xA0Fgn: favor a shore entry in the direction of the known scouting target.
+    if (!await leaveSearchedShore(action, player, acceptBank, toward)) return false;
     await reportScouting?.('Crossed to a new dry shore. Continuing the wool search.');
     detour = undefined;
     scoutingTrail.length = 0;
@@ -2376,7 +2377,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         const stalled = improved ? 0 : (dyeTarget?.stalled ?? 0) + 1;
         if (stalled >= 6) {
           // pGkQja: when a dry approach stalls, cross surveyed water to gain ground on the target.
-          if (await crossScoutingShore(player, ([bx, by, bz]) =>
+          if (await crossScoutingShore(player, dyeSource.pos, ([bx, by, bz]) =>
             Math.hypot(fx - bx, fy + 0.5 - by, fz - bz) <= distance - 0.75)) {
             dyeTarget = { ...dyeSource, best: Infinity, stalled: 0 };
             continue;
@@ -2425,7 +2426,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           if (flock || !target && (!sheepSighting || sheepSighting.expires < round)) {
             const searched = [...visited, ...scoutingTrail];
             // a8eUa3: a new, walkable bank can advance the chase even on a narrow river.
-            if (await crossScoutingShore(here, ([x, y, z]) =>
+            if (await crossScoutingShore(here, flock?.pos, ([x, y, z]) =>
               (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
                 < flock.distance)
               && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 8))) {
