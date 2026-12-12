@@ -239,7 +239,7 @@ test('rfrYDZ: collect a birch drop from dry footing inside the camp leash', asyn
       case 'observe': return player;
       case 'go_to':
         assert.deepEqual(args.pos, [89, 69, 19]);
-        assert.ok(args.stopDistance <= 0.15);
+        assert.equal(args.stopDistance, 0.3);
         carried++;
         return { arrived: true };
       default: assert.fail(name);
@@ -248,6 +248,29 @@ test('rfrYDZ: collect a birch drop from dry footing inside the camp leash', asyn
   const result = await doIdleWork(action, player, { anchor: [85.5, 69, 19.5], due: 11_500,
     tried: new Set(['89,69,19']), leash: 4 });
   assert.deepEqual(result, { job: 'gather', arrived: true, item: log.item.id, gathered: 1 });
+});
+
+test('rAlSVd: the bridge accepts the walk to a sapling just beyond camp', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(8720, { timeOfDay: 8720, position: { x: 20.50008, y: 64, z: 257.49212 } });
+  const drop = { id: 1791, pos: [20.13, 64, 261.09], item: { id: 'minecraft:oak_sapling', count: 1 } };
+  const cells = [257, 258, 259, 260, 261].map(z => ({ x: 20, y: 63, z, b: 'minecraft:grass_block' }));
+  let collected = false;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [drop] };
+    if (name === 'get_inventory') return { slots: collected ? [drop.item] : [] };
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [20, 64, 260]);
+    assert.ok(args.stopDistance >= 0.3 && args.stopDistance <= 32, "'stopDistance' must be between 0.3 and 32");
+    collected = true;
+    return { arrived: true };
+  };
+  const result = await doIdleWork(action, player, {
+    activity: 'before-bed', anchor: [19.5, 64, 257.5], due: 11_500, tried: new Set(['look']), leash: 4,
+  });
+  assert.deepEqual(result, { job: 'gather', arrived: true, item: drop.item.id, gathered: 1 });
 });
 
 test('ijfNB1: idle woodcutting skips a visible log across a gap', async () => {

@@ -82,7 +82,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (!safeIdleWork(fresh) || fresh.gameTime + 18 >= due) return;
     tried.add(item.id);
     const before = await action('get_inventory');
-    const moved = await action('go_to', { pos: stance, stopDistance: onDrop ? 0.35 : 0.15, maxTicks: 18 });
+    // rAlSVd: For a pickup from an adjacent tile, stop as close to its center as the bridge allows.
+    const moved = await action('go_to', { pos: stance, stopDistance: onDrop ? 0.35 : 0.3, maxTicks: 18 });
     const after = await action('get_inventory');
     const count = stock => stock?.slots?.filter(stack => stack.id === item.item.id)
       .reduce((total, stack) => total + stack.count, 0) ?? 0;
