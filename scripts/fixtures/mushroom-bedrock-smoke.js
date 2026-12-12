@@ -135,9 +135,13 @@ async function testDomesticCare(puppy, dimension) {
   }
 
   dimension.setBlockType(entrance, "minecraft:stone");
-  await waitFor(() => puppy.getProperty(NAMESPACE + "home_goal") === "sleep"
-    && Math.floor(puppy.location.x) === bed.x && Math.floor(puppy.location.z) === bed.z,
-  "Mushroom to switch to his bed when the doghouse entrance is obstructed");
+  await waitFor(() => {
+    const goal = puppy.getProperty(NAMESPACE + "home_goal");
+    if (goal === "idle") {
+      throw new Error("Mushroom went idle with a clear bed beside the blocked doghouse: " + JSON.stringify(puppy.location));
+    }
+    return goal === "sleep" && Math.floor(puppy.location.x) === bed.x && Math.floor(puppy.location.z) === bed.z;
+  }, "Mushroom to switch to his bed when the doghouse entrance is obstructed");
 
   const monster = dimension.spawnEntity("minecraft:zombie", { x: 10.5, y: 201, z: 8.5 });
   await waitFor(() => puppy.getProperty(NAMESPACE + "home_goal") !== "sleep", "Mushroom to wake when a monster approaches");

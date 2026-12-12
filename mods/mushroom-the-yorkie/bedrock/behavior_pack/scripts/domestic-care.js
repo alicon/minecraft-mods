@@ -112,9 +112,10 @@ function update(pup, state, day, time, now) {
   const owner = tamed?.tamedToPlayer;
   const leashable = pup.getComponent("minecraft:leashable");
   const sleeping = pup.getProperty(storage("home_goal")) === "sleep";
+  const ownerAway = owner && (owner.dimension.id !== pup.dimension.id
+    || distanceSquared(pup.location, owner.location) > OWNER_RADIUS_SQUARED);
   if (!tamed || pup.getProperty(storage("ordered_sit")) || pup.isInWater || leashable?.isLeashed
-    || (!sleeping && owner && (owner.dimension.id !== pup.dimension.id
-      || distanceSquared(pup.location, owner.location) > OWNER_RADIUS_SQUARED))) {
+    || (!sleeping && ownerAway)) {
     requestGoal(pup, "idle");
     state.name = undefined;
     return;
@@ -136,9 +137,12 @@ function update(pup, state, day, time, now) {
     if (night && spot && distanceSquared(pup.location, spot.location) < MATTRESS_REACH_SQUARED) {
       return;
     }
-    requestGoal(pup, "idle");
-    state.name = undefined;
-    return;
+    if (!night || ownerAway) {
+      requestGoal(pup, "idle");
+      state.name = undefined;
+      return;
+    }
+    // Choose another sleeping spot now. Going idle first allows a random stroll.
   }
 
   const target = chooseTarget(pup, eligibleTasks(pup, day, night), state, now);
