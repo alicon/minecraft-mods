@@ -4035,6 +4035,24 @@ test('9VfwyN: break a tie at the river by walking away from the previous sweep',
   assert.deepEqual(scout([579, 65, -740]), [579, 65, -741]);
 });
 
+test('U0uS1b: keep searching beyond the walked ridge unless a sheep leads back', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Two reachable arms of the terracotta ridge. The lower arm turns back toward a previous pass.
+  const start = [-884, 97, -359];
+  const recent = [[-884, 100, -369], start];
+  const trail = [[-897, 98, -358], ...recent];
+  const cells = [
+    ...[0, 0, 0, 1, 1, 0, -1, -1].map((rise, i) => cell(-884 - i, 96 + rise, -359, 'terracotta')),
+    ...[1, 2, 3, 4].map(i => cell(-891, 95, -359 - i, 'terracotta')),
+    ...[0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2].map((rise, i) => cell(-883 + i, 96 + rise, -359, 'terracotta')),
+  ];
+  const scout = (visited, target) => dryWaypoint(cells, start, visited, target, 'downhill',
+    undefined, undefined, undefined, { preferPasture: true });
+  assert.deepEqual(scout(recent), [-891, 96, -359]);
+  assert.deepEqual(scout(trail), [-874, 99, -359]);
+  assert.deepEqual(scout(trail, [-891, 96, -363]), [-891, 96, -359]);
+});
+
 test('sRcOuP: take the clearing that extends the search past the old trail', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Two level routes at [16,70,-336]. The north clearing curves back toward the prior sweep.
