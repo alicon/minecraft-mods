@@ -6932,6 +6932,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   let coveredPolls = 0;
   let combatInterrupt = true;
   let finalCutInterrupts = 0;
+  let defenseWaits = 0;
   let selectedSlot = 0;
   const slots = [{ slot: 0, id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131 },
     { slot: 1, id: 'minecraft:cobblestone', count: 3 }];
@@ -6952,7 +6953,10 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
         const hit = String(aim) === '0,63,0' && terrain.has('0,64,0') ? [0, 64, 0] : aim;
         const timeOfDay = covered ? [11_050, 13_000, 1_000][Math.min(coveredPolls++, 2)] : 11_000;
         const gameTime = timeOfDay === 1_000 ? 25_000 : timeOfDay;
-        return { ...player, health, position, timeOfDay, gameTime,
+        // WoY9IX: the spider is still closing after the first grounded sample.
+        const threats = finalCutInterrupts && defenseWaits < 2
+          ? [{ type: 'minecraft:spider', distance: 3.6 - defenseWaits * 0.2, lineOfSight: true }] : [];
+        return { ...player, health, position, timeOfDay, gameTime, threats,
           crosshair: hit && { pos: hit, block: terrain.get(String(hit))?.b } };
       }
       case 'break_block':
@@ -6962,8 +6966,9 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
         }
         if (String(args.pos) === '0,61,0' && finalCutInterrupts++ === 0) {
           assert.equal(position.y, 62);
-          return { broken: false, reason: 'interrupted: defending against minecraft:skeleton' };
+          return { broken: false, reason: 'interrupted: defending against minecraft:spider' };
         }
+        if (String(args.pos) === '0,61,0') assert.equal(defenseWaits, 4, 'Wait for three clear samples after the spider leaves');
         if (covered && String(args.pos) === '0,63,0') {
           assert.ok(coveredPolls >= 3, 'Keep the roof closed until the first daylight sample after sunset');
         }
@@ -6994,7 +6999,10 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   };
   assert.equal(await shelterUnderRangedFire(action, player), false);
   assert.ok(!covered && terrain.has('0,63,0') && !terrain.has('0,64,0'));
-  assert.equal(await shelterUnderRangedFire(action, player, { waitThroughNight: true }), true);
+  assert.equal(await shelterUnderRangedFire(action, player, {
+    waitThroughNight: true,
+    wait: async () => { if (finalCutInterrupts === 1) defenseWaits++; },
+  }), true);
   assert.equal(finalCutInterrupts, 2, 'Retry the interrupted cut once after verifying footing');
   assert.deepEqual(ascents, [62, 63, 64]);
 });
