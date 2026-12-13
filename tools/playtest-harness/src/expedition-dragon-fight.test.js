@@ -291,6 +291,41 @@ test('the pilot steps out from the fountain before drawing on the airborne drago
   await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === retreated);
 });
 
+test('a current cannot carry the resting player back into the last breath cloud', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  // 7Upjpx: the cloud cleared for one breath cycle while the water flowed east.
+  const cloud = { id: 2153, pos: [-5.44, 62, 6.02], radius: 5, distance: 6.18 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true,
+    health: 13, food: 20, position: { x: -11.728, y: 62, z: 7.102 }, gameTime: 15158 };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const cells = [-12, -11, -10].flatMap(x => [
+    { x, y: 61, z: 7, b: 'minecraft:end_stone' }, { x, y: 62, z: 6, b: 'minecraft:water' },
+  ]);
+  let seen = 0;
+  const moved = new Error('Swam away from the last breath');
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      if (++seen === 1) return player;
+      if (seen === 2) return { ...player, events: ['damage from minecraft:enderman #2056'] };
+      assert.equal(seen, 3, 'Waited for the current to carry us back under the dragon');
+      return { ...player, position: { x: -10.963, y: 62, z: 7.106 }, gameTime: 15169 };
+    }
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:diamond_sword', slot: 0 }] };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:area_effect_cloud' && seen === 2 ? [cloud] : [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes') return {};
+    if (name === 'move') {
+      assert.equal(seen, 3);
+      assert.ok(args.forward && args.yaw > 45 && args.yaw < 135, 'Swim west, away from the cloud');
+      throw moved;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}), error => error === moved);
+});
+
 test('a real Enderman hit interrupts the duel for a water refuge', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:diamond_sword', slot: 0 };

@@ -487,6 +487,10 @@ export async function fightEndDragon(action, report, progress = {},
       });
       continue;
     }
+    // 7Upjpx: a current can carry a waiting player back into the last breath before the next one.
+    const { x, y, z } = player.position;
+    if (player.inWater && approachClouds.some(cloud => withinDragonBreath(cloud, [x, y, z]))
+        && await retreatFromDragonThreat(action, player, approachClouds)) continue;
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player,
       { camp: camp?.[0], clouds: approachClouds });
     if (sheltered) {
