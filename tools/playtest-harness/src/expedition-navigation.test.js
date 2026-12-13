@@ -629,17 +629,47 @@ test('tosm09: climb with carried dirt before cutting rock by hand only with a sa
   assert.equal(plan(path, 7, { size: [15, 10, 15] }), undefined, 'cannot see the top');
 });
 
-test('tosm09: use the carried stack to step onto the shelf and stop placing if a mob arrives', async () => {
+test('YAGtOp: six carried blocks reach a shelf one soft step below the hillside path', async () => {
+  const { scoutingPillarExit } = await import('./expedition-navigation.mjs');
+  const lip = cell(16, 88, 4);
+  const shelf = [cell(16, 79, 2), cell(16, 86, 3), cell(16, 87, 4)];
+  const hill = [5, 6, 7, 8].map(z => cell(16, 88, z));
+  const plan = (extra, dirt = 6) => scoutingPillarExit({
+    origin: [9, 78, -5], size: [15, 17, 15], cells: [...shelf, ...extra],
+  }, [16, 80, 2], dirt);
+  assert.deepEqual(plan([lip, ...hill]),
+    { top: 86, landing: [16, 87, 3], clear: undefined, step: [16, 88, 4], cut: lip });
+  assert.equal(plan([lip, ...hill], 5), undefined);
+  assert.equal(plan([lip]), undefined, 'the next step still needs a path onward');
+  assert.equal(plan([cell(16, 88, 4, 'stone'), ...hill]), undefined);
+  assert.equal(plan([lip, cell(15, 88, 4, 'lava'), ...hill]), undefined);
+  assert.equal(plan([lip, cell(16, 89, 4, 'gravel'), ...hill]), undefined);
+  assert.equal(plan(hill).step, undefined, 'already walkable');
+});
+
+test('tosm09, YAGtOp: stack, step onto the shelf and recheck safety before cutting the next foothold', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
-  for (const interrupted of [false, true]) {
+  for (const scenario of ['open', 'during climb', 'one soft step', 'on shelf', 'changed block']) {
+    const soft = !['open', 'during climb'].includes(scenario);
     const start = [0, 62, 0];
     let position = start;
     const cells = [cell(0, 61, 0), cell(2, 63, 0), ...[62, 63, 64].map(y => cell(1, y, 0, 'stone')),
       ...[2, 3, 4, 5, 6, 7].map(x => cell(x, 64, 0))];
+    // The route west needs a long stone cut. The shelf east only needs one grass block cleared.
+    const lip = cell(2, 66, 0);
+    if (soft) {
+      cells.push(lip, cell(2, 65, 0), ...[3, 4, 5, 6, 7].flatMap(x => [cell(x, 65, 0), cell(x, 66, 0)]),
+        ...[62, 63, 64, 65].map(y => cell(-1, y, 0, 'stone')), cell(-2, 63, 0),
+        ...[2, 3, 4, 5, 6, 7].map(x => cell(-x, 64, 0)));
+    }
     const placed = [];
+    const cuts = [];
+    let aimed;
     const state = () => ({ inWorld: true, onGround: true, health: 20,
       position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
-      threats: interrupted && placed.length ? [{ distance: 4 }] : [] });
+      crosshair: aimed && { pos: aimed, block: scenario === 'changed block' ? 'minecraft:stone' : lip.b },
+      threats: (scenario === 'during climb' && placed.length || scenario === 'on shelf' && position[0] === 1)
+        ? [{ distance: 4 }] : [] });
     const action = async (name, args) => {
       switch (name) {
         case 'observe': return state();
@@ -653,14 +683,21 @@ test('tosm09: use the carried stack to step onto the shelf and stop placing if a
           cells.push(cell(...position, 'dirt'));
           position = [0, position[1] + 1, 0];
           return { placed: true };
+        case 'look': aimed = args.at; return {};
+        case 'break_block':
+          assert.deepEqual(position, [1, 65, 0]);
+          cuts.push(args.pos);
+          cells.splice(cells.indexOf(lip), 1);
+          return { broken: true };
         case 'go_to': position = args.pos; return { arrived: true, position };
         default: assert.fail(name);
       }
     };
     await stepOut(action, state(), [start, start, start], undefined, 'timber', new Set(),
       undefined, undefined, 90, { rejectedClimbs: new Set() });
-    assert.equal(placed.length, interrupted ? 1 : 2);
-    assert.deepEqual(position, interrupted ? [0, 63, 0] : [1, 65, 0]);
+    assert.equal(placed.length, scenario === 'during climb' ? 1 : 2);
+    assert.deepEqual(cuts, scenario === 'one soft step' ? [[2, 66, 0]] : []);
+    assert.deepEqual(position, scenario === 'during climb' ? [0, 63, 0] : cuts.length ? [2, 66, 0] : [1, 65, 0]);
   }
 });
 

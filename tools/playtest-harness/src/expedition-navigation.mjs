@@ -592,6 +592,7 @@ export function scoutingPillarExit(survey, [x, y, z], dirt) {
   const heights = cells.filter(c => Math.abs(c.x - x) + Math.abs(c.z - z) === 1
     && c.y > y && c.y <= y + dirt && c.y + 2 <= ceiling && hasDrySupport(c.b))
     .map(c => c.y);
+  let softExit;
   for (const top of [...new Set(heights)].sort((a, b) => a - b)) {
     const column = cells.filter(c => c.x === x && c.z === z && c.y >= y && c.y <= top + 2 && !air(c.b));
     const [clear] = column;
@@ -599,13 +600,32 @@ export function scoutingPillarExit(survey, [x, y, z], dirt) {
         || !/^minecraft:(?:dirt|grass_block)$/.test(clear.b))) continue;
     if (cells.some(c => Math.abs(c.x - x) + Math.abs(c.z - z) <= 1 && c.y >= y && c.y <= top + 3
         && QUARRY_HAZARD.test(c.b))) continue;
-    let landing;
-    dryWaypoint(cells.filter(c => c !== clear), [x, top, z], [], undefined, 'uphill',
-      undefined, undefined, undefined, {
-        survey, minimumRange: 3, avoidCanopy: true, plannedRoute: route => { [landing] = route; },
+    const terrain = cells.filter(c => c !== clear);
+    const wayOff = ground => {
+      let path;
+      dryWaypoint(ground, [x, top, z], [], undefined, 'uphill', undefined, undefined, undefined, {
+        survey, minimumRange: 3, avoidCanopy: true, plannedRoute: route => { path = route; },
       });
-    if (landing) return { top, landing, clear };
+      return path;
+    };
+    const route = wayOff(terrain);
+    if (route) return { top, landing: route[0], clear };
+    // YAGtOp: a safe shelf can be one soft step below the path. Prefer a walk if we can reach one.
+    if (softExit) continue;
+    for (const cut of terrain) {
+      if (Math.abs(cut.x - x) + Math.abs(cut.z - z) !== 2 || cut.y < top + 1 || cut.y > top + 3
+          || !/^minecraft:(?:dirt|grass_block)$/.test(cut.b)) continue;
+      const [landing, step] = wayOff(terrain.filter(c => c !== cut)) ?? [];
+      if (!step || step[1] + 2 > ceiling) continue;
+      const climb = uphillScoutingStep(terrain, landing, step);
+      if (String(climb?.landing) === String(step) && climb.clear.length === 1
+          && String(climb.clear[0]) === String([cut.x, cut.y, cut.z])) {
+        softExit = { top, landing, clear, step, cut };
+        break;
+      }
+    }
   }
+  return softExit;
 }
 
 export function scoutingStairExit(cells, start, rejected, protectedDog,
