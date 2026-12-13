@@ -2121,6 +2121,11 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   return { origin, anchor, steps: 0, best: Infinity, stalled: 0, walked: [], rejectedClimbs: new Set() };
 }
 
+export function scoutingDetourVisits(detour, visited) {
+  // zr0JUz: only a deliberate return to an anchor should ignore the outbound trail.
+  return detour.anchor ? detour.walked : visited.concat(detour.walked);
+}
+
 export function scoutApproachStalled(recent, target, { x, y, z }) {
   // buGo61: a second level walk between the same blocks repeats the route.
   // Give a climb time to reach the upper step where the scout can cut a stair.
@@ -2692,10 +2697,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
             continue;
           }
         }
-        // Ignore visits from the outbound trail, but count revisits while heading back.
         // bR8PmR: after returning to the same footing, try a side route before reversing again.
         const avoidReversal = player.onGround ? recentScoutingReversal(detour.walked) : undefined;
-        const moved = await stepOut(action, player, detour.anchor ? detour.walked : visited, detour.anchor,
+        const moved = await stepOut(action, player, scoutingDetourVisits(detour, visited), detour.anchor,
           goingUp ? 'uphill' : detour.anchor ? 'elevation' : 'grass', rejectedSteps, undefined, undefined, 90,
           { leaveCanopy, avoidReversal });
         if (moved || await leaveCanopy(player)) continue;
