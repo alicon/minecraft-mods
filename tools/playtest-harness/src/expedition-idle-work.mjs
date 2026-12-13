@@ -14,6 +14,10 @@ const pickupTicks = 18;
 // Include both half-widths and leave room to stop short of the tile center.
 const pickupReach = 1 + 0.3 + 0.125 - adjacentStop;
 
+// AgC1wm: a window stops the crosshair, but we can still see outside.
+const blocksView = crosshair => crosshair?.type === 'block'
+  && !/^minecraft:(?:[a-z_]+_stained_)?glass(?:_pane)?$/.test(crosshair.block);
+
 export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
     && !pose.screen && !pose.inWater && !pose.onFire && !pose.sleeping && pose.health >= 14 && pose.food >= 8
@@ -44,15 +48,16 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     tried.add('look');
     const yaw = pose.yaw ?? 0;
     // aKFdfA: survey a blocked view at scouting pitch so every turn doesn't stare at the ground.
-    const pitch = pose.crosshair?.type === 'block' ? 4 : pose.pitch;
+    const obstructed = blocksView(pose.crosshair);
+    const pitch = obstructed ? 4 : pose.pitch;
     // 8hlcjM: when waiting against an obstruction, look for a clear view from the same spot.
     for (let turn = 1; turn <= 6; turn++) {
       await action('look', { yaw: yaw + turn * 55, pitch });
       if (!['miss', 'block'].includes(pose.crosshair?.type)) break;
       const facing = await action('observe');
-      if (!safeIdleWork(facing) || facing.gameTime + 12 >= due || facing.crosshair?.type !== 'block') break;
+      if (!safeIdleWork(facing) || facing.gameTime + 12 >= due || !blocksView(facing.crosshair)) break;
       // IwrBHc: keep the clear view when a waiting survey ends facing a block.
-      if (pose.crosshair.type === 'miss') {
+      if (!obstructed) {
         await action('look', { yaw });
         break;
       }

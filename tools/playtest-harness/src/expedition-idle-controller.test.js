@@ -257,6 +257,26 @@ test('IwrBHc: a before-bed survey keeps the clear view when the turn faces leave
   }
 });
 
+test('AgC1wm: a sheltered survey stops at a window instead of turning on to a wall', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const block = name => ({ type: 'block', block: `minecraft:${name}` });
+  const player = pose(2502, { timeOfDay: 2502, yaw: 460.9079, pitch: 4,
+    position: { x: 54.587, y: 72, z: 119.496 }, crosshair: block('spruce_door') });
+  const turns = [];
+  const walls = ['mossy_cobblestone', 'cobblestone', 'glass_pane', 'cobblestone'];
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, crosshair: block(walls[turns.length - 1]) };
+    assert.equal(name, 'look');
+    turns.push(args.yaw);
+  };
+  const options = { anchor: [54.587, 72, 119.496], due: 11_500, lookOnly: true, leash: 0 };
+  await doIdleWork(action, player, { ...options, tried: new Set() });
+  assert.deepEqual(turns, [55, 110, 165].map(offset => player.yaw + offset));
+  turns.length = 0;
+  await doIdleWork(action, { ...player, crosshair: block('glass') }, { ...options, tried: new Set() });
+  assert.deepEqual(turns, [player.yaw + 55, player.yaw]);
+});
+
 test('aKFdfA: look up from the leaf underfoot to survey camp after a descent', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(1714, { timeOfDay: 1714, food: 20, yaw: 251.55981, pitch: 85.70233,
