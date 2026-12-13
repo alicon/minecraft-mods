@@ -936,6 +936,12 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
   const previous = !destination && !exactTargets && visited.findLast(([x, , z]) => x !== start[0] || z !== start[2]);
+  // 0ef55E: a distant route is replanned after the first straight leg. Lead with the stronger bearing.
+  let heading = CARDINAL;
+  if (destination && !exactTargets && !hazards.length && distance(start, destination) > searchSteps) {
+    const along = ([dx, dz]) => (destination[0] - start[0]) * dx + (destination[2] - start[2]) * dz;
+    heading = [...CARDINAL].sort((a, b) => along(b) - along(a));
+  }
   const walkDirections = pos => {
     const [x, y, z] = pos;
     // OIeBPs: on equally short scouting routes, turn onto new ground before retracing the last walk.
@@ -944,7 +950,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       const retraces = ([dx, dz]) => dryStepKey(start, [x + dx, y, z + dz]) === back;
       return [...CARDINAL].sort((a, b) => Number(retraces(a)) - Number(retraces(b)));
     }
-    if (!hazards.length || stayOutsideHazards || escapeHazards) return CARDINAL;
+    if (!hazards.length || stayOutsideHazards || escapeHazards) return heading;
     // 2HXOT5: equal-length routes share a destination, but we walk only the first straight leg.
     // Explore the direction that opens the most space from the nearest threat first.
     const clearance = ([dx, dz]) => {

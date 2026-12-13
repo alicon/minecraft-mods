@@ -37,6 +37,23 @@ test('U8zUT9: step into a neighboring trunk with a checked descent instead of ci
   assert.deepEqual((await run([ground], { ...player, threats: [{ distance: 6 }] })).cuts, [], 'Nearby danger');
 });
 
+test('0ef55E: start equal routes with a full stride toward distant timber', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 79, 0];
+  const cells = [];
+  for (let x = -11; x <= 11; x++) {
+    for (let z = -11; z <= 11; z++) cells.push(cell(x, 78, z));
+  }
+  // Only the first straight run is walked before the scout surveys again.
+  for (const [dx, dz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+    const goal = [94 * dx + 30 * dz, 97, 94 * dz + 30 * dx];
+    const walk = terrain => dryWaypoint(terrain, start, [start], goal, 'elevation');
+    assert.deepEqual(walk(cells), [10 * dx, 79, 10 * dz], String(goal));
+    const ledge = cells.filter(c => c.x !== dx || c.z !== dz);
+    assert.deepEqual(walk(ledge), [dz, 79, dx], 'turn before a gap');
+  }
+});
+
 test('dsaQnz: keep a finished retreat when the drop warning is for the next block', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 184, type: 'minecraft:pillager', pos: [71.5, 73, -49.1],
