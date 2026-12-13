@@ -49,13 +49,20 @@ async function waitForPlayToResume(action, wait, ready) {
 }
 
 async function moveForPlay(action, waypoint, wait) {
-  const result = await action('go_to', waypoint);
-  const threatType = result?.reason?.match(/^interrupted: (?:committed to|defending against) (\S+)$/)?.[1];
-  if (!result?.arrived && threatType && await waitForPlayToResume(action, wait,
-    player => player.threats?.every(threat => threat.type !== threatType || threat.lineOfSight === false))) {
-    return action('go_to', waypoint);
+  // Me3EDC: after defense clears, keep resuming only while closing on the waypoint.
+  let previousGap;
+  for (;;) {
+    const result = await action('go_to', waypoint);
+    const threatType = result?.reason?.match(/^interrupted: (?:committed to|defending against) (\S+)$/)?.[1];
+    if (result?.arrived || !threatType) return result;
+    const [x, y, z] = result.position ?? [];
+    const [tx, ty, tz] = waypoint.pos;
+    const gap = Math.hypot(x - tx - 0.5, y - ty, z - tz - 0.5);
+    if (previousGap !== undefined && !(gap <= previousGap - CATCH_UP_PROGRESS)) return result;
+    previousGap = gap;
+    if (!await waitForPlayToResume(action, wait,
+      player => player.threats?.every(threat => threat.type !== threatType || threat.lineOfSight === false))) return result;
   }
-  return result;
 }
 
 async function walk(action, pos, wait, stopDistance = 1) {

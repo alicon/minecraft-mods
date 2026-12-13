@@ -1307,3 +1307,31 @@ test('day out cannot count a running game with no reachable circle points', asyn
   assert.equal(games, 3);
   assert.equal(state.pets, 1);
 });
+
+test('Me3EDC: resume after another cleared defense only while closing on the waypoint', async () => {
+  const { playLikeNoelle } = await load();
+  const home = [-48, 135, 64];
+  const first = [-22.79, 135, 64.65];
+  for (const second of [[-26.34, 134.57, 65.92], first]) {
+    const { action, helpers, state } = world();
+    state.player = home;
+    state.dog = home;
+    let crossings = 0;
+    let clears = 0;
+    const skill = async (name, args) => {
+      if (name === 'go_to' && args.pos[0] === -27 && ++crossings > 1) {
+        assert.equal(clears, crossings - 2);
+        if (crossings <= 3) return { arrived: false, reason: 'interrupted: committed to minecraft:witch',
+          position: crossings === 2 ? first : second };
+      }
+      if (name === 'observe' && crossings > 1 && crossings <= 3) {
+        clears++;
+        return { ...await action(name, args), threats: [] };
+      }
+      return action(name, args);
+    };
+    const run = playLikeNoelle(skill, UUID, home, 'pond-swim', helpers);
+    if (second === first) await assert.rejects(run, /could not return to the home bank/);
+    else assert.equal(await run, true);
+  }
+});
