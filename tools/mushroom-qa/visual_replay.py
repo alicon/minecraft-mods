@@ -14,7 +14,7 @@ from class_outcomes import SAMPLE, cohort
 from incidents import read_packet
 from supervisor import epoch, write_json
 from control import APPLICATION_PAUSE
-from visual_review import SHA, SLUG, opportunity
+from visual_review import MARKERS, SHA, SLUG, opportunity
 
 
 def enabled(home, now):
@@ -25,6 +25,29 @@ def enabled(home, now):
             and 0 <= now - epoch(lane.get('observed_at')) < 180)
 
 
+def practice(home, anchor):
+    """Only the public Mac practice catalog may supply a restored start."""
+    from bench import DEFINITIONS
+    from fixtures import practice_cases, read_json
+    from ladders import load_practice_catalog
+
+    definitions = {row['id']: row for row in read_json(DEFINITIONS)}
+    catalog = load_practice_catalog(home, 'mac', 3, definitions)
+    segment = catalog.definitions.get(anchor['rung'])
+    root = catalog.root / 'practice'
+    if (not segment or segment['stage'] != anchor['context']['stage']
+            or root.resolve() != home.resolve() / 'bench/ladders/mac/v3/practice'):
+        return
+    for start in practice_cases(root, segment):
+        name, _, path = start
+        if (path.resolve() != root.resolve() / anchor['rung'] / name
+                or any((folder / flag).exists() for folder in (path, path.parent, root) for flag in MARKERS)
+                or any((path / part).is_symlink() for part in ('world', 'fixture.json', 'restore.json'))
+                or read_packet(path / 'fixture.json').get('cohort') in {'held-out', 'sealed'}):
+            continue
+        yield segment, start
+
+
 def missing(home, path, now):
     case = read_packet(path)
     request = case.get('replay')
@@ -33,8 +56,10 @@ def missing(home, path, now):
         return
     anchor = case['anchor']
     context = anchor['context']
-    if (context != dict(mode='fresh', stage=context['stage'], walk_driver='baritone', drill='', policy='rules')
-            or opportunity(home / 'bench/runs', Path(anchor['trial'])) != anchor):
+    runs = home / 'bench/runs'
+    if (context['walk_driver'] != 'baritone' or context['drill']
+            or (context['mode'], context['policy']) not in {('fresh', 'rules'), ('restore', 'rules'), ('restore', 'hybrid')}
+            or opportunity(runs, Path(anchor['trial'])) != anchor):
         return
     revision = request['revision']
     if request['side'] == 'before':
@@ -46,14 +71,22 @@ def missing(home, path, now):
         return
     # Check again near admission. Another experiment can fill the gap between incident worker visits.
     seen = {row['seed'] for row in cohort(home, anchor, revision, lower=request['since'])}
-    if len(seen) < SAMPLE:
+    if len(seen) >= SAMPLE:
+        return
+    # A baseline also needs an entire post-fix cohort.
+    job = dict(revision=revision, side=request['side'], anchor=anchor, slug=path.stem,
+               remaining=SAMPLE - len(seen) + (SAMPLE if request['side'] == 'before' else 0))
+    if context['mode'] == 'restore':
+        # A seed can have several checkpoints. Reuse the actual baseline archive.
+        archives = {Path(row['trial']).relative_to(runs).parts[2] for row in case.get('baseline', ())
+                    if row['seed'] in request['seeds']}
+        for _, (name, seed, _path) in practice(home, anchor):
+            if str(seed) not in seen and (request['side'] == 'before' or name in archives):
+                return dict(job, seed=str(seed), archive=name)
+    else:
         for seed in request['seeds']:
             if seed not in seen and str(int(seed)) == seed and -(2**63) <= int(seed) < 2**63:
-                # A baseline still needs an entire post-fix cohort. Count actual
-                # missing starts, since the request may predate other experiments.
-                remaining = SAMPLE - len(seen) + (SAMPLE if request['side'] == 'before' else 0)
-                return dict(revision=revision, seed=seed, side=request['side'], anchor=anchor,
-                            slug=path.stem, remaining=remaining)
+                return dict(job, seed=seed)
 
 
 def next_job(home, records, now):
@@ -62,7 +95,13 @@ def next_job(home, records, now):
         last = read_packet(records / path.name)
         if last.get('retry_at', 0) > now:
             continue
-        job = missing(home, path, now)
+        try:
+            job = missing(home, path, now)
+        except (OSError, KeyError, ValueError) as error:
+            # A bad fixture must not prevent unrelated cases from running.
+            records.mkdir(mode=0o700, exist_ok=True)
+            write_json(records / path.name, dict(last, error=str(error)[:256], retry_at=now + 1800))
+            continue
         if job:
             pending.append((job['remaining'], last.get('started', 0), path, job))
     return min(pending)[-2:] if pending else None
@@ -77,8 +116,17 @@ def run(home, job, slot, lease, stop, receipt, state):
     revision = job['revision']
     subprocess.run(['git', 'merge-base', '--is-ancestor', revision, 'origin/main'], cwd=REPO, check=True)
     anchor = job['anchor']
-    segment = next((s for s in read_json(DEFINITIONS) if s['id'] == anchor['rung']
-                    and s['stage'] == anchor['context']['stage'] and s['start']['kind'] == 'fresh'), None)
+    if anchor['context']['mode'] == 'restore':
+        from fixtures import verify_prepared_manifest
+        segment, case = next(((spec, start) for spec, start in practice(home, anchor)
+                              if start[:2] == (job['archive'], int(job['seed']))), (None, None))
+        if not case:
+            raise ValueError('Missing matching public practice archive')
+        verify_prepared_manifest(case[2] / 'restore.json', segment, case[1])
+    else:
+        segment = next((s for s in read_json(DEFINITIONS) if s['id'] == anchor['rung']
+                        and s['stage'] == anchor['context']['stage'] and s['start']['kind'] == 'fresh'), None)
+        case = seed_case(int(job['seed']))
     profile = installed_walk_profile(home, 'mac')
     runtime = home / 'mac-runtime'
     digest = profile.get('baritone_sha256')
@@ -91,9 +139,8 @@ def run(home, job, slot, lease, stop, receipt, state):
         raise ValueError('Mac walking artifact differs from its pin')
     segment['baritone_sha256'] = digest
     segment.setdefault('environment', {}).update(
-        MUSHROOM_EXPEDITION_WATCHER='1', MUSHROOM_EXPEDITION_LIVE_VIEW='1', MUSHROOM_EXPEDITION_POLICY='rules',
+        MUSHROOM_EXPEDITION_WATCHER='1', MUSHROOM_EXPEDITION_LIVE_VIEW='1', MUSHROOM_EXPEDITION_POLICY=anchor['context']['policy'],
         MUSHROOM_EXPEDITION_WALK_DRIVER='baritone', MUSHROOM_EXPEDITION_BARITONE_JAR=str(jar))
-    case = seed_case(int(job['seed']))
     archive, checksum = snapshot(revision, home / 'bench/snapshots')
     with tempfile.TemporaryDirectory(prefix='mushroom-visual-', dir='/private/tmp') as td:
         source = Path(td)
@@ -107,18 +154,21 @@ def run(home, job, slot, lease, stop, receipt, state):
         result = launch_trial(runtime, bridge, revision, source, out, segment, case, slot, lease, 20, stop)
     row = opportunity(home / 'bench/runs', Path(result['report']))
     if (not row or row['context'] != anchor['context'] or row['revision'] != revision
-            or row['rung'] != anchor['rung'] or row['seed'] != job['seed']):
+            or row['rung'] != anchor['rung'] or row['seed'] != job['seed']
+            or ('archive' in job and Path(row['trial']).relative_to(home / 'bench/runs').parts[2] != job['archive'])):
         raise ValueError('No comparable public trial')
     return row
 
 
 def tick(home, records, now):
-    selected = next_job(home, records, now) if enabled(home, now) else None
+    if not enabled(home, now):
+        return
+    tools = home / 'release-autopilot/source/tools'
+    sys.path.insert(0, str(tools / 'mushroom-bench'))
+    selected = next_job(home, records, now)
     if not selected:
         return
     path, job = selected
-    tools = home / 'release-autopilot/source/tools'
-    sys.path.insert(0, str(tools / 'mushroom-bench'))
     from bench_mix import request_work
     from review_backpressure import ReviewBackpressure
     from worker import admit_workers
