@@ -13,6 +13,38 @@ from linux_benchmark import LinuxBenchmark, RemoteCommandError
 
 
 class LinuxCollectionTests(unittest.TestCase):
+    def test_closed_world_keeps_exact_region_bytes_when_saving_space_on_the_mac(self):
+        def compress(source, target):
+            # Sparse output represents a smaller file with the same logical contents.
+            with target.open('wb') as file:
+                file.truncate(source.stat().st_size)
+            if source.name == 'changed.mca':
+                with target.open('r+b') as file:
+                    file.write(b'wrong')
+            elif source.name == 'partial.mca':
+                raise OSError('Interrupted copy')
+
+        with TemporaryDirectory() as temp:
+            report = Path(temp).resolve() / 'report'
+            region = report / 'saved-world' / 'region'
+            region.mkdir(parents=True)
+            for name in ('good.mca', 'changed.mca', 'partial.mca', 'untouched.dat'):
+                (region / name).write_bytes(bytes(256 * 1024))
+            (region / 'small.mca').write_bytes(b'small')
+            (region / 'link.mca').symlink_to(region / 'untouched.dat')
+            before = {file.name: file.read_bytes() for file in region.iterdir()}
+            size = (region / 'good.mca').stat().st_blocks
+            with patch('fixtures.copy_generated_file', side_effect=compress) as copy:
+                with patch('fixtures.platform', 'linux'):
+                    linux_worker.compact_collected_world(report)
+                copy.assert_not_called()
+                with patch('fixtures.platform', 'darwin'):
+                    linux_worker.compact_collected_world(report)
+            self.assertEqual(copy.call_count, 3)
+            self.assertEqual(before, {file.name: file.read_bytes() for file in region.iterdir()})
+            self.assertTrue((region / 'link.mca').is_symlink())
+            self.assertLess((region / 'good.mca').stat().st_blocks, size)
+
     def test_report_transfer_retries_with_a_clean_archive(self):
         worker = Mock(root=Path('/qa'))
         content = b'native proof\n'
