@@ -106,21 +106,27 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (tried.has(item.id)) continue;
     const drop = item.pos.map(Math.floor);
     const [x, y, z] = drop;
-    const onDrop = viable(drop);
     // rfrYDZ: A drop across the camp boundary can still be picked up from within it.
-    let stance = onDrop ? drop : [x - 1, x, x + 1].flatMap(px =>
+    const nearby = [x - 1, x, x + 1].flatMap(px =>
       [z - 1, z, z + 1].map(pz => [px, y, pz]))
-      .filter(([px, , pz]) => Math.abs(px + 0.5 - item.pos[0]) < pickupReach
+      .filter(([px, , pz]) => (px !== x || pz !== z) && Math.abs(px + 0.5 - item.pos[0]) < pickupReach
         && Math.abs(pz + 0.5 - item.pos[2]) < pickupReach)
-      .sort((a, b) => range(tileCenter(a), item.pos) - range(tileCenter(b), item.pos))
-      .find(tile => viable(tile));
-    // neEMhd: if no straight pickup works, take one dry, level turn inside camp.
+      .sort((a, b) => range(tileCenter(a), item.pos) - range(tileCenter(b), item.pos));
+    // y4N8B8: try the same dry turn for every pickup stance, including those beside the drop.
+    const stances = [drop, ...nearby];
+    let stance = stances.find(tile => viable(tile));
     let corner;
-    // WWaCRu: after a level turn, allow the same reversible step as a straight pickup.
-    if (!stance && x !== origin[0] && z !== origin[2] && inBounds(drop)) {
-      corner = [[x, origin[1], origin[2]], [origin[0], origin[1], z]].find(turn => inBounds(turn)
-        && direct(area.cells, origin, turn, 0) && viable(drop, area.cells, turn));
-      if (corner) stance = drop;
+    if (!stance) {
+      for (const tile of stances) {
+        const [tx, , tz] = tile;
+        if (tx === origin[0] || tz === origin[2] || !inBounds(tile)) continue;
+        corner = [[tx, origin[1], origin[2]], [origin[0], origin[1], tz]].find(turn => inBounds(turn)
+          && direct(area.cells, origin, turn, 0) && viable(tile, area.cells, turn));
+        if (corner) {
+          stance = tile;
+          break;
+        }
+      }
     }
     if (!stance) continue;
     const fresh = await action('observe');
