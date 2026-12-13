@@ -404,11 +404,36 @@ export function possibleCompanionObstruction(aimed, dogPos) {
   });
 }
 
-async function collectLivestockDrop(action, drop, canContinue, maxTicks, safeToCollect = player => player.health >= 8) {
+// PdRQpE: support can reach the edge of the native 0.6f-wide collision box.
+const supportReach = 0.5 + Math.fround(0.6) / 2;
+const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
+  && Math.abs(z - tz - 0.5) <= supportReach;
+
+// Wt6S2F: shave a ridge only if taking one layer off its top opens a short walk to the drop.
+function pickupRidgeStep(volume, here, targets, rejected, remaining) {
+  const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const wet = b => isWaterColumnBlock(b) || b === 'minecraft:lava';
+  const soil = volume.cells.filter(({ x, y, z, b }) => /^minecraft:(?:grass_block|dirt)$/.test(b)
+    && y > targets[0][1] && (x !== here[0] || z !== here[2])
+    && !blocks.has(String([x, y + 1, z])) && hasDrySupport(blocks.get(String([x, y - 1, z])))
+    && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => wet(blocks.get(String([x + dx, y, z + dz])))));
+  if (!soil.length) return;
+  const caps = new Set(soil);
+  let route;
+  dryWaypoint(volume.cells.filter(cell => !caps.has(cell)), here, [], undefined, 'surface', rejected, undefined,
+    targets, { survey: volume, plannedRoute: path => { route = path; } });
+  if (!route || route.length > remaining) return;
+  const [step] = route;
+  const cap = soil.find(({ x, y, z }) => String([x, y, z]) === String(step));
+  return { step, cap };
+}
+
+async function collectLivestockDrop(action, drop, canContinue, maxTicks,
+    { safeToCollect = player => player.health >= 8, solo = false } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   let item = drop;
-  for (let step = 0; step < 6 && item?.pos; step++) {
+  for (let remaining = 6; remaining && item?.pos; remaining--) {
     if (canContinue && !await canContinue()) return;
     const player = await action('observe');
     if (!player?.inWorld || player.dead || !player.onGround || player.inWater || !safeToCollect(player)) return;
@@ -420,15 +445,29 @@ async function collectLivestockDrop(action, drop, canContinue, maxTicks, safeToC
     // VdtAsT: a falling drop can be one block above the safe footing where it will land.
     const [x, y, z] = target;
     visited.push(here);
-    const exactTargets = [target, [x, y - 1, z]];
+    let exactTargets = [target, [x, y - 1, z]];
+    const canWalk = () => dryWaypoint(volume.cells, here, visited, item.pos, 'surface', rejectedSteps, undefined,
+      exactTargets, { survey: volume });
+    let footing = volume;
     // CbrZOk: when we can't stand on a drop, a dry step beside it can still bring it within pickup range.
-    if (!dryWaypoint(volume.cells, here, visited, item.pos, 'surface', rejectedSteps, undefined, exactTargets, { survey: volume })) {
+    if (!canWalk()) {
       for (const [tx, tz] of [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]) {
         if (Math.hypot(tx + 0.5 - item.pos[0], tz + 0.5 - item.pos[2]) <= 1) exactTargets.push([tx, y, tz]);
       }
+      if (solo && safeCompanionWait(player) && !canWalk()) {
+        const next = pickupRidgeStep(volume, here, exactTargets, rejectedSteps, remaining);
+        if (next?.cap) {
+          const [tx, ty, tz] = next.step;
+          // Don't dig out a neighboring block that's still supporting the edge of our feet.
+          if (ty < here[1] && touchesFeet(player.position, tx, tz)) return;
+          if (!(await breakVisible(action, next.step, undefined, { expectedBlock: next.cap.b }))?.broken) return;
+          footing = undefined; // Survey the actual landing after the cut.
+        }
+        if (next) exactTargets = [next.step];
+      }
     }
     const moved = await stepOut(action, player, visited, item.pos, 'surface', rejectedSteps, undefined, undefined, maxTicks,
-      { volume, exactTargets });
+      { volume: footing, exactTargets });
     // uuM0l7: let an unreachable drop settle and retry only if it changed blocks.
     if (!moved) await setTimeout(350);
     const drops = await action('get_entities', { type: 'item', radius: 12 });
@@ -561,7 +600,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       for (const drop of drops.entities.filter(drop => dropMatches(drop.item?.id))) {
         if (paired && !await canContinue()) return false;
         if (livestock) {
-          await collectLivestockDrop(action, drop, canContinue, paired ? 22 : 65);
+          await collectLivestockDrop(action, drop, canContinue, paired ? 22 : 65, { solo: !paired });
         } else {
           await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: paired ? 22 : 65 });
         }
@@ -1201,10 +1240,6 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!volume) return false;
   // IKQBsu: use the same terrain survey to take cover before running past a safe spot.
   if (preferShelter && await shelterUnderRangedFire(action, player, { volume })) return true;
-  // PdRQpE: support can reach the edge of the native 0.6f-wide collision box.
-  const supportReach = 0.5 + Math.fround(0.6) / 2;
-  const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
-    && Math.abs(z - tz - 0.5) <= supportReach;
   // PudjDJ, ysGHCm: count the same shallow support when leaving and landing on a step.
   function surveyedFeet(pose, tile = feet(pose)) {
     const height = pose.position.y - tile[1];
@@ -4044,7 +4079,7 @@ async function gatherDaylightFood(action, attempted = new Set()) {
       && Math.hypot(...entity.pos.map((axis, index) => axis - origin[index])) <= 5);
     if (item) {
       attempted.add(item.id);
-      await collectLivestockDrop(action, item, undefined, 22, nearAndSafe);
+      await collectLivestockDrop(action, item, undefined, 22, { safeToCollect: nearAndSafe });
     } else if (!await foragePlants(action, player, [], new Set(), attempted, {
       stayNearby: async () => nearAndSafe(await action('observe')), safeToHarvest: nearAndSafe,
     })) break;

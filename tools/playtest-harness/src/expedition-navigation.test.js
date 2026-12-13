@@ -11329,6 +11329,57 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
   assert.deepEqual((await action('get_inventory')).slots, landing ? [wool.item] : []);
 });
 
+for (const hazard of [null, 'gap', 'water', 'gravel', 'threat', 'miss', 'paired', 'edge']) {
+  test(`Wt6S2F: walk over the ridge to dropped wool (${hazard ?? 'dry grass steps'})`, async () => {
+    const { hunt } = await import('./expedition-home.mjs');
+    const sheep = { id: 5, type: 'minecraft:sheep', pos: [-83.8, 75, 222.6] };
+    const wool = { id: 1905, pos: [-81.14, 75, 224.98], item: { id: 'minecraft:black_wool', count: 1 } };
+    const route = [[-85, 75, 222], [-84, 75, 222], [-83, 76, 222], [-82, 77, 222], [-82, 76, 223], [-82, 75, 224]];
+    const ridge = route.slice(2, 5);
+    let floor = route.map(([x, y, z]) => cell(x, y - 1, z, 'dirt'));
+    floor.push(...ridge.map(p => cell(...p)));
+    if (hazard === 'gap') floor.splice(3, 1);
+    if (hazard === 'water') floor.push(cell(-83, 76, 221, 'water'));
+    if (hazard === 'gravel') floor.push(cell(-83, 77, 222, 'gravel'));
+    const cuts = [];
+    let here = hazard === 'edge' ? route[3] : route[0], struck = false, aim;
+    if (hazard === 'edge') sheep.pos = [-81.5, 77, 223.5];
+    const action = async (name, args) => {
+      const [x, y, z] = here;
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities':
+          if (args.type === 'item') return { entities: String(here) === String(route.at(-1)) ? [] : [wool] };
+          return { entities: struck ? [] : [sheep] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 3000,
+          threats: struck && hazard === 'threat' ? [{ distance: 5 }] : [],
+          position: { x: x + 0.5, y, z: z + (hazard === 'edge' ? 0.85 : 0.5) }, crosshair: aim
+            ? { type: 'block', pos: aim, block: hazard === 'miss' ? 'minecraft:chest' : 'minecraft:grass_block' }
+            : { id: sheep.id } };
+        case 'look': aim = args.at; return {};
+        case 'attack_entity': struck = true; return {};
+        case 'get_blocks': return { cells: floor, stats: { unloadedChunks: 0 }, origin: [-93, 69, 214], size: [17, 13, 17] };
+        case 'break_block':
+          assert.equal(hazard, null);
+          cuts.push(args.pos);
+          floor = floor.filter(b => String([b.x, b.y, b.z]) !== String(args.pos));
+          return { broken: true };
+        case 'go_to':
+          if (args.entityId === sheep.id) return { arrived: true };
+          assert.ok(!hazard || hazard === 'miss');
+          assert.ok(Math.abs(y - args.pos[1]) <= 1);
+          assert.ok(!floor.some(b => String([b.x, b.y, b.z]) === String(args.pos)));
+          here = args.pos;
+          return { arrived: true, position: here };
+        default: assert.fail(name);
+      }
+    };
+    assert.ok(await hunt(action, sheep, id => id === wool.item.id, async () => true, undefined, { paired: hazard === 'paired' }));
+    assert.deepEqual(cuts, hazard ? [] : ridge);
+    if (!hazard) assert.deepEqual(here, route.at(-1));
+  });
+}
+
 test('a hunt rechecks safety after approaching and can cancel the swing', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const blaze = { id: 11, type: 'minecraft:blaze' };
