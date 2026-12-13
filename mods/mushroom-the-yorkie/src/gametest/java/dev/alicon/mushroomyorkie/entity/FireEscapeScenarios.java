@@ -57,6 +57,41 @@ final class FireEscapeScenarios {
 				});
 	}
 
+	static void regroupsBeforeTakingAnotherScent(GameTestHelper helper) {
+		buildClearing(helper);
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 10, 1, 10);
+		dog.claimFor(owner);
+		dog.setNoAi(true);
+		var goal = dog.structureScentGoal;
+		var trail = new StructureScent(StructureScentTarget.RUINED_PORTAL,
+				helper.absolutePos(new BlockPos(110, 1, 10)));
+		// NITMW6: the owner crosses Mushroom's path on the way out of the fire.
+		goal.rejoinBeforeLeading();
+		owner.setPos(dog.position().add(1, 0, 0));
+		goal.trackForTest(trail);
+		helper.assertTrue(!goal.canUse(), "Mushroom took a new scent as his owner walked past");
+		helper.startSequence()
+				.thenExecuteAfter(6, () -> {
+					owner.setPos(dog.position().add(6, 0, 0));
+					goal.trackForTest(trail);
+					helper.assertTrue(!goal.canUse(), "Mushroom left his owner behind after the crossing");
+				})
+				.thenExecuteAfter(20, () -> {
+					owner.setPos(dog.position().add(1, 0, 0));
+					goal.trackForTest(trail);
+					helper.assertTrue(!goal.canUse(), "Time apart counted toward regrouping");
+				})
+				.thenExecuteAfter(20, () -> {
+					goal.trackForTest(trail);
+					helper.assertTrue(goal.canUse(), "Mushroom never resumed leading after regrouping");
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	static void escapesFireRingWithoutContact(GameTestHelper helper) {
 		buildClearing(helper);
 		var level = helper.getLevel();
