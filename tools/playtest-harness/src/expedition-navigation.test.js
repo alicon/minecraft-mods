@@ -3876,6 +3876,42 @@ test('bxXWGo: check fresh dry ground before handing off the wool search', async 
   }
 });
 
+test('OCEhid: try the nearby sheep again only after closing the gap', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  for (const closer of [false, true]) {
+    const sheep = { id: 7026, type: 'minecraft:sheep', pos: [-381.27, 69, -290.69], distance: 5.4 };
+    const other = { id: 7027, type: sheep.type, pos: [-391.66, 69, -314.45], distance: 26.42 };
+    const position = { x: -386.51, y: 70, z: -291.42 };
+    const cells = Array.from({ length: 7 }, (_, i) => cell(i - 387, i ? 68 : 69, -292));
+    const attempts = [];
+    let moved = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'observe': return { inWorld: true, health: 20, food: 20, onGround: true, position: { ...position }, threats: [] };
+        case 'get_entities':
+          if (args.type === sheep.type) {
+            attempts.push(sheep.id);
+            if (moved) throw new Error('second choice');
+            return { entities: [] };
+          }
+          return { entities: args.type === 'sheep' ? [sheep, other] : [] };
+        case 'get_blocks':
+          if (moved) throw new Error('second choice');
+          return { cells };
+        case 'go_to':
+          moved = true;
+          Object.assign(position, { x: -380.69, y: 69, z: -290.51 });
+          Object.assign(sheep, { distance: closer ? 3.2 : 5.2, pos: closer ? [-378.24, 69, -288.24] : [-375.49, 69, -290.51] });
+          return { arrived: true, position: Object.values(position), player: { onGround: true } };
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(gatherWool(action, async () => false), /second choice/);
+    assert.deepEqual(attempts, closer ? [7026, 7026] : [7026]);
+  }
+});
+
 test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   for (const [dx, dz] of [[0, 1], [1, 0], [0, 0]]) {
