@@ -219,7 +219,7 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
       return { mat, shelter };
     }
   }
-  const buildCover = async (positions, plan, reachEntrance) => {
+  const buildCover = async (positions, reachEntrance, plan) => {
     if (!positions.length) return;
     const entrance = plan?.entrance;
     await hold(action, COBBLE);
@@ -242,6 +242,9 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
           await hold(action, COBBLE);
           continue;
         }
+        // GQPl28: reaching a roof edge can move us too far from the opposite wall.
+        // Return to the surveyed work spot before trying that block again.
+        if (retry === 0 && result?.status === 'out_of_range' && await reachEntrance()) continue;
         // When the wall hides its own top face, work from a temporary step
         // on the dry outside footing where the bridge can reach it (DUObbb).
         if (retry === 0 && entrance && !scaffoldPick && needsClearance(result)) {
@@ -338,18 +341,20 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
       if (String(tile([x, y, z])) !== String(plan.entrance)) {
         const reached = await action('go_to', { pos: plan.entrance, stopDistance: 0.3, maxTicks: 36 });
         assert.ok(reached?.arrived, 'Could not reach the supported End camp entrance');
+        return true;
       }
+      return false;
     };
     await reachEntrance();
-    await buildCover(plan.placements, plan, reachEntrance);
+    await buildCover(plan.placements, reachEntrance, plan);
     // Step out from under the new roof before laying the mat under it.
     await reachEntrance();
     const mat = await markExpeditionCamp(action, plan.mat);
     await reachEntrance();
-    await buildCover(plan.threshold.slice(0, -1));
+    await buildCover(plan.threshold.slice(0, -1), reachEntrance);
     if (plan.threshold.length) {
       await reachEntrance();
-      await buildCover(plan.threshold.slice(-1));
+      await buildCover(plan.threshold.slice(-1), reachEntrance);
     }
     const parked = await observeDog();
     if (!parked || !(close(parked.pos, dog.pos) < 0.75)) {

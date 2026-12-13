@@ -180,6 +180,48 @@ test('End camp waits for a delayed sit and builds around the new footing', () =>
 test('End camp steps up to place a blocked roof and removes its temporary step', () => buildCamp(true, false));
 test('End camp returns to the ground when a finished roof block hides the next face', () => buildCamp(true, false, true));
 
+test('GQPl28: come back to the entrance when the far wall is out of reach after a roof placement', async () => {
+  const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
+  const cells = Array.from({ length: 24 }, (_, i) =>
+    ({ x: 51 + i % 6, y: 55, z: -3 + Math.floor(i / 6), b: 'minecraft:end_stone' }));
+  const dog = { uuid: 'original', health: 12, sitting: true, pos: [54.51, 56, -1.05], distance: 2 };
+  const slots = [{ slot: 0, id: 'minecraft:cobblestone', count: 64 },
+    { slot: 1, id: 'mushroom_yorkie:camp_mat', count: 1 }];
+  const entrance = { x: 55.5, y: 56, z: -2.5 };
+  const positions = [];
+  let position = entrance;
+  let selected;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, position };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_blocks': return { cells };
+      case 'set_reflexes': return {};
+      case 'get_inventory': return { slots, mainHand: selected };
+      case 'select_slot':
+        selected = slots.find(slot => slot.slot === args.slot);
+        return { mainHand: selected };
+      case 'place_block':
+        if (String(args.pos) === '55,58,-2') position = { x: 57.35, y: 57, z: -2.49 };
+        if (String(args.pos) === '52,56,-2') {
+          positions.push(position.x);
+          if (position !== entrance) return { status: 'out_of_range' };
+        }
+        return { blockAtPos: selected.id };
+      case 'go_to':
+        assert.deepEqual(args.pos, [55, 56, -3]);
+        position = entrance;
+        return { arrived: true };
+      case 'can_reach': return { status: 'out_of_range' };
+      case 'interact_block': return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  const camp = await shelterAtEndArrival(action, dog.uuid, () => {});
+  assert.deepEqual(camp, { mat: [53, 56, -2], shelter: [54, 56, -2] });
+  assert.deepEqual(positions, [57.35, 55.5]);
+});
+
 test('a blocked lower terrace roof can be built from the supported side of the entrance', async () => {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   // sueXrq: the two wall tops hid [48,56,2] after the bridge moved to the south side.
