@@ -222,6 +222,27 @@ export function shoreDropEntry(cells, [x, y, z], acceptBank) {
   return null;
 }
 
+// U8zUT9: a continuous trunk gives a stranded scout one solid step at a time down to the ground.
+export function adjacentTrunkExit(cells, [x, y, z], rejected) {
+  const at = (tx, ty, tz) => cells.find(c => c.x === tx && c.y === ty && c.z === tz)?.b;
+  const branch = id => /_(?:log|leaves)$/.test(id ?? '');
+  if (!branch(at(x, y - 1, z))) return;
+  for (const [dx, dz] of CARDINAL) {
+    const tx = x + dx;
+    const tz = z + dz;
+    const landing = [tx, y, tz];
+    if (rejected.has(String(landing))) continue;
+    let base = y - 1;
+    while (/_log$/.test(at(tx, base, tz) ?? '')) base--;
+    const floor = at(tx, base, tz);
+    if (base === y - 1 || !hasDrySupport(floor) || branch(floor)) continue;
+    if (cells.some(c => c.y > base && c.y <= y + 2 && Math.abs(c.x - tx) + Math.abs(c.z - tz) <= 1
+        && (QUARRY_HAZARD.test(c.b) || isWaterColumnBlock(c.b)))) continue;
+    const clear = [y + 1, y].filter(h => !gap(at(tx, h, tz)));
+    if (clear.every(h => branch(at(tx, h, tz)))) return { landing, clear: clear.map(h => [tx, h, tz]) };
+  }
+}
+
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);

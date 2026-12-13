@@ -10,7 +10,7 @@ import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  adjacentTrunkExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntry, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -2239,6 +2239,19 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   const start = feet(player);
   const survey = observed ?? await action('get_blocks', { center: start, size: [27, 21, 27], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+  const trunk = !bed && adjacentTrunkExit(survey.cells, start, rejectedClimbs);
+  if (trunk) {
+    rejectedClimbs.add(String(trunk.landing));
+    for (const pos of trunk.clear) {
+      const current = await action('observe');
+      if (!safeToCut(current) || String(feet(current)) !== String(start)) return false;
+      if (!(await action('break_block', { pos, maxTicks: 100 }))?.broken) return false;
+    }
+    const current = await action('observe');
+    return safeToCut(current) && String(feet(current)) === String(start)
+      && stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
+        { exactTargets: [trunk.landing] });
+  }
   const campGround = new Set(protectedGround);
   if (bed && table) {
     const furniture = [table, bed, ...survey.cells.filter(({ x, y, z, b }) => y === bed[1]

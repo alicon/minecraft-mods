@@ -5,6 +5,38 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('U8zUT9: step into a neighboring trunk with a checked descent instead of circling the canopy', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [62, 71, -2];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 2150,
+    position: { x: 62.5, y: 71, z: -1.5 } };
+  const trunk = Array.from({ length: 11 }, (_, i) => cell(63, 63 + i, -2, 'oak_log'));
+  const run = async (ground, current = player) => {
+    const cuts = [], walks = [];
+    let cells = [cell(61, 70, -2, 'oak_leaves'), cell(62, 70, -2, 'oak_log'), ...trunk, ...ground];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return current;
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+        return { broken: true };
+      }
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true, position: args.pos };
+    };
+    await stepOut(action, current, [start, start, start], undefined, 'grass', new Set(),
+      undefined, undefined, 90, { leaveCanopy: async () => false, rejectedClimbs: new Set() });
+    return { cuts, walks };
+  };
+  const ground = cell(63, 62, -2, 'dirt');
+  assert.deepEqual(await run([ground]), { cuts: [[63, 72, -2], [63, 71, -2]], walks: [[63, 71, -2]] });
+  assert.deepEqual((await run([])).cuts, [], 'No visible floor');
+  assert.deepEqual((await run([ground, cell(64, 66, -2, 'lava')])).cuts, [], 'Fluid beside the descent');
+  assert.deepEqual((await run([ground], { ...player, threats: [{ distance: 6 }] })).cuts, [], 'Nearby danger');
+});
+
 test('dsaQnz: keep a finished retreat when the drop warning is for the next block', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 184, type: 'minecraft:pillager', pos: [71.5, 73, -49.1],
