@@ -2,7 +2,7 @@
 
 Three general rules, no per-scenario cases:
 - idle: the bot issues no world-changing action and its body stays put for a long stretch.
-- cycle: the same short sequence repeats with unchanged inventory, health, and objective progress.
+- cycle: the same short sequence returns to the same ground without inventory, health, or objective progress.
 - hollow-arrival: a move toward one target keeps reporting arrival without anything else happening there.
 
 Usage: postmortem.py RUN_DIR_OR_ACTIONS_JSONL... [--write] [--json]
@@ -43,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 6
+VERSION = 7
 
 
 def instant(value):
@@ -222,6 +222,7 @@ def cycles(rows):
     i = 0
     while i < len(active):
         best = None
+        origin = position_of(active[i][0])
         for period in range(1, CYCLE_MAX_PERIOD + 1):
             pattern = [entry[1] for entry in active[i:i + period]]
             if len(pattern) < period:
@@ -231,6 +232,11 @@ def cycles(rows):
                 next_index = i + repeats * period
                 block = active[next_index:next_index + period]
                 if [entry[1] for entry in block] != pattern:
+                    break
+                # GqAzXB: the same inputs can carry a swimmer across an entire river.
+                # A cycle returns to its starting area on each repetition.
+                here = position_of(block[0][0])
+                if origin and here and math.dist(origin, here) > IDLE_RADIUS:
                     break
                 adjacent = active[next_index - 1:next_index + period]
                 if any(right[0]['t'] - left[0]['t'] > ARRIVAL_WINDOW
