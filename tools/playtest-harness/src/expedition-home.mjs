@@ -1329,7 +1329,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   // YI071W: if the entire survey is roofed, keep walking until there's a way outside.
-  if (!pos && preferPasture && avoidOverheadCover) {
+  if (!pos && avoidOverheadCover && (preferPasture || preferredGround === 'elevation')) {
     routeFooting = { ...footing, avoidOverheadCover: false };
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, routeFooting);
   }
