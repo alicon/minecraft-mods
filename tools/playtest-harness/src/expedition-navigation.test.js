@@ -3374,6 +3374,20 @@ test('a wool scout leaves familiar pasture for fresh ground', async () => {
   assert.deepEqual(next, [119, 110, -14]);
 });
 
+test('BJXoTM: follow the bank toward the oak over a climb in the opposite direction', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // The two dry stretches after the river crossing, including their original heights.
+  const start = [-49, 64, -12];
+  const east = [64, 65, 65, 66, 67, 68, 68, 69, 69, 70];
+  const west = [64, 63, 63, 63, 64, 64, 64, 64, 63];
+  const cells = [cell(-49, 63, -12, 'terracotta'),
+    ...east.map((y, i) => cell(-48 + i, y - 1, -12, 'terracotta')),
+    ...west.map((y, i) => cell(-50 - i, y - 1, -12, 'terracotta'))];
+  const trail = [[-48, 63, -11], [-49, 63, -11], start];
+  const step = dryWaypoint(cells, start, trail, [-77, 71, -42], 'elevation');
+  assert.ok(step[0] < start[0], 'Take the west bank toward the oak');
+});
+
 test('lhl5ln: follow the valley toward the oak instead of climbing back onto the same shelf', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Terracotta under the two routes at survey 81. The previous high point was at Y82.
@@ -11491,6 +11505,25 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   };
   assert.equal(await chopStarterTrunk(action, [log], [], new Set()), true);
   assert.deepEqual(swings, [log, leaf, log]);
+});
+
+test('EP1qls: clear the vine across the first mangrove log but leave solid cover in place', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [130, 76, -58], cover = [131, 77, -61];
+  for (const block of ['vine', 'mangrove_roots']) {
+    const swings = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 131.578, y: 75.875, z: -60.517 } };
+      if (name === 'get_blocks') return { cells: [cell(...cover, block)] };
+      assert.equal(name, 'break_block');
+      swings.push(args.pos);
+      return swings.length === 1 ? { status: 'blocked', blockedAt: cover } : { broken: true };
+    };
+    const clear = block === 'vine';
+    assert.equal(await chopStarterTrunk(action, [log], [], new Set()), clear);
+    assert.deepEqual(swings, clear ? [log, cover, log] : [log]);
+  }
 });
 
 test('Ji2wwj: clear a lower leaf in front of the log unless it supports the player', async () => {

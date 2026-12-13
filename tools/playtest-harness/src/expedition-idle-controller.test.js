@@ -257,6 +257,26 @@ test('IwrBHc: a before-bed survey keeps the clear view when the turn faces leave
   }
 });
 
+test('AgC1wm: a sheltered survey stops at a window instead of turning on to a wall', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const block = name => ({ type: 'block', block: `minecraft:${name}` });
+  const player = pose(2502, { timeOfDay: 2502, yaw: 460.9079, pitch: 4,
+    position: { x: 54.587, y: 72, z: 119.496 }, crosshair: block('spruce_door') });
+  const turns = [];
+  const walls = ['mossy_cobblestone', 'cobblestone', 'glass_pane', 'cobblestone'];
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, crosshair: block(walls[turns.length - 1]) };
+    assert.equal(name, 'look');
+    turns.push(args.yaw);
+  };
+  const options = { anchor: [54.587, 72, 119.496], due: 11_500, lookOnly: true, leash: 0 };
+  await doIdleWork(action, player, { ...options, tried: new Set() });
+  assert.deepEqual(turns, [55, 110, 165].map(offset => player.yaw + offset));
+  turns.length = 0;
+  await doIdleWork(action, { ...player, crosshair: block('glass') }, { ...options, tried: new Set() });
+  assert.deepEqual(turns, [player.yaw + 55, player.yaw]);
+});
+
 test('aKFdfA: look up from the leaf underfoot to survey camp after a descent', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(1714, { timeOfDay: 1714, food: 20, yaw: 251.55981, pitch: 85.70233,
@@ -603,16 +623,19 @@ test('62lYp2: clear the feeding line before sleep even when adoption needs no su
   assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'pup');
 });
 
-test('3K7scS, 9Sy2NK: eat below the regeneration threshold at camp and keep Mushroom’s last meal', async () => {
+test('3K7scS, 9Sy2NK, ZWYyz8: eat below the regeneration threshold at camp and keep Mushroom’s last meal', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
-  for (const { startFood, portions, raw, tick, eat } of [
+  for (const { startFood, portions, raw, tick, eat, id = 'minecraft:cooked_mutton', gain = 6 } of [
+    { startFood: 14, portions: 3, raw: 1, tick: 5353, eat: true, id: 'minecraft:bread', gain: 5 },
+    { startFood: 14, portions: 1, raw: 0, tick: 5353, eat: false, id: 'minecraft:bread' },
+    { startFood: 14, portions: 2, raw: 0, tick: 5353, eat: false, id: 'minecraft:chicken' },
     { startFood: 15, portions: 2, raw: 2, tick: 7206, eat: true },
     { startFood: 15, portions: 1, raw: 0, tick: 7206, eat: false },
     { startFood: 17, portions: 2, raw: 5, tick: 7344, eat: true },
     { startFood: 18, portions: 2, raw: 5, tick: 7344, eat: false },
   ]) {
-    const cooked = { id: 'minecraft:cooked_mutton', slot: 7, count: portions };
-    const slots = [cooked];
+    const meal = { id, slot: 7, count: portions };
+    const slots = [meal];
     if (raw) slots.push({ id: 'minecraft:mutton', slot: 3, count: raw });
     let food = startFood;
     let time = tick;
@@ -624,12 +647,12 @@ test('3K7scS, 9Sy2NK: eat below the regeneration threshold at camp and keep Mush
       if (name === 'get_entities') return { entities: time === 0 ? [{ name: 'Mushroom', uuid: 'pup' }] : [] };
       if (name === 'look') return {};
       if (name === 'select_slot') {
-        assert.equal(args.slot, cooked.slot);
-        return { mainHand: cooked };
+        assert.equal(args.slot, meal.slot);
+        return { mainHand: meal };
       }
       if (name === 'use_item') {
-        cooked.count--;
-        food = 20;
+        meal.count--;
+        food = Math.min(20, food + gain);
         return { completed: true, food };
       }
       if (name === 'interact_block') {
@@ -641,12 +664,12 @@ test('3K7scS, 9Sy2NK: eat below the regeneration threshold at camp and keep Mush
       assert.fail(name);
     };
     action.idlePulse = async () => {
-      assert.equal(food, eat ? 20 : startFood);
+      assert.equal(food, eat ? Math.min(20, startFood + gain) : startFood);
       time = 12624;
       return { job: 'survey' };
     };
     assert.equal(await adoptAtNight(action, { bed: [72, 78, 177] }), 'pup');
-    assert.equal(cooked.count, eat ? portions - 1 : portions);
+    assert.equal(meal.count, eat ? portions - 1 : portions);
   }
 });
 

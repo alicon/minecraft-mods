@@ -938,7 +938,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const previous = !destination && !exactTargets && visited.findLast(([x, , z]) => x !== start[0] || z !== start[2]);
   // 0ef55E: a distant route is replanned after the first straight leg. Lead with the stronger bearing.
   let heading = CARDINAL;
-  if (destination && !exactTargets && !hazards.length && distance(start, destination) > searchSteps) {
+  const startRange = destination ? distance(start, destination) : 0;
+  const distant = startRange > searchSteps;
+  if (distant && !exactTargets && !hazards.length) {
     const along = ([dx, dz]) => (destination[0] - start[0]) * dx + (destination[2] - start[2]) * dz;
     heading = [...CARDINAL].sort((a, b) => along(b) - along(a));
   } else if (previous && preferPasture && !hazards.length) {
@@ -1168,8 +1170,12 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           return align * 2.2 + jitter - failedZonePenalty(step);
         })() : 0;
         const climbHeight = ridge > start[1] ? Math.max(ridge, ty) : ty;
+        // BJXoTM: while approaching a distant target, losing a block of
+        // horizontal ground costs as much as gaining a block of height is worth.
+        const range = destination ? distance(destination, step) : 0;
+        const retreat = preferredGround === 'elevation' && distant ? Math.max(0, range - startRange) : 0;
         const score = (destination
-          ? -2 * distance(destination, step)
+          ? -2 * range - 3 * retreat
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
               * Math.abs(destination[1] - climbHeight))
             - route.length * 0.25 + fresh * 0.1
