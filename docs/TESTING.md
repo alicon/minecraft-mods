@@ -779,6 +779,15 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-ranged-commitment.patch"
 ```
 
+When a patch changes, build the development JAR with `./gradlew jar` after
+applying the stack. Record the Git tree ID of `tools/playtest-harness/patches`
+as `patch_tree` and the JAR's SHA-256 as `jar_sha256` in
+`tools/playtest-harness/bridge.json`. Use the patch tree from the same revision
+as the build. Stage `mc-agent-mcp-<sha256>.jar` under `mac-runtime/staged` on the
+Mac and `bench/bin` on Linux. The ship loop checks the tree and artifact and
+runs each host's native smoke before promotion. An ordinary release keeps
+that host's current bridge.
+
 The combat-response patch advances camera turns on the client tick. An assisted
 driver can arm `cover_retreat` with `pos` and `exposureTicks` before a short
 peek. Use a dry, same-height waypoint that the player can walk to and that

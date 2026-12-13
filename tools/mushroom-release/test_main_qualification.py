@@ -1,4 +1,5 @@
 from concurrent.futures import FIRST_COMPLETED, wait
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -13,6 +14,28 @@ import release
 
 
 class MainQualificationTest(unittest.TestCase):
+    def test_only_a_bridge_bound_to_the_candidate_patch_tree_can_change_the_pin(self):
+        revision = 'a' * 40
+        patch_file = 'tools/playtest-harness/patches/mc-agent-mcp-landing.patch'
+        lock_file = 'tools/playtest-harness/bridge.json'
+        installed, staged = 'b' * 64, 'c' * 64
+        tree = 'd' * 40
+        with patch.object(release, 'git') as git:
+            self.assertEqual(main.bridge_digest(revision, ['tools/playtest-harness/src/a.mjs'], installed), installed)
+            with self.assertRaisesRegex(ValueError, 'bridge.json'):
+                main.bridge_digest(revision, [patch_file], installed)
+            git.assert_not_called()
+            for expected, digest in [(tree, staged), ('f' * 40, staged), (tree, 'truncated'), (tree, None)]:
+                git.side_effect = [json.dumps({'patch_tree': expected, 'jar_sha256': digest}), tree + '\n']
+                if expected == tree and digest == staged:
+                    self.assertEqual(main.bridge_digest(revision, [patch_file, lock_file], installed), staged)
+                    self.assertEqual([call.args for call in git.call_args_list], [
+                        ('show', f'{revision}:{lock_file}'),
+                        ('rev-parse', f'{revision}:tools/playtest-harness/patches')])
+                else:
+                    with self.assertRaises(ValueError):
+                        main.bridge_digest(revision, [patch_file, lock_file], installed)
+
     def test_finished_mac_qualification_keeps_the_report_and_reclaims_its_input_copy(self):
         revision, base = 'a' * 40, 'b' * 40
         with TemporaryDirectory() as scratch:

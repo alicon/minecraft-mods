@@ -24,7 +24,7 @@ from java_policy import OUTCOMES, PAIR_COUNT, matched_stage, qualified
 from main_qualification import END_PRACTICE, MAC_STOP, REVISION, application_paused, qualify_main
 
 sys.path.insert(0, str(release.REPO / 'tools/mushroom-bench'))
-from bench import DEFINITIONS
+from bench import DEFINITIONS, native_bridge
 from bench_mix import mix, waiting
 from fixtures import add_practice_fixtures, practice_cases, sha256, tar_digest, unpack, world_entries
 from ladders import load_practice_catalog
@@ -110,10 +110,12 @@ def promote(home, candidate, work, evidence):
         raise ValueError('The qualified release must be based on the current runtime')
     digest = evidence['baritone_sha256']
     baritone = home / 'mac-runtime' / f'baritone-{digest}.jar' if digest else None
-    bridge = home / 'mac-runtime' / f"mc-agent-mcp-{evidence['bridge_sha256']}.jar"
     lane = release.java_lane(candidate['target'])
+    bridge = native_bridge(home, evidence['bridge_sha256']) if lane == 'mac' else None
+    if lane == 'mac' and not bridge:
+        raise ValueError('The qualified native bridge is no longer available')
     release.promote_java(candidate, work, home, path, Path(evidence['smoke']['log']).parent,
-                         lane, baritone_jar=baritone, native_bridge_jar=bridge if lane == 'mac' else None,
+                         lane, baritone_jar=baritone, native_bridge_jar=bridge,
                          qualification=evidence)
 
 

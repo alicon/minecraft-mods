@@ -19,9 +19,11 @@ from pool_supervisor import ROSTER_NAME, benchmark_host_receipts, prepared_roste
 
 def exact_java_canary(home, root, lane, revision, gate, definition, profile_path=None, *,
                       case=None, release_smoke=False, slot_wait=3600, cancelled=None):
+    from bench import native_bridge
+
     runtime = home / 'mac-runtime'
-    bridge = next((jar for jar in runtime.glob('mc-agent-mcp-*.jar') if sha256(jar) == gate['bridge_sha256']), None)
-    if bridge is None:
+    bridge = native_bridge(home, gate['bridge_sha256'])
+    if not gate['bridge_sha256'] or bridge is None:
         raise ValueError('The exact bridge from the gate is unavailable for the canary')
     archive, digest = snapshot(revision, home / 'bench/snapshots')
     if case is None:
@@ -42,7 +44,7 @@ def exact_java_canary(home, root, lane, revision, gate, definition, profile_path
     if lane == 'linux':
         from gate_runtime import prepare_linux_revisions
 
-        prepare_linux_revisions(home, gate['base'], [revision])
+        prepare_linux_revisions(home, gate['base'], [revision], bridge_sha256=gate['bridge_sha256'] if release_smoke else None)
     with request_work(pool, lane, 'exploration', enabled=release_smoke), \
          request_work(pool, lane, 'release', enabled=release_smoke):
         (slot, lease), = admit_workers(pool, 1, slot_wait, lane, defer_to_gate=True,

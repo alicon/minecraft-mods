@@ -1,6 +1,7 @@
 """Prepare the pinned Linux runtimes required by the existing Java gate."""
 
 import json
+import re
 from pathlib import Path
 
 from display_profile import runtime_groups
@@ -21,10 +22,16 @@ def prepare_linux(qa_home, repo, base, candidate):
     prepare_linux_revisions(qa_home, base, revisions)
 
 
-def prepare_linux_revisions(qa_home, bridge_source, revisions):
+def prepare_linux_revisions(qa_home, bridge_source, revisions, *, bridge_sha256=None):
     config = read_json(qa_home / 'dads-beast/pool-config.json')['linux_benchmark']
     worker = LinuxBenchmark(config)
     manifest = json.loads(worker.command('cat', worker.root / 'runtime' / bridge_source / 'runtime.json'))
+    if bridge_sha256 is not None and bridge_sha256 != manifest['bridge_sha256']:
+        if not re.fullmatch('[0-9a-f]{64}', bridge_sha256):
+            raise ValueError('Invalid staged bridge digest')
+        # linux_prepare verifies these exact bytes before creating a runtime.
+        manifest['bridge'] = str(worker.root / 'bin' / f'mc-agent-mcp-{bridge_sha256}.jar')
+        manifest['bridge_sha256'] = bridge_sha256
     for revision in dict.fromkeys(revisions):
         archive, digest = snapshot(revision, qa_home / 'bench/snapshots')
         installed = worker.worker('runtime', revision)
