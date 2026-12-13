@@ -82,7 +82,10 @@ const SUPPORT = /:(?:grass_block|dirt|dirt_path|mud|(?:muddy_)?mangrove_roots|co
 const LEAVES = /_leaves$/;
 const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_leaves)$/;
 const QUARRY_BLOCK = /^minecraft:(?:grass_block|dirt|coarse_dirt|podzol|stone|andesite|diorite|granite|deepslate|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore)$/;
-export const QUARRY_HAZARD = /^minecraft:(?:water|lava|powder_snow|.*sand|gravel)$/;
+// KnN2xq: a plant in the water still floods an exposed stair.
+export function isQuarryHazard(id) {
+  return isWaterColumnBlock(id) || /^minecraft:(?:lava|powder_snow|.*sand|gravel)$/.test(id ?? '');
+}
 export const SCOUTING_ROCK = /^minecraft:(?:stone|andesite|diorite|granite|deepslate)$/;
 const SHELTER_BLOCK = /^minecraft:(?:dirt|grass_block|stone|cobblestone|granite|diorite|andesite|deepslate|end_stone|end_stone_bricks|obsidian|netherrack|blackstone|nether_bricks|snow_block)$/;
 export const TERRACOTTA = /^minecraft:(?:[a-z_]+_)?terracotta$/;
@@ -263,7 +266,7 @@ export function adjacentCanopyExit(cells, [x, y, z], rejected) {
     const floor = at(tx, base, tz);
     if (rejected.has(String(landing)) || !hasDrySupport(floor) || branch(floor)) continue;
     if (cells.some(c => c.y > base && c.y <= y + 2 && Math.abs(c.x - tx) + Math.abs(c.z - tz) <= 1
-        && (QUARRY_HAZARD.test(c.b) || isWaterColumnBlock(c.b)))) continue;
+        && isQuarryHazard(c.b))) continue;
     if (landing[1] < y && !dryWaypoint(cells, landing, [], undefined, 'surface', rejected, undefined, undefined,
       { maxDrop: 3, minimumRange: 3, searchSteps: 6, explorationSector: 0 })) continue;
     return { landing, clear: clear.map(h => [tx, h, tz]) };
@@ -442,7 +445,7 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
           || footprint.slice(1).some(pos => !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));
       if (clear.some(([bx, by, bz]) => exposedNeighbors
-        .some(([ox, oy, oz]) => QUARRY_HAZARD.test(block([bx + ox, by + oy, bz + oz]) ?? '')))) break;
+        .some(([ox, oy, oz]) => isQuarryHazard(block([bx + ox, by + oy, bz + oz]))))) break;
       exit.push({ landing, clear });
       previous = landing;
     }
@@ -538,7 +541,7 @@ export function quarryStep(cells, [x, y, z], bed, walked,
       // The native walk can carry the player past its landing while airborne.
       const ahead = at([tx + dx, landing[1] - 1, tz + dz]);
       if (!masonry && drop && !hasDrySupport(ahead)
-          && [ahead, at([tx + dx, landing[1] - 2, tz + dz])].some(block => QUARRY_HAZARD.test(block ?? ''))) continue;
+          && [ahead, at([tx + dx, landing[1] - 2, tz + dz])].some(isQuarryHazard)) continue;
       // A head-height plant may already leave enough room to move.
       const height = Array.from({ length: drop + 2 }, (_, index) => y + 1 - index);
       const clear = height.map(by => [tx, by, tz]).filter(pos =>
@@ -547,7 +550,7 @@ export function quarryStep(cells, [x, y, z], bed, walked,
       if (!clear.every(pos => gap(at(pos)) || quarryBlock(at(pos), masonry))) continue;
       const exposed = [[tx, y + 2, tz], ...CARDINAL.flatMap(([sx, sz]) =>
         height.map(by => [tx + sx, by, tz + sz]))];
-      if (exposed.some(pos => QUARRY_HAZARD.test(at(pos) ?? ''))) continue;
+      if (exposed.some(pos => isQuarryHazard(at(pos)))) continue;
       if (explorationState && !masonry && !level && failedZonePenalty(landing, 14, 1) > 0) continue;
       candidates.push({ landing, clear });
       break;
@@ -573,7 +576,7 @@ export function quarryStep(cells, [x, y, z], bed, walked,
       : 0)
     || (bed ? distance(b.landing, bed) - distance(a.landing, bed) : 0))[0] ?? null;
   if (direct || !waterBypass || level || walked.some(([, height]) => height === y)) return direct;
-  const water = cells.find(cell => cell.b === 'minecraft:water' && cell.y >= y - 1 && cell.y <= y + 1
+  const water = cells.find(cell => isWaterColumnBlock(cell.b) && cell.y >= y - 1 && cell.y <= y + 1
     && Math.abs(cell.x - x) + Math.abs(cell.z - z) <= 3);
   if (!water) return null;
 
@@ -594,7 +597,7 @@ export function quarryStep(cells, [x, y, z], bed, walked,
 export function quarryLandingIsClear(cells, [x, y, z], masonry = false) {
   const at = (by) => cells.find(cell => cell.x === x && cell.y === by && cell.z === z)?.b;
   return quarryBlock(at(y - 1), masonry) && gap(at(y)) && gap(at(y + 1))
-    && !cells.some(cell => cell.y >= y - 1 && QUARRY_HAZARD.test(cell.b));
+    && !cells.some(cell => cell.y >= y - 1 && isQuarryHazard(cell.b));
 }
 
 export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {
@@ -616,7 +619,7 @@ export function scoutingDescent(cells, [x, y, z], toward, rejected = new Set()) 
     const floor = at(stand[0], y, stand[2]);
     if (!gap(floor) && floor !== 'minecraft:snow') continue;
     if (cells.some(c => Math.abs(c.x - x) + Math.abs(c.z - z) <= 1 && c.y >= y - 3
-        && QUARRY_HAZARD.test(c.b))) continue;
+        && isQuarryHazard(c.b))) continue;
     for (const depth of [1, 2]) {
       const step = [x, y - depth, z];
       const landing = [x + dx, y - depth - 3, z + dz];
@@ -663,7 +666,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const exposed = (cx, cz, heights, removedTop) => [[0, 0], ...CARDINAL].some(([dx, dz]) => heights.some(height => {
     if (!dx && !dz && height === removedTop) return false;
     const block = at(cx + dx, height, cz + dz);
-    if (!QUARRY_HAZARD.test(block)) return false;
+    if (!isQuarryHazard(block)) return false;
     return (!dx && !dz) || !supportedLooseBlock(at, cx + dx, height, cz + dz);
   }));
   const overhead = at(x, y + 2, z);
@@ -740,7 +743,7 @@ export function scoutingPillarExit(survey, [x, y, z], dirt, loose = 0) {
     if (clear && (column.length > 1 || clear.y < y + 2 || clear.y > y + 3
         || !/^minecraft:(?:dirt|grass_block)$/.test(clear.b))) continue;
     if (cells.some(c => Math.abs(c.x - x) + Math.abs(c.z - z) <= 1 && c.y >= y && c.y <= top + 3
-        && QUARRY_HAZARD.test(c.b)
+        && isQuarryHazard(c.b)
         && ((c.x === x && c.z === z) || !supportedLooseBlock(at, c.x, c.y, c.z)))) continue;
     const terrain = cells.filter(c => c !== clear);
     const wayOff = ground => {
