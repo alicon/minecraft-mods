@@ -42,6 +42,12 @@ async function aim(player, dog, item, obstruction) {
     // #1707: the first ray can still be empty after both players reach their marks.
     let first;
     for (let tick = 0; tick < 8 && first?.id !== obstruction.id; tick++) {
+      // A moving dog can leave the guest beside the ray. Restore the obstruction before retrying.
+      if (tick > 0) {
+        const from = player.location;
+        const to = dog.location;
+        obstruction.teleport({ x: (from.x + to.x) / 2, y: from.y, z: (from.z + to.z) / 2 });
+      }
       lookAtDog(player, dog);
       await system.waitTicks(1);
       first = player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity;
