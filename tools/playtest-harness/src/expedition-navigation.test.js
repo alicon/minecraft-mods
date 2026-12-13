@@ -3992,6 +3992,17 @@ test('ufx4Gn extends the desert timber scout instead of doubling back one dune o
   assert.deepEqual(scout([71, 77, 50]), [71, 77, 50]);
 });
 
+test('9VfwyN: break a tie at the river by walking away from the previous sweep', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [579, 65, -751];
+  const trail = [[559, 64, -731], [559, 64, -741], [559, 63, -751], [569, 67, -751], start];
+  const bank = Array.from({ length: 23 }, (_, i) => cell(579, 64, -762 + i, 'sand'));
+  const scout = target => dryWaypoint(bank, start, trail, target, 'timber',
+    new Set(), undefined, undefined, { preferPasture: true, avoidOverheadCover: true });
+  assert.deepEqual(scout(), [579, 65, -761]);
+  assert.deepEqual(scout([579, 65, -740]), [579, 65, -741]);
+});
+
 test('sRcOuP: take the clearing that extends the search past the old trail', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Two level routes at [16,70,-336]. The north clearing curves back toward the prior sweep.
