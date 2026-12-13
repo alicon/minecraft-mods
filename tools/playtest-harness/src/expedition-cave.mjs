@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { askCompanionToStay, retryCompanionStay } from './expedition-gear.mjs';
 import {
-  breakVisible, climbQuarry, eatExpeditionMeal, hold, lightPassage, mineVisible, reachQuarryLanding, settleOnDryStep, swimToDryGround,
+  breakVisible, climbQuarry, eatExpeditionMeal, hold, lightPassage, mineVisible, observeAfterLanding, reachQuarryLanding, settleOnDryStep, swimToDryGround,
 } from './expedition-home.mjs';
 import {
   feet, offset, ORE_BLOCKS, ORE_DROPS, sameTile, stockAmount, walkFlat,
@@ -27,11 +27,11 @@ async function traverse(action, from, to) {
 
 export async function returnToCaveMark(action, mark, player) {
   // 5R2plg: a pickup can carry us across the block edge while we wait for the player to stop.
-  player ??= await action('observe');
+  player = await observeAfterLanding(action, player);
   if (!player?.inWorld) return false;
   if (sameTile(feet(player), mark)) {
     if (await settleOnDryStep(action, mark, setTimeout, true)) return true;
-    player = await action('observe');
+    player = await observeAfterLanding(action);
   }
   if (!player?.inWorld || !player.onGround || player.inWater || player.dead || player.health < 8) return false;
   let here = feet(player);
@@ -188,14 +188,11 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       }
       if (survey.cells.some(({ x, y, z, b }) => ORE_BLOCKS.has(b)
           && Math.hypot(x - current[0], y - current[1], z - current[2]) <= 3)) {
-        for (let ore = 0; ore < 3; ore++) {
-          const found = await mineVisible(action, camp, mined, ORE_BLOCKS, ORE_DROPS, protectedGround, { guardExposures: true });
-          if (!found) break;
-          if (!await returnToCaveMark(action, current)) {
-            throw new Error('Could not regain the marked route after an ore pickup');
-          }
-          await announce(current, hazard);
-        }
+        // bckupJ: removing ore can expose a passage, even when the drop is missed.
+        // Recheck our footing and the changed wall before taking another step.
+        const before = mined.size;
+        await mineVisible(action, camp, mined, ORE_BLOCKS, ORE_DROPS, protectedGround, { guardExposures: true });
+        if (mined.size > before) continue;
       }
       const options = survey.nextSteps(current).filter(tile => !visited.has(String(tile)))
         .sort((a, b) => a[1] - b[1] || Number(survey.roof(b)) - Number(survey.roof(a)));
