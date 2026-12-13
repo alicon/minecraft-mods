@@ -87,6 +87,7 @@ final class ExpeditionDeepDiveClientScenario {
 		var monitor = new Monitor(fixture);
 		var screenshotRequest = status.resolveSibling("deep-dive-screenshot");
 		boolean screenshotTaken = false;
+		boolean pocketSeen = false;
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < MAX_TICKS; tick += SAMPLE_TICKS) {
 			String result = Files.readString(status);
@@ -95,6 +96,10 @@ final class ExpeditionDeepDiveClientScenario {
 			var temp = live.resolveSibling("deep-dive-live.tmp");
 			Files.writeString(temp, state.toString());
 			Files.move(temp, live, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			if (!pocketSeen && state.get("door_pocket_breathable").getAsBoolean()) {
+				context.takeScreenshot("expedition-survival-deep-dive-door");
+				pocketSeen = true;
+			}
 			if (!screenshotTaken && Files.isRegularFile(screenshotRequest)) {
 				context.takeScreenshot("expedition-survival-deep-dive-ruins");
 				screenshotTaken = true;
@@ -315,6 +320,7 @@ final class ExpeditionDeepDiveClientScenario {
 			state.addProperty("y", y);
 			state.addProperty("water_breathing", owner.hasEffect(MobEffects.WATER_BREATHING));
 			state.addProperty("door_pocket", refilledAtDoor);
+			state.addProperty("door_pocket_breathable", doorPocket);
 			state.addProperty("dog_state", !dog.isAlive() ? "Mushroom down" : dogWet ? "Mushroom diving"
 					: dog.getY() < SURFACE - 3 ? "Mushroom below the surface" : "Mushroom at surface");
 			return state;
