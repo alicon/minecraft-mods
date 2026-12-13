@@ -797,6 +797,47 @@ test('WWaCRu: turn past the table and step up for two sticks before returning to
   await checkCampPickup([170, 73, -675], drop, cells, { x: 171.748, y: 73, z: -674.725 }, 10032);
 });
 
+test('NBuMOl: clear short grass for a spare sapling and plant on the next safe turn', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4938, { position: { x: 58.5, y: 74, z: -32.58 } });
+  const site = [60, 74, -30];
+  const grass = { x: 60, y: 74, z: -30, b: 'minecraft:short_grass' };
+  const sapling = { slot: 1, id: 'minecraft:oak_sapling', count: 4 };
+  const attempt = async ({ carrying = true, danger = false, blocked = false, covered = false } = {}) => {
+    const cells = [59, 60].map(x => ({ x, y: 74, z: -33, b: 'minecraft:brown_bed' }));
+    cells.push({ x: 60, y: 73, z: -30, b: 'minecraft:grass_block' }, grass);
+    if (covered) cells.push({ x: 60, y: 76, z: -30, b: 'minecraft:oak_leaves' });
+    const moves = [];
+    const tried = new Set(['look']);
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells };
+        case 'get_inventory': return { slots: carrying ? [sapling] : [], selectedSlot: 1 };
+        case 'select_slot': return { mainHand: sapling };
+        case 'look': return;
+        case 'observe': return { ...player, threats: danger ? [{ distance: 5 }] : [],
+          crosshair: { type: 'block', pos: site, block: blocked ? 'minecraft:crafting_table' : grass.b } };
+        case 'break_block':
+          moves.push(['clear', args.pos]);
+          cells.splice(cells.indexOf(grass), 1);
+          return { broken: true };
+        case 'place_block': moves.push(['plant', args.pos]); return { blockAtPos: sapling.id };
+        default: assert.fail(name);
+      }
+    };
+    for (const tick of [4938, 5038, 5138]) {
+      await doIdleWork(action, { ...player, gameTime: tick }, { activity: 'before-bed', tried, gatherSupplies: false,
+        anchor: [60.5, 74, -32.5], leash: 6, due: 11500 });
+      if (tick === 4938) assert.ok(moves.length <= 1);
+    }
+    return moves;
+  };
+  assert.deepEqual(await attempt(), [['clear', site], ['plant', site]]);
+  for (const options of [{ carrying: false }, { danger: true }, { blocked: true }, { covered: true }]) {
+    assert.deepEqual(await attempt(options), []);
+  }
+});
+
 test('eitNrd: plant one spare sapling in the open beyond the bed while waiting for night', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(5637, { position: { x: 3.32, y: 68, z: -14.63 } });
