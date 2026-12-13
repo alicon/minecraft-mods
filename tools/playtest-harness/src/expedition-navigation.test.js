@@ -860,12 +860,18 @@ test('a blocked portal scout picks the stair that connects the ledge to open gro
   assert.equal(scoutingStairExit([...ground, cell(1, 67, 0, 'lava')], start, new Set(), start), undefined);
 });
 
-test('n36L2I: use carried dirt to reach a supported shelf before retracing the bank', async () => {
+test('n36L2I: use carried dirt to reach a supported shelf before retracing the bank', () =>
+  checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24)]));
+
+test('J8zW0P: build up from below when the only uphill step just led back here', () =>
+  checkBankClimb([[-69, 72, -24], [-68, 73, -24]], [cell(-68, 72, -24)]));
+
+async function checkBankClimb(trail, bank) {
   const { stepOut } = await import('./expedition-home.mjs');
   const { scoutingPillarExit } = await import('./expedition-navigation.mjs');
   const start = [-69, 72, -24];
   let position = start;
-  const cells = [cell(-69, 71, -24, 'red_sand'), cell(-68, 70, -24), cell(-67, 70, -24),
+  const cells = [cell(-69, 71, -24, 'red_sand'), ...bank,
     ...[72, 73, 74, 75].map(y => cell(-69, y, -25, 'orange_terracotta')),
     cell(-69, 76, -25, 'red_sand'), cell(-69, 76, -26), cell(-69, 76, -27)];
   const volume = { origin: [-76, 70, -31], size: [15, 17, 15], cells };
@@ -896,11 +902,11 @@ test('n36L2I: use carried dirt to reach a supported shelf before retracing the b
       default: assert.fail(name);
     }
   };
-  await stepOut(action, observe(), [[-67, 71, -24], start], [-52, 104, -38], 'elevation', new Set(),
+  await stepOut(action, observe(), [...trail, start], [-52, 104, -38], 'elevation', new Set(),
     undefined, undefined, 90, { volume, rejectedClimbs: new Set() });
   assert.deepEqual(position, [-69, 77, -25]);
   assert.equal(placed.length, 4);
-});
+}
 
 test('tosm09: climb with carried dirt before cutting rock by hand only with a safe way off', async () => {
   const { scoutingPillarExit } = await import('./expedition-navigation.mjs');
