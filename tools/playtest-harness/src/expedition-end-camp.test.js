@@ -305,6 +305,31 @@ test('Kv0kdv checks the occupied camp below the surface before trying to build a
   }
 });
 
+test('YOrP5S: a walk that carries past a stair can settle on the next surveyed tile', async () => {
+  const { walkEndCampStep } = await import('./expedition-end-camp.mjs');
+  const next = [55, 57, 2];
+  const after = [55, 57, 1];
+  for (const [change, expected] of [
+    [{}, true], [{ position: { x: 54.99, y: 57, z: 1.77 } }, false],
+    [{ inWater: true }, false], [{ onFire: true }, false], [{ health: 11 }, false],
+  ]) {
+    let sample = 0;
+    const action = async (name, args) => {
+      if (name === 'go_to') {
+        assert.deepEqual(args.pos, next);
+        return { arrived: true, position: [55.46, 58, 2.76] };
+      }
+      assert.equal(name, 'observe');
+      const pose = { inWorld: true, dimension: 'minecraft:the_end', health: 20, onGround: true };
+      if (sample++ === 0) return { ...pose, position: { x: 55.45, y: 58, z: 2.63 } };
+      return { ...pose, position: { x: 55.06, y: 57, z: 1.77 }, ...change };
+    };
+    const landed = walkEndCampStep(action, [55, 58, 3], next, [after]);
+    if (expected) assert.equal(await landed, after);
+    else await assert.rejects(landed, /lower End camp/);
+  }
+});
+
 test('xIIO9O, BsaOHK: resume only the same supported End step after a hit', async () => {
   const { walkEndCampStep } = await import('./expedition-end-camp.mjs');
   const from = [63, 63, 6];

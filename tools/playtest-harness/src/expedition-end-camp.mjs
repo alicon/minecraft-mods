@@ -199,7 +199,23 @@ export async function walkEndCampStep(action, from, waypoint, ahead = []) {
     }
   }
   const stoppedOnTile = Array.isArray(moved?.position) && String(tile(moved.position)) === String(waypoint);
-  assert.ok((moved?.arrived || stoppedOnTile) && await settleOnDryStep(action, waypoint, setTimeout, !moved?.arrived, 12),
+  let settled = (moved?.arrived || stoppedOnTile)
+    && await settleOnDryStep(action, waypoint, setTimeout, !moved?.arrived, 12);
+  // YOrP5S: a normal walk can finish above the drop and coast onto a later step.
+  // Only resume from a dry, settled tile on the surveyed route.
+  if (!settled && moved?.arrived && ahead.length) {
+    const player = await action('observe');
+    if (player?.inWorld && player.dimension === END && player.onGround && !player.inWater && !player.onFire
+        && !player.dead && player.health >= 12) {
+      const landed = tile([player.position.x, player.position.y, player.position.z]);
+      const reached = ahead.find(step => close(step, landed) === 0);
+      if (reached && await settleOnDryStep(action, reached, setTimeout, true, 12)) {
+        waypoint = reached;
+        settled = true;
+      }
+    }
+  }
+  assert.ok(settled,
     `Could not reach the lower End camp step at ${waypoint}: ${moved?.reason ?? 'landing unverified'}`);
   const view = await action('observe');
   assert.ok(view.dimension === END && !view.onFire, 'The player became unsafe on the lower End camp approach');
