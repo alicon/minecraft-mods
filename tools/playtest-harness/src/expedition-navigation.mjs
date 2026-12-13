@@ -1174,6 +1174,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const exploreAngle = (explorationState?.baseAngle ?? 0) + (explorationState?.attempt ?? 0) * GOLDEN_ANGLE + sectorTurn;
   let best = [];
   let bestScore = -Infinity;
+  let bestTrailGap = 0;
   let firstTargetLength = Infinity;
   const drops = [-1, -2, -3].slice(0, maxDrop);
   const dropExits = new Map();
@@ -1295,7 +1296,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const fresh = Math.min(12, ...searched.map(tile => distance(tile, step)));
         // HXaKpC, 8lFNgu: fade pasture appeal faster near the trail so familiar grass doesn't pull us back.
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
-        const reach = earlier.length ? Math.min(reachLimit, trailGap(tx, tz)) - searchSteps : 0;
+        const gapFromTrail = earlier.length ? trailGap(tx, tz) : 0;
+        const reach = earlier.length ? Math.min(reachLimit, gapFromTrail) - searchSteps : 0;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
@@ -1336,7 +1338,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
             + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
           + (strongholdFrontier ? frontierScore(step) : 0);
-        if (score > bestScore) {
+        // 9VfwyN: when two walks tie, take the one farther from the old trail.
+        if (score > bestScore || (score === bestScore && gapFromTrail > bestTrailGap)) {
+          bestTrailGap = gapFromTrail;
           best = route;
           bestScore = score;
         }
