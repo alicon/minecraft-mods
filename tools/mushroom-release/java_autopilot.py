@@ -537,16 +537,20 @@ def reconcile(home, mode):
                for candidate, work, evidence in qualified_jobs
                if not (work / 'post-release.json').exists() and not evidence.get('forwarded_gate')]
 
-    def scored_pairs(check):
+    def scored_arms(check):
         try:
             progress = release.load(check / 'summary.json', {})
         except (OSError, ValueError):
             progress = {}  # Let compare record the error against this release.
-        return sum(stage['pairs'] for stage in progress.values())
+        # A cutover can leave the first arm waiting for its partner before
+        # summary.json exists. Receipts count only for scheduling, never scoring.
+        receipts = sum(1 for path in check.glob('*-seed-*.json')
+                       if path.name.endswith(('-base.json', '-candidate.json')) and path.is_file())
+        return max(receipts, 2 * sum(stage['pairs'] for stage in progress.values()))
 
     # Finish cohorts with scored evidence before opening new ones. A new pin
     # can still go live while its predecessors' comparisons are running.
-    scores = {check: scored_pairs(check) for _, _, _, check in pending}
+    scores = {check: scored_arms(check) for _, _, _, check in pending}
 
     def comparison_order(job):
         candidate, _, _, check = job
