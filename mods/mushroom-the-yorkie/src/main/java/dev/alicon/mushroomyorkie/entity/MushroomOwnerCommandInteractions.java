@@ -76,6 +76,9 @@ final class MushroomOwnerCommandInteractions {
 
 	private static void toggleSit(MushroomYorkieEntity yorkie, Player player) {
 		yorkie.setMushroomOrderedToSit(!yorkie.isOrderedToSit());
+		if (yorkie.isOrderedToSit()) {
+			MushroomMovement.stopForStay(yorkie);
+		}
 		MushroomBehaviorDebugger.debug(
 				yorkie,
 				yorkie.isOrderedToSit() ? "ordered_sit" : "ordered_follow",
