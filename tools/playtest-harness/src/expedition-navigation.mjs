@@ -761,7 +761,10 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
   }
 }
 
-export function powderSnowExit(cells, start) {
+export function powderSnowExit(cells, start, { toward, survey } = {}) {
+  if (toward && (!survey?.size || !survey.origin || survey.stats?.unloadedChunks)) return [];
+  const limit = toward ? Math.floor(survey.size[0] / 2) : 5;
+  const top = toward ? survey.origin[1] + survey.size[1] - 1 : Infinity;
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const powder = pos => blocks.get(String(pos)) === 'minecraft:powder_snow';
   const snow = pos => powder(pos) || blocks.get(String(pos)) === 'minecraft:snow';
@@ -769,8 +772,17 @@ export function powderSnowExit(cells, start) {
   const queue = [{ feet: start, steps: [] }];
   const seen = new Set([String(start)]);
   for (const { feet: [x, y, z], steps } of queue) {
-    if (steps.length && [y, y + 1].every(height => !powder([x, height, z]))) return steps;
-    if (steps.length >= 5) continue;
+    if (steps.length && [y, y + 1].every(height => !powder([x, height, z]))) {
+      if (!toward) return steps;
+      // rIkZC6: only cross a drift to a closer bank with a dry trail beyond it.
+      const landing = [x, y, z];
+      const remaining = distance(landing, toward);
+      if (y < start[1] && remaining < distance(start, toward) && steps.some(step => step.clear.some(powder))
+          && dryWaypoint(cells, landing, [], toward, 'surface', new Set(), undefined, undefined, {
+            survey, minimumRange: 3, acceptEndpoint: tile => distance(tile, toward) < remaining,
+          })) return steps;
+    }
+    if (steps.length >= limit) continue;
     for (const [dx, dz] of CARDINAL) {
       const tx = x + dx;
       const tz = z + dz;
@@ -781,7 +793,7 @@ export function powderSnowExit(cells, start) {
         const column = [];
         if (height > y) column.push([x, y + 2, z]);
         for (let clearY = Math.max(y, height) + 1; clearY >= height; clearY--) column.push([tx, clearY, tz]);
-        if (!column.every(pos => open(pos) || snow(pos))) continue;
+        if (!column.every(pos => pos[1] <= top && (open(pos) || snow(pos)))) continue;
         seen.add(String(landing));
         queue.push({ feet: landing, steps: [...steps, { landing, clear: column.filter(snow) }] });
       }
