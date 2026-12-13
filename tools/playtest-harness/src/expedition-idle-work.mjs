@@ -193,14 +193,20 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
     // eitNrd: give the next visit a source of wood. Keep the tree off both the bed and our stance.
     if (bedside.length >= 3 && !tried.has('sapling') && pose.gameTime + 200 < due) {
-      tried.add('sapling');
+      // AnBKg4: keep replanting on separate open sites while we have spare saplings.
+      const clearOf = bedside.concat(area.cells.filter(cell => cell.b.endsWith('_sapling'))
+        .map(({ x, y, z }) => [x, y, z]));
       const soil = area.cells.find(({ x, y, z, b }) => y === origin[1] - 1
         && /^minecraft:(?:grass_block|dirt|podzol)$/.test(b) && inBounds([x, y + 1, z])
         && eyeDistance({ x, y, z }) <= 4.5
-        && bedside.every(([bx, , bz]) => Math.hypot(x - bx, z - bz) >= 3)
+        && !tried.has(String([x, y + 1, z]))
+        && clearOf.every(([bx, , bz]) => Math.hypot(x - bx, z - bz) >= 3)
         && !area.cells.some(cell => cell.x === x && cell.z === z && cell.y > y));
       if (soil) {
+        tried.add(String([soil.x, soil.y + 1, soil.z]));
         const job = await plantSapling(action, soil, stock, due);
+        if (job?.planted) return job;
+        tried.add('sapling');
         if (job) return job;
       }
     }
