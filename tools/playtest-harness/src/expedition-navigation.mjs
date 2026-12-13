@@ -941,6 +941,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   if (destination && !exactTargets && !hazards.length && distance(start, destination) > searchSteps) {
     const along = ([dx, dz]) => (destination[0] - start[0]) * dx + (destination[2] - start[2]) * dz;
     heading = [...CARDINAL].sort((a, b) => along(b) - along(a));
+  } else if (previous && preferPasture && !hazards.length) {
+    // fR2Iq7: on tied scouting paths, keep walking forward before taking a sidestep.
+    const forward = ([dx, dz]) => Math.max(0, dx * (start[0] - previous[0]) + dz * (start[2] - previous[2]));
+    heading = [...CARDINAL].sort((a, b) => forward(b) - forward(a));
   }
   const walkDirections = pos => {
     const [x, y, z] = pos;
@@ -948,7 +952,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     if (pos === start && previous && !hazards.length) {
       const back = dryStepKey(start, previous);
       const retraces = ([dx, dz]) => dryStepKey(start, [x + dx, y, z + dz]) === back;
-      return [...CARDINAL].sort((a, b) => Number(retraces(a)) - Number(retraces(b)));
+      return [...heading].sort((a, b) => Number(retraces(a)) - Number(retraces(b)));
     }
     if (!hazards.length || stayOutsideHazards || escapeHazards) return heading;
     // 2HXOT5: equal-length routes share a destination, but we walk only the first straight leg.
