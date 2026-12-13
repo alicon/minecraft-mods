@@ -369,12 +369,13 @@ export function exitObstruction(cells, [x, y, z], destination, { toward, rejecte
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
     const tz = z + dz;
-    if (toward && (distance(toward, [tx, y, tz]) >= distance(toward, [x, y, z])
-        || rejectedSteps?.has(dryStepKey([x, y, z], [tx, y, tz])))) continue;
+    if (toward && distance(toward, [tx, y, tz]) >= distance(toward, [x, y, z])) continue;
+    if (rejectedSteps?.has(dryStepKey([x, y, z], [tx, y, tz]))) continue;
     for (const ty of [y, y + 1, y - 1]) {
       if (!hasDrySupport(block.get(`${tx},${ty - 1},${tz}`))) continue;
       const slots = Array.from({ length: Math.max(y, ty) + 2 - ty }, (_, i) => [tx, ty + i, tz]);
-      if (ty > y && !gap(block.get(`${x},${ty + 1},${z}`))) continue;
+      // 40vmkl: a step up needs clear headroom over takeoff as well as the landing.
+      if (ty > y) slots.unshift([x, ty + 1, z]);
       const ids = slots.map(pos => block.get(pos.join(',')));
       if (!ids.every(id => gap(id) || removable(id))) continue;
       const obstruction = ids.findIndex(removable);

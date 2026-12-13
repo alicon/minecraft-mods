@@ -1441,12 +1441,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
     { survey: volume, allowHandRock: true, searched: visited })) return true;
   // 9TUUOL: clear a supported exit before walking back into the same dead end.
   const repeatsDeadEnd = avoidReversal && pos && dryStepKey(center, pos) === dryStepKey(center, avoidReversal);
-  // UBTLOJ: before walking back away from a sighting, clear a supported step toward it.
-  const openToward = retracing && checkDropExit && destination && !avoid && !scoutBears.length
+  // UBTLOJ, 40vmkl: before retracing a scouting route, clear a supported exit toward the goal if known.
+  const openExit = retracing && (preferPasture || (checkDropExit && destination)) && !avoid && !scoutBears.length
     && player.onGround && !player.inWater && !player.onFire && !volume.stats?.unloadedChunks;
-  if (!exactTargets && (!pos || repeated || repeatsDeadEnd || openToward)) {
+  if (!exactTargets && (!pos || repeated || repeatsDeadEnd || openExit)) {
     let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined,
-      openToward ? { toward: destination, rejectedSteps } : undefined);
+      openExit ? { toward: destination, rejectedSteps } : undefined);
     // aCSOjN: clear foliage over a drop only if the walk planner verifies the landing and a way onward.
     if (!pos && !obstruction && checkDropExit && !volume.stats?.unloadedChunks) {
       for (const plant of volume.cells) {

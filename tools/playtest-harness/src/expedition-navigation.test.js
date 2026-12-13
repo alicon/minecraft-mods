@@ -19656,6 +19656,32 @@ test('clear a leaf over a checked drop only with a dry way onward (aCSOjN)', asy
   assert.deepEqual(cuts, [[23, 82, 206]]);
 });
 
+test('40vmkl: clear jump headroom before retracing a scouting climb', async () => {
+  const { exitObstruction } = await import('./expedition-navigation.mjs');
+  const here = [73, 69, 116];
+  const step = cell(73, 69, 117, 'grass_block');
+  const above = cell(73, 71, 116, 'spruce_leaves');
+  const ahead = cell(73, 71, 117, 'spruce_leaves');
+  const opening = cells => exitObstruction(cells, here, undefined, { toward: [54, 64, 151] });
+  assert.deepEqual(opening([step, above, ahead]), [73, 71, 116]);
+  assert.deepEqual(opening([step, ahead]), [73, 71, 117]);
+  assert.equal(opening([step, above, cell(73, 71, 117, 'stone')]), null);
+  assert.equal(opening([above, ahead]), null);
+
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, position: { x: 73.61, y: 69, z: 116.5 }, onGround: true, health: 20 };
+  const cells = [step, above, ahead, cell(72, 68, 116, 'grass_block'), cell(73, 68, 116, 'grass_block')];
+  const inputs = [];
+  await stepOut(async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'look') return {};
+    inputs.push([name, args.pos]);
+    return { broken: true, arrived: true };
+  }, player, [[72, 69, 116], here], undefined, 'grass', new Set(), undefined, undefined, 90,
+  { volume: { cells }, preferPasture: true });
+  assert.deepEqual(inputs, [['break_block', [73, 71, 116]]]);
+});
+
 test('UBTLOJ: clear a supported step toward a sighting before retracing the same trail', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const here = [28, 124, 2];
