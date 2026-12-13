@@ -5,7 +5,7 @@
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { safeInteractionFooting, showCompanionRecallFood } from './expedition-gear.mjs';
-import { companionWaterAtFeet, settleOnDryStep } from './expedition-home.mjs';
+import { companionWaterAtFeet, isDistantDaylightSpider, settleOnDryStep } from './expedition-home.mjs';
 import { headingError, headingTo } from './expedition-agility.mjs';
 import { clearWalkingLine, dryWaypoint, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
@@ -123,7 +123,8 @@ async function dangerAhead(action, next) {
   const closing = nearby.some(entity => {
     const seen = visible.find(t => t.id === entity.id);
     const gap = Math.hypot(...entity.pos.map((v, i) => v - next[i] - (i === 1 ? 0 : 0.5)));
-    return gap < seen.distance && gap <= 12;
+    // lULsPY: use the scout's daylight rule at the next stop, including the height of the trail.
+    return gap < seen.distance && gap <= 12 && !isDistantDaylightSpider(player, { ...seen, distance: gap });
   });
   return closing && nearby.map(({ pos }) => ({ pos, radius: 8, halfHeight: 5 }));
 }

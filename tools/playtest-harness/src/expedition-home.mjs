@@ -162,7 +162,7 @@ export async function lookAlongWalk(action, player) {
   await action('look', { pitch: visibleEnderman || endermen?.entities?.length ? 26 : 4 });
 }
 
-function isDistantDaylightSpider(player, threat) {
+export function isDistantDaylightSpider(player, threat) {
   return threat.type === 'minecraft:spider' && !isBedtime(player) && threat.distance > 3;
 }
 
