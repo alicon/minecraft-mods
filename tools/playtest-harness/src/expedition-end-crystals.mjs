@@ -1,7 +1,7 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { eatExpeditionMeal, hold, stepOut, visible } from './expedition-home.mjs';
+import { eatExpeditionMeal, hold, PREPARED_PLAYER_FOOD, stepOut, visible } from './expedition-home.mjs';
 import { bowAim } from './expedition-ballistics.mjs';
 import { askReach, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { catchEndFall, openCrystalCage } from './expedition-end-cage.mjs';
@@ -17,8 +17,6 @@ const ENDERMAN = 'minecraft:enderman';
 const WATER_BUCKET = 'minecraft:water_bucket';
 const END_MELEE_TOOLS = ['sword', 'axe', 'pickaxe'].flatMap(tool =>
   ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'].map(tier => `minecraft:${tier}_${tool}`));
-const END_RATIONS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread']
-  .map(item => `minecraft:${item}`);
 const SPIKE_COUNT = 10;
 const CRYSTAL_WINDOW_TICKS = 11_400;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
@@ -422,7 +420,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     }
     if (player.food < 18 || (player.health < 16 && player.food < 20)) {
       const inventory = await action('get_inventory');
-      const meal = END_RATIONS.find(item => inventory.slots.some(stack => stack.id === item));
+      const meal = PREPARED_PLAYER_FOOD.find(item => inventory.slots.some(stack => stack.id === item));
       if (meal && await eatExpeditionMeal(action, player, meal, 60)) continue;
     }
     if (player.gameTime < refugeUntil && !sheltered) {

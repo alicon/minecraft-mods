@@ -120,6 +120,8 @@ const COOKED_FOOD = [
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
 const PREPARED_FOOD = [...COOKED_FOOD, BREAD];
+// Y7KxBN: the last ready meal may be a spare in the pack, including food for the player alone.
+export const PREPARED_PLAYER_FOOD = [...PREPARED_FOOD, GOLDEN_CARROT, 'minecraft:baked_potato'];
 const PLAYER_FOOD = [
   MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT,
   BREAD, SWEET_BERRIES, MELON_SLICE,

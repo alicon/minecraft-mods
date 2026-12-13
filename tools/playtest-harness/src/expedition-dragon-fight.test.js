@@ -1055,3 +1055,39 @@ test('a fighter near the fountain shoots an outer-orbit dragon instead of idling
     error => error === shotTaken,
   );
 });
+
+test('Y7KxBN: eat the baked potatoes in the pack once the hotbar meals are gone', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 11,
+    food: 17, gameTime: 18_794, position: { x: 11.5, y: 61, z: 13.5 } };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const potatoes = { id: 'minecraft:baked_potato', count: 2, slot: 15 };
+  const sword = { id: 'minecraft:diamond_sword', slot: 4, count: 1 };
+  let moved = false;
+  const eating = new Error('using the spare food');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [sword, potatoes], selectedSlot: 4 };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_container') return { slots: [{ section: 'player', slot: 15, invSlot: 15 }] };
+    if (name === 'look') return {};
+    if (name === 'click_slot') {
+      assert.deepEqual(args, { slot: 15, action: 'swap', hotbar: 0 });
+      moved = true;
+      return {};
+    }
+    if (name === 'select_slot') {
+      assert.ok(moved);
+      assert.equal(args.slot, 0);
+      return { mainHand: potatoes };
+    }
+    if (name === 'use_item') {
+      assert.equal(args.ticks, 36);
+      throw eating;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === eating);
+});
