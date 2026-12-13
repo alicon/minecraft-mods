@@ -575,18 +575,18 @@ test('aligned over a room with no stair footing, recovery drops onto surveyed su
   }
 });
 
-test('an unattached step uses a short surveyed approach to a lower supported landing', async () => {
+for (const span of [3, 4, 6]) test(`6J1JNg: follow the roof ${span} blocks to a supported step down`, async () => {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const stone = 'minecraft:stone';
-  const floor = [0, 20, -3], landing = [0, 21, -3];
-  const approach = [[0, 22, -1], [0, 22, -2]];
-  const terrain = [[0, 21, 0], [0, 21, -1], [0, 21, -2], floor, ...[21, 22, 23].map(y => [0, y, -3])];
+  const floor = [0, 20, -span], landing = [0, 21, -span];
+  const approach = Array.from({ length: span - 1 }, (_, i) => [0, 22, -1 - i]);
+  const terrain = [[0, 21, 0], ...approach.map(([, , z]) => [0, 21, z]), floor, ...[21, 22, 23].map(y => [0, y, -span])];
   for (const condition of ['supported', 'diagonal water', 'no-lower-floor', 'lava', 'obstructed']) {
     const cells = terrain.filter(pos => condition !== 'no-lower-floor' || pos !== floor)
       .map(([x, y, z]) => ({ x, y, z, b: stone }));
-    if (condition === 'lava') cells.push({ x: 1, y: 20, z: -3, b: 'minecraft:lava' });
+    if (condition === 'lava') cells.push({ x: 1, y: 20, z: -span, b: 'minecraft:lava' });
     // Water across a corner from the cut cannot flow in (qfP8YL).
-    if (condition === 'diagonal water') cells.push({ x: 1, y: 23, z: -4, b: 'minecraft:water' });
+    if (condition === 'diagonal water') cells.push({ x: 1, y: 23, z: -span - 1, b: 'minecraft:water' });
     if (condition === 'obstructed') cells.push({ x: 0, y: 22, z: -2, b: 'minecraft:bedrock' });
     let position = { x: 0.5, y: 22, z: 0.5 };
     let aimed;
@@ -615,9 +615,9 @@ test('an unattached step uses a short surveyed approach to a lower supported lan
       assert.fail(name);
     };
     const safe = condition === 'supported' || condition === 'diagonal water';
-    assert.equal(await recoverWalkRoute(action, [[0, 18, 0]], [], new Set(), 'stronghold'), safe, condition);
+    assert.equal(await recoverWalkRoute(action, [[0, 22 - span, 0]], [], new Set(), 'stronghold'), safe, condition);
     assert.deepEqual(walks, safe ? [...approach, landing] : [], condition);
-    assert.deepEqual(cuts, safe ? [[0, 23, -3], [0, 22, -3], landing] : [], condition);
+    assert.deepEqual(cuts, safe ? [[0, 23, -span], [0, 22, -span], landing] : [], condition);
   }
 });
 
