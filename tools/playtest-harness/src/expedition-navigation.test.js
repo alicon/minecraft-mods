@@ -6220,6 +6220,33 @@ test('fHPYeJ: measure a crossing from the actual takeoff, after walking to the s
   assert.deepEqual(plan().bank, [-110, 63, -146]);
 });
 
+test('cE4LoN: look across the water before swimming back to the same shore', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, air: 300,
+    position: { x: -90.5, y: 63, z: 24.5 } };
+  const flock = [-139.72, 64, 24.23];
+  const terrain = [cell(-91, 62, 24), cell(-92, 62, 23), cell(-91, 62, 23),
+    cell(-115, 62, 24), cell(-116, 62, 24),
+    ...Array.from({ length: 23 }, (_, i) => cell(-92 - i, 62, 24, 'water'))];
+  async function secondStroke(acceptBank) {
+    const strokes = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') {
+        const [x, , z] = args.center;
+        return { cells: terrain.filter(c => Math.abs(c.x - x) < args.size[0] / 2 && Math.abs(c.z - z) < args.size[2] / 2) };
+      }
+      if (name === 'observe') return strokes.length === 1 ? { ...player, onGround: false, inWater: true,
+        position: { x: -91.5, y: 62.5, z: 24.5 } } : null;
+      assert.equal(name, 'move');
+      strokes.push(args.yaw);
+    };
+    await leaveSearchedShore(action, player, acceptBank, flock);
+    return strokes[1];
+  }
+  assert.equal(await secondStroke(() => true), 90, 'Keep swimming west toward the bank below the flock');
+  assert.equal(Math.abs(await secondStroke(([x]) => x === -92)), 180, 'Respect an excluded far bank');
+});
+
 test('rh786f: cross toward the flock when both river exits are walkable', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, air: 300,

@@ -2493,7 +2493,9 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       if (pulses === pulseLimit) return false;
       pulses++;
       settlePolls = 0;
-      const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
+      // cE4LoN: compare both banks before committing to a crossing toward a known target.
+      const width = fromShore && toward && acceptBank && !bank ? 63 : 35;
+      const volume = await action('get_blocks', { center, size: [width, 13, width], format: 'json' });
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
       const hazards = player.inWater && player.air >= 270 && player.threats?.length
         ? await scoutHazards(action, { ...player, threats: player.threats.filter(t => t.lineOfSight) }) : [];
@@ -2505,6 +2507,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         { ...options, skipEdge, hazards, wetFooting });
       let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
+      if (width === 63 && route?.bank) widerCells = cells;
       if ((fromShore || overWater) && !route?.waypoint) {
         if (!acceptBank) return false;
         widerCells ??= await surveyOpenWater(action, center);
