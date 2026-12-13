@@ -1990,17 +1990,28 @@ export async function escapePowderSnow(action, player) {
   const start = feet(player);
   const survey = await action('get_blocks', { center: start, size: [11, 17, 11], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return true;
+  await followPowderSnowExit(action, start, powderSnowExit(survey.cells, start));
+  return true;
+}
+
+async function followPowderSnowExit(action, start, steps, checkSafety = false) {
+  let expected = start;
   const broken = new Set();
-  for (const { landing, clear } of powderSnowExit(survey.cells, start)) {
+  for (const { landing, clear } of steps) {
+    if (checkSafety) {
+      const current = await action('observe');
+      if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)) break;
+    }
     for (const pos of clear) {
       if (broken.has(String(pos))) continue;
-      if (!(await action('break_block', { pos, maxTicks: 80 }))?.broken) return true;
+      if (!(await action('break_block', { pos, maxTicks: 80 }))?.broken) return expected !== start;
       broken.add(String(pos));
     }
     const move = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 60 });
-    if (!move?.arrived || !await settleOnDryStep(action, landing)) return true;
+    if (!move?.arrived || !await settleOnDryStep(action, landing)) break;
+    expected = landing;
   }
-  return true;
+  return expected !== start;
 }
 
 export async function stepOffStarterCanopy(action, player, visited, toward, rejectedSteps) {
@@ -2163,20 +2174,24 @@ export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
 }
 
 export async function descendScoutingLedge(action, player, toward, rejected) {
-  const safe = p => p?.inWorld && !p.dead && p.health >= 14 && p.onGround && !p.inWater && !p.onFire
-    && !p.threats?.some(t => t.distance <= 12);
-  if (!safe(player)) return false;
+  if (!safeCompanionWait(player)) return false;
   const rim = feet(player);
-  const survey = async () => {
-    const view = await action('get_blocks', { center: rim, size: [13, 15, 13], format: 'json' });
-    return view?.cells && !view.stats?.unloadedChunks && scoutingDescent(view.cells, rim, toward, rejected);
-  };
-  const plan = await survey();
-  if (!plan) return false;
+  const survey = () => action('get_blocks', { center: rim, size: [13, 15, 13], format: 'json' });
+  const descent = view => view?.cells && !view.stats?.unloadedChunks && scoutingDescent(view.cells, rim, toward, rejected);
+  const view = await survey();
+  const plan = descent(view);
+  if (!plan) {
+    if (view?.stats?.unloadedChunks || !view?.cells?.some(cell => cell.b === 'minecraft:powder_snow')) return false;
+    const snow = await action('get_blocks', { center: rim, size: [27, 21, 27], format: 'json' });
+    if (!snow?.cells) return false;
+    const steps = powderSnowExit(snow.cells, rim, { toward, survey: snow });
+    return followPowderSnowExit(action, rim, steps, true);
+  }
   const { stand, step, landing, clear } = plan;
   if (!await reachQuarryLanding(action, stand, 0)) return false;
   const current = await action('observe');
-  if (!safe(current) || String(feet(current)) !== String(stand) || JSON.stringify(await survey()) !== JSON.stringify(plan)) return false;
+  if (!safeCompanionWait(current) || String(feet(current)) !== String(stand)
+      || JSON.stringify(descent(await survey())) !== JSON.stringify(plan)) return false;
   const dogs = (await action('get_entities', { type: DOG, radius: 8 }))?.entities;
   if (!dogs || dogs.length) return false;
   rejected.add(String(step));

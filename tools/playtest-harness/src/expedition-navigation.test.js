@@ -20235,6 +20235,51 @@ function snowyDrop(depth = 5, width = 5) {
   return ridge;
 }
 
+test('rIkZC6: clear the powder between the ridge and a lower trail toward the flock', async () => {
+  const { descendScoutingLedge } = await import('./expedition-home.mjs');
+  const { powderSnowExit } = await import('./expedition-navigation.mjs');
+  const start = [24, 125, -111];
+  const toward = [44.77, 118, -143.81];
+  const floors = [124, 123, 122, 119, 117, 116, 116, 116, 116, 116];
+  const cells = floors.map((y, i) => cell(24, y, -111 - i, 'dirt'));
+  const drift = [0, 1, 1, 3, 3, 3].flatMap((depth, i) =>
+    Array.from({ length: depth }, (_, j) => cell(24, floors[i] + j + 1, -111 - i, 'powder_snow')));
+  const volume = { origin: [11, 115, -124], size: [27, 21, 27], cells: [...cells, ...drift] };
+  const passage = (ground, goal = toward) => powderSnowExit([...ground, ...drift], start, { toward: goal, survey: volume });
+  assert.deepEqual(powderSnowExit(volume.cells, start, { toward, survey: { ...volume, stats: { unloadedChunks: 1 } } }), [], 'unknown terrain');
+  assert.deepEqual(passage([...cells, cell(24, 118, -117, 'water')]), [], 'flooded landing');
+  assert.deepEqual(passage(cells.slice(0, -1)), [], 'no dry path after the crossing');
+  assert.deepEqual(passage(cells.filter(c => c.z !== -114)), [], 'missing support');
+  assert.deepEqual(passage(cells, [24, 125, -80]), [], 'wrong way');
+  const steps = passage(cells);
+  assert.deepEqual(steps.at(-1)?.landing, [24, 117, -117]);
+  const walk = async hazard => {
+    const player = { inWorld: true, onGround: true, health: 20, position: { x: 24.5, y: 125, z: -110.5 } };
+    const cuts = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return volume;
+      if (name === 'observe') return player;
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'break_block') {
+        assert.ok(drift.some(c => String([c.x, c.y, c.z]) === String(args.pos)));
+        cuts.push(args.pos);
+        return { broken: true };
+      }
+      if (name === 'go_to') {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        if (hazard) player.threats = [{ distance: 5 }];
+        return { arrived: true, position: Object.values(player.position) };
+      }
+      assert.fail(name);
+    };
+    await descendScoutingLedge(action, player, toward, new Set());
+    return cuts;
+  };
+  assert.deepEqual(await walk(true), [[24, 124, -112]], 'stop before digging under threat');
+  assert.deepEqual(await walk(false), steps.flatMap(s => s.clear));
+});
+
 test('2tVu3B: a flock beyond a five-block drop is reachable by lowering the lip from beside it', async () => {
   const { scoutingDescent } = await import('./expedition-navigation.mjs');
   const plan = (cells, goal = [61, 70, 0]) => scoutingDescent(cells, [0, 73, 0], goal);
