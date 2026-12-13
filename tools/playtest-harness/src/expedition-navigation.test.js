@@ -4458,6 +4458,30 @@ test('OCEhid: try the nearby sheep again only after closing the gap', async () =
   }
 });
 
+test('YGXUiM: keep closing on a distant sheep after 32 short dry steps', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let rounds = 0;
+  let walks = 0;
+  const action = async (name, args) => {
+    const z = 218 + walks;
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, health: 20, food: 6, onGround: true,
+        position: { x: -577.77, y: 64, z: z + 0.34 }, threats: [] };
+      case 'get_entities': return { entities: args.type === 'sheep'
+        ? [{ id: 7417, type: 'minecraft:sheep', pos: [-577.77, 64, 284.82], distance: 66.48 - walks }] : [] };
+      case 'get_blocks': return { cells: [cell(-578, 63, z), cell(-578, 63, z + 1)] };
+      case 'go_to':
+        walks++;
+        if (walks === 34) throw new Error('continued the approach');
+        return { arrived: true, position: [-577.77, 64, z + 1.34], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, [],
+    { tendSupplies: async () => ++rounds < 400 }), /continued the approach/);
+});
+
 test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   for (const [dx, dz] of [[0, 1], [1, 0], [0, 0]]) {

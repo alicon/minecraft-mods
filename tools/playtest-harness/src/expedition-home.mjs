@@ -3083,7 +3083,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // G6DD7W: give a closing approach one bounded chance to finish the flock.
     if (!finishingFlock && round + 1 === roundLimit && gainedGround && liveTarget === sheep) {
       finishingFlock = true;
-      roundLimit += WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
+      // YGXUiM: allow one short step per block to reach the sheep, then time to gather wool.
+      roundLimit += Math.ceil(sheep.distance) + WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
       await reportScouting?.('Getting closer to the sheep. Finishing the approach before ending the search.');
     }
     // bxXWGo: check a new dry landing before a pending handoff can turn us back down the trail.
