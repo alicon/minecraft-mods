@@ -5583,6 +5583,47 @@ test('the wool scout steps across a branch to a checked grass landing (dDbZhw)',
   assert.deepEqual(cuts, [[-96, 116, -21], [-96, 115, -21]]);
 });
 
+test('oO7LaK: follow the surveyed climb while directly below a nearby sheep', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+    position: { x: -24.42, y: 82, z: -26.48 } };
+  const sheep = { id: 6, type: 'minecraft:sheep', pos: [-24.75, 86, -25.47] };
+  let cells = [cell(-25, 81, -27), cell(-25, 82, -28), cell(-24, 83, -28, 'dirt'),
+    cell(-24, 84, -28), cell(-25, 85, -26)];
+  const steps = [];
+  const reached = new Error('Check the approach from the higher step');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return { ...player };
+    if (name === 'get_entities') {
+      const { x, y, z } = player.position;
+      const distance = Math.hypot(x + 24.75, y - 86, z + 25.47);
+      return { entities: args.type?.endsWith('sheep') ? [{ ...sheep, distance }] : [] };
+    }
+    if (name === 'get_blocks') return { cells, origin: [-36, 75, -38], size: [23, 15, 23] };
+    if (name === 'look') {
+      player.crosshair = { type: 'block', pos: args.at, block: 'minecraft:grass_block' };
+      return {};
+    }
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, [-24, 84, -28]);
+      cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+      return { broken: true };
+    }
+    if (name === 'go_to') {
+      if (args.entityId === sheep.id) throw reached;
+      const [x, y, z] = args.pos;
+      assert.ok(y > player.position.y, 'Climb before returning to the lip of the ledge');
+      steps.push(args.pos);
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true, position: [x + 0.5, y, z + 0.5] };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === reached);
+  assert.deepEqual(steps, [[-25, 83, -28], [-24, 84, -28]]);
+});
+
 test('VFu9Yr: follow the climb to the nearby flock even when the hillside gets steep', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 19, threats: [],
@@ -10494,6 +10535,39 @@ test('a miner follows the same iron drop through successive visible headroom blo
   assert.equal(await mineVisible(action, [50, 1, 0], new Set(),
     new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron'])), true);
   assert.deepEqual([...removed], [ore, ...blockers].map(String));
+});
+
+test('CdAf1J: clear headroom over the iron drop even when it lies near a block edge', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [-29, 63, 47];
+  const head = [-29, 64, 47];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const drop = { id: 314, pos: [-28.41, 63.35, 47.43], item: { id: 'minecraft:raw_iron', count: 1 } };
+  const broken = [];
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: broken.length ? { x: -27.7, y: 63, z: 47.86 } : { x: -27.36, y: 63, z: 44.5 },
+        crosshair: broken.length ? { pos: head, block: 'minecraft:stone' } : { pos: ore, block: 'minecraft:iron_ore' } };
+      case 'get_blocks': return { cells: [cell(-29, 62, 47), cell(-28, 62, 48),
+        ...[cell(...ore, 'iron_ore'), cell(...head)].slice(broken.length)] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { ...drop.item, count: collected ? 3 : 2 }] };
+      case 'look': return {};
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        if (broken.length === 1) return { arrived: false, reason: 'blocked by minecraft:stone at -29,64,47 (head)' };
+        collected = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const success = await mineVisible(action, [-33, 63, 55], new Set(),
+    new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron']));
+  assert.deepEqual(broken, [ore, head]);
+  assert.equal(success, true);
 });
 
 test('a blocked mining pickup takes the surveyed step to the drop column (7i2yXt)', async () => {
@@ -21385,43 +21459,10 @@ test('esdiWH: open a level approach beneath a grass lip only with a dry escape b
   ]);
 });
 
-test('oO7LaK: follow the surveyed climb while directly below a nearby sheep', async () => {
-  const { gatherWool } = await import('./expedition-home.mjs');
-  const player = { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
-    position: { x: -24.42, y: 82, z: -26.48 } };
-  const sheep = { id: 6, type: 'minecraft:sheep', pos: [-24.75, 86, -25.47] };
-  let cells = [cell(-25, 81, -27), cell(-25, 82, -28), cell(-24, 83, -28, 'dirt'),
-    cell(-24, 84, -28), cell(-25, 85, -26)];
-  const steps = [];
-  const reached = new Error('Check the approach from the higher step');
-  const action = async (name, args) => {
-    if (name === 'get_inventory') return { slots: [] };
-    if (name === 'observe') return { ...player };
-    if (name === 'get_entities') {
-      const { x, y, z } = player.position;
-      const distance = Math.hypot(x + 24.75, y - 86, z + 25.47);
-      return { entities: args.type?.endsWith('sheep') ? [{ ...sheep, distance }] : [] };
-    }
-    if (name === 'get_blocks') return { cells, origin: [-36, 75, -38], size: [23, 15, 23] };
-    if (name === 'look') {
-      player.crosshair = { type: 'block', pos: args.at, block: 'minecraft:grass_block' };
-      return {};
-    }
-    if (name === 'break_block') {
-      assert.deepEqual(args.pos, [-24, 84, -28]);
-      cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
-      return { broken: true };
-    }
-    if (name === 'go_to') {
-      if (args.entityId === sheep.id) throw reached;
-      const [x, y, z] = args.pos;
-      assert.ok(y > player.position.y, 'Climb before returning to the lip of the ledge');
-      steps.push(args.pos);
-      player.position = { x: x + 0.5, y, z: z + 0.5 };
-      return { arrived: true, position: [x + 0.5, y, z + 0.5] };
-    }
-    assert.fail(name);
-  };
-  await assert.rejects(gatherWool(action, async () => false), error => error === reached);
-  assert.deepEqual(steps, [[-25, 83, -28], [-24, 84, -28]]);
+test('rVFtDM: in the End, look down before waiting to see an angry Enderman', async () => {
+  const { lookAlongWalk } = await import('./expedition-home.mjs');
+  const calls = [];
+  await lookAlongWalk(async (name, args) => calls.push([name, args]),
+    { dimension: 'minecraft:the_end', threats: [], pitch: 0 });
+  assert.deepEqual(calls, [['look', { pitch: 26 }]]);
 });

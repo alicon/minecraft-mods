@@ -156,13 +156,12 @@ export function isBedtime(player) {
 }
 
 export async function lookAlongWalk(action, player) {
-  const visibleEnderman = player?.threats?.some(threat =>
+  const watchGround = player?.dimension === 'minecraft:the_end' || player?.threats?.some(threat =>
     threat.type === 'minecraft:enderman' && threat.distance <= 18);
-  const checkForEndermen = isBedtime(player) || player?.dimension === 'minecraft:the_end';
-  const endermen = !visibleEnderman && checkForEndermen
+  const endermen = !watchGround && isBedtime(player)
     ? await action('get_entities', { type: 'enderman', radius: 18, max: 8 })
     : null;
-  await action('look', { pitch: visibleEnderman || endermen?.entities?.length ? 26 : 4 });
+  await action('look', { pitch: watchGround || endermen?.entities?.length ? 26 : 4 });
 }
 
 export function isDistantDaylightSpider(player, threat) {
@@ -5596,7 +5595,9 @@ async function collectMineDrop(action, item, bed, protectedGround) {
       if (!quarryLandingIsClear(area.cells, below) || !await reachQuarryLanding(action, below)) return;
       continue;
     }
-    const reportedStep = quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
+    // CdAf1J: Aim level cuts at the block holding the drop, even when the item sits near its edge.
+    const level = landing[1] >= here[1];
+    const reportedStep = quarryStep(area.cells, here, bed, [], { level, toward: level ? landing : item.pos });
     const clearsBlocker = reportedStep?.clear.some(pos => String(pos) === block.slice(1).join(','));
     // 7i2yXt: Step into the surveyed drop column when an item walk catches on a nearby corner.
     const pocket = clearsBlocker ? reportedStep : landing[1] === here[1] - 1
@@ -5681,7 +5682,7 @@ async function uncoverObservedStone(action, player, bed, volume, stone, protecte
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false, onQuarryStairs = false, guardExposures = false, chooseMiningTarget } = {}) {
+  { uncoverShallowStone = false, onQuarryStairs = false, guardExposures = false, chooseMiningTarget, interruptedDigs } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
@@ -5747,6 +5748,10 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     }
     if (/took damage from (?:lava|.*fire)/i.test(result?.reason ?? '')) {
       await moveAwayFromFire(action, fire);
+      return false;
+    }
+    if (interruptedDigs && result?.reason?.startsWith('interrupted:')) {
+      interruptedDigs.add(String(minedAt));
       return false;
     }
     if (!result?.broken) continue;

@@ -193,11 +193,12 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       }
       if (survey.cells.some(({ x, y, z, b }) => ORE_BLOCKS.has(b)
           && Math.hypot(x - current[0], y - current[1], z - current[2]) <= 3)) {
-        // bckupJ: removing ore can expose a passage, even when the drop is missed.
-        // Recheck our footing and the changed wall before taking another step.
-        const before = mined.size;
-        await mineVisible(action, camp, mined, ORE_BLOCKS, ORE_DROPS, protectedGround, { guardExposures: true });
-        if (mined.size > before) continue;
+        // bckupJ, fLVooe: the wall can open even if we miss the drop or
+        // combat interrupts the last swing. Reassess once per interrupted face.
+        const before = mined.size + interruptedDigs.size;
+        await mineVisible(action, camp, mined, ORE_BLOCKS, ORE_DROPS, protectedGround,
+          { guardExposures: true, interruptedDigs });
+        if (mined.size + interruptedDigs.size > before) continue;
       }
       const options = survey.nextSteps(current).filter(tile => !visited.has(String(tile)))
         .sort((a, b) => a[1] - b[1] || Number(survey.roof(b)) - Number(survey.roof(a)));
