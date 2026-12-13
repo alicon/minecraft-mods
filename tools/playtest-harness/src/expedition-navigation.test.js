@@ -8805,6 +8805,51 @@ test('7a7A5Q: check the reachable cabin chest for a first meal before leaving to
   assert.equal(screen, undefined);
 });
 
+test('kX14Hq: look for bread in the next house before scouting the ice', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  // The tannery has stairs and a chest but no bed. Its nearest inside tile is 3.61 blocks away.
+  const camp = { entrance: [-46, 63, 13], door: [-45, 63, 13], bed: [-43, 63, 13] };
+  const yard = [-51, 63, 13], inside = [-51, 64, 16], door = [-51, 64, 15], chest = [-53, 64, 19];
+  const cells = [cell(...chest, 'chest'), cell(...door, 'spruce_door'), cell(-51, 65, 15, 'spruce_door'),
+    cell(-51, 63, 14, 'spruce_stairs'), cell(-51, 63, 15, 'stripped_spruce_log'),
+    cell(-51, 63, 16, 'stripped_spruce_log'), cell(-53, 63, 19, 'stripped_spruce_log'),
+    ...Array.from({ length: 6 }, (_, i) => cell(-51 + i, 62, 13, 'dirt_path'))];
+  const slots = [];
+  let pos = [-44, 63, 13], aimed;
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, health: 20, onGround: true, timeOfDay: 1699,
+        food: 20, dimension: 'minecraft:overworld', position: { x: pos[0] + 0.5, y: pos[1] === 63 ? 62.9375 : pos[1], z: pos[2] + 0.5 },
+        crosshair: aimed && { pos: aimed, block: String(aimed) === String(chest) ? 'minecraft:chest' : 'minecraft:spruce_door' } };
+      case 'get_inventory': return { slots };
+      case 'get_blocks': return { cells: args.center === camp.bed ? [] : cells };
+      case 'get_entities': return { entities: [] };
+      case 'go_to':
+        pos = args.pos;
+        walked.push(pos);
+        return { arrived: true, position: pos };
+      case 'look': aimed = args.at; return {};
+      case 'interact_block':
+        if (String(args.pos) !== String(chest)) return { success: true };
+        assert.deepEqual(pos, inside);
+        return { screenOpened: 'ContainerScreen' };
+      case 'get_container': return { slots: [{ section: 'container', id: 'minecraft:bread', count: 2 },
+        { section: 'container', id: 'minecraft:saddle', count: 1 }] };
+      case 'transfer_items':
+        assert.equal(args.item, 'minecraft:bread');
+        slots.push({ id: args.item, count: 2 });
+        return { moved: 2 };
+      case 'stop': assert.ok(args.closeScreen); return {};
+      default: assert.fail(name);
+    }
+  };
+  await prepareShelteredCamp(action, () => assert.fail('No crafting needed'), camp, { prepareStoneKit: false });
+  assert.deepEqual(slots, [{ id: 'minecraft:bread', count: 2 }]);
+  assert.deepEqual(walked.slice(0, 4), [camp.entrance, yard, inside, yard]);
+  assert.deepEqual(pos, [-44, 63, 13]);
+});
+
 async function scoutForMeal(visible, { scoutGrass = false, threats = [] } = {}) {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [-92, 74, 47], door: [-95, 74, 47], entrance: [-96, 74, 47] };
