@@ -1269,6 +1269,14 @@ export async function stepOut(action, player, visited, destination, preferredGro
         const exits = new Set([...rejectedSteps, dryStepKey(center, turn)]);
         pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, hazards, exactTargets, routeFooting);
       }
+      // i7YnGx: when flanked, take a clear lane that opens distance from every pursuer on this walk.
+      if (!pos && allowRetreatGap && !destination && hazards.length > 1 && !volume.stats?.unloadedChunks) {
+        const opensSpace = step => (step[0] === x || step[2] === z)
+          && hazards.every(hazard => saferHazardStep([hazard], blockCenter(center), blockCenter(step)));
+        const lane = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, rejectedSteps, hazards,
+          undefined, { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: 5, acceptEndpoint: opensSpace });
+        if (lane && opensSpace(lane)) pos = lane;
+      }
       pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
         exactTargets, routeFooting);
       // UZLpFJ, sOJj3Q: a sidestep must stay clear of every mob and open more space beyond the first turn.

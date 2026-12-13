@@ -118,6 +118,34 @@ test('TwHOl4: replan a retreat from the lower bank after a hit carries us past t
   assert.deepEqual(escaped, [attacker.pos]);
 });
 
+test('i7YnGx: use the open lane between pursuers instead of turning back toward the group', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const flank = [[8.19, 79, 35.98], [26.75, 77, 30.51], [1.5, 81, 32.5], [29.82, 77, 29.17]];
+  const threats = flank.map((pos, id) => ({ pos, id, type: 'minecraft:pillager', hostile: true,
+    distance: [7.9, 11.5, 14.3, 14.7][id], lineOfSight: id === 1 || id === 3 }));
+  const player = { inWorld: true, onGround: true, health: 17, position: { x: 15.5, y: 78, z: 32.5 },
+    timeOfDay: 1241, threats };
+  const bank = [77, 77, 76, 76, 76, 75, 74, 74].map((y, i) => cell(15, y, 32 + i));
+  const path = Array.from({ length: 6 }, (_, i) => cell(16 + i, 76, 32));
+  // The parallel track also ends in the clear but starts by running straight at the other group.
+  path.push(...[76, 76, 76, 76, 76, 75, 74].map((y, i) => cell(18, y, 33 + i)));
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: threats };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells: [...bank, ...path] };
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  const retreat = () => retreatFromNearbyMob(action, player, [[23, 78, 32]], new Set());
+  assert.equal(await retreat(), true);
+  assert.deepEqual(walks[0], [15, 75, 39]);
+  bank.length = 3;
+  assert.equal(await retreat(), true);
+  assert.ok(walks[1][0] > 15 && walks[1][2] === 32, 'Keep the only escape if the lane is cut short');
+});
+
 test('VhKwmu: turn uphill after backing out of a dead end under fire', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 93, type: 'minecraft:pillager', hostile: true, lineOfSight: true,
