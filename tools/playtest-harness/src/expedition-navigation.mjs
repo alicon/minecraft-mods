@@ -915,10 +915,12 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
   const previous = !destination && !exactTargets && visited.findLast(([x, , z]) => x !== start[0] || z !== start[2]);
-  // 0ef55E: only the first straight leg is walked. Break ties along the bearing to the goal.
-  const along = ([dx, dz]) => (destination[0] - start[0]) * dx + (destination[2] - start[2]) * dz;
-  const heading = destination && !exactTargets && !hazards.length
-    ? [...CARDINAL].sort((a, b) => along(b) - along(a)) : CARDINAL;
+  // 0ef55E: a distant route is replanned after the first straight leg. Lead with the stronger bearing.
+  let heading = CARDINAL;
+  if (destination && !exactTargets && !hazards.length && distance(start, destination) > searchSteps) {
+    const along = ([dx, dz]) => (destination[0] - start[0]) * dx + (destination[2] - start[2]) * dz;
+    heading = [...CARDINAL].sort((a, b) => along(b) - along(a));
+  }
   const walkDirections = pos => {
     const [x, y, z] = pos;
     // OIeBPs: on equally short scouting routes, turn onto new ground before retracing the last walk.
