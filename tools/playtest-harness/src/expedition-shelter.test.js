@@ -838,3 +838,18 @@ test('a paired shelter keeps the door open until Mushroom is confirmed inside', 
   assert.equal(await enterShelter(action, { door, inside }, options), true);
   assert.equal(doorUses, 1);
 });
+
+test('qVj8Ut: use a snowy village bed under a blue ice roof', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [-39, 63, 8];
+  const cells = [
+    cell(...bed, 'blue_bed'), cell(-39, 63, 7, 'blue_bed'),
+    cell(-39, 62, 8, 'grass_block'), cell(-39, 62, 7, 'grass_block'),
+    cell(-39, 65, 8, 'packed_ice'), cell(-39, 65, 7, 'blue_ice'),
+    cell(-37, 66, 9, 'blue_ice'), cell(-37, 62, 9, 'grass_block'),
+    cell(-37, 63, 10, 'spruce_door'), cell(-37, 64, 10, 'spruce_door'),
+    cell(-37, 62, 10, 'grass_block'), cell(-37, 62, 11, 'dirt_path'),
+  ];
+  assert.deepEqual(shelteredBed(cells, bed),
+    { bed, door: [-37, 63, 10], entrance: [-37, 63, 11], inside: [-37, 63, 9] });
+});
