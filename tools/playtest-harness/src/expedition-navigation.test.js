@@ -20422,12 +20422,19 @@ test('rIkZC6: clear the powder between the ridge and a lower trail toward the fl
   assert.deepEqual(passage(cells, [24, 125, -80]), [], 'wrong way');
   const steps = passage(cells);
   assert.deepEqual(steps.at(-1)?.landing, [24, 117, -117]);
-  const walk = async hazard => {
+  const walk = async (hazard, warning) => {
+    let falling = false;
     const player = { inWorld: true, onGround: true, health: 20, position: { x: 24.5, y: 125, z: -110.5 } };
     const cuts = [];
     const action = async (name, args) => {
       if (name === 'get_blocks') return volume;
-      if (name === 'observe') return player;
+      if (name === 'observe') {
+        if (falling) {
+          falling = false;
+          return { ...player, onGround: false, position: { ...player.position, y: 123.92 } };
+        }
+        return player;
+      }
       if (name === 'get_entities') return { entities: [] };
       if (name === 'break_block') {
         assert.ok(drift.some(c => String([c.x, c.y, c.z]) === String(args.pos)));
@@ -20437,6 +20444,12 @@ test('rIkZC6: clear the powder between the ridge and a lower trail toward the fl
       if (name === 'go_to') {
         const [x, y, z] = args.pos;
         player.position = { x: x + 0.5, y, z: z + 0.5 };
+        if (warning && z === -113) {
+          falling = true;
+          if (warning === 'water') player.inWater = true;
+          return { arrived: false, position: [24.51, 124, warning === 'short' ? -111.9 : -112.17],
+            reason: 'drop of more than 3 blocks ahead, stopped' };
+        }
         if (hazard) player.threats = [{ distance: 5 }];
         return { arrived: true, position: Object.values(player.position) };
       }
@@ -20447,6 +20460,11 @@ test('rIkZC6: clear the powder between the ridge and a lower trail toward the fl
   };
   assert.deepEqual(await walk(true), [[24, 124, -112]], 'stop before digging under threat');
   assert.deepEqual(await walk(false), steps.flatMap(s => s.clear));
+  // qUcPaG: the walker stopped over the planned column while the player was still coming down.
+  assert.deepEqual(await walk(false, 'landing'), steps.flatMap(s => s.clear));
+  for (const stop of ['water', 'short']) {
+    assert.deepEqual(await walk(false, stop), [[24, 124, -112], [24, 123, -113]]);
+  }
 });
 
 test('2tVu3B: a flock beyond a five-block drop is reachable by lowering the lip from beside it', async () => {
