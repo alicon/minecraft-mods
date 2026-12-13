@@ -19118,6 +19118,16 @@ test('Ahr2ek: returning to the same footholds on a slope triggers scouting recov
   assert.equal(scoutingDetour(switchback), null);
 });
 
+test('EnoOhr: recognize a return along a slope after a longer lap', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const trail = [
+    [10, 91], [16, 88], [12, 89], [11, 90], [18, 87], [17, 87], [14, 89], [8, 92],
+    [15, 89], [16, 88], [12, 89], [11, 90],
+  ].map(([x, y]) => [x, y, -183]);
+  assert.deepEqual(scoutingDetour(trail)?.origin, trail.at(-1));
+  assert.equal(scoutingDetour([...trail.slice(0, -1), [12, 90, -185]]), null);
+});
+
 test('7Q3K0L: a second pass one block over on the same slope counts as pacing', async () => {
   const { scoutingDetour, scoutApproachStalled } = await import('./expedition-home.mjs');
   const trail = [
