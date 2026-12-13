@@ -1391,7 +1391,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const repeatingStep = pos && String(pos) === String(visited.at(-2)) && String(center) === String(visited.at(-3));
   if (rejectedClimbs && (retracing || repeatingStep || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1) {
     if (await cutScoutingFoothold(action, player, {
-      anchor: destination, rejectedClimbs, approachSurvey: volume,
+      // dgPjnn: clear safe headroom for the next uphill step before retracing the climb.
+      anchor: destination, rejectedClimbs, approachSurvey: volume, allowCeiling: true,
       maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
         destination[1] - player.position.y, destination[2] - player.position.z),
     })) return true;
