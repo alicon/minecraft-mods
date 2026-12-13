@@ -322,3 +322,12 @@ test('XMaody: a stale walk cannot pull the player away while two meals cook', as
   assert.ok(collected);
   assert.equal(controllerWheelReason(), undefined);
 });
+
+test('f9WaGq: four leaf litter cook two portions without spending the three sticks', async () => {
+  const { campCookingFuel } = await import('./expedition-furnace.mjs');
+  const litter = { id: 'minecraft:leaf_litter', count: 4 };
+  const meat = { id: 'minecraft:mutton', count: 6 };
+  const slots = [meat, { id: 'minecraft:stick', count: 3 }, litter];
+  assert.deepEqual(campCookingFuel(slots, meat.count - 1),
+    { stack: litter, items: 4, meals: 2, capacity: 2 });
+});
