@@ -89,3 +89,38 @@ test('3BU0js recalls Mushroom from seven blocks away before finishing on dry pla
   assert.deepEqual(selected, [7]);
   assert.deepEqual(gaps, []);
 });
+
+test('tP3Cid: swim out of a descending current after passing the intended depth', async () => {
+  const { atSwimTarget } = await import('./expedition-deep-dive.mjs');
+  const swimmer = (y, x = -3.55) => ({ inWater: true, position: { x, y, z: 2.65 } });
+  const exit = [-4, 32, 2];
+  const descending = { descending: true };
+  assert.ok(atSwimTarget([-4, 62, 2], swimmer(60.05), descending));
+  assert.ok(atSwimTarget(exit, swimmer(29.91), descending));
+  assert.equal(atSwimTarget(exit, swimmer(34.4), descending), false);
+  assert.equal(atSwimTarget(exit, swimmer(29.91, -5), descending), false);
+  assert.equal(atSwimTarget(exit, swimmer(29.91)), false, 'work still requires the actual height');
+});
+
+test('qPi2Mf: rise over the glass around the kelp when swimming to the up column', async t => {
+  const { runDeepDive } = await import('./expedition-deep-dive.mjs');
+  const { mkdtemp, writeFile, rm } = require('node:fs/promises');
+  const { join } = require('node:path');
+  const report = await mkdtemp(join(require('node:os').tmpdir(), 'dive-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  await writeFile(join(report, 'deep-dive-fixture.json'), JSON.stringify({
+    profile: 'currents', floor_y: 28, surface_y: 63, up: [16, 28, -2], down: [12, 28, 2],
+    chest: [13, 29, -1], probes: [],
+  }));
+  const player = { inWorld: true, inWater: true, air: 300, position: { x: 16.58, y: 29.29, z: 1.55 } };
+  let returning = false;
+  const moved = new Error('observed the first return stroke');
+  await assert.rejects(runDeepDive(async (name, args) => {
+    if (name === 'observe') return player;
+    if (!returning) throw new Error('return from an interrupted dive');
+    if (name === 'look') return;
+    assert.equal(name, 'move');
+    assert.ok(args.forward && args.jump, 'swim up and forward to clear the rim');
+    throw moved;
+  }, report, kind => { if (kind === 'Decision') returning = true; }), moved);
+});
