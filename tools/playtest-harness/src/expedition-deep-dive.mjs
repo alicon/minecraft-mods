@@ -128,7 +128,8 @@ export async function runDeepDive(action, report, narrate, mark) {
 
   async function ascend() {
     if (profile === 'currents') {
-      await reach([up[0], floor + 2, up[2]], { horizontalOnly: true, pulses: 14 });
+      // qPi2Mf: aim for the top of the rising current to clear the rim around the kelp.
+      await reach([up[0], surface, up[2]], { enter: true, pulses: 14 });
     }
     const player = await observe();
     if (player.inWater && !player.waterBreathing && player.air <= 100) await breathe();
