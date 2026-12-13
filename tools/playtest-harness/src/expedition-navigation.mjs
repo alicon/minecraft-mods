@@ -433,32 +433,34 @@ export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
   const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
   // MgbwrA: if the hillside falls away, take one step down to stay under a solid roof.
   for (const y of [startY, startY - 1]) {
-    const options = [];
-    for (const [dx, dz] of CARDINAL) {
-      const passage = [];
+    // 5tnyGn: look for the shortest covered passage, including a turn around the guarded opening.
+    const queue = [{ tile: [x, startY, z], passage: [] }];
+    const seen = new Set([`${x},${z}`]);
+    for (const { tile: [px, py, pz], passage } of queue) {
       // 1109xJ: share the eight steps across the whole passage, even if a mob follows us.
-      for (let step = 1; stepsDug + step <= 8; step++) {
-        const tx = x + dx * step, tz = z + dz * step;
-        const head = step === 1 ? startY + 1 : y + 1;
+      if (stepsDug + passage.length >= 8) break;
+      for (const [dx, dz] of CARDINAL) {
+        const tx = px + dx, tz = pz + dz;
+        const key = `${tx},${tz}`;
+        const head = py + 1;
         const cut = head === y + 1 ? [y, y + 1] : [y, y + 1, head];
-        if (!solid(tx, y - 1, tz) || !solid(tx, head + 1, tz)
+        if (seen.has(key) || !solid(tx, y - 1, tz) || !solid(tx, head + 1, tz)
             || !cut.every(h => quarryBlock(blocks.get(String([tx, h, tz])))
-              && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx))) break;
-        passage.push([tx, y, tz]);
+              && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx)
+              && solid(tx + dx, h, tz + dz))) continue;
+        const tile = [tx, y, tz];
+        const path = [...passage, tile];
+        seen.add(key);
+        queue.push({ tile, passage: path });
         // At a drop the first cut has three blocks of headroom. Its top cannot be our lid.
-        if (y < startY && (step === 1 || !gap(blocks.get(String([tx, y + 3, tz]))))) continue;
-        if (!clear([tx, y, tz])) continue;
-        const plan = planEmergencyDugout(cells, [tx, y + 3, tz], exit => {
-          // The block behind us was dug out. It cannot support the first stair.
-          const [sx, , sz] = exit[0].landing;
-          return (sx !== tx - dx || sz !== tz - dz) && exit.every(({ landing }) => clear(landing));
-        });
-        if (!plan) continue;
-        options.push({ ...plan, passage });
-        break;
+        if (y < startY && (!passage.length || !gap(blocks.get(String([tx, y + 3, tz]))))) continue;
+        if (!clear(tile)) continue;
+        const plan = planEmergencyDugout(cells, [tx, y + 3, tz], exit =>
+          exit.every(({ landing }) => clear(landing) && !passage.some(([ax, , az]) =>
+            ax === landing[0] && az === landing[2])));
+        if (plan) return { ...plan, passage: path };
       }
     }
-    if (options.length) return options.sort((a, b) => a.passage.length - b.passage.length)[0];
   }
   return null;
 }

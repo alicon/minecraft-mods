@@ -7006,6 +7006,29 @@ test('1109xJ: a mob following the tunnel can leave a safe exit a few steps farth
   assert.deepEqual(tunnel.opened, [[60, 69, 1]]);
 });
 
+test('5tnyGn: turn under a solid roof when the only clear steps are off the straight line', async () => {
+  const { planCoveredExit } = await import('./expedition-navigation.mjs');
+  // A pillager is on the lid. The west edge loses a wall at roof height.
+  const terrain = [];
+  for (let x = -10; x <= 0; x++) for (let z = -1; z <= 4; z++) {
+    for (let y = 79; y <= 82; y++) {
+      if (x === 0 && z === 0 && (y === 80 || y === 81)) continue;
+      if (z === -1 && x <= -7 && y === 82) continue;
+      terrain.push(cell(x, y, z, 'dirt'));
+    }
+  }
+  const plan = (cells, dug = 0) => planCoveredExit(cells, [0, 80, 0], [[0.54, 83, 0.81]], dug);
+  const route = plan(terrain);
+  assert.deepEqual(route?.floor, [-7, 80, 1]);
+  assert.equal(route.passage.length, 8);
+  assert.ok(route.exit.every(({ landing: [x, , z] }) => !route.passage.some(([px, , pz]) => x === px && z === pz)));
+  assert.equal(plan(terrain, 1), null, 'a bend does not renew the digging budget');
+  for (const gap of ['-4,82,0', '-4,81,0', '-4,79,0']) {
+    const missing = terrain.filter(c => String([c.x, c.y, c.z]) !== gap && String([c.x, c.y, c.z]) !== gap.replace(/0$/, '1'));
+    assert.equal(plan(missing), null, 'the corner still needs a dry, enclosed passage');
+  }
+});
+
 test('a covered stair cannot stand on the passage the scout just dug', async () => {
   const { planCoveredExit } = await import('./expedition-navigation.mjs');
   const bank = [];
