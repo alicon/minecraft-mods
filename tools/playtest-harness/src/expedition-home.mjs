@@ -1342,7 +1342,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   if (rejectedClimbs && (retracing || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1
       && await cutScoutingFoothold(action, player, {
-        anchor: destination, rejectedClimbs,
+        anchor: destination, rejectedClimbs, approachSurvey: volume,
         maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
           destination[1] - player.position.y, destination[2] - player.position.z),
       })) return true;
@@ -2183,7 +2183,7 @@ export async function cutScoutingFoothold(action, player, detour) {
   const step = volume && !volume.stats?.unloadedChunks
     && uphillScoutingStep(volume.cells, here, detour.anchor, detour.rejectedClimbs, detour);
   if (!step || detour.landing && String(step.landing) !== String(detour.landing)) return false;
-  const [x, y, z] = step.landing;
+  const [x, y, z] = step.stair ?? step.landing;
   if (detour.maxAnchorDistance !== undefined && Math.hypot(
     x + 0.5 - detour.anchor[0], y - detour.anchor[1], z + 0.5 - detour.anchor[2],
   ) > detour.maxAnchorDistance) return false;
@@ -2216,7 +2216,16 @@ export async function cutScoutingFoothold(action, player, detour) {
       if (!(await breakVisible(action, block, undefined, detour))?.broken) return false;
     }
   }
-  return climbQuarry(action, step.landing);
+  if (!await climbQuarry(action, step.landing)) return false;
+  if (step.stair) {
+    const current = await action('observe');
+    if (current?.inWorld && !current.dead && !current.onFire && String(feet(current)) === String(step.landing)) {
+      await cutScoutingFoothold(action, current, {
+        anchor: detour.anchor, landing: step.stair, rejectedClimbs: detour.rejectedClimbs,
+      });
+    }
+  }
+  return true;
 }
 
 export async function pillarUp(action, player, top, dangerous) {
