@@ -10496,6 +10496,39 @@ test('a miner follows the same iron drop through successive visible headroom blo
   assert.deepEqual([...removed], [ore, ...blockers].map(String));
 });
 
+test('CdAf1J: clear headroom over the iron drop even when it lies near a block edge', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [-29, 63, 47];
+  const head = [-29, 64, 47];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const drop = { id: 314, pos: [-28.41, 63.35, 47.43], item: { id: 'minecraft:raw_iron', count: 1 } };
+  const broken = [];
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: broken.length ? { x: -27.7, y: 63, z: 47.86 } : { x: -27.36, y: 63, z: 44.5 },
+        crosshair: broken.length ? { pos: head, block: 'minecraft:stone' } : { pos: ore, block: 'minecraft:iron_ore' } };
+      case 'get_blocks': return { cells: [cell(-29, 62, 47), cell(-28, 62, 48),
+        ...[cell(...ore, 'iron_ore'), cell(...head)].slice(broken.length)] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { ...drop.item, count: collected ? 3 : 2 }] };
+      case 'look': return {};
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        if (broken.length === 1) return { arrived: false, reason: 'blocked by minecraft:stone at -29,64,47 (head)' };
+        collected = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const success = await mineVisible(action, [-33, 63, 55], new Set(),
+    new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron']));
+  assert.deepEqual(broken, [ore, head]);
+  assert.equal(success, true);
+});
+
 test('a blocked mining pickup takes the surveyed step to the drop column (7i2yXt)', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const landing = [-22, 86, 8];
