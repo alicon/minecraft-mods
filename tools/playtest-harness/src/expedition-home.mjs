@@ -2127,8 +2127,8 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
 export function scoutApproachStalled(recent, target, { x, y, z }) {
   // buGo61: a second walk between the same two blocks has already repeated the route.
   const [from, to, back, again] = recent.slice(-4).map(String);
-  if (again && from !== to && from === back && to === again) return true;
-  if (recent.length !== 8) return false;
+  const repeated = again && from !== to && from === back && to === again;
+  if (recent.length !== 8 && !repeated) return false;
   const [targetX, targetY, targetZ] = target;
   const [startX, , startZ] = recent[0];
   const range = (px, pz) => Math.hypot(targetX - px, targetZ - pz);
