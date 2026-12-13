@@ -482,7 +482,9 @@ export async function fightEndDragon(action, report, progress = {},
     if (player.inWater && await swimOutOfEndRunoff(action, player, swimHazards)) continue;
     const danger = await dragonBreathThreat(action, clouds, player.position);
     if (danger) {
-      await retreatFromDragonThreat(action, player, danger);
+      await retreatFromDragonThreat(action, player, danger, {
+        camp: camp?.[0], attacker: player.gameTime < refugeUntil ? endermanAttacker : undefined,
+      });
       continue;
     }
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player,

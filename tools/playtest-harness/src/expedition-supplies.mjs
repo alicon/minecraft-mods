@@ -1324,6 +1324,7 @@ try {
       const refugeOnly = !archive && !fallOnly && process.env.MUSHROOM_EXPEDITION_REFUGE_ONLY === '1';
       await narrate('Objective', archive
         ? 'Defeat the original dragon with the gear carried from the crystal fight, then bring Mushroom home.'
+        : fallOnly ? 'Land on the marked block with a water bucket while the dragon is paused.'
         : 'Fight the full-health dragon through native attacks while Mushroom stays in shelter.');
       const report = async (kind, observation) => {
         console.log(JSON.stringify({ at: new Date().toISOString(), action: `dragon_${kind}`, observation, camp, dog: companion }));
@@ -3667,8 +3668,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, lastRetreat, 90,
           { avoidNearbyMobs: true, allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
             maxDrop: downhillTimber ? 3 : undefined,
-            // S0x2kB: a tree beyond the local survey is a bearing. Keep looking for a surface route.
-            avoidOverheadCover: !target || distantTree, preferPasture: !target, explorationSector: bearing.sector,
+            // S0x2kB: keep the search for a higher tree outside, even when a cave points straight at it.
+            avoidOverheadCover: !target || highTree, preferPasture: !target, explorationSector: bearing.sector,
             // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
             salvagePlanks: true,
             // ucfpf0: a tree in sight doesn't make a repeated ledge any easier to leave.

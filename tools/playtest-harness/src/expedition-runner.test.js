@@ -1139,6 +1139,23 @@ test('S0x2kB: stay outside the cave on the way to the distant oak', { timeout: 2
   assert.deepEqual(step, [-20, 59, -51]);
 });
 
+test('S0x2kB: stay outside when the direct route to a higher tree enters a cave', { timeout: 25_000 }, async t => {
+  const grass = (x, y, z) => ({ x, y, z, b: 'minecraft:grass_block' });
+  const trail = Array.from({ length: 9 }, (_, i) => grass(-18 - i, 59 - Math.min(i, 1), -51));
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -17.5, y: 60, z: -50.5 }, yaw: 90, food: 20,
+    cells: [...trail, grass(-21, 63, -51)], oak: [-43, 74, -51],
+  });
+  assert.deepEqual(step, [-20, 59, -51]);
+
+  // Already under the hill, keep moving toward daylight even when the exit is beyond the survey.
+  const underHill = await firstStarterScoutStep(t, {
+    position: { x: -17.5, y: 60, z: -50.5 }, yaw: 90, food: 20,
+    cells: [...trail, ...trail.map(cell => ({ ...cell, y: 63 }))], oak: [-43, 74, -51],
+  });
+  assert.deepEqual(underHill, [-26, 59, -51]);
+});
+
 test('the timber scout climbs out toward a distant acacia high above the cave (Kg9M3b)', { timeout: 25_000 }, async t => {
   const steps = [[15, 55, 0], [14, 56, 0], [14, 57, 1], [13, 57, 1], [12, 58, 1], [11, 59, 1]];
   const ledge = Array.from({ length: 12 }, (_, i) => [15 + i, i < 2 ? 54 : 53, -1]);
