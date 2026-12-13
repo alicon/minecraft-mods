@@ -4800,13 +4800,13 @@ export async function companionWaterAtFeet(action, position) {
 }
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
-    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableBank = false, onStall } = {}) {
+    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableArrival = false, onStall } = {}) {
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const { x, y, z } = player.position;
   // A ten-block swim can take nine seconds even with a clear path.
   let lastCheck = waitForBank ? 18 : 6;
-  let drySamples = 0;
+  let arrivalSamples = 0;
   const idleJobs = new Set();
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
@@ -4818,10 +4818,10 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
     if (!original || original.health < 9 || original.distance > 18) return false;
     if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= arrivalHeight
         && (!waitForBank || await companionWaterAtFeet(action, original.pos) === false)) {
-      // A dog can touch the top of a bank for one tick and drift past the edge.
-      if (!stableBank || ++drySamples >= 3) return true;
+      // D5499F: a single tick inside camp or on a bank can be a passing jump.
+      if (!stableArrival || ++arrivalSamples >= 3) return true;
     } else {
-      drySamples = 0;
+      arrivalSamples = 0;
     }
     if (!waitForBank && check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
     if (check < lastCheck) {
@@ -7217,7 +7217,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       if (await recoverWalkRoute(action, standingTile(dog.pos), visited, rejected, 'elevation')) continue;
     }
     if (close && nearbyFooting === false && await closeEnoughToRelease(dog, player) && await waitForForagingCompanion(action, player, dog, 6,
-      { arrivalHeight: 3, waitForBank: true, stableBank: true })) {
+      { arrivalHeight: 3, waitForBank: true, stableArrival: true })) {
       const pose = confirmWalkable ? await action('observe') : player;
       const recovered = await findDog();
       if (recovered && pose?.position && await closeEnoughToRelease(recovered, pose)
@@ -7310,7 +7310,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
             dog: uuid, position: dog.pos, health: dog.health, owner: stance }));
           // Moving along the bank can keep redirecting the swimmer.
           await waitForForagingCompanion(action, player, dog, 6, {
-            arrivalHeight: 3, waitForBank: true, stableBank: waitForBank,
+            arrivalHeight: 3, waitForBank: true, stableArrival: waitForBank,
           });
           continue;
         }

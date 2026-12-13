@@ -789,7 +789,7 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
     const { x, y, z } = player.position;
     const recallRange = CAMP_STAY_RADIUS - distance(camp, [x, y, z]);
     if (companion.sitting || !await showCompanionRecallFood(action)
-        || !await waitForForagingCompanion(action, player, companion, recallRange)) return false;
+        || !await waitForForagingCompanion(action, player, companion, recallRange, { stableArrival: true })) return false;
     companion = await findDog();
     if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
     if (!companion.sitting && await askCompanionToStay(action, uuid)) return true;
