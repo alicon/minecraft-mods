@@ -210,9 +210,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (soil) {
         tried.add(String([soil.x, soil.y + 1, soil.z]));
         const job = await plantSapling(action, soil, stock, due);
-        if (job?.planted) return job;
-        tried.add('sapling');
+        // 0bstBl: a failed placement rules out this site only. Try different soil next pulse.
         if (job) return job;
+        tried.add('sapling');
       }
     }
   }
