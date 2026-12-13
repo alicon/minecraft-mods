@@ -239,6 +239,23 @@ test('gzfD9I: run the full checked stretch while pursued across open ground', as
   assert.deepEqual(await run(floor), [-28, 79, -51]);
 });
 
+test('c2jDcV: step off the stairs when the mob blocking the turn is six blocks below', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [22, 73, -18];
+  const stairs = [0, 1, 2, 3].map(i => cell(22 - i, 72 - i, -18));
+  const bank = Array.from({ length: 9 }, (_, i) => cell(21 - i, 72, -19));
+  const escape = depth => {
+    let path;
+    const mobs = [[29.33, 73, -15.88], [29.49, 73 - depth, -18.23]];
+    dryWaypoint([...stairs, ...bank], start, [start], [11, 73, -21], undefined, new Set(), mobs, undefined,
+      { hazardsUseBlockCenters: true, plannedRoute: steps => { path = steps; } });
+    return path;
+  };
+  assert.deepEqual(escape(6).slice(0, 2), [[21, 72, -18], [21, 73, -19]]);
+  // The same turn would close on a second pursuer on our level.
+  assert.deepEqual(escape(0).at(-1), [19, 70, -18]);
+});
+
 test('i7YnGx: use the open lane between pursuers instead of turning back toward the group', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const flank = [[8.19, 79, 35.98], [26.75, 77, 30.51], [1.5, 81, 32.5], [29.82, 77, 29.17]];
