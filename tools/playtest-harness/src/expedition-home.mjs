@@ -696,9 +696,18 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   const footing = masonry ? strongholdFeet : feet;
   const center = footing(player);
   const [x, y, z] = center;
+  const targets = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
+  const distanceTo = (position, target) => Math.hypot(...position.map((value, axis) => value - target[axis]));
+  const distance = position => Math.min(...targets.map(target => distanceTo(position, target)));
+  const destination = targets.reduce((nearest, target) =>
+    !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
+  const alignedStair = destination && needsVerticalStair(center, destination);
   const verticalRadius = masonry ? 4 : 3;
-  // A three-step cut also needs to see the blocks touching its last cell.
-  const volume = await action('get_blocks', { center, size: [9, verticalRadius * 2 + 1, 9], format: 'json' });
+  // 6J1JNg: over a room, look sideways one step per level down for a solid wall.
+  // Include one more column beyond the last cut to see fluids against it.
+  const stairReach = masonry && alignedStair ? Math.max(3, Math.min(6, y - destination[1])) : 3;
+  const width = 2 * (stairReach + 1) + 1;
+  const volume = await action('get_blocks', { center, size: [width, verticalRadius * 2 + 1, width], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const air = id => id === undefined || /:(?:air|cave_air|void_air|torch|wall_torch)$/.test(id);
@@ -720,12 +729,6 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
     if (walked && landing[1] !== from[1]) rejected.add(walkStair(landing));
     return walked;
   };
-  const targets = Array.isArray(goal?.[0]) ? goal : goal ? [goal] : [];
-  const distanceTo = (position, target) => Math.hypot(...position.map((value, axis) => value - target[axis]));
-  const distance = position => Math.min(...targets.map(target => distanceTo(position, target)));
-  const destination = targets.reduce((nearest, target) =>
-    !nearest || distanceTo(center, target) < distanceTo(center, nearest) ? target : nearest, undefined);
-  const alignedStair = destination && needsVerticalStair(center, destination);
   if (destination) {
     const across = pos => Math.hypot(pos[0] - destination[0], pos[2] - destination[2]);
     const rise = destination[1] - y;
@@ -965,7 +968,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       for (const [sx, , sz] of sides) {
         const dx = sx - x, dz = sz - z;
         const path = [];
-        for (let length = 1; length <= 3; length++) {
+        for (let length = 1; length <= stairReach; length++) {
           const tx = x + dx * length, tz = z + dz * length;
           const down = inspectLandings([[tx, y - 1, tz]]).find(usableCut);
           if (down) {
