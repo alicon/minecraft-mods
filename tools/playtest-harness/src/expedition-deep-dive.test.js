@@ -102,8 +102,7 @@ test('tP3Cid: swim out of a descending current after passing the intended depth'
   assert.equal(atSwimTarget(exit, swimmer(29.91)), false, 'work still requires the actual height');
 });
 
-test('qPi2Mf: rise over the glass around the kelp when swimming to the up column', async t => {
-  const { runDeepDive } = await import('./expedition-deep-dive.mjs');
+async function currentReport(t) {
   const { mkdtemp, writeFile, rm } = require('node:fs/promises');
   const { join } = require('node:path');
   const report = await mkdtemp(join(require('node:os').tmpdir(), 'dive-'));
@@ -112,6 +111,30 @@ test('qPi2Mf: rise over the glass around the kelp when swimming to the up column
     profile: 'currents', floor_y: 28, surface_y: 63, up: [16, 28, -2], down: [12, 28, 2],
     chest: [13, 29, -1], probes: [],
   }));
+  return report;
+}
+
+test('xNJLSN: swim level out of the pull before the next stroke can reach magma', async t => {
+  const { runDeepDive } = await import('./expedition-deep-dive.mjs');
+  const report = await currentReport(t);
+  const player = { inWorld: true, inWater: true, air: 300, position: { x: 12.54, y: 37.57, z: 2.54 } };
+  const strokes = [];
+  const returning = new Error('turning back');
+  await assert.rejects(runDeepDive(async (name, args) => {
+    if (name === 'observe') return player;
+    strokes.push([name, args]);
+    if (name === 'move') throw new Error('first stroke observed');
+  }, report, kind => { if (kind === 'Decision') throw returning; }), returning);
+  assert.deepEqual(strokes.map(([name]) => name), ['look', 'move']);
+  assert.equal(strokes[0][1].pitch, 0);
+  const move = strokes[1][1];
+  assert.ok(move.forward && move.sprint && !move.jump && !move.sneak);
+  assert.ok(move.yaw > -180 && move.yaw < -90, 'head across the column toward the wreck');
+});
+
+test('qPi2Mf: rise over the glass around the kelp when swimming to the up column', async t => {
+  const { runDeepDive } = await import('./expedition-deep-dive.mjs');
+  const report = await currentReport(t);
   const player = { inWorld: true, inWater: true, air: 300, position: { x: 16.58, y: 29.29, z: 1.55 } };
   let returning = false;
   const moved = new Error('observed the first return stroke');
