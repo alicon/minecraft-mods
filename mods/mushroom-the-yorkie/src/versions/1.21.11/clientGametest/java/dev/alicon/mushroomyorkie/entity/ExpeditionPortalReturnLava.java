@@ -30,6 +30,7 @@ final class ExpeditionPortalReturnLava {
 	private final Map<BlockPos, BlockState> original = new LinkedHashMap<>();
 	private Pair waiting;
 	private long flowTick;
+	private long retreatTick;
 
 	ExpeditionPortalReturnLava(UUID ownerId, UUID dogId) {
 		this.ownerId = ownerId;
@@ -90,8 +91,8 @@ final class ExpeditionPortalReturnLava {
 						throw new AssertionError("Native portal refusal needs a live flowing lava front");
 					}
 					var pair = healthyPair(minecraft, Level.NETHER);
-					if (!pair.ownerPos().equals(waiting.ownerPos())) {
-						throw new AssertionError("The owner left the dry bank during the refusal: " + pair);
+					if (secondFlow && !pair.ownerPos().equals(waiting.ownerPos())) {
+						throw new AssertionError("The second flow must start after refusal at the original bank: " + pair);
 					}
 					verifyHealth(pair);
 					if (secondFlow) {
@@ -136,10 +137,20 @@ final class ExpeditionPortalReturnLava {
 			if (server.computeOnServer(minecraft -> {
 				var nether = minecraft.getLevel(Level.NETHER);
 				var bank = nether.getFluidState(waiting.ownerPos());
-				if (!bank.is(FluidTags.LAVA)) return false;
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				if (!bank.is(FluidTags.LAVA)) {
+					if (retreatTick == 0 && owner != null && owner.level() == nether
+							&& !owner.blockPosition().equals(waiting.ownerPos()) && dry(nether, owner)) {
+						retreatTick = nether.getGameTime();
+						System.out.printf("Native portal owner reached dry ground before the second flow: tick=%s at %s%n",
+								retreatTick, owner.blockPosition());
+					}
+					return false;
+				}
 				if (bank.isSource()) throw new AssertionError("The second lava must flow into the waiting bank");
 				System.out.printf("Native second portal flow reached the waiting bank: tick=%s at %s%n",
 						nether.getGameTime(), waiting.ownerPos());
+				if (retreatTick == 0) throw new AssertionError("The owner did not retreat before the second flow");
 				verifyHealth(healthyPair(minecraft, Level.NETHER));
 				original.forEach(nether::setBlockAndUpdate);
 				clearBankLava(nether);

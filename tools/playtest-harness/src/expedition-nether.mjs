@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { portalScoutGoals } from './expedition-coach.mjs';
-import { createScoutingBearing, dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
+import { createScoutingBearing, dryStepKey, dryWaypoint, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, canRecoverDaylightFood, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
   feedFieldCompanion, forageExpeditionMeal,
   isBedtime, joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
@@ -1145,7 +1145,20 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
     const lava = bank.cells.find(c => c.b === 'minecraft:lava' && c.y >= Math.min(ly, y) - 1 && c.y <= y + 1
       && c.x >= Math.min(x, lx) - 1 && c.x <= Math.max(x, lx) + 1
       && c.z >= Math.min(z, lz) - 1 && c.z <= Math.max(z, lz) + 1);
-    if (lava) throw new Error(`Lava in the portal return corridor at ${lava.x},${lava.y},${lava.z}`);
+    if (lava) {
+      // DyCLQE (#891): retreat along observed dry footing before the bank floods too.
+      const here = feet(await action('observe'));
+      const survey = await action('get_blocks', { center: here, size: [13, 9, 13], format: 'json' });
+      if (survey?.cells?.length && !survey.stats?.unloadedChunks) {
+        const hazards = survey.cells.filter(cell => cell.b === 'minecraft:lava'
+          && cell.y >= here[1] - 1 && cell.y <= here[1] + 3).map(({ x, y, z }) => [x, y, z]);
+        const dryAir = new Set(survey.cells.filter(cell => AIR.test(cell.b)).map(({ x, y, z }) => String([x, y, z])));
+        const retreat = hazards.length && dryWaypoint(survey.cells, here, [], undefined, undefined, undefined,
+          hazards, undefined, { survey, knownAir: dryAir, maxDrop: 0, minimumRange: 2 });
+        if (retreat) await walkToPortalLanding(action, retreat);
+      }
+      throw new Error(`Lava in the portal return corridor at ${lava.x},${lava.y},${lava.z}`);
+    }
     await walk(action, exit.opening);
     await withCompanion(action, OVERWORLD, uuid);
     if (workInNether) {
