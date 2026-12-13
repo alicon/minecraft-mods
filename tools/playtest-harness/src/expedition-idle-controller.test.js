@@ -933,3 +933,28 @@ test('drMdJj: a clear view before walking back to bed does not cover the new sta
   assert.equal(await wait(11426, 312.44, trunk), undefined);
   assert.equal(turns.length, 2);
 });
+
+test('y4N8B8: turn around the bed to pick up seeds from beside it', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(8704, { timeOfDay: 8704, position: { x: -33.519, y: 66, z: 32.517 } });
+  const seeds = { id: 2078, pos: [-35.6, 66.56, 34.81], item: { id: 'minecraft:wheat_seeds', count: 1 } };
+  const cells = [
+    ...[-36, -35, -34].flatMap(x => [32, 33, 34, 35].map(z => ({ x, y: 65, z, b: 'minecraft:grass_block' }))),
+    ...[-36, -35].map(x => ({ x, y: 66, z: 34, b: 'minecraft:brown_bed' })),
+    { x: -36, y: 66, z: 32, b: 'minecraft:grass_block' },
+    { x: -35, y: 66, z: 33, b: 'minecraft:torch' },
+  ];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [seeds] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return walks.length ? { ...player, position: { x: -33.5, y: 66, z: 35.5 } } : player;
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true };
+  };
+  await doIdleWork(action, player, { activity: 'before-bed', anchor: [-34.5, 66, 34.5],
+    due: 11_500, leash: 5, tried: new Set(['look', 'area-clear']) });
+  assert.deepEqual(walks, [[-34, 66, 35], [-36, 66, 35]]);
+});
