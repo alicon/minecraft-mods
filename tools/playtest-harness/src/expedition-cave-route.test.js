@@ -75,3 +75,13 @@ test('75mJhy retraces the skipped cave stair only while both climbs are safe', a
   assert.equal(caveSurvey([...cells, block(stair, 'minecraft:lava')]).returnSteps(here, mark), undefined);
   assert.equal(caveSurvey([...cells, block([99, 64, -64])]).returnSteps(here, mark), undefined);
 });
+
+test('hMaOy8: take the longer visible descent over a nearer sheltered hollow', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const cells = [
+    [-48, 64, -16], [-47, 64, -16], [-46, 64, -16], [-45, 64, -16], [-44, 64, -16], [-43, 64, -16],
+    [-46, 64, -15], [-46, 64, -14], [-46, 63, -13], [-47, 62, -13], [-46, 67, -13],
+    [-42, 63, -16], [-41, 62, -16], [-40, 61, -16], [-42, 67, -16],
+  ].map(pos => block(pos));
+  assert.deepEqual(caveSurvey(cells).opening([-48, 65, -16]).at(-1), [-42, 64, -16]);
+});
