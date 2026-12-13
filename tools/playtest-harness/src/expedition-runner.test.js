@@ -849,6 +849,19 @@ test('the timber scout keeps the second spruce in sight when the near route stal
   assert.ok(next[2] < 1, 'turn north toward the other known spruce instead of wandering south');
 });
 
+test('a blocked route gives up the whole dark oak, not one of its columns (QCZXkr)', { timeout: 25_000 }, async t => {
+  // QCZXkr's four columns were [187,254], [188,255], [188,256] and [187,255]. Same shape on the 1cbbCT ground.
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 16.5, y: 72, z: 0.5 }, yaw: 0, food: 20, stage: 'stone',
+    replayedLandings: [[20, 75, 11], [17, 72, 0], [17, 72, 1], [18, 72, 1], [18, 72, 0],
+      [19, 72, 0], [19, 72, 1], [20, 72, 1], [20, 72, 1]],
+    timber: [{ name: 'minecraft:dark_oak_log',
+      positions: [[-51, 71, 30], [-50, 71, 31], [-50, 71, 32], [-51, 71, 31], [-59, 70, -61]] }],
+    cells: Array.from({ length: 19 }, (_, i) => ({ x: 20, y: 71, z: i - 6, b: 'minecraft:snow_block' })),
+  });
+  assert.ok(next[2] < 1, `turn toward the other tree instead of the next column, got ${next}`);
+});
+
 test('the scout checks the horizon again after crossing the earlier search area (YFID0r)', { timeout: 25_000 }, async t => {
   const cells = [
     ...Array.from({ length: 11 }, (_, i) => ({ x: 32 + i, y: 63, z: 0, b: 'minecraft:grass_block' })),

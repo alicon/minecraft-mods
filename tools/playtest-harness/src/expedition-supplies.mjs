@@ -772,6 +772,15 @@ async function craft(item, count) {
 
 const descendFromCanopy = (player, options) => descendExpeditionCanopy(action, player, options);
 
+// Trunks, branches and the far side of a big oak all lie within a few blocks of each other.
+function treeColumns([x, , z], spread = 3) {
+  const columns = [];
+  for (let dx = -spread; dx <= spread; dx++) {
+    for (let dz = -spread; dz <= spread; dz++) columns.push(`${x + dx},${z + dz}`);
+  }
+  return columns;
+}
+
 function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, productiveColumn) {
   const trunks = [];
   for (const { name, positions } of matches) {
@@ -3586,11 +3595,14 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           horizonTimber = await closestLog(horizonTrees, positionAtStart.position) ?? horizonTimber;
           continue;
         }
-        rejectedTrunks.set(trunkColumn(target), { target, range: trunkRange(target, positionAtStart.position) });
+        // QCZXkr: six blocked routes in a row led back to four columns of one dark oak. Give up the whole tree.
+        const stall = { target, range: trunkRange(target, positionAtStart.position) };
+        const tree = treeColumns(target);
+        for (const nearby of tree) rejectedTrunks.set(nearby, stall);
         // 1cbbCT: a blocked route to the nearest spruce doesn't erase the other trees we saw.
         // Use each column only once per survey. A detour can put the old tree a step closer.
         horizonTrees = horizonTrees.map(match => ({ ...match,
-          positions: match.positions.filter(pos => trunkColumn(pos) !== column) }));
+          positions: match.positions.filter(pos => !tree.includes(trunkColumn(pos))) }));
         horizonTimber = await closestLog(horizonTrees, positionAtStart.position);
         if (horizonTimber) {
           await narrate('Decision', 'The way to this tree is blocked. Try another tree I saw earlier.');
