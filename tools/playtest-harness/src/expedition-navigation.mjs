@@ -203,23 +203,24 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
 }
 
-export function shoreDropEntry(cells, [x, y, z], acceptBank) {
+export function shoreDropEntries(cells, [x, y, z]) {
+  const entries = [];
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
     const tz = z + dz;
     const at = height => blocks.get(String([tx, height, tz]));
     if (!gap(at(y + 1)) || !gap(at(y)) || !gap(at(y - 1))) continue;
-    for (let surface = y - 2; surface >= y - 3; surface--) {
+    // The water surface is at the top of its block. Allow a drop of up to three blocks.
+    for (let surface = y - 2; surface >= y - 4; surface--) {
       if (gap(at(surface))) continue;
-      if (isWaterColumnBlock(at(surface)) && isWaterColumnBlock(at(surface - 1))
-          && waterExitWaypoint(cells, [tx, surface, tz], y + 4, { acceptBank, requireContinuation: true })?.waypoint) {
-        return [tx, tz];
+      if (isWaterColumnBlock(at(surface)) && isWaterColumnBlock(at(surface - 1))) {
+        entries.push([tx, surface, tz]);
       }
       break;
     }
   }
-  return null;
+  return entries;
 }
 
 // U8zUT9: a continuous trunk gives a stranded scout one solid step at a time down to the ground.
