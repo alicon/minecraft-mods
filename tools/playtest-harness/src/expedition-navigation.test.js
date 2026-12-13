@@ -5404,6 +5404,34 @@ test('the wool scout steps across a branch to a checked grass landing (dDbZhw)',
   assert.deepEqual(cuts, [[-96, 116, -21], [-96, 115, -21]]);
 });
 
+test('GkN4BO: climb the hillside toward high sheep instead of walking under it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, threats: [],
+    position: { x: 40.5, y: 91, z: -51.5 } };
+  const sheep = { id: 15, type: 'minecraft:sheep', distance: 49.9, pos: [71.48, 103, -88.72] };
+  const cells = [
+    [40, 91, -52], [40, 92, -53], [40, 92, -54],
+    [40, 92, -55], [40, 92, -56], [40, 92, -57], [40, 91, -58], [40, 91, -59], [40, 91, -60],
+    [41, 91, -60], [42, 90, -60], [42, 90, -61], [43, 89, -61],
+    [41, 92, -54], [42, 93, -54], [43, 93, -54], [44, 94, -54], [45, 95, -54], [46, 96, -54],
+    [46, 96, -55], [46, 96, -56], [47, 97, -56], [48, 98, -56],
+  ].map(([x, y, z]) => cell(x, y - 1, z));
+  cells.push(cell(40, 94, -60, 'grass_block'), cell(41, 95, -60, 'grass_block'));
+  const first = new Error('Recorded first step');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: args.type === 'sheep' ? [sheep] : [] };
+    if (name === 'get_blocks') return { cells, origin: [29, 82, -63], size: [23, 19, 23] };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [40, 92, -54]);
+      throw first;
+    }
+    return {};
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === first);
+});
+
 test('the wool scout takes the lower route toward a distant flock (D8Xfyh)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ice = [257, 63, 175];
