@@ -1398,6 +1398,14 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (stoppedAtFence && await clearOverlappingFence(action, center, fence.b)) return true;
   }
   const stoppedAtDrop = !result?.arrived && result?.reason?.includes('drop of more than 3 blocks');
+  // dsaQnz: a warning about the next drop can arrive after we reach the requested tile.
+  if (stoppedAtDrop && result.player?.onGround
+      && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis])) {
+    const settled = await settleOnDryStep(action, pos, setTimeout, true, 8, feet,
+      { allowNudge: false, onLanding: onDryArrival });
+    if (!settled) rejectedSteps.add(dryStepKey(center, pos));
+    return settled;
+  }
   // y4Qqxr: finish a checked one-block descent when the walker has already reached its rim.
   if (stoppedAtDrop && result.player?.onGround && pos[1] === y - 1
       && result.position?.every((coordinate, axis) => axis === 1 || Math.floor(coordinate) === pos[axis])

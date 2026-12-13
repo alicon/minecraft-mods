@@ -5,6 +5,48 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('dsaQnz: keep a finished retreat when the drop warning is for the next block', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const attacker = { id: 184, type: 'minecraft:pillager', pos: [71.5, 73, -49.1],
+    distance: 9.5, hostile: true, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: 71.49, y: 73, z: -58.56 },
+    health: 10, timeOfDay: 1545, threats: [attacker] };
+  const bank = { ...player, position: { x: 71.49, y: 72, z: -60.39 } };
+  const rejected = new Set();
+  let escaped;
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [attacker] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells: [cell(71, 72, -59), cell(71, 72, -60), cell(71, 71, -61)] };
+    if (name === 'observe') return bank;
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [71, 72, -61]);
+    return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+      position: [71.49, 72, -60.17], player: { onGround: true } };
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], rejected, undefined, undefined, undefined,
+    { onEscape: hazards => { escaped = hazards; } }), true, 'Replan from the bank');
+  assert.deepEqual(escaped, [attacker.pos]);
+  assert.equal(rejected.size, 0);
+});
+
+test('a stopped walk that slides off the requested block is still rejected', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 10, position: { x: 0.5, y: 72, z: 0.5 } };
+  const samples = [{ ...player, position: { x: 1.8, y: 72, z: 0.5 } }, { ...player, position: { x: 2.1, y: 71, z: 0.5 } }];
+  const rejected = new Set();
+  const action = async name => {
+    if (name === 'get_blocks') return { cells: [cell(0, 71, 0), cell(1, 71, 0)] };
+    if (name === 'observe') return samples.shift();
+    assert.equal(name, 'go_to');
+    return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+      position: [1.65, 72, 0.5], player: { onGround: true } };
+  };
+  assert.equal(await stepOut(action, player, [], [1, 72, 0], undefined, rejected), false);
+  assert.equal(samples.length, 0);
+  assert.equal(rejected.size, 1);
+});
+
 test('TwHOl4: replan a retreat from the lower bank after a hit carries us past the landing', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 38, type: 'minecraft:pillager', pos: [-12.96, 86, -5.13],
