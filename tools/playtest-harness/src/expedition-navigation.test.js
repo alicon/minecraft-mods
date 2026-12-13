@@ -7245,14 +7245,31 @@ test('an emergency dugout can use solid snow but rejects a powder snow wall', as
   assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
 });
 
-test('a dusk scout mines a reachable terracotta dugout with the starter pickaxe (MVDePC)', async () => {
+test('SDGcuZ: a sandstone step can support the shaft, loose sand and water cannot', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const site = [545, 64, -21];
+  const block = (x, y, z) => cell(x, y, z, 'sandstone');
+  const floor = [60, 61, 62, 63].flatMap(y => [-22, -21, -20].flatMap(z =>
+    [544, 545, 546, 547, 548].map(x => block(x, y, z))));
+  assert.deepEqual(planEmergencyDugout(floor, site)?.floor, [545, 61, -21]);
+  for (const hazard of ['sand', 'red_sand', 'gravel', 'water']) {
+    const loose = floor.map(c => c.x === 545 && c.y === 63 && c.z === -21 ? { ...c, b: 'minecraft:' + hazard } : c);
+    assert.equal(planEmergencyDugout(loose, site), null);
+  }
+});
+
+for (const [trial, layers] of [
+  ['MVDePC', ['orange_terracotta', 'terracotta', 'red_terracotta', 'terracotta']],
+  ['SDGcuZ', ['sandstone', 'sandstone', 'sandstone', 'sandstone']],
+  ['red sandstone', Array(4).fill('red_sandstone')],
+]) test(`a dusk scout mines a reachable ${layers.at(-1)} dugout with the starter pickaxe (${trial})`, async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
-  const cells = ['orange_terracotta', 'terracotta', 'red_terracotta', 'terracotta'].flatMap((type, layer) =>
+  const cells = layers.flatMap((type, layer) =>
     [64, 65, 66].flatMap(z => [493, 494, 495, 496, 497].map(x => cell(x, 92 + layer, z, type))));
   const player = { inWorld: true, onGround: true, health: 20, food: 6, timeOfDay: 10_507, threats: [],
     position: { x: 494.64, y: 96, z: 64.5 } };
   const options = { waitThroughNight: true, allowNearbySite: true };
-  const checkedCut = new Error('Started mining the red terracotta layer');
+  const checkedCut = new Error('Started mining the second layer');
   for (const damage of [58, 0]) {
     const slots = [{ id: 'minecraft:crafting_table', slot: 0, count: 1 },
       { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage, maxDamage: 59 },
