@@ -224,6 +224,11 @@ test('a blocked lower terrace roof can be built from the supported side of the e
           sideUsed ||= position.x === 50.5 && position.y === 54 && position.z === 2.5;
           if (!sideUsed) return { status: 'blocked', blockedAt: [48, 56, 3] };
         }
+        // A roof placement can move the player onto the floor reserved for the mat.
+        if (String(args.pos) === '47,56,2') position = { x: 47.65, y: 54, z: 2.62 };
+        if (selected.id === 'mushroom_yorkie:camp_mat') {
+          assert.notDeepEqual([Math.floor(position.x), position.y, Math.floor(position.z)], args.pos);
+        }
         return { blockAtPos: selected.id };
       case 'interact_block': return { success: true };
       default: assert.fail(name);

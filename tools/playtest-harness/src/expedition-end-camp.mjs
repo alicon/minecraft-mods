@@ -275,6 +275,8 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
     };
     await reachEntrance();
     await buildCover(plan.placements, plan, reachEntrance);
+    // Step out from under the new roof before laying the mat under it.
+    await reachEntrance();
     const mat = await markExpeditionCamp(action, plan.mat);
     await reachEntrance();
     await buildCover(plan.threshold.slice(0, -1));
