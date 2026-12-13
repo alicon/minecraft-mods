@@ -142,6 +142,23 @@ async function occupiedCamp(action, dog, { shelter, mat }) {
     hasDrySupport(at(pos, -1)) && !at(pos, 1) && hasDrySupport(at(pos, 2) ?? at(pos, 3)));
 }
 
+// GEjkHI, QOC7AT: runoff can carry us down the stairs. Our boots
+// can dry out a few ticks before the next landing clears.
+async function waitForDryApproach(action, route) {
+  const steps = new Set(route.map(String));
+  for (let check = 0; check < 24; check++) {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dimension !== END || player.dead || player.onFire || player.health < 12) return;
+    if (!player.inWater && player.onGround) {
+      const { x, y, z } = player.position;
+      const area = await action('get_blocks', { center: tile([x, y, z]), size: [15, 9, 15], format: 'json' });
+      if (!area?.cells || area.stats?.unloadedChunks) return;
+      if (!area.cells.some(({ x, y, z, b }) => b === 'minecraft:water' && steps.has(String([x, y, z])))) return player;
+    }
+    await setTimeout(125);
+  }
+}
+
 export async function walkEndCampStep(action, from, waypoint, ahead = []) {
   const walk = () => action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
   let moved = await walk();
@@ -150,6 +167,7 @@ export async function walkEndCampStep(action, from, waypoint, ahead = []) {
   // xIIO9O, BsaOHK: a hit can cancel a step just as it starts. Check where
   // we landed. Only finish that step if the surveyed footing still applies.
   if (attacker !== undefined || moved?.reason?.startsWith('interrupted: took damage')) {
+    const remaining = [waypoint, ...ahead];
     let player = await observeAfterLanding(action, first);
     // rVFtDM, tvWl3A: an Enderman can keep hitting us down the whole flight.
     // Shake the attacker off and recover the water before moving on.
@@ -159,19 +177,11 @@ export async function walkEndCampStep(action, from, waypoint, ahead = []) {
         && await enterEndermanRefuge(action, player, { pourOnly: true })) {
       await setTimeout(500);
       await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
-      // GEjkHI: the source is gone, but runoff can carry us to a lower
-      // step. Let it drain and resume only on the surveyed route.
-      player = await action('observe');
-      for (let check = 0; check < 14 && player?.inWater && !player.dead && player.health >= 12; check++) {
-        await setTimeout(125);
-        player = await action('observe');
-      }
-      player = await observeAfterLanding(action, player);
+      player = await waitForDryApproach(action, remaining);
     }
     assert.ok(player?.inWorld && player.dimension === END && !player.dead && player.onGround
       && !player.inWater && !player.onFire && player.health >= 12, 'The lower End camp approach became unsafe');
     const landed = tile([player.position.x, player.position.y, player.position.z]);
-    const remaining = [waypoint, ...ahead];
     const reached = remaining.find(step => close(step, landed) === 0);
     if (reached) {
       waypoint = reached;

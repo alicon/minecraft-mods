@@ -335,13 +335,14 @@ test('xIIO9O, BsaOHK: resume only the same supported End step after a hit', asyn
   }
 });
 
-test('rVFtDM, tvWl3A, GEjkHI, m6fIWN: break an Enderman chase with water before continuing down to camp', async () => {
+test('rVFtDM, tvWl3A, GEjkHI, m6fIWN, QOC7AT: break an Enderman chase with water before continuing down to camp', async () => {
   const { walkEndCampStep } = await import('./expedition-end-camp.mjs');
   const from = [63, 63, 6];
   const next = [64, 62, 6];
   const lower = [65, 62, 6];
   for (const hit of ['during', 'after', 'none', 'downstream', 'beside']) {
     let draining = 0;
+    let wetAhead = false;
     const inputs = [];
     let wet = false;
     let here = from;
@@ -350,6 +351,7 @@ test('rVFtDM, tvWl3A, GEjkHI, m6fIWN: break an Enderman chase with water before 
     const action = async (name, args) => {
       switch (name) {
         case 'go_to':
+          assert.equal(wetAhead, false, 'the player is already dry but the next stair is still flooded');
           inputs.push('walk');
           if (hit !== 'after' && hit !== 'none' && inputs.length === 1) {
             return { arrived: false, reason: 'interrupted: took damage from minecraft:enderman #56 (health 18.1)' };
@@ -363,6 +365,11 @@ test('rVFtDM, tvWl3A, GEjkHI, m6fIWN: break an Enderman chase with water before 
           threats: inputs.length === 1 ? [{ id: 56, type: 'minecraft:enderman', distance: 2 }] : [],
           position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
         };
+        case 'get_blocks': {
+          const cells = wetAhead ? [{ x: next[0], y: next[1], z: next[2], b: 'minecraft:water' }] : [];
+          wetAhead = false;
+          return { cells };
+        }
         case 'get_inventory': return { slots: [bucket()], selectedSlot };
         case 'select_slot':
           selectedSlot = args.slot;
@@ -375,6 +382,7 @@ test('rVFtDM, tvWl3A, GEjkHI, m6fIWN: break an Enderman chase with water before 
             here = hit === 'downstream' ? lower : [66, 62, 6];
             draining = 2;
           }
+          if (wet && hit === 'during') wetAhead = true;
           wet = !wet;
           return { success: true };
         default: assert.fail(name);
