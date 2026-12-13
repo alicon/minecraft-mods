@@ -57,10 +57,11 @@ class BenchmarkGateTests(unittest.TestCase):
 
 class PoolSupervisorTest(unittest.TestCase):
     def setUp(self):
-        # The capacity and routing cases exercise revisions already admitted by the gate.
-        admitted = patch.object(pool, "campaign_gate_error", return_value=None)
-        admitted.start()
-        self.addCleanup(admitted.stop)
+        # The real disk check can reclaim trial worlds from the developer's QA home.
+        for name, result in (("campaign_gate_error", None), ("mac_disk_has_room", True)):
+            admitted = patch.object(pool, name, return_value=result)
+            admitted.start()
+            self.addCleanup(admitted.stop)
 
     def test_supervisor_retries_the_pool_lock_during_a_worker_admission(self):
         with tempfile.TemporaryDirectory() as directory:

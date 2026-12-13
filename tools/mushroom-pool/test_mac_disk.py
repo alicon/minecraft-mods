@@ -47,6 +47,24 @@ class MacDiskTest(unittest.TestCase):
 
             expired = copy('old')
             stamp = expired.parent.stat().st_mtime_ns
+            shared = copy('shared')
+            region = shared / 'region'
+            region.mkdir()
+            (region / 'r.0.0.mca').write_bytes(b'unchanged')
+            os.utime(region / 'r.0.0.mca', (old, old))
+            os.utime(shared, (old, old))
+            # Sharing unchanged APFS blocks refreshes the enclosing directory.
+            self.assertGreater(region.stat().st_mtime, old)
+            nested = copy('written')
+            (nested / 'region').mkdir()
+            (nested / 'region' / 'r.0.0.mca').touch()
+            os.utime(nested, (old, old))
+            empty = copy('empty')
+            (empty / 'region').mkdir()
+            os.utime(empty, (old, old))
+            link = copy('linked-child')
+            (link / 'region').symlink_to(nested / 'region')
+            os.utime(link, (old, old))
             protected = [copy('fresh-seed', fixture_sha256=None), copy('different', report='other'),
                          copy('pending', finished_at=None), copy('active'), copy('checkpoint'),
                          copy('young'), copy('unscored'), copy('damaged')]
@@ -64,7 +82,8 @@ class MacDiskTest(unittest.TestCase):
             with patch('mac_disk.subprocess.check_output', side_effect=OSError):
                 reclaim_trial_space(home)
             self.assertFalse(expired.exists())
+            self.assertFalse(shared.exists())
             self.assertEqual(expired.parent.stat().st_mtime_ns, stamp)
             self.assertEqual((expired.parent / 'actions.jsonl').read_bytes(), b'trace')
-            for world in [*protected, target, other]:
+            for world in [*protected, target, other, nested, empty, link]:
                 self.assertTrue((world / 'level.dat').exists(), world)
