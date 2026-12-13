@@ -1,7 +1,7 @@
 from hashlib import sha256
 import json
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -403,6 +403,20 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(read_json(evidence / "deferred.json"), report)
             self.assertFalse((evidence / "result.json").exists())
 
+    def test_post_release_pair_requests_an_exam_seat_but_yields_to_smoke(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            def admit(pool, wanted, timeout, host, **kwargs):
+                self.assertEqual(kwargs, dict(work_type='exam', defer_to_gate=True))
+                raise TimeoutError('busy')
+            modules = {'bench_mix': SimpleNamespace(request_work=lambda *_: nullcontext()),
+                       'worker': SimpleNamespace(admit_workers=admit)}
+            with patch.object(sys, 'path', list(sys.path)), patch.dict(sys.modules, modules), \
+                    patch('rejoin.linux_worker', return_value=SimpleNamespace(root=home)), \
+                    patch.object(gameplay, 'CAPACITY_WAIT_SECONDS', 0), self.assertRaises(gameplay.CapacityUnavailable):
+                gameplay.run_linux(home, {'source_root': folder}, 'a' * 64, 'guest-walk', 123, 45,
+                                   home / 'pair.log', work_type='exam')
+
     def test_release_smoke_advertises_priority_only_while_waiting(self):
         demand = []
 
@@ -451,7 +465,8 @@ class BackgroundBedrockTest(unittest.TestCase):
                 finally:
                     demand.append(("end", host, role))
 
-            def unavailable(_pool, _wanted, timeout, host, *, defer_to_gate):
+            def unavailable(_pool, _wanted, timeout, host, *, defer_to_gate, work_type):
+                self.assertEqual(work_type, "exploration")
                 self.assertTrue(defer_to_gate)
                 self.assertEqual(host, "linux")
                 self.assertEqual(demand, [("start", "linux", "exploration")])

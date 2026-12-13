@@ -63,9 +63,9 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
         args.extend(("--play-case", case))
     command = shlex.join(map(str, ["bash", "-c", RUN, "bedrock-gameplay", bundle, server,
                                    rejoin.ARCHIVE_SHA256, *args]))
-    admit_kwargs = {"defer_to_gate": not gate_priority}
+    admit_kwargs = {"defer_to_gate": not gate_priority, "work_type": work_type}
     if gate_priority:
-        admit_kwargs.update(work_type=work_type, gate_priority=True, release_smoke=True)
+        admit_kwargs.update(gate_priority=True, release_smoke=True)
     # A release canary has first claim on a free seat only until admitted.
     with request_work(pool, "linux", "release" if gate_priority else work_type):
         deadline = time.monotonic() + CAPACITY_WAIT_SECONDS

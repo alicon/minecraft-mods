@@ -3,7 +3,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import bedrock_canary as canary
 from supervisor import APPLICATION_PAUSE, read_json, write_json
@@ -44,6 +44,45 @@ class BedrockPairedCompareTests(unittest.TestCase):
             post = read_json(home / f'releases/background-bedrock-{candidate}/post-release.json')
             self.assertEqual(post['fix_forward'], ['owner-walk'])
             self.assertEqual(post['platform'], 'linux-bedrock')
+
+    def test_full_linux_pool_resumes_the_same_arm_without_counting_a_failure(self):
+        class CapacityUnavailable(RuntimeError):
+            pass
+
+        base, candidate = 'a' * 40, 'b' * 40
+        cases = ('guest-walk',)
+        order = []
+
+        def launch(_lane, settings, _bundle, case, seed, _seconds, log, **kwargs):
+            order.append((settings['revision'], seed))
+            self.assertEqual(kwargs['work_type'], 'exam')
+            if len(order) == 2:
+                raise CapacityUnavailable('all slots busy')
+            log.write_text('native pass')
+            return 0
+
+        gameplay = Mock(CapacityUnavailable=CapacityUnavailable, run_linux=launch, WORKER_UNAVAILABLE=255)
+        rejoin = Mock(WORKER='linux', ARCHIVE='test', ARCHIVE_SHA256='3' * 64)
+        runner = Mock()
+        runner.verified_play.return_value = {'passed': True}
+        runner.play_reason.return_value = 'ok'
+        with tempfile.TemporaryDirectory() as directory, patch.object(canary, 'publish_bench_result') as publish, \
+                patch.object(canary, 'load_background_modules', return_value=(rejoin, gameplay, runner)):
+            home = Path(directory)
+            work = canary.comparison_dir(home, base, candidate, cases)
+            args = dict(cases=cases, pairs_per_case=1,
+                        ensure_bundle_fn=lambda *_: (home / 'bundle.zip', '1' * 64, '2' * 64))
+            self.assertEqual(canary.compare_step(home, base, candidate, **args), {})
+            pending = work / 'guest-walk-p00-candidate'
+            self.assertFalse((pending / 'result.json').exists())
+            self.assertFalse((work / 'guest-walk-pairs.json').exists())
+            self.assertEqual(read_json(pending / 'deferred.json')['reason'], 'all slots busy')
+            result = canary.compare_step(home, base, candidate, **args)
+            self.assertTrue(result['guest-walk']['complete'])
+            self.assertEqual([rev for rev, _ in order], [base, candidate, candidate])
+            self.assertEqual(len({seed for _, seed in order}), 1)
+            self.assertFalse((pending / 'deferred.json').exists())
+            self.assertEqual(publish.call_count, 2)
 
     def test_publish_bench_result_writes_shared_json_and_ingests_knowledge_db(self):
         rev = 'c' * 40
