@@ -922,7 +922,8 @@ test('the timber scout gives a newly visible zombie room before walking downhill
   assert.ok(next[2] > 431, 'take the open slope south of the zombie');
 });
 
-test('qXlYxC: keep running while the group is still chasing instead of scanning for trees between steps',
+for (const healthAfterLanding of [20, 7.5]) test(
+  `qXlYxC, OWiDH0: keep escaping pursuers after landing with ${healthAfterLanding} health before scouting for trees`,
   { timeout: 25_000 }, async t => {
     const scans = [];
     const pursuer = z => ({ id: 273, type: 'minecraft:pillager', hostile: true, lineOfSight: true,
@@ -931,7 +932,7 @@ test('qXlYxC: keep running while the group is still chasing instead of scanning 
     const next = await firstStarterScoutStep(t, {
       position: { x: -39.5, y: 85, z: 55.5 }, yaw: 0, food: 15, stage: 'stone',
       threats: [pursuer(45.1)], replayedLandings: [[-40, 85, 61]], threatsAfterLanding: [pursuer(51.1)],
-      cells, scans,
+      cells, scans, healthAfterLanding,
     });
     assert.ok(next[2] > 61);
     assert.ok(!scans.includes(61), 'the pursuer is still in sight at the landing');
@@ -1219,7 +1220,8 @@ test('the scout waits for the village to load before leaving the landing (SQMPuP
 
 async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
-  expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans }) {
+  expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans,
+  healthAfterLanding = 20 }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1270,6 +1272,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
     } else if (name === 'go_to' && landings.length) {
       const [x, y, z] = landings.shift();
       player.threats = threatsAfterLanding;
+      player.health = healthAfterLanding;
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,
         position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };
