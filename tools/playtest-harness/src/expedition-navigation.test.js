@@ -20802,3 +20802,26 @@ test('ysGHCm: finish the surveyed drop onto a village path while scouting for st
     { volume, exactTargets: [landing], onDryArrival: at => arrivals.push(at) }), true);
   assert.deepEqual(arrivals, [[17.49, 74.9375, -18.86]]);
 });
+
+test('vefYQ0: search the fresh pasture for food before walking out onto empty ice', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const cells = Array.from({ length: 11 }, (_, x) => cell(x, 62, 0, 'ice'));
+  for (let z = 1; z <= 6; z++) {
+    for (let x = -1; x <= 1; x++) cells.push(cell(x, 62, z, 'grass_block'));
+  }
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', health: 20,
+        onGround: true, timeOfDay: 1800, position: { x: 0.5, y: 63, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells };
+      case 'go_to': moves.push(args.pos); return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await forageExpeditionMeal(action, { maxAttempts: 1 });
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0][2] >= 5, `scouted ${moves[0]}`);
+});
