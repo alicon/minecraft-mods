@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from fixtures import write_json
-from linux_job import inspect_job, owner_frame
+from linux_job import has_fixture, inspect_job, owner_frame
 from linux_storage import RETENTION_TARGET_PERCENT, linux_disk_has_room, sweep
 
 
@@ -70,6 +70,70 @@ class LinuxRetentionTests(unittest.TestCase):
             self.assertTrue((jobs / 'old/reports/native.log').is_file())
             self.assertTrue((jobs / 'old/reports/saved-world/level.dat').is_file())
             self.assertIn('"logical_bytes": 4096', (bench / 'linux-retention.jsonl').read_text())
+
+
+class FrozenFixtureRetentionTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.bench = Path(folder.name)
+        self.old = time.time() - 24 * 3600
+
+    def cached(self, index, *, active=False, recent=False):
+        world, restore = f'{index:064x}', 'f' * 64
+        copy = self.bench / 'fixtures' / f'{world}-{restore}'
+        (copy / 'world').mkdir(parents=True)
+        write_json(copy / 'fixture.json', {'sha256_of_tar': world, 'restore_sha256': restore})
+        write_json(copy / 'restore.json', {})
+        job = self.bench / 'jobs' / str(index)
+        job.mkdir(parents=True)
+        write_json(job / 'request.json', {'fixture_sha256': world, 'restore_sha256': restore})
+        os.utime(job / 'request.json', (self.old - index, self.old - index))
+        if not active:
+            write_json(job / 'scored.json', {'job': str(index), 'finished_at': '2026-12-11T00:00:00Z'})
+            if not recent:
+                os.utime(job / 'scored.json', (self.old - index, self.old - index))
+        os.utime(copy, (self.old - index, self.old - index))
+        return copy
+
+    def test_pressure_removes_only_idle_copies_and_stops_at_target(self):
+        warm = self.cached(1)
+        idle = self.cached(2)
+        active = self.cached(3, active=True)
+        recently_scored = self.cached(4, recent=True)
+        # A scored first arm does not release a fixture in use by another job.
+        shared = self.cached(6)
+        later = self.bench / 'jobs/second-arm'
+        later.mkdir()
+        (later / 'request.json').write_bytes((self.bench / 'jobs/6/request.json').read_bytes())
+        os.utime(later / 'request.json', (self.old, self.old))
+        other = self.cached(7)
+        (other / 'owner-data').write_text('outside the upload format')
+        linked = self.cached(8)
+        (linked / 'world').rmdir()
+        (linked / 'world').symlink_to(other / 'world')
+        unrelated = self.cached(5)
+        write_json(unrelated / 'fixture.json', {'sha256_of_tar': 'wrong'})
+        pending = self.bench / 'fixtures/.incoming-fixture'
+        pending.mkdir()
+        with patch('linux_storage.volume_has_room', return_value=True):
+            self.assertTrue(sweep(self.bench))
+        self.assertTrue(idle.exists())
+        with patch('linux_storage.volume_has_room', side_effect=lambda *_: not idle.exists()):
+            self.assertTrue(sweep(self.bench))
+        self.assertFalse(idle.exists())
+        for kept in (warm, active, recently_scored, shared, other, linked, unrelated, pending):
+            self.assertTrue(kept.is_dir(), kept)
+        self.assertTrue((self.bench / 'jobs/2/scored.json').is_file())
+        self.assertIn(idle.name, (self.bench / 'linux-retention.jsonl').read_text())
+
+    def test_cache_hit_protects_the_interval_before_staging_the_next_request(self):
+        cached = self.cached(1)
+        self.assertTrue(has_fixture(self.bench, cached.name))
+        with patch('linux_storage.volume_has_room', return_value=False):
+            self.assertFalse(sweep(self.bench))
+        self.assertTrue(cached.is_dir())
+        self.assertFalse(has_fixture(self.bench, '0' * 64 + '-' + '0' * 64))
 
 
 class LinuxOwnerViewTests(unittest.TestCase):

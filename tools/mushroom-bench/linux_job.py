@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 
 from fixtures import now, prepare_restore, read_json, set_qa_brightness, sha256, tar_digest, write_json
 from linux_client import RUN_DIRECTORY
-from linux_storage import (discard_job_workspace, discard_passed_world, linux_disk_has_room, reclaim,
+from linux_storage import (FIXTURE, discard_job_workspace, discard_passed_world, linux_disk_has_room, reclaim,
                            release_verified, storage_lock, sweep)
 from results import classify, record_native_proof, wall_timeout_seconds
 
@@ -25,7 +25,6 @@ JOB_ID = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9-]{0,79}')
 LIVE_JOB = re.compile(r'linux-[a-f0-9]{24}')
 NATIVE_REPORT = re.compile(r'expedition-survival\.[A-Za-z0-9]{6,32}')
 REVISION = re.compile(r'[a-f0-9]{40}')
-FIXTURE = re.compile(r'[a-f0-9]{64}-[a-f0-9]{64}')
 
 
 def fixture_key(world_digest, restore_digest):
@@ -296,11 +295,21 @@ def runtime_receipt(bench, revision):
     return receipt
 
 
+def has_fixture(bench, key):
+    # Protect a cache hit until stage_job publishes the next request under the same lock.
+    with storage_lock(bench):
+        directory = bench / 'fixtures' / key
+        if directory.is_symlink() or not directory.is_dir():
+            return False
+        os.utime(directory, None)
+        return True
+
+
 def install_fixture(bench, key, stream):
     fixtures = bench / 'fixtures'
     fixtures.mkdir(exist_ok=True)
     destination = fixtures / key
-    if destination.is_dir():
+    if has_fixture(bench, key):
         return
     if not linux_disk_has_room(bench) and not sweep(bench):
         raise ValueError('Linux benchmark admission is paused at 85% disk usage')
@@ -336,7 +345,7 @@ if __name__ == '__main__':
     elif argv.operation == 'runtime' and argv.job and REVISION.fullmatch(argv.job):
         print(json.dumps(runtime_receipt(bench, argv.job)))
     elif argv.operation == 'has-fixture' and argv.job and FIXTURE.fullmatch(argv.job):
-        print(json.dumps((bench / 'fixtures' / argv.job).is_dir()))
+        print(json.dumps(has_fixture(bench, argv.job)))
     elif argv.operation == 'install-fixture' and argv.job and FIXTURE.fullmatch(argv.job):
         install_fixture(bench, argv.job, sys.stdin.buffer)
     elif argv.operation == 'owner-frame' and argv.job and LIVE_JOB.fullmatch(argv.job):
