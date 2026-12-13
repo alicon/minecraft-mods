@@ -113,7 +113,12 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   }
 
   async function move(from, to) {
-    if (!await traverse(action, from, to)) return false;
+    if (!await traverse(action, from, to)) {
+      // hA1pye: momentum can carry us over the lip after arrival. Use the
+      // same surveyed return as on the climb home, only if we actually moved.
+      const player = await observeAfterLanding(action);
+      if (!player?.position || sameTile(feet(player), from) || !await returnToCaveMark(action, to, player)) return false;
+    }
     surveyedPath.push(to);
     visited.add(String(to));
     protectedGround.add(String(offset(to, 0, -1, 0)));
