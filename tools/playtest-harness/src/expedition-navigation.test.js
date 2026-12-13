@@ -2462,6 +2462,33 @@ test('a dry level turn at the quarry waterline preserves the stairs and opens an
   assert.equal(quarryStep(withoutNextFloor, here, bed, walked, { waterBypass: true }), null);
 });
 
+test('eKbSOS: clear tall grass in the sightline and finish the first quarry step', async () => {
+  const { descendQuarry } = await import('./expedition-home.mjs');
+  const grass = [85, 68, 185];
+  const landing = [84, 66, 185];
+  const cells = [cell(85, 66, 185, 'grass_block'), cell(85, 67, 185, 'tall_grass'),
+    cell(...grass, 'tall_grass'), cell(84, 67, 185, 'short_grass'),
+    cell(...landing, 'grass_block'), cell(84, 65, 185, 'dirt')];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 85.159, y: 67, z: 185.5 } };
+  const broken = [];
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'look': aim = args.at; return {};
+      case 'observe': return { ...player, crosshair: broken.length
+        ? { pos: aim, block: aim[1] === 67 ? 'minecraft:short_grass' : 'minecraft:grass_block' }
+        : { pos: grass, block: 'minecraft:tall_grass' } };
+      case 'get_inventory': return { slots: [] };
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      case 'go_to': player.position = { x: 84.5, y: 66, z: 185.5 }; return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await descendQuarry(action, player, [89, 68, 189], [], new Set()), landing);
+  assert.deepEqual(broken, [grass, [84, 67, 185], landing]);
+});
+
 test('a grounded granite quarry landing can continue to the next dry stair', async () => {
   const { descendQuarry } = await import('./expedition-home.mjs');
   const here = [-49, 56, -74];
