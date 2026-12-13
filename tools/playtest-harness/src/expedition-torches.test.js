@@ -99,6 +99,33 @@ test('a cave air cell above masonry is open for placement, a wall torch or liqui
   assert.deepEqual(nearbyBuildingSpots(cells, { x: 0.5, y: 40, z: 0.5 }, false), [[2, 40, -2]]);
 });
 
+test('8T21t8: put down a carried torch behind cover without stopping to craft', async () => {
+  const { lightPassage, safeToLightShelter } = await import('./expedition-home.mjs');
+  const hidden = { type: 'minecraft:skeleton', distance: 10.2, lineOfSight: false };
+  const player = { inWorld: true, onGround: true, position: { x: -15.5, y: -44, z: -47.5 },
+    dimension: 'minecraft:overworld', health: 20, threats: [hidden] };
+  const spot = [-14, -44, -48];
+  assert.equal(safeToLightShelter(player), false, 'Wait for quiet before longer work');
+  for (const [next, expected] of [
+    [hidden, spot], [{ ...hidden, lineOfSight: true }, undefined],
+    [{ ...hidden, distance: 7 }, undefined], [{ distance: 10.2 }, undefined],
+  ]) {
+    let observations = 0;
+    const action = async name => {
+      if (name === 'observe') return observations++ ? { ...player, threats: [next] } : player;
+      if (name === 'get_blocks') return { cells: observations > 1 ? [{ b: 'minecraft:torch' }] : [] };
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:torch', count: 1 },
+        { id: 'minecraft:coal', count: 8 }, { id: 'minecraft:stick', count: 4 }] };
+      assert.fail(name);
+    };
+    const lit = await lightPassage(action, { reserve: 8, placeTorch: () => {
+      assert.ok(expected);
+      return spot;
+    } });
+    assert.deepEqual(lit, expected);
+  }
+});
+
 test('a verified wall torch lights the route without spending another torch (UqTTWU)', async () => {
   const { lightPassage } = await import('./expedition-home.mjs');
   const stack = { slot: 0, id: 'minecraft:torch', count: 8 };

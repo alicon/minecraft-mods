@@ -4802,9 +4802,9 @@ export async function joinCompanionOnForagingFooting(action, player, dog, { maxD
   return reachQuarryLanding(action, landing, 2);
 }
 
-function safeCompanionWait(owner, { inPlace = false } = {}) {
+function safeCompanionWait(owner, { inPlace = false, radius = 12 } = {}) {
   return owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater && !owner.onFire
-    && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12
+    && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= radius
       && (!inPlace || isImmediateShelterThreat(threat)));
 }
 
@@ -6469,10 +6469,9 @@ async function sleepAtRouteShelter(action, player) {
   return await sleepNearby(action, player) || await sleepInField(action, player);
 }
 
-export function safeToLightShelter(player, anyDimension = false) {
-  return player?.inWorld && !player.dead && !player.screen && player.onGround && !player.inWater && !player.onFire
-    && player.health >= 14 && (anyDimension || player.dimension === 'minecraft:overworld')
-    && !player.threats?.some(threat => threat.distance <= 16);
+export function safeToLightShelter(player, anyDimension = false, { inPlace = false } = {}) {
+  return safeCompanionWait(player, { inPlace, radius: 16 }) && !player.screen
+    && (anyDimension || player.dimension === 'minecraft:overworld');
 }
 
 // U1wwKF: split a spare log for fuel and sticks, keeping one log for charcoal.
@@ -6498,9 +6497,11 @@ export function lightOverworldShelter(action) {
 
 export async function lightPassage(action, { anyDimension = false, reserve = 0, smelt = true, placeTorch } = {}) {
   const torch = 'minecraft:torch';
+  // 8T21t8: place a carried torch under cover. Crafting and smelting still need quiet.
+  const canPlace = player => safeToLightShelter(player, anyDimension, { inPlace: true });
   const safe = player => safeToLightShelter(player, anyDimension);
   const player = await action('observe');
-  if (!safe(player)) return;
+  if (!canPlace(player)) return;
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ x, y, z, b }) =>
@@ -6510,7 +6511,7 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
 
   let stock = await action('get_inventory');
   if (!hasShelterLightingSupplies(stock)) return;
-  if ((!nearby || reserve) && count(stock, torch) < Math.max(1, reserve)) {
+  if ((!nearby || reserve) && count(stock, torch) < Math.max(1, reserve) && safe(player)) {
     const needsFuel = !count(stock, COAL) && !count(stock, CHARCOAL);
     // Slow furnace work is useful at zero reserve. Existing torches let us
     // keep moving until we find coal or a safe place to smelt again.
@@ -6542,7 +6543,7 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
       }
     }
   }
-  if (nearby || !safe(await action('observe')) || !count(await action('get_inventory'), torch)) return;
+  if (nearby || !canPlace(await action('observe')) || !count(await action('get_inventory'), torch)) return;
   const spot = placeTorch ? await placeTorch(action, here, area.cells)
     : await placeBeside(action, torch, { required: false });
   if (!spot) return;
