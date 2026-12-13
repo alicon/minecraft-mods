@@ -3271,7 +3271,7 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
   };
   let result = await walkToDrop();
   if (result?.arrived) return true;
-  const canDetour = /no block directly ahead|blocked by minecraft:\w+_leaves at .+ \(feet\)/;
+  const canDetour = /no block directly ahead|drop of more than \d+ blocks|blocked by minecraft:\w+_leaves at .+ \(feet\)/;
   const visited = [];
   const rejected = new Set();
   let stayNear;

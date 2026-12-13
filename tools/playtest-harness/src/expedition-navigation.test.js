@@ -14175,7 +14175,10 @@ test('a wounded player retreats from a close zombie before digging cover from a 
   }
 });
 
-test('log pickup checks a dry side route when the direct approach ends at a gap', async () => {
+for (const [gap, reason] of [
+  ['no block ahead', 'stuck 2 blocks away: no block directly ahead'],
+  ['DQItq6 deep drop', 'drop of more than 3 blocks ahead, stopped'],
+]) test(`log pickup checks a dry side route after a gap warning (${gap})`, async () => {
   const { collectDroppedLog } = await import('./expedition-home.mjs');
   const log = { id: 324, pos: [2.5, 64, 0.5], item: { id: 'minecraft:spruce_log' } };
   for (const dryAlternative of [true, false]) {
@@ -14195,7 +14198,7 @@ test('log pickup checks a dry side route when the direct approach ends at a gap'
               pickups++;
               return { arrived: true };
             }
-            return { arrived: false, reason: 'stuck 2 blocks away: no block directly ahead', position: [0.5, 64, 0.5] };
+            return { arrived: false, reason, position: [0.5, 64, 0.5] };
           }
           assert.deepEqual(args.pos, [0, 64, 1]);
           lateral = true;
