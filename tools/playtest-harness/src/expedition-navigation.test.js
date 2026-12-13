@@ -8126,7 +8126,12 @@ test('mbF0Fl: a hit on the final jump still allows a safe landing, but further d
   await assert.rejects(checkSurfaceRetreat(false, undefined, { hit: 6, landed: 6 }), /Could not climb/);
 });
 
-async function checkSurfaceRetreat(pursued = false, roof, damage) {
+test('BaeqCs: a retreat onto the edge of a dry bank counts only while the feet overlap it', async () => {
+  await checkSurfaceRetreat(true, undefined, undefined, 0.172);
+  await assert.rejects(checkSurfaceRetreat(true, undefined, undefined, 0.35), /Could not climb/);
+});
+
+async function checkSurfaceRetreat(pursued = false, roof, damage, overhang) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [-16, 71, -66];
   const exit = roof ? [-14, 70, -66] : [-13, 71, -66];
@@ -8148,6 +8153,7 @@ async function checkSurfaceRetreat(pursued = false, roof, damage) {
     }
   }
   terrain.set(String(surface), cell(...surface, 'snow'));
+  if (overhang) terrain.delete('-10,71,-67');
   const plank = { id: 'minecraft:spruce_planks', count: 5, slot: 8 };
   const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 412,
     position: { x: -15.5, y: 71, z: -65.5 } };
@@ -8192,7 +8198,8 @@ async function checkSurfaceRetreat(pursued = false, roof, damage) {
           const [x, y, z, onGround, moveTicksLeft] = retreat[Math.min(sample++, retreat.length - 1)];
           if (damage) player.health = onGround ? damage.landed : damage.hit;
           const threats = pursued ? [{ type: 'minecraft:creeper', distance: sample <= 7 ? 7.5 : 5.7 }] : [];
-          return { ...player, position: { x, y: roof ? 70 : y, z }, onGround, agent: { moveTicksLeft }, threats };
+          const position = overhang ? { x: -9.435, y, z: -66 - overhang } : { x, y: roof ? 70 : y, z };
+          return { ...player, position, onGround, agent: { moveTicksLeft }, threats };
         }
         const block = terrain.get(String(aim));
         return { ...player, crosshair: block ? { pos: aim, block: block.b } : { type: 'miss' } };
