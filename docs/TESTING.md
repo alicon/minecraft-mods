@@ -1341,7 +1341,9 @@ game tick when the ground is in range. Set
 `MUSHROOM_EXPEDITION_FALL_ONLY=1` with the duel flag to reproduce the
 landing from a staged 110-block fall. Set it to `ledge` to drop the player
 across a step. Their feet touch the high block while the center hangs over
-the lower one. In both cases the server checks the actual water
+the lower one. Both isolated drills pause the dragon's movement during
+the drop so a swoop cannot knock the player off the marked landing.
+The duel and campaign keep the dragon active. The server checks the actual water
 source, the spent bucket, and the health of the player and original dog.
 The updated bridge also scans that pool in the client and verifies the bucket
 source remains in the results after flowing water is filtered out.

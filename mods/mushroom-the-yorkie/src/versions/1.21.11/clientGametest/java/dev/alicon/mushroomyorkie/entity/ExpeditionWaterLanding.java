@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -24,6 +25,27 @@ final class ExpeditionWaterLanding {
 			context.waitTicks(5);
 		}
 		if (!"fall-ready".equals(Files.readString(status))) throw new AssertionError("The bucket reflex was not armed");
+		// I2XlLA: a swoop diverted the staged fall 30 blocks from the surveyed landing.
+		// Freeze only the dragon during this isolated drill. The duel never enters this method.
+		UUID dragonId = server.computeOnServer(minecraft -> {
+			var end = minecraft.getLevel(Level.END);
+			if (!(end.getEntity(end.getDragonFight().getDragonUUID()) instanceof EnderDragon dragon) || dragon.isNoAi()) {
+				throw new AssertionError("Expected an active dragon before the isolated landing drill");
+			}
+			dragon.setNoAi(true);
+			return dragon.getUUID();
+		});
+		try {
+			drop(context, server, ownerId, status, camp, liveView, ledge);
+		} finally {
+			server.runOnServer(minecraft -> {
+				if (minecraft.getLevel(Level.END).getEntity(dragonId) instanceof EnderDragon dragon) dragon.setNoAi(false);
+			});
+		}
+	}
+
+	private static void drop(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, GeneratedCamp camp, boolean liveView, boolean ledge) throws IOException {
 		int bucketsBefore = server.computeOnServer(minecraft -> {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var end = minecraft.getLevel(Level.END);

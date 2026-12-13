@@ -1324,6 +1324,7 @@ try {
       const refugeOnly = !archive && !fallOnly && process.env.MUSHROOM_EXPEDITION_REFUGE_ONLY === '1';
       await narrate('Objective', archive
         ? 'Defeat the original dragon with the gear carried from the crystal fight, then bring Mushroom home.'
+        : fallOnly ? 'Land on the marked block with a water bucket while the dragon is paused.'
         : 'Fight the full-health dragon through native attacks while Mushroom stays in shelter.');
       const report = async (kind, observation) => {
         console.log(JSON.stringify({ at: new Date().toISOString(), action: `dragon_${kind}`, observation, camp, dog: companion }));
