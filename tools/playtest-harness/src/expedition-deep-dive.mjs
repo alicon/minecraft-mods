@@ -21,11 +21,12 @@ function towards([x, y, z], player) {
 
 // Being within reach of a block is enough to mine it. To breathe in a dry
 // cell, swim into the block itself, including over a raised edge.
-export function atSwimTarget(target, player, { horizontalOnly = false, enter = false } = {}) {
+export function atSwimTarget(target, player, { horizontalOnly = false, enter = false, descending = false } = {}) {
   const { dx, dy, dz } = towards(target, player);
   const horizontal = Math.hypot(dx, dz);
   if (enter) return horizontal < 0.5 && Math.abs(dy) <= VERTICAL_TOLERANCE;
-  return horizontal <= 0.8 && (horizontalOnly || Math.abs(dy) <= 1.15);
+  // tP3Cid: once the current has pulled us past a depth, turn out instead of fighting back up.
+  return horizontal <= 0.8 && (horizontalOnly || Math.abs(dy) <= 1.15 || (descending && player.inWater && dy > 0));
 }
 
 export async function swimPulse(action, target, player, horizontalOnly = false) {
@@ -90,10 +91,10 @@ export async function runDeepDive(action, report, narrate, mark) {
     return drunk?.completed === true;
   }
 
-  async function reach(target, { horizontalOnly = false, enter = false, minimumAir = 80, pulses = 38 } = {}) {
+  async function reach(target, { horizontalOnly = false, enter = false, descending = false, minimumAir = 80, pulses = 38 } = {}) {
     for (let tries = 0; tries < pulses; tries++) {
       const player = await observe();
-      if (atSwimTarget(target, player, { horizontalOnly, enter })) return true;
+      if (atSwimTarget(target, player, { horizontalOnly, enter, descending })) return true;
       if (player.inWater && !player.waterBreathing && player.air <= minimumAir && !await breathe() && player.air <= 45) return false;
       await swimPulse(action, target, player, horizontalOnly);
     }
@@ -127,7 +128,8 @@ export async function runDeepDive(action, report, narrate, mark) {
 
   async function ascend() {
     if (profile === 'currents') {
-      await reach([up[0], floor + 2, up[2]], { horizontalOnly: true, pulses: 14 });
+      // qPi2Mf: aim for the top of the rising current to clear the rim around the kelp.
+      await reach([up[0], surface, up[2]], { enter: true, pulses: 14 });
     }
     const player = await observe();
     if (player.inWater && !player.waterBreathing && player.air <= 100) await breathe();
@@ -142,13 +144,14 @@ export async function runDeepDive(action, report, narrate, mark) {
   let earned = false;
   try {
     await narrate('Objective', 'DIVE · enter from the pier and check where Mushroom goes');
-    const descent = profile === 'currents' ? [down[0], floor + 4, down[2]] : work;
-    entered = await reach(profile === 'currents' ? [down[0], surface - 1, down[2]] : entry,
-      { horizontalOnly: profile !== 'currents', pulses: 18 });
+    const descending = profile === 'currents';
+    const descent = descending ? [down[0], floor + 4, down[2]] : work;
+    entered = await reach(descending ? [down[0], surface - 1, down[2]] : entry,
+      { horizontalOnly: !descending, descending, pulses: 18 });
     const submerged = await observe();
     entered ||= submerged.inWater;
     if (!entered) throw new Error('Could not enter the native dive lane');
-    assert.ok(await reach(descent), 'Could not safely reach the ocean floor');
+    assert.ok(await reach(descent, { descending }), 'Could not safely reach the ocean floor');
     assert.ok(await reach(work), 'Could not line up with the wreck and ruin');
     if (profile === 'wreck') {
       assert.ok(await tryProbe(door), 'The Java door did not place underwater');
