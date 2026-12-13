@@ -3579,6 +3579,15 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
           && y <= Math.min(...recent.map(tile => tile[1])) + 1
           && (higherTrail || target && ((!trunk && highTree) || await underRock(x, y, z)))) {
+        // YrDzWf: before walking back uphill, check for a connected bank closer to the tree.
+        if (higherTrail && target && canCrossBank(positionAtStart)) {
+          const shore = await action('get_blocks', { center: here, size: [23, 9, 23], format: 'json' });
+          if (shore && await crossToFreshBank(positionAtStart, target, shore)) {
+            await narrate('Decision', 'Crossed to a new dry bank closer to the trees.');
+            positionAtStart = await action('observe');
+            continue;
+          }
+        }
         // Leave hand-cut stone to the surveyed escape planner when no walkable route remains.
         ascent = { anchor: ascentAnchor, returning: Boolean(higherTrail), allowCeiling: true,
           abandonTarget: Boolean(higherTrail && target), height: y, stalled: 0, rejectedClimbs: new Set() };
@@ -3670,11 +3679,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       && !isBedtime(player) && !player.threats?.some(threat => threat.distance <= 12);
   }
 
-  async function crossToFreshBank(player, target) {
+  async function crossToFreshBank(player, target, survey) {
     const distanceToTree = (x, z) => Math.hypot(target[0] - x, target[2] - z);
     return canCrossBank(player) && leaveSearchedShore(action, player, ([bx, , bz]) =>
         (!target || distanceToTree(bx, bz) < distanceToTree(player.position.x, player.position.z))
-        && visited.every(([x, , z]) => Math.hypot(bx - x, bz - z) >= 8), target);
+        && visited.every(([x, , z]) => Math.hypot(bx - x, bz - z) >= 8), target, survey);
   }
 }
 

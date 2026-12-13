@@ -1088,6 +1088,24 @@ test('the timber scout climbs out toward a distant acacia high above the cave (K
   assert.deepEqual(step, steps[0]);
 });
 
+test('YrDzWf: check the bank toward the oak before retracing the high route', { timeout: 25_000 }, async t => {
+  const bank = [[-47, 64, 4], [-48, 64, 4], [-48, 63, 3], [-47, 63, 3], [-47, 63, -7], [-46, 64, -7]];
+  const route = {
+    position: { x: -15.5, y: 81, z: 16.5 }, yaw: 0, food: 20,
+    replayedLandings: [[-33, 72, 5], [-34, 71, 5], [-44, 64, 5], [-45, 64, 5],
+      [-46, 65, 5], [-47, 66, 5], [-47, 64, 4], [-48, 64, 4], [-48, 63, 3],
+      [-47, 63, 3], [-47, 64, 4]],
+    cells: [
+      ...bank.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:terracotta' })),
+      ...Array.from({ length: 9 }, (_, i) => ({ x: -47, y: 62, z: 2 - i, b: 'minecraft:water' })),
+    ],
+    oak: [-52, 104, -38],
+  };
+  assert.deepEqual(await firstStarterScoutStep(t, route), [-47, 63, 3]);
+  const openWater = route.cells.filter(cell => cell.z >= -6);
+  assert.deepEqual(await firstStarterScoutStep(t, { ...route, cells: openWater }), [-48, 64, 4]);
+});
+
 test('uZYYcM: stay on a descent that is closing on timber across the valley', { timeout: 25_000 }, async t => {
   const bank = [[-30, 75, 6], [-30, 74, 5], [-30, 72, 4], [-30, 71, 3], [-30, 69, 2],
     [-29, 76, 6], [-28, 76, 6], [-27, 77, 6], [-26, 78, 6], [-25, 79, 6], [-24, 79, 6],
