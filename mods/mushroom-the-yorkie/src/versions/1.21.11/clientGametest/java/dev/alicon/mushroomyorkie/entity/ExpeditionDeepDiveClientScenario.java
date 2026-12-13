@@ -88,8 +88,10 @@ final class ExpeditionDeepDiveClientScenario {
 		var screenshotRequest = status.resolveSibling("deep-dive-screenshot");
 		boolean screenshotTaken = false;
 		boolean pocketSeen = false;
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < MAX_TICKS; tick += SAMPLE_TICKS) {
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			String result = Files.readString(status);
 			var state = server.computeOnServer(minecraft -> monitor.observe(minecraft.overworld(),
 					minecraft.getPlayerList().getPlayer(ownerId)));
