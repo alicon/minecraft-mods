@@ -1140,8 +1140,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   if (rejoined) crossed.forEach(([x, , z]) => visit(`${x},${z}`));
   const trail = [...visited, ...crossed];
   // sRcOuP: a clearing can look fresh locally but take us back toward an earlier sweep.
-  const earlier = preferPasture && preferredGround === 'grass' && !destination && !exactTargets
+  const earlier = preferPasture && ['grass', 'timber'].includes(preferredGround) && !destination && !exactTargets
     ? visited.filter(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= searchSteps) : [];
+  const trailGap = (x, z) => Math.min(2 * searchSteps, ...earlier.map(([tx, , tz]) => Math.hypot(x - tx, z - tz)));
+  // ufx4Gn: avoid doubling back along a treeless ridge. Once clear, let safe climbs and straight walks win.
+  const reachLimit = preferredGround === 'timber' ? trailGap(start[0], start[2]) : 2 * searchSteps;
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
@@ -1275,8 +1278,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const fresh = Math.min(12, ...searched.map(tile => distance(tile, step)));
         // HXaKpC, 8lFNgu: fade pasture appeal faster near the trail so familiar grass doesn't pull us back.
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
-        const reach = earlier.length
-          ? Math.min(2 * searchSteps, ...earlier.map(([x, , z]) => Math.hypot(tx - x, tz - z))) - searchSteps : 0;
+        const reach = earlier.length ? Math.min(reachLimit, trailGap(tx, tz)) - searchSteps : 0;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;

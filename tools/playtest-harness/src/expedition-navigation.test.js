@@ -3878,6 +3878,21 @@ test('lhl5ln: follow the valley toward the oak instead of climbing back onto the
   assert.deepEqual(step, [-19, 80, 4], 'turn north at the opening before the path up the old shelf');
 });
 
+test('ufx4Gn extends the desert timber scout instead of doubling back one dune over', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const here = [81, 74, 50];
+  const trail = [[51, 74, 39], [61, 75, 39], [71, 76, 39], [81, 73, 39], [81, 74, 49], here];
+  // The west ridge runs parallel to the walk that found no trees. The south ridge opens new ground.
+  const cells = [
+    ...[73, 73, 73, 73, 74, 74, 75, 75, 76, 76, 76].map((y, i) => cell(81 - i, y, 50, 'sand')),
+    ...[73, 73, 74, 74, 74, 74, 74, 74, 75, 75].map((y, i) => cell(81, y, 51 + i, 'sand')),
+  ];
+  const scout = target => dryWaypoint(cells, here, trail, target, 'timber',
+    new Set(), undefined, undefined, { preferPasture: true, avoidOverheadCover: true });
+  assert.deepEqual(scout(), [81, 76, 60]);
+  assert.deepEqual(scout([71, 77, 50]), [71, 77, 50]);
+});
+
 test('sRcOuP: take the clearing that extends the search past the old trail', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Two level routes at [16,70,-336]. The north clearing curves back toward the prior sweep.
