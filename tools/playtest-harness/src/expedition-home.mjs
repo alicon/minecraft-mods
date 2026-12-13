@@ -2957,7 +2957,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (food && (!sheep || food.distance + (urgent ? 0 : 5) < sheep.distance)) target = food;
     }
     if (target?.id !== pursuit?.id) pursuit = undefined;
-    if (target?.distance <= LIVESTOCK_HUNT_RANGE) {
+    // oO7LaK: walking straight to a nearby flock can leave us underneath it.
+    // Follow the surveyed climb until we are within two blocks of its elevation.
+    if (target?.distance <= LIVESTOCK_HUNT_RANGE && target.pos[1] <= player.position.y + 2) {
       const attempts = (triedAnimals.get(target.id)?.attempts ?? 0) + 1;
       triedAnimals.set(target.id, { round, distance: target.distance, attempts });
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
