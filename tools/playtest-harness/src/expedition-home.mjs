@@ -5737,9 +5737,11 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
     let result = await breakVisible(action, pos);
     if (!result && await settleOnDryStep(action, start)) {
       const hit = (await action('observe'))?.crosshair;
-      if (hit?.block === 'minecraft:leaf_litter' && String(hit.pos) === String(overhang)) {
-        // The ray to the solid face can hit litter that a center aim missed.
-        const cover = await action('break_block', { pos: overhang, maxTicks: 25 });
+      // eKbSOS: clear grass blocking the quarry sightline before retrying the same step.
+      const grassInWay = hit?.pos && String(hit.pos) !== String(pos)
+        && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block);
+      if (grassInWay || (hit?.block === 'minecraft:leaf_litter' && String(hit.pos) === String(overhang))) {
+        const cover = await action('break_block', { pos: hit.pos, maxTicks: 25 });
         opened ||= Boolean(cover?.broken);
       }
       result = await breakVisible(action, pos);
