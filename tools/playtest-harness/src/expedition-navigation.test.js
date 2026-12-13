@@ -1581,14 +1581,14 @@ test('a known tree guides the dry approach to a crossing (MEvXM6)', async () => 
   assert.equal(await leaveSearchedShore(action, player(), tile => String(tile) === String(bank), tree), true);
 });
 
-test('ve9qXp: check the swim route below a three-block ledge before stepping off', async () => {
+for (const distance of [13, 24]) test(`ve9qXp: check a bank ${distance} blocks away below a three-block ledge`, async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
-  const bank = [-51, 63, 16];
+  const bank = [-64 + distance, 63, 16];
   const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
     position: { x: -63.5, y: 66, z: 16.5 } };
   const terrain = [cell(-64, 65, 16), cell(-65, 66, 16, 'stone'), cell(-64, 66, 17, 'stone'),
-    ...Array.from({ length: 12 }, (_, i) => cell(-63 + i, 62, 16, 'water')),
-    cell(-51, 62, 16), cell(-50, 62, 16)];
+    ...Array.from({ length: distance - 1 }, (_, i) => cell(-63 + i, 62, 16, 'water')),
+    cell(bank[0], 62, 16), cell(bank[0] + 1, 62, 16)];
   const moves = [];
   const action = async (name, args) => {
     if (name === 'get_blocks') {
@@ -1600,7 +1600,7 @@ test('ve9qXp: check the swim route below a three-block ledge before stepping off
     if (name === 'move') { moves.push(args); return {}; }
     if (name === 'observe') return moves.length === 1
       ? { ...player, onGround: false, inWater: true, position: { x: -62.5, y: 62.8, z: 16.5 } }
-      : { ...player, position: { x: -50.5, y: 63, z: 16.5 } };
+      : { ...player, position: { x: bank[0] + 0.5, y: 63, z: 16.5 } };
     assert.fail(name);
   };
   const cross = () => leaveSearchedShore(action, player, tile => String(tile) === String(bank));

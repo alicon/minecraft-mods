@@ -12,7 +12,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentTrunkExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
-  saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntry, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
+  saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -2502,10 +2502,15 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
       if (survey) return false;
       // Tm1415: if no shore walk reaches water level, step down only when the water leads to a walkable bank.
       if (!player.onGround || player.inWater || player.air < 270 || player.health < 12) return false;
-      const entry = shoreDropEntry(terrain.cells, start, acceptBank);
+      const entries = shoreDropEntries(terrain.cells, start);
+      if (!entries.length) return false;
+      // Q4gwJf: check the same wider chart as an open-water swimmer before committing to the drop.
+      const connected = cells => entries.find(tile => waterExitWaypoint(cells, tile, start[1] + 6,
+        { acceptBank, toward, requireContinuation: true })?.waypoint);
+      const entry = connected(terrain.cells) ?? connected(await surveyOpenWater(action, start));
       if (!entry) return false;
       const dx = entry[0] + 0.5 - player.position.x;
-      const dz = entry[1] + 0.5 - player.position.z;
+      const dz = entry[2] + 0.5 - player.position.z;
       await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, ticks: 8 });
       return swimToDryGround(action, await action('observe'), false, toward, { acceptBank });
     }
