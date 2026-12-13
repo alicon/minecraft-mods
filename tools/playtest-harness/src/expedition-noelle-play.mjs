@@ -367,6 +367,8 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
+  // zfafzV: finish a run together before Noelle takes off again.
+  const waitAtFinish = seconds => cameAlong(action, uuid, { wait, seconds, near: 4, confirmations: 2 });
   let playTrail;
   const repeatPats = async (target, minimumPause, randomPause) => {
     const retries = 4;
@@ -482,7 +484,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       const waypoint = offset(home, [leg * 5, 0, leg % 2 ? 7 : -7]);
       if (!await walk(action, waypoint, wait)) throw new Error(`Noelle did not reach zigzag leg ${leg}`);
     }
-    if (!await cameAlong(action, uuid, { wait, seconds: 30 })) throw new Error('Mushroom lost Noelle in hide and seek');
+    if (!await waitAtFinish(30)) throw new Error('Mushroom lost Noelle in hide and seek');
     if (!await walk(action, home, wait)) throw new Error('Noelle did not return to the start after the zigzag');
     log('Played hide and seek in zigzags');
   } else if (profile === 'circle-run') {
@@ -494,7 +496,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
         action.reportObjectiveProgress?.(profile, waypointsReached);
         // pwiM9x: look back for Mushroom at the finish line before running off again.
         if (index > 0 && index % POINTS_PER_LAP === 0) {
-          await cameAlong(action, uuid, { wait, seconds: 3, near: 4, confirmations: 2 });
+          await waitAtFinish(3);
         }
       }
     }

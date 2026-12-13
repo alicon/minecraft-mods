@@ -637,6 +637,23 @@ test('pond-swim crosses the pond and hide and seek zigzags away', async () => {
   ]);
 });
 
+test('zfafzV: wait for Mushroom to find Noelle before running home from hide and seek', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const gaps = [9.9, 8.81, 7.79, 3.8, 5, 3.9, 2];
+  const play = async (name, args) => {
+    if (state.walks.length === 6) {
+      if (name === 'get_entities' && args.type === 'mushroom_yorkie:mushroom_yorkie' && gaps.length) {
+        return { entities: [{ uuid: UUID, distance: gaps.shift(), health: 12 }] };
+      }
+      if (name === 'go_to') assert.deepEqual(gaps, [], 'Let Mushroom close the gap and stay close');
+    }
+    return action(name, args);
+  };
+  assert.ok(await playLikeNoelle(play, UUID, [0, 64, 0], 'zigzag-run', helpers));
+  assert.deepEqual(state.walks[6], [0, 64, 0]);
+});
+
 test('RDu2v1: meet Mushroom at the water’s edge before running all the way home', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
