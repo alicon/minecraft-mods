@@ -1284,9 +1284,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
     && !volume.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 16)
     && !chooseRoute && !preferInland
     ? [player.position.x, player.position.z] : undefined;
+  let planned;
   // yS6Y4E: even a short walk uphill needs surveyed headroom at every step.
   const footing = { allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, stayNear, longDryRoute, preferInland, preferPasture, waterHorizon,
     explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume, requireStoneFace };
+  if (guardProgress) footing.plannedRoute = route => { planned = route; };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // PdRQpE: crouch back onto the supporting ledge before scouting farther.
@@ -1474,6 +1476,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
     const landed = await reachQuarryLanding(action, pos, 3);
     if (!landed) rejectedSteps.add(dryStepKey(center, pos));
     return landed;
+  }
+  // YKQXdg: try a safe way forward before turning back for a single step that
+  // loses ground. A longer detour can start backwards and still lead somewhere.
+  if (planned?.length === 1 && destination && !exactTargets && !avoid && !stayNear) {
+    const gap = tile => Math.hypot(...destination.map((axis, i) => axis - tile[i]));
+    if (gap(pos) > gap(center)
+        && await recoverWalkRoute(action, finalGoal ?? destination, visited, rejectedSteps, preferredGround, false)) return true;
   }
   const request = { pos, stopDistance: 0.3, maxTicks };
   const result = guardProgress
