@@ -1026,6 +1026,26 @@ test('circle points loop back to where they started', async () => {
   assert.deepEqual(points[0], points.at(-1));
 });
 
+test('lULsPY: stay on the sunny play trail when a spider is eight blocks below', async () => {
+  const { playLikeNoelle } = await load();
+  for (const [timeOfDay, height, turn] of [[1202, 56, false], [14_000, 56, true], [1202, 64, true]]) {
+    const { state, action, helpers } = world();
+    const spider = { id: 398, type: 'minecraft:spider', pos: [17.5, height, 0.5], hostile: true };
+    const scout = async (name, args) => {
+      if (name === 'get_entities' && !args.type) return { entities: [spider] };
+      const answer = await action(name, args);
+      if (name === 'observe' && state.player[0] === 8 && state.sitting) {
+        return { ...answer, dimension: 'minecraft:overworld', timeOfDay,
+          threats: [{ id: spider.id, type: spider.type, lineOfSight: true, distance: Math.hypot(9, 64 - height) }] };
+      }
+      return answer;
+    };
+    await playLikeNoelle(scout, UUID, [0, 64, 0], 'stay-wander', helpers);
+    assert.ok(state.walks.some(([x]) => turn ? x <= -40 : x >= 40));
+    assert.equal(state.sitting, false);
+  }
+});
+
 test('VKzIBm: when the next leg leads straight at a visible hostile, backtrack and take a different dry trail', async () => {
   const { playLikeNoelle } = await load();
   const { state, action, helpers } = world();
