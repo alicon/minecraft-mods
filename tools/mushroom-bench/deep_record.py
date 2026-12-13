@@ -26,8 +26,26 @@ def finished(report):
         return False
 
 
+def opaque_rgb(raw, width):
+    """PNG filters predict each channel independently. Omit alpha only if every pixel is opaque."""
+    # For constant 255 alpha, only the missing neighbors on the first row and column matter.
+    full, zeros = b'\xff' * width, bytes(width)
+    edge = b'\xff' + zeros[1:]
+    first = (full, edge, full, b'\xff' + b'\x80' * (width - 1), edge)
+    later = (full, edge, zeros, b'\x80' + zeros[1:], zeros)
+    stride = 4 * width + 1
+    rgb = bytearray()
+    for offset in range(0, len(raw), stride):
+        row = bytearray(raw[offset:offset + stride])
+        if row[0] > 4 or row[4::4] != (later if offset else first)[row[0]]:
+            return None
+        del row[4::4]
+        rgb.extend(row)
+    return rgb
+
+
 def compact(frame):
-    """Repack only Minecraft's complete single-data-chunk PNG, preserving every filtered scanline."""
+    """Repack only Minecraft's complete single-data-chunk PNG without changing a pixel."""
     temporary = None
     try:
         old = frame.lstat()
@@ -45,18 +63,24 @@ def compact(frame):
             return
         width, height = struct.unpack('>II', data[16:24])
         size = (4 * width + 1) * height
-        if not 0 < size <= 32 * 1024 ** 2:
+        if not width or not 0 < size <= 32 * 1024 ** 2:
             return
         decoder = zlib.decompressobj()
         raw = decoder.decompress(data[41:-16], size + 1)
         if not decoder.eof or decoder.unused_data or len(raw) != size:
             return
+        header = data[:33]
+        rgb = opaque_rgb(raw, width)
+        if rgb is not None:
+            raw = rgb
+            ihdr = data[12:25] + b'\x02' + data[26:29]
+            header = data[:12] + ihdr + struct.pack('>I', zlib.crc32(ihdr))
         body = b'IDAT' + zlib.compress(raw)
         if len(body) >= len(data) - 53:  # Compare the IDAT type and payload only.
             return
         with NamedTemporaryFile(dir=frame.parent, delete=False) as out:
             temporary = Path(out.name)
-            out.write(data[:33] + struct.pack('>I', len(body) - 4) + body
+            out.write(header + struct.pack('>I', len(body) - 4) + body
                       + struct.pack('>I', zlib.crc32(body)) + data[-12:])
         os.chmod(temporary, stat.S_IMODE(old.st_mode))
         os.utime(temporary, ns=(old.st_atime_ns, old.st_mtime_ns))
