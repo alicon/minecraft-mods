@@ -1391,7 +1391,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const repeatingStep = pos && String(pos) === String(visited.at(-2)) && String(center) === String(visited.at(-3));
   if (rejectedClimbs && (retracing || repeatingStep || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1) {
     if (await cutScoutingFoothold(action, player, {
-      anchor: destination, rejectedClimbs, approachSurvey: volume,
+      // dgPjnn: clear safe headroom for the next uphill step before retracing the climb.
+      anchor: destination, rejectedClimbs, approachSurvey: volume, allowCeiling: true,
       maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
         destination[1] - player.position.y, destination[2] - player.position.z),
     })) return true;
@@ -5259,10 +5260,9 @@ export async function adoptAtNight(action, camp, craft,
     if (camp.bed !== bed) continue;
     const job = await action.idlePulse?.('before-bed', player, {
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
+      // iTfLsi: use daylight for safe field errands even when adoption skips the stone kit.
       // EXrQLd, caHpSL: allow dry daylight errands up to two blocks beyond bed reach, then walk back to sleep.
       leash: door ? 0 : BED_REACH + 2, lookOnly: Boolean(door),
-      // 62lYp2: clear the feeding area at a field bed even when we don't need to gather supplies.
-      gatherSupplies: prepareStoneKit,
       due: player.gameTime + Math.max(0, FIELD_CAMP_WORK_END - player.timeOfDay), tried: idleJobs,
     });
     if (job) continue;
@@ -6947,7 +6947,11 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
     // before a pursuer closes the gap, and keep climbing if we're still on the stair.
     const last = landing === plan.exit.at(-1).landing;
     if (!moved?.arrived && (last || moved?.reason === 'backed away from a creeper')) {
-      const reached = await settledDugoutRetreat(action, landing, stepHealth, last);
+      // mbF0Fl: a hit can interrupt the final jump in midair. Check the landing
+      // against the health returned by the walk, still stopping on any further hit.
+      const airborneHealth = last && moved?.player?.onGround === false && moved.player.health;
+      const minimum = airborneHealth >= 8 ? Math.min(stepHealth, airborneHealth) : stepHealth;
+      const reached = await settledDugoutRetreat(action, landing, minimum, last);
       if (reached === 'surface') return true;
       assert.ok(reached, 'Could not climb the emergency exit stair');
     } else {

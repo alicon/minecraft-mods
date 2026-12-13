@@ -860,6 +860,39 @@ test('a blocked portal scout picks the stair that connects the ledge to open gro
   assert.equal(scoutingStairExit([...ground, cell(1, 67, 0, 'lava')], start, new Set(), start), undefined);
 });
 
+test('dgPjnn: clear headroom over a fresh step before walking back downhill', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [7, 89, 68], back = [8, 88, 68];
+  const cells = [cell(8, 87, 68), cell(7, 88, 68, 'stone'), cell(7, 91, 68, 'grass_block'),
+    cell(6, 89, 68, 'stone'), cell(6, 90, 68, 'stone'), cell(6, 91, 68, 'dirt')];
+  const player = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: 7.68, y: 89, z: 68.48 } };
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, damage: 0, maxDamage: 59, count: 1 };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [pick], mainHand: { id: 'minecraft:crafting_table' }, selectedSlot: 0 };
+      case 'select_slot': return { mainHand: pick };
+      case 'look':
+        player.crosshair = { pos: args.at, block: cells.find(({ x, y, z }) => String([x, y, z]) === String(args.at))?.b };
+        return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: args.pos };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await stepOut(action, player, [back, start], [-24.42, 122, 91.13], 'surface', new Set(),
+    undefined, undefined, 90, { volume: { cells }, rejectedClimbs: new Set() });
+  assert.deepEqual(player.position, { x: 6.5, y: 90, z: 68.5 });
+  assert.deepEqual(cuts, [[7, 91, 68], [6, 91, 68], [6, 90, 68]]);
+});
+
 test('n36L2I: use carried dirt to reach a supported shelf before retracing the bank', () =>
   checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24)]));
 
@@ -7989,7 +8022,13 @@ test('kdIMVE: a retreat from the second stair can reach the surface under a tree
   await assert.rejects(checkSurfaceRetreat(true, 'stone'), /Could not climb the emergency exit stair/);
 });
 
-async function checkSurfaceRetreat(pursued = false, roof) {
+test('mbF0Fl: a hit on the final jump still allows a safe landing, but further damage stops the exit', async () => {
+  await checkSurfaceRetreat(false, undefined, { hit: 16, landed: 16 });
+  await assert.rejects(checkSurfaceRetreat(false, undefined, { hit: 16, landed: 12 }), /Could not climb/);
+  await assert.rejects(checkSurfaceRetreat(false, undefined, { hit: 6, landed: 6 }), /Could not climb/);
+});
+
+async function checkSurfaceRetreat(pursued = false, roof, damage) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [-16, 71, -66];
   const exit = roof ? [-14, 70, -66] : [-13, 71, -66];
@@ -8053,6 +8092,7 @@ async function checkSurfaceRetreat(pursued = false, roof) {
       case 'observe': {
         if (fleeing) {
           const [x, y, z, onGround, moveTicksLeft] = retreat[Math.min(sample++, retreat.length - 1)];
+          if (damage) player.health = onGround ? damage.landed : damage.hit;
           const threats = pursued ? [{ type: 'minecraft:creeper', distance: sample <= 7 ? 7.5 : 5.7 }] : [];
           return { ...player, position: { x, y: roof ? 70 : y, z }, onGround, agent: { moveTicksLeft }, threats };
         }
@@ -8071,6 +8111,8 @@ async function checkSurfaceRetreat(pursued = false, roof) {
         const [x, y, z] = args.pos;
         if (String(args.pos) === String(exit)) {
           fleeing = true;
+          if (damage) return { arrived: false, reason: 'interrupted: took damage from unknown',
+            player: { onGround: false, health: damage.hit } };
           return { arrived: false, reason: 'backed away from a creeper' };
         }
         player.position = { x: x + 0.5, y, z: z + 0.5 };

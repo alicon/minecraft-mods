@@ -3,6 +3,20 @@ const test = require('node:test');
 
 const block = ([x, y, z], b = 'minecraft:stone') => ({ x, y, z, b });
 
+test('EGZSTB: walk around a chest to the supported opening in the same survey', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const floor = [[0, 123, 0], [0, 123, 1], [1, 123, 1], [2, 123, 1], [2, 123, 0],
+    [3, 123, 0], [4, 123, 0], [5, 123, 0], [6, 122, 0], [7, 121, 0]].map(pos => block(pos));
+  const cells = [...floor, block([1, 123, 0]), block([1, 124, 0], 'minecraft:chest')];
+  const start = [0, 124, 0];
+  assert.deepEqual(caveSurvey(cells).opening(start), [
+    [0, 124, 1], [1, 124, 1], [2, 124, 1], [2, 124, 0], [3, 124, 0],
+    [4, 124, 0], [5, 124, 0], [6, 123, 0],
+  ]);
+  assert.equal(caveSurvey([...cells, block([1, 124, 2], 'minecraft:lava')]).opening(start), undefined);
+  assert.equal(caveSurvey(cells.filter(cell => cell.x !== 7)).opening(start), undefined);
+});
+
 test('surface scouting follows a supported cave staircase and rejects a large drop or lava', async () => {
   const { caveSurvey } = await import('./expedition-cave-route.mjs');
   const stone = [[0, 9, 0], [1, 9, 0], [2, 8, 0], [3, 7, 0], [2, 12, 0],
@@ -49,21 +63,15 @@ test('a shrieker warning takes priority over the water and lava shown on the HUD
     .hazard([0, 0, 0]), 'sculk shrieker nearby');
 });
 
-test('75mJhy: a slide down two stairs can return to the last marked cave tile one step at a time', async () => {
+test('75mJhy retraces the skipped cave stair only while both climbs are safe', async () => {
   const { caveSurvey } = await import('./expedition-cave-route.mjs');
-  const floor = [[98, 62, -64], [99, 61, -64], [100, 60, -64]].map(pos => block(pos));
-  const from = [100, 61, -64];
+  const here = [100, 61, -64];
+  const stair = [99, 62, -64];
   const mark = [98, 63, -64];
-  assert.deepEqual(caveSurvey(floor).routeBack(from, mark), [[99, 62, -64], mark]);
-  for (const obstacle of [block([99, 62, -63], 'minecraft:lava'), block([99, 64, -64])]) {
-    assert.equal(caveSurvey([...floor, obstacle]).routeBack(from, mark), undefined);
-  }
-  assert.equal(caveSurvey([floor[0], floor[2]]).routeBack(from, mark), undefined);
-});
-
-test('GcuXjQ: after a diagonal ore pickup, use the supported corner back to the mark', async () => {
-  const { caveSurvey } = await import('./expedition-cave-route.mjs');
-  const floor = [[52, 20, 167], [52, 19, 166], [53, 20, 166]].map(pos => block(pos));
-  const mark = [53, 21, 166];
-  assert.deepEqual(caveSurvey(floor).routeBack([52, 21, 167], mark), [[52, 20, 166], mark]);
+  const cells = [[100, 60, -64], [99, 61, -64], [98, 62, -64],
+    [100, 64, -64], [99, 65, -64], [98, 66, -64]].map(pos => block(pos));
+  assert.deepEqual(caveSurvey(cells).returnSteps(here, mark), [stair, mark]);
+  assert.deepEqual(caveSurvey(cells).returnSteps(stair, mark), [mark]);
+  assert.equal(caveSurvey([...cells, block(stair, 'minecraft:lava')]).returnSteps(here, mark), undefined);
+  assert.equal(caveSurvey([...cells, block([99, 64, -64])]).returnSteps(here, mark), undefined);
 });

@@ -1,6 +1,54 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('5R2plg: regain the mark from the tile where an ore pickup actually stops', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  const mark = [103, 21, -4];
+  const walks = [];
+  let x = 103.9958;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const position = { x, y: 21, z: -3.7 };
+      if (!walks.length) x = 104.0383;
+      return { position, inWorld: true, onGround: true, health: 20 };
+    }
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, [104, 21, -4]);
+      return { cells: [{ x: 103, y: 20, z: -4, b: 'minecraft:stone' }] };
+    }
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    x = 103.5;
+    return { arrived: true };
+  };
+  assert.ok(await returnToCaveMark(action, mark));
+  assert.deepEqual(walks, [mark]);
+});
+
+test('GcuXjQ: use a surveyed side step after a pickup and verify an interrupted landing', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  const mark = [53, 21, 166];
+  const via = [52, 21, 166];
+  for (const blocked of [true, false]) {
+    let tile = [52, 21, 167];
+    const walks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 17,
+        position: { x: tile[0] + 0.5, y: tile[1], z: tile[2] + 0.5 } };
+      if (name === 'get_blocks') return { cells: [
+        ...[mark, via].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:stone' })),
+        ...(blocked ? [{ x: 52, y: 21, z: 166, b: 'minecraft:lava' }] : []),
+      ] };
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      tile = args.pos;
+      return walks.length === 1 ? { arrived: false, reason: 'interrupted: took damage' } : { arrived: true };
+    };
+    assert.equal(await returnToCaveMark(action, mark), !blocked);
+    assert.deepEqual(walks, blocked ? [] : [via, mark]);
+  }
+});
+
 test('ravine expedition asks Mushroom to stay before surveying the approach', async () => {
   const { runCaveExpedition } = await import('./expedition-cave.mjs');
   const camp = [-592, 107, -144];

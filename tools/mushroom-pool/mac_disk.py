@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -17,6 +18,19 @@ def volume_has_room(path, ceiling=MAC_DISK_CEILING_PERCENT):
     usage = os.statvfs(path)
     used = usage.f_blocks - usage.f_bfree
     return used * 100 < (used + usage.f_bavail) * ceiling
+
+
+def settled_world_files(world, cutoff):
+    # APFS sharing replaces unchanged region files and touches the directory.
+    # Date the data by its files. A new empty directory may still be a writer.
+    for path in world.rglob('*'):
+        entry = path.lstat()
+        if stat.S_ISDIR(entry.st_mode):
+            if entry.st_mtime >= cutoff and not any(path.iterdir()):
+                return False
+        elif not stat.S_ISREG(entry.st_mode) or entry.st_mtime >= cutoff:
+            return False
+    return True
 
 
 def expired_trial_worlds(qa_home, cutoff):
@@ -44,7 +58,7 @@ def expired_trial_worlds(qa_home, cutoff):
                     if (not isinstance(score, dict) or score.get('host') != 'linux'
                             or not score.get('fixture_sha256') or not score.get('finished_at')
                             or score.get('report') != str(report.relative_to(job))
-                            or any(p.lstat().st_mtime >= cutoff for p in world.rglob('*'))):
+                            or not settled_world_files(world, cutoff)):
                         continue
                 yield world
             except (OSError, ValueError, RuntimeError):

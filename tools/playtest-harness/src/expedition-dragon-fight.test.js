@@ -714,6 +714,33 @@ test('leaving an Enderman refuge keeps the full bucket out of the working slot',
   assert.deepEqual(actions, [['select_slot', { slot: 2 }]]);
 });
 
+test('dgrMYJ: circle the breath to striking distance instead of waiting outside it for a whole perch', async () => {
+  const { perchApproach, breathBlocksWalk } = await import('./expedition-dragon-fight.mjs');
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const head = { center: [4.02, 64.13, 5.78] };
+  const fountain = [0, 59, 0];
+  const clouds = [{ pos: [6.3, 61, 7.1], radius: 5 }];
+  const ground = [];
+  for (let x = -12; x <= 19; x++) for (let z = -12; z <= 25; z++) {
+    ground.push({ x, y: 60, z, b: 'minecraft:end_stone' });
+  }
+  let at = [7, 61, 13];
+  const visited = [];
+  for (let i = 0; i < 12 && Math.hypot(at[0], at[2]) > 3.5; i++) {
+    const [x, y, z] = at;
+    const player = { position: { x: x + 0.5, y, z: z + 0.5 } };
+    const { target, waiting } = perchApproach(player, head, fountain, clouds, [19, 63, 3]);
+    assert.ok(target && !waiting, 'the dragon is reachable on the other side');
+    visited.push(at);
+    at = dryWaypoint(ground, at, visited, target, 'elevation', new Set(), clouds, undefined, {
+      hazardsUseBlockCenters: true, stayOutsideHazards: true,
+    });
+    assert.ok(at);
+    assert.equal(breathBlocksWalk(player, at, clouds), false, 'each stride stays clear');
+  }
+  assert.ok(Math.hypot(at[0], at[2]) <= 3.5, JSON.stringify(visited));
+});
+
 test('a blocked perch approach lets the player stage on a safe flank', async () => {
   const { breathBlocksWalk, perchApproach } = await import('./expedition-dragon-fight.mjs');
   const player = { position: { x: 22.557, y: 58, z: -7.5 } };

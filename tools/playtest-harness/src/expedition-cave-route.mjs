@@ -1,5 +1,5 @@
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { GRAVITY_BLOCK, offset, OPEN_PASSAGE, UNSAFE_PASSAGE } from './expedition-mine-route.mjs';
+import { GRAVITY_BLOCK, offset, OPEN_PASSAGE, sameTile, UNSAFE_PASSAGE } from './expedition-mine-route.mjs';
 
 const CARDINAL = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const open = block => !block || OPEN_PASSAGE.test(block);
@@ -25,19 +25,12 @@ export function caveSurvey(cells) {
           && !GRAVITY_BLOCK.test(at(offset(tile, 0, 2, 0)) ?? '') && !touchesHazard(tile);
       });
   }
-  // 75mJhy, GcuXjQ: a slide or pickup can put more than one step between us and the mark.
-  function routeBack(from, mark) {
-    const queue = [[from]];
-    const seen = new Set([String(from)]);
-    for (const path of queue) {
-      for (const next of nextSteps(path.at(-1))) {
-        const key = String(next);
-        if (seen.has(key)) continue;
-        if (key === String(mark)) return [...path.slice(1), next];
-        seen.add(key);
-        queue.push([...path, next]);
-      }
-    }
+  function returnSteps(from, mark) {
+    const steps = nextSteps(from);
+    if (steps.some(tile => sameTile(tile, mark))) return [mark];
+    // 75mJhy: after drifting off route, use a safe step that connects back to the mark.
+    const via = steps.find(step => nextSteps(step).some(tile => sameTile(tile, mark)));
+    if (via) return [via, mark];
   }
   function opening(from) {
     const queue = [[from]];
@@ -54,7 +47,8 @@ export function caveSurvey(cells) {
         if (next[1] < from[1] && nextSteps(next).some(deeper => deeper[1] < next[1])) {
           choices.push({ route: path.slice(1), sheltered: roof(next) });
         }
-        if (path.length < 7 && next[1] === from[1]) queue.push(path);
+        // EGZSTB: search the connected surface in view, including detours around obstacles.
+        if (next[1] === from[1]) queue.push(path);
       }
     }
     choices.sort((a, b) => Number(b.sheltered) - Number(a.sheltered) || a.route.length - b.route.length);
@@ -79,7 +73,7 @@ export function caveSurvey(cells) {
     const priorities = [['lava', 'lava nearby'], ['water', 'water nearby'], ['gravel', 'gravel nearby']];
     return priorities.find(([name]) => near.some(({ b }) => b === `minecraft:${name}`))?.[1] ?? '';
   }
-  return { at, roof, nextSteps, routeBack, opening, gravelFace, hazard };
+  return { at, roof, nextSteps, returnSteps, opening, gravelFace, hazard };
 }
 
 export function rightWallTorch(cells, from, heading) {

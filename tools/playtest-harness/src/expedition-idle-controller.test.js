@@ -595,7 +595,8 @@ test('62lYp2: clear the feeding line before sleep even when adoption needs no su
     if (name === 'observe') return pose(time, { position, timeOfDay: time,
       crosshair: { type: 'block', pos: aim, block: 'minecraft:short_grass' } });
     if (name === 'get_inventory') return { slots };
-    if (name === 'get_entities' && args.type !== 'item') {
+    if (name === 'get_entities' && args.type === 'item') return { entities: [] };
+    if (name === 'get_entities') {
       return { entities: time === 0 ? [{ name: 'Mushroom', uuid: 'pup' }] : [] };
     }
     if (name === 'get_blocks') return { cells: [
@@ -1067,4 +1068,33 @@ test('lGvuCu: craft spare sticks at the shelter even when adoption skips gatheri
   const craft = async (id, count) => { crafts.push([id, count]); };
   await assert.rejects(adoptAtNight(action, camp, craft, { prepareStoneKit: false }), done);
   assert.deepEqual(crafts, [['minecraft:stick', 4]]);
+});
+
+test('iTfLsi: finish a reachable birch above a dry pickup lane while waiting for adoption', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4720, { timeOfDay: 4720, food: 20,
+    position: { x: -37.41872194083066, y: 104, z: -25.422792792876887 } });
+  const bed = [-37, 104, -26];
+  const cells = [-26, -27, -28, -29].map(z => ({ x: -38, y: 103, z, b: 'minecraft:grass_block' }));
+  cells.push({ x: -38, y: 106, z: -29, b: 'minecraft:birch_log' },
+    { x: -38, y: 107, z: -28, b: 'minecraft:birch_leaves' });
+  let aim;
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, crosshair: { pos: aim } };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'look') return void (aim = args.at);
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [-38, 106, -29]);
+    return { broken: true };
+  };
+  const done = new Error('First idle job');
+  action.idlePulse = async (activity, pose, options) => {
+    const job = await doIdleWork(action, pose, { activity, ...options });
+    assert.equal(job?.job, 'gather-wood');
+    throw done;
+  };
+  await assert.rejects(adoptAtNight(action, { bed }, null, { prepareStoneKit: false, sleepStarted: true }), done);
 });

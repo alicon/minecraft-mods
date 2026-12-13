@@ -25,17 +25,24 @@ async function traverse(action, from, to) {
   return walkFlat(action, to);
 }
 
-async function regainMark(action, mark, stalledAt) {
-  const player = await action('observe');
-  if (!player?.inWorld || !player.onGround || player.inWater || player.dead || player.onFire || player.health < 8) return false;
+export async function returnToCaveMark(action, mark, player) {
+  // 5R2plg: a pickup can carry us across the block edge while we wait for the player to stop.
+  player ??= await action('observe');
+  if (!player?.inWorld) return false;
+  if (sameTile(feet(player), mark)) {
+    if (await settleOnDryStep(action, mark, setTimeout, true)) return true;
+    player = await action('observe');
+  }
+  if (!player?.inWorld || !player.onGround || player.inWater || player.dead || player.health < 8) return false;
   let here = feet(player);
-  if (stalledAt && sameTile(here, stalledAt)) return false;
-  if (sameTile(here, mark)) return settleOnDryStep(action, mark, setTimeout, true);
-  const route = (await surveyAt(action, here))?.routeBack(here, mark);
-  if (!route) return false;
-  for (const next of route) {
-    if (!await traverse(action, here, next)) return false;
-    here = next;
+  if (sameTile(here, mark)) return false;
+  const surveyed = await surveyAt(action, here);
+  const steps = surveyed?.returnSteps(here, mark);
+  if (!steps) return false;
+  for (const step of steps) {
+    // GcuXjQ: an interrupted walk can still end on the marked step. Confirm it before moving on.
+    if (!await traverse(action, here, step) && !await settleOnDryStep(action, step, setTimeout, true)) return false;
+    here = step;
   }
   return true;
 }
@@ -73,7 +80,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   }
 
   async function move(from, to) {
-    if (!await traverse(action, from, to) && !await regainMark(action, to, from)) return false;
+    if (!await traverse(action, from, to)) return false;
     surveyedPath.push(to);
     visited.add(String(to));
     protectedGround.add(String(offset(to, 0, -1, 0)));
@@ -134,8 +141,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         await swimToDryGround(action, player, false, current);
         break;
       }
-      if (!await settleOnDryStep(action, current, setTimeout, true)
-          && !await regainMark(action, current)) {
+      if (!await returnToCaveMark(action, current, player)) {
         turnback = 'could not recover settled cave footing';
         break;
       }
@@ -173,7 +179,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         for (let ore = 0; ore < 3; ore++) {
           const found = await mineVisible(action, camp, mined, ORE_BLOCKS, ORE_DROPS, protectedGround, { guardExposures: true });
           if (!found) break;
-          if (!await settleOnDryStep(action, current, setTimeout, true) && !await regainMark(action, current)) {
+          if (!await returnToCaveMark(action, current)) {
             throw new Error('Could not regain the marked route after an ore pickup');
           }
           await announce(current, hazard);
@@ -224,7 +230,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
     for (const tile of [...surveyedPath].reverse()) {
       const player = await action('observe');
       if (player.inWater) await swimToDryGround(action, player, false, tile);
-      assert.ok(await regainMark(action, tile), `Could not retrace the cave footing at ${tile}`);
+      assert.ok(await returnToCaveMark(action, tile), `Could not retrace the cave footing at ${tile}`);
     }
   }
   assert.ok((await campDog(8))?.sitting, 'The original Mushroom was not waiting safely at the cave entrance');
