@@ -3667,7 +3667,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, lastRetreat, 90,
           { avoidNearbyMobs: true, allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
             maxDrop: downhillTimber ? 3 : undefined,
-            avoidOverheadCover: !target, preferPasture: !target, explorationSector: bearing.sector,
+            // S0x2kB: a tree beyond the local survey is a bearing. Keep looking for a surface route.
+            avoidOverheadCover: !target || distantTree, preferPasture: !target, explorationSector: bearing.sector,
             // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
             salvagePlanks: true,
             // ucfpf0: a tree in sight doesn't make a repeated ledge any easier to leave.
