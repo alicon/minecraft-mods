@@ -6997,11 +6997,16 @@ test('3Cd4Zx: resume scouting on a safe landing before the pursuing mob closes t
   await checkSurfaceRetreat(true);
 });
 
-async function checkSurfaceRetreat(pursued = false) {
+test('kdIMVE: a retreat from the second stair can reach the surface under a tree', async () => {
+  await checkSurfaceRetreat(true, 'dark_oak_log');
+  await assert.rejects(checkSurfaceRetreat(true, 'stone'), /Could not climb the emergency exit stair/);
+});
+
+async function checkSurfaceRetreat(pursued = false, roof) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [-16, 71, -66];
-  const exit = [-13, 71, -66];
-  const actualLanding = [-10, 72, -67];
+  const exit = roof ? [-14, 70, -66] : [-13, 71, -66];
+  const actualLanding = [-10, roof ? 70 : 72, -67];
   const terrain = new Map();
   for (let x = -20; x <= -9; x++) {
     for (let z = -70; z <= -62; z++) {
@@ -7009,6 +7014,13 @@ async function checkSurfaceRetreat(pursued = false) {
       for (let y = 67; y <= grassY; y++) {
         terrain.set(String([x, y, z]), cell(x, y, z, y === grassY ? 'grass_block' : y === 67 ? 'stone' : 'dirt'));
       }
+    }
+  }
+  if (roof) {
+    for (let y = 69; y <= 73; y++) {
+      const pos = [-10, y, -67];
+      if (y === 70 || y === 71) terrain.delete(String(pos));
+      else terrain.set(String(pos), cell(...pos, y === 69 ? 'grass_block' : roof));
     }
   }
   terrain.set(String(surface), cell(...surface, 'snow'));
@@ -7055,7 +7067,7 @@ async function checkSurfaceRetreat(pursued = false) {
         if (fleeing) {
           const [x, y, z, onGround, moveTicksLeft] = retreat[Math.min(sample++, retreat.length - 1)];
           const threats = pursued ? [{ type: 'minecraft:creeper', distance: sample <= 7 ? 7.5 : 5.7 }] : [];
-          return { ...player, position: { x, y, z }, onGround, agent: { moveTicksLeft }, threats };
+          return { ...player, position: { x, y: roof ? 70 : y, z }, onGround, agent: { moveTicksLeft }, threats };
         }
         const block = terrain.get(String(aim));
         return { ...player, crosshair: block ? { pos: aim, block: block.b } : { type: 'miss' } };

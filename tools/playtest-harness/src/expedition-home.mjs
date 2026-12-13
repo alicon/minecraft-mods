@@ -6583,30 +6583,39 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
         }
       }
     }
-    // 3Cd4Zx: after a retreat, check where we landed immediately. Waiting for the
-    // last stair behind us gives a pursuer time to catch up on open ground.
-    const outside = landing === plan.exit.at(-1).landing && !moved?.arrived;
-    assert.ok(outside ? await settledBeyondDugout(action, ly, stepHealth)
-      : await settleOnDryStep(action, landing, setTimeout, true, stepHealth), 'Could not climb the emergency exit stair');
+    // kdIMVE, 3Cd4Zx: a retreat can reach the bank from any stair. Check where it stops
+    // before a pursuer closes the gap, and keep climbing if we're still on the stair.
+    const last = landing === plan.exit.at(-1).landing;
+    if (!moved?.arrived && (last || moved?.reason === 'backed away from a creeper')) {
+      const reached = await settledDugoutRetreat(action, landing, stepHealth, last);
+      if (reached === 'surface') return true;
+      assert.ok(reached, 'Could not climb the emergency exit stair');
+    } else {
+      assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth), 'Could not climb the emergency exit stair');
+    }
     footing = landing;
   }
   return true;
 }
 
-async function settledBeyondDugout(action, exitHeight, health) {
+async function settledDugoutRetreat(action, landing, health, last) {
   let previous;
   // fLZ65S: allow for both the native retreat and the final drift in one observation window.
   for (let attempt = 0; attempt < 16; attempt++) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.inWater || player.onFire || !(player.health >= health)) return false;
     const { x, y, z } = player.position;
-    const settled = player.onGround && !(player.agent?.moveTicksLeft > 0) && y >= exitHeight
+    const settled = player.onGround && !(player.agent?.moveTicksLeft > 0) && y >= landing[1]
       && !player.threats?.some(threat => threat.distance <= 6 && !isDistantDaylightSpider(player, threat));
     if (settled && previous && Math.hypot(x - previous.x, y - previous.y, z - previous.z) < 0.025) {
-      const [bx, by, bz] = feet(player);
+      const actual = feet(player);
+      if (!last && String(actual) === String(landing)) return 'stair';
+      const [bx, by, bz] = actual;
       const survey = await action('get_blocks', { center: [bx, by + 1, bz], size: [1, 5, 1], format: 'json' });
-      return Boolean(survey?.cells && !survey.stats?.unloadedChunks
-        && quarrySurfaceLandings(survey.cells, by, by + 3).some(landing => String(landing) === String([bx, by, bz])));
+      if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+      // Branches above standing height still leave room to walk on the bank.
+      const column = survey.cells.filter(c => c.y < by + 2 || !/_(?:leaves|log)$/.test(c.b));
+      return quarrySurfaceLandings(column, by, by + 3).some(pos => String(pos) === String(actual)) && 'surface';
     }
     previous = settled ? player.position : undefined;
     await setTimeout(125);
