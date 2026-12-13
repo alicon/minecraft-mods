@@ -127,3 +127,14 @@ test('a verified wall torch lights the route without spending another torch (UqT
   assert.deepEqual(placements, [[2, 31, 0]]);
   assert.deepEqual(lit, placements[0]);
 });
+
+test('muqBMT: a distant mob behind rock does not leave the tunnel dark', async () => {
+  const { safeToLightShelter } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld' };
+  const mob = { type: 'minecraft:creeper', distance: 13.6, lineOfSight: false };
+  const safe = (...threats) => safeToLightShelter({ ...player, threats });
+  assert.equal(safe(mob), true);
+  assert.equal(safe(mob, { ...mob, lineOfSight: true }), false);
+  assert.equal(safe({ ...mob, distance: 6.2 }), false);
+  assert.equal(safe({ type: 'minecraft:skeleton', distance: 10 }), false);
+});

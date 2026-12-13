@@ -6468,7 +6468,7 @@ async function sleepAtRouteShelter(action, player) {
 export function safeToLightShelter(player, anyDimension = false) {
   return player?.inWorld && !player.dead && !player.screen && player.onGround && !player.inWater && !player.onFire
     && player.health >= 14 && (anyDimension || player.dimension === 'minecraft:overworld')
-    && !player.threats?.some(threat => threat.distance <= 16);
+    && !player.threats?.some(threat => threat.distance <= 16 && isImmediateShelterThreat(threat));
 }
 
 // U1wwKF: split a spare log for fuel and sticks, keeping one log for charcoal.
