@@ -180,6 +180,48 @@ test('End camp waits for a delayed sit and builds around the new footing', () =>
 test('End camp steps up to place a blocked roof and removes its temporary step', () => buildCamp(true, false));
 test('End camp returns to the ground when a finished roof block hides the next face', () => buildCamp(true, false, true));
 
+test('jtYYH5: mark the mat while its floor is still visible from the entrance', async () => {
+  const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
+  const cells = Array.from({ length: 20 }, (_, i) =>
+    ({ x: 52 + i % 5, y: 55, z: -3 + Math.floor(i / 5), b: 'minecraft:end_stone' }));
+  for (const x of [55, 56]) cells.push({ x, y: 56, z: 0, b: 'minecraft:end_stone' });
+  const dog = { uuid: 'original', health: 12, sitting: true, pos: [54.9, 56, -1.87], distance: 2 };
+  const slots = [{ slot: 0, id: 'minecraft:cobblestone', count: 64 },
+    { slot: 1, id: 'mushroom_yorkie:camp_mat', count: 1 }];
+  let position = { x: 55.5, y: 56, z: -2.5 };
+  let selected;
+  let wall = false;
+  let marked = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, position };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_blocks': return { cells };
+      case 'set_reflexes': return {};
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'get_inventory': return { slots, mainHand: selected };
+      case 'select_slot':
+        selected = slots.find(slot => slot.slot === args.slot);
+        return { mainHand: selected };
+      case 'place_block':
+        if (String(args.pos) === '55,57,-1') wall = true;
+        if (wall && String(args.pos) === '54,56,-1') return { status: 'blocked', blockedAt: [55, 57, -1] };
+        return { blockAtPos: selected.id };
+      case 'interact_block':
+        marked = !wall && String(args.pos) === '54,56,-1';
+        return { success: marked };
+      default: assert.fail(name);
+    }
+  };
+  const camp = await shelterAtEndArrival(action, dog.uuid, () => {});
+  assert.deepEqual(camp, { mat: [54, 56, -1], shelter: [54, 56, -2] });
+  assert.ok(marked && wall);
+});
+
 test('GQPl28: come back to the entrance when the far wall is out of reach after a roof placement', async () => {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const cells = Array.from({ length: 24 }, (_, i) =>
