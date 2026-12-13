@@ -119,6 +119,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCampCueScenario.run(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 60)
+	public void expeditionStayBrakesAtCampLedge(GameTestHelper helper) {
+		ExpeditionCampCueScenario.movingStayOnLedge(helper);
+	}
+
 	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 260)
 	public void expeditionReturnsToCampAfterKnockback(GameTestHelper helper) {
 		ExpeditionCampScenarios.returnsToCampAfterKnockback(helper, (dog, damage) -> helper.hurt(dog, damage, 5.0F));

@@ -7,10 +7,42 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionCampCueScenario {
 	private ExpeditionCampCueScenario() {
+	}
+
+	static void movingStayOnLedge(GameTestHelper helper) {
+		// vV2L2O: the dog moved diagonally at the edge of a three-block drop.
+		for (int x = 2; x <= 7; x++) {
+			for (int z = 2; z <= 7; z++) {
+				helper.setBlock(new BlockPos(x, z >= 5 ? 4 : 1, z), Blocks.GRASS_BLOCK);
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(6.5, 5, 7.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 5, 5, 5);
+		dog.claimFor(owner);
+		var cue = helper.absoluteVec(new Vec3(5.03, 5, 5.09));
+		dog.setPos(cue);
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(dog.onGround(), "Mushroom did not reach the camp ledge"))
+				.thenExecute(() -> {
+					dog.setPos(cue);
+					dog.setDeltaMovement(helper.absoluteVec(new Vec3(-0.30, 0, -0.33))
+							.subtract(helper.absoluteVec(Vec3.ZERO)));
+					owner.interactOn(dog, InteractionHand.MAIN_HAND);
+					helper.assertTrue(dog.isOrderedToSit(), "Mushroom did not accept the moving Stay cue");
+				})
+				.thenExecuteAfter(14, () -> {
+					helper.assertTrue(dog.isOrderedToSit() && dog.onGround() && dog.distanceToSqr(cue) < 0.04,
+							"Mushroom drifted off the camp ledge after accepting Stay: " + dog.position());
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+				})
+				.thenSucceed();
 	}
 
 	static void run(GameTestHelper helper) {
