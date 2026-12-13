@@ -19773,6 +19773,25 @@ test('eating restores the prior walking view', async () => {
   assert.deepEqual(viewChanges, [-75, 7]);
 });
 
+test('aEEUwJ: cross an open snowy field without stopping for a one-block turn', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-144, 70, -103];
+  const goal = [-145, 70, -112];
+  const field = [];
+  for (let x = -146; x <= -143; x++) {
+    for (let z = -113; z <= -102; z++) field.push(cell(x, 69, z), cell(x, 70, z, 'snow'));
+  }
+  const walk = cells => dryWaypoint(cells, start, [], goal, 'surface', new Set(), undefined, undefined, {
+    smoothFrom: [-143.5, -102.5],
+  });
+  assert.deepEqual(walk(field), goal);
+  for (const block of ['powder_snow', 'water', 'stone']) {
+    assert.notDeepEqual(walk([...field, cell(-144, 70, -107, block)]), goal);
+  }
+  assert.notDeepEqual(walk([...field, cell(-144, 72, -107, 'spruce_leaves')]), goal, 'room above the snow');
+  assert.notDeepEqual(walk(field.filter(c => c.x !== -144 || c.y !== 69 || c.z !== -107)), goal, 'missing ground');
+});
+
 test('a clear surveyed Overworld route walks the diagonal without braking at a grid corner', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 64, 0];
