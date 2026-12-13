@@ -89,3 +89,15 @@ test('3BU0js recalls Mushroom from seven blocks away before finishing on dry pla
   assert.deepEqual(selected, [7]);
   assert.deepEqual(gaps, []);
 });
+
+test('tP3Cid: swim out of a descending current after passing the intended depth', async () => {
+  const { atSwimTarget } = await import('./expedition-deep-dive.mjs');
+  const swimmer = (y, x = -3.55) => ({ inWater: true, position: { x, y, z: 2.65 } });
+  const exit = [-4, 32, 2];
+  const descending = { descending: true };
+  assert.ok(atSwimTarget([-4, 62, 2], swimmer(60.05), descending));
+  assert.ok(atSwimTarget(exit, swimmer(29.91), descending));
+  assert.equal(atSwimTarget(exit, swimmer(34.4), descending), false);
+  assert.equal(atSwimTarget(exit, swimmer(29.91, -5), descending), false);
+  assert.equal(atSwimTarget(exit, swimmer(29.91)), false, 'work still requires the actual height');
+});
