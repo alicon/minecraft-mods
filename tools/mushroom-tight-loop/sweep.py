@@ -14,6 +14,24 @@ def trapped(pts):
         if span>=30 and j-i>=8: tr+=span;i=j
         else: i+=1
     return tr
+
+def movement_between_checkpoints(rows):
+    # TjK9aQ: coming back with Mushroom completes a game. Count loops between earned checkpoints.
+    progress = {}
+    sections = [[]]
+    for row in rows:
+        action = row.get('action')
+        if action in ('go_to', 'move'):
+            position = (row.get('observation') or {}).get('position')
+            sections[-1].append((t(row['at']), position if isinstance(position, list) else None))
+        elif action == 'objective_progress':
+            objective, count = row.get('objective'), row.get('completed')
+            if isinstance(objective, str) and objective and type(count) is int and count > progress.get(objective, 0):
+                progress[objective] = count
+                if sections[-1]:
+                    sections.append([])
+    return sections
+
 def circling(pts):
     # seconds in 30 s windows where it walked >40 blocks but net displacement <15
     q=[(a,b) for a,b in pts if b]; c=0
@@ -52,8 +70,9 @@ for d in sys.argv[1:]:
     if not rows: continue
     st=open(d+'/status').read().strip() if os.path.exists(d+'/status') else '?'
     span=t(rows[-1]['at'])-t(rows[0]['at'])
-    pts=[(t(r['at']),(r.get('observation') or {}).get('position')) for r in rows if r.get('action') in('go_to','move')]
-    pts=[(a,b if isinstance(b,list) else None) for a,b in pts]
+    motion = movement_between_checkpoints(rows)
+    pts = [point for section in motion for point in section]
+    circ = max(map(circling, motion))
     drive=0;s=None
     for r in rows:
         if r.get('action')=='watcher_drive': s=t(r['at'])
@@ -67,4 +86,4 @@ for d in sys.argv[1:]:
     stage=next((d.split(f'/{k}/')[1].split('/')[1] for k in ('runs','creative') if f'/{k}/' in d),'?')
     wb=wellbeing(d)
     brk=sum(1 for r in rows if r.get('action')=='break_block')
-    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trapped(pts):5.0f} circ{circling(pts):4.0f} brk{brk:3} watch{drive:5.0f} jit{jitter(rows):4.0f} mhp{wb[0]:3.0f} far{wb[1]:4.0f} dead{wb[2]:2} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")
+    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trapped(pts):5.0f} circ{circ:4.0f} brk{brk:3} watch{drive:5.0f} jit{jitter(rows):4.0f} mhp{wb[0]:3.0f} far{wb[1]:4.0f} dead{wb[2]:2} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")

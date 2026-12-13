@@ -2,6 +2,7 @@ import time
 from datetime import datetime, timezone
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,45 @@ SLOW_LINE = ('REVIEW fjn1Jw reach-portal-room  finished  span  392 trap    0 cir
              'hollow-arrival;hollow-arrival | no error | sheet: /tmp/sheets/fjn1Jw.png')
 QUICK_LINE = ('REVIEW CzRV31 locate-stronghold  finished  span   15 trap    0 circ   0 brk  0 watch    0 eyes12>11  fr   9  '
               '| no error | sheet: /tmp/sheets/CzRV31.png')
+
+
+class ProgressReviewTests(unittest.TestCase):
+    def motion(self, counters, stationary=False):
+        rows = []
+        for section, count in enumerate(counters):
+            for tick in range(30):
+                at = datetime.fromtimestamp(section * 30 + tick, timezone.utc).isoformat()
+                position = [0 if stationary else 6 * (tick % 2), 64, 0]
+                rows.append(dict(at=at, action='go_to', observation=dict(position=position)))
+            if count is not None:
+                rows.append(dict(at=at, action='objective_progress', objective='walk', completed=count))
+        with tempfile.TemporaryDirectory() as root:
+            trial = Path(root, 'expedition-survival.sample')
+            trial.mkdir()
+            (trial / 'status').write_text('finished')
+            (trial / 'actions.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            stats = subprocess.check_output([sys.executable, '-I', str(Path(__file__).with_name('sweep.py')),
+                                             str(trial)], text=True)
+        return tl.parse_review('REVIEW ' + stats.strip() + ' | no error | sheet: none')
+
+    def test_outings_completed_together_do_not_add_up_to_one_stall(self):
+        # TjK9aQ, BjWeDs and EGOxSg each made six verified returns with Mushroom.
+        review = self.motion(range(1, 7))
+        self.assertEqual(review['circ'], 30)
+        self.assertIsNone(tl.worth_a_look('finished', review))
+        self.assertEqual(tl.worth_a_look('failed', review), 'failed')
+
+    def test_a_completed_outing_does_not_erase_a_long_loop_before_or_after_it(self):
+        for counts in [[None, None, 1, 2], [1, 1, 1, 1], [1, 0, '2', True], [True] * 3, [None] * 3]:
+            with self.subTest(counts=counts):
+                review = self.motion(counts)
+                self.assertEqual(review['circ'], 90)
+                self.assertEqual(tl.worth_a_look('finished', review), 'stuck')
+
+    def test_stationary_player_still_gets_reviewed(self):
+        review = self.motion([None] * 4, stationary=True)
+        self.assertEqual(review['circ'], 0)
+        self.assertEqual(tl.worth_a_look('finished', review), 'stuck')
 
 
 class ReviewTest(unittest.TestCase):
