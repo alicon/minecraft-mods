@@ -7,7 +7,7 @@ const DOOR = /^minecraft:(?:oak|birch|spruce|jungle|acacia|dark_oak|mangrove|che
 const OPENABLE_PASSAGE = /^minecraft:[a-z0-9_]+_(?:door|fence_gate|trapdoor)$/;
 export const canOpenPassage = block => OPENABLE_PASSAGE.test(block ?? '')
   && block !== 'minecraft:iron_door' && block !== 'minecraft:iron_trapdoor';
-const ROOF = /^minecraft:(?:packed_ice|snow_block|cobblestone|stone_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
+const ROOF = /^minecraft:(?:packed_ice|blue_ice|snow_block|cobblestone|stone_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
 const STAIRS = /^minecraft:\w+_stairs$/;
 const CARDINAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const distance = (from, to) => Math.hypot(...from.map((value, axis) => value - to[axis]));
