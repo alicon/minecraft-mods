@@ -3567,11 +3567,14 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         positionAtStart = await action('observe');
         continue;
       }
+      // uZYYcM: short steps down a steep bank can still close on the tree across the valley.
+      const descendingTowardTree = target && recent[0][1] > y
+        && trunkRange(target, positionAtStart.position) <= Math.hypot(target[0] - recent[0][0], target[2] - recent[0][2]) - 1;
       const higherTrail = !ascent && !companion
         ? timberScoutingRecovery(visited, target, walksWithoutTimber)?.anchor : undefined;
       const ascentAnchor = higherTrail ?? target;
       // iH7ipC: steps aimed at the previous tree cannot establish a loop on this approach.
-      if (!ascent && !companion && ascentAnchor && !rejectedAscents.has(String(ascentAnchor))
+      if (!ascent && !companion && ascentAnchor && !descendingTowardTree && !rejectedAscents.has(String(ascentAnchor))
           && recent.length === 8 && (!target || timberApproach.trail.length >= recent.length)
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
           && y <= Math.min(...recent.map(tile => tile[1])) + 1
