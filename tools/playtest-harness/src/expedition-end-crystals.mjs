@@ -42,9 +42,16 @@ export async function dragonBreathThreat(action, clouds, position) {
   return fireballs.length ? [...fireballs, ...breath] : null;
 }
 
-export async function retreatFromDragonThreat(action, player, danger) {
+export async function retreatFromDragonThreat(action, player, danger, { attacker, camp } = {}) {
   // Clear the immediate threat before a companion regroup can stop movement.
   const evade = action.evade ?? action;
+  // nIt7id: break contact with the Enderman while escaping breath. Never detour for water.
+  if (!player.inWater && player.onGround && attacker !== undefined && player.threats?.some(threat =>
+    threat.id === attacker && threat.type === ENDERMAN && threat.distance < 3 && threat.lineOfSight !== false)
+      && await enterEndermanRefuge(evade, player, { camp, pourOnly: true })) {
+    player = await evade('observe');
+    if (!player?.inWorld || player.dead) return false;
+  }
   const here = feet(player);
   const position = [player.position.x, player.position.y, player.position.z];
   const escapeHazards = danger.some(hazard => Number.isFinite(hazard.radius) && withinDragonBreath(hazard, position));
@@ -170,7 +177,7 @@ async function moveIntoExistingWater(action, player, camp, clouds) {
   return true;
 }
 
-export async function enterEndermanRefuge(action, player, { camp, clouds = [] } = {}) {
+export async function enterEndermanRefuge(action, player, { camp, clouds = [], pourOnly = false } = {}) {
   const insideCamp = view => {
     if (!camp) return false;
     const { x, y, z } = view.position;
@@ -181,7 +188,7 @@ export async function enterEndermanRefuge(action, player, { camp, clouds = [] } 
     await hold(action, WATER_BUCKET);
     await action('look', { pitch: 90 });
     if (!(await action('use_item'))?.success) return false;
-  } else if (!await moveIntoExistingWater(action, player, camp, clouds)) {
+  } else if (pourOnly || !await moveIntoExistingWater(action, player, camp, clouds)) {
     return false;
   }
   for (let check = 0; check < 6; check++) {
@@ -369,7 +376,9 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       if (approaching) danger = [approaching, ...clouds];
     }
     if (danger) {
-      await retreatFromDragonThreat(action, player, danger);
+      await retreatFromDragonThreat(action, player, danger, {
+        camp, attacker: player.gameTime < refugeUntil ? endermanAttacker : undefined,
+      });
       continue;
     }
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player, { camp, clouds });

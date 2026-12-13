@@ -1044,3 +1044,47 @@ async function checkEndermanDefense(weaponId) {
     error => error === struck,
   );
 }
+
+test('nIt7id: repel a melee pursuer with water and keep escaping the breath cloud', async () => {
+  const { retreatFromDragonThreat, endCampHazard } = await import('./expedition-end-crystals.mjs');
+  const danger = [{ pos: [-2.6, 61, 9.5], radius: 3.68 }, { pos: [-8.7, 61, 9.5], radius: 5.34 }];
+  for (const mode of ['hit', 'neutral', 'behind cover', 'camp', 'empty', 'distant']) {
+    const player = { inWorld: true, onGround: true, health: 15.2, inWater: false, dimension: 'minecraft:the_end',
+      position: { x: 1.8, y: 61, z: 9.9 }, threats: [{ id: 746, type: 'minecraft:enderman',
+        distance: mode === 'distant' ? 16 : 1.1, lineOfSight: mode !== 'behind cover' }] };
+    const cells = [];
+    for (let x = -10; x <= 12; x++) {
+      for (let z = -2; z <= 20; z++) cells.push({ x, y: 60, z, b: 'minecraft:end_stone' });
+    }
+    const steps = [];
+    const bucket = { id: 'minecraft:water_bucket', slot: 7, count: 1 };
+    const action = async (name, args) => {
+      if (name === 'set_reflexes') return {};
+      if (name === 'get_inventory') return { slots: mode === 'empty' ? [] : [bucket] };
+      if (name === 'select_slot') return { mainHand: bucket };
+      if (name === 'look') return {};
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return player;
+      if (name === 'use_item') {
+        cells.push({ x: 1, y: 61, z: 9, b: 'minecraft:water' });
+        player.inWater = true;
+        steps.push('pour');
+        return { success: true };
+      }
+      if (name === 'move') {
+        assert.ok(args.forward && args.yaw < -45 && args.yaw > -135);
+        steps.push('wade');
+        return { completed: true };
+      }
+      assert.equal(name, 'go_to');
+      steps.push('walk');
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true, position: Object.values(player.position) };
+    };
+    const camp = endCampHazard(mode === 'camp' ? [3, 60, 9] : [20, 60, 3], 61);
+    const attacker = mode === 'neutral' ? undefined : 746;
+    await retreatFromDragonThreat(action, player, danger, { camp, attacker });
+    assert.deepEqual(steps, mode === 'hit' ? ['pour', 'wade'] : ['walk'], mode);
+  }
+});
