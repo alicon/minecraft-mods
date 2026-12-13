@@ -21384,3 +21384,11 @@ test('esdiWH: open a level approach beneath a grass lip only with a dry escape b
     { landing: [-109, 69, -10], clear: [[-109, 69, -10]] },
   ]);
 });
+
+test('rVFtDM: in the End, look down before waiting to see an angry Enderman', async () => {
+  const { lookAlongWalk } = await import('./expedition-home.mjs');
+  const calls = [];
+  await lookAlongWalk(async (name, args) => calls.push([name, args]),
+    { dimension: 'minecraft:the_end', threats: [], pitch: 0 });
+  assert.deepEqual(calls, [['look', { pitch: 26 }]]);
+});
