@@ -254,11 +254,14 @@ export function adjacentCanopyExit(cells, [x, y, z], rejected) {
   }
 }
 
+// NjIPTc: a mangrove's exposed roots are part of the tree. Muddy roots are ground.
+const canopyBlock = id => id === 'minecraft:mangrove_roots' || /_(?:leaves|log)$/.test(id ?? '');
+
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
   const bamboo = support?.b === 'minecraft:bamboo';
-  if (!bamboo && !/_(?:leaves|log)$/.test(support?.b ?? '')) return null;
+  if (!bamboo && !canopyBlock(support?.b)) return null;
   // 76OYeb: look through collision-free ground cover to the floor beneath it.
   const firstBelow = blocks.filter(cell => cell.y < y - 1 && !gap(cell.b))
     .sort((first, second) => second.y - first.y)[0];
@@ -279,7 +282,7 @@ export function canopyLanding(cells, [x, y, z], health, { starterRecovery = fals
       && (isWaterColumnBlock(cell.b) || cell.b === 'minecraft:lava'))) return null;
   const drop = y - landingY;
   // Leave an isolated spawn canopy only after checking the drop to real ground.
-  const strandedAtFullHealth = starterRecovery && health >= 20 && !/_(?:leaves|log)$/.test(floor.b);
+  const strandedAtFullHealth = starterRecovery && health >= 20 && !canopyBlock(floor.b);
   const limit = strandedAtFullHealth ? 6 : health >= 18 ? 4 : 3;
   return drop <= limit ? [x, landingY, z] : null;
 }

@@ -2573,6 +2573,30 @@ test('iySSqQ: descend a stalk one verified bamboo segment at a time', async () =
   assert.equal(canopyLanding([cell(-48, 70, -16, 'lava'), bamboo[2]], start, 20), null);
 });
 
+test('NjIPTc: step down solid mangrove roots and stop above the water', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const { finishStarterCanopyDescent } = await import('./expedition-home.mjs');
+  const roots = [64, 65, 66].map(y => cell(143, y, -65, 'mangrove_roots'));
+  const column = [cell(143, 62, -65, 'water'), ...roots];
+  let height = 67;
+  const pose = () => ({ inWorld: true, onGround: true, health: 20,
+    position: { x: 143.54, y: height, z: -64.49 } });
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return pose();
+    if (name === 'get_blocks') return { cells: column.filter(block => block.y < height) };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    height--;
+    return { broken: true };
+  };
+  const final = await finishStarterCanopyDescent(action, pose());
+  assert.deepEqual(cuts, [[143, 66, -65], [143, 65, -65]]);
+  assert.equal(final.position.y, 65);
+  assert.equal(canopyLanding([...column, cell(142, 66, -65, 'water')], [143, 67, -65], 20), null);
+  assert.equal(canopyLanding([roots[1], cell(143, 66, -65, 'muddy_mangrove_roots')], [143, 67, -65], 20), null);
+});
+
 test('r67aTY keeps the last leaf when every exit at head height is blocked', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [-634, 69, -84];
