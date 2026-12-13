@@ -5873,6 +5873,19 @@ test('xA0Fgn: approach the river on the side toward the flock after a dry loop',
     error => error === approach);
 });
 
+test('fHPYeJ: measure a crossing from the actual takeoff, after walking to the shore', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const cells = [cell(-109, 62, -145), cell(-110, 62, -145, 'water'),
+    cell(-110, 62, -144), cell(-111, 62, -144)];
+  const plan = () => waterExitWaypoint(cells, [-109, 63, -145], 69, {
+    fromShore: true, toward: [-110, 71, -220],
+    acceptBank: ([x, y, z]) => Math.hypot(x + 110, y - 71, z + 220) < 77.89,
+  });
+  assert.equal(plan().waypoint, null);
+  cells.push(cell(-110, 62, -146), cell(-110, 62, -147));
+  assert.deepEqual(plan().bank, [-110, 63, -146]);
+});
+
 test('rh786f: cross toward the flock when both river exits are walkable', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, air: 300,
