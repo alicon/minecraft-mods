@@ -1,5 +1,9 @@
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, clearPickupLeaves, quarryCraftingSupplies, WOOD_LOGS } from './expedition-home.mjs';
+import { openWorkbench } from './expedition-crafting.mjs';
+import {
+  breakVisible, clearPickupLeaves, FIELD_CAMP_WORK_END, packQuarryCraftingKit, placeBeside,
+  quarryCraftingSupplies, safeToLightShelter, WOOD_LOGS,
+} from './expedition-home.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
 const TABLE = 'minecraft:crafting_table';
@@ -7,6 +11,27 @@ const hasTable = stock => stock.slots.some(stack => stack.id === TABLE);
 const interrupted = result => result?.reason?.startsWith('interrupted:');
 const safeToPack = player => player?.inWorld && player.onGround && !player.dead && !player.inWater
   && !player.onFire && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
+
+// jcV6UD: use the first cobblestone from the climb before the wooden pick wears out.
+export async function upgradeScoutingPickaxe(action, craft, player, inventory) {
+  if (!(player.timeOfDay < FIELD_CAMP_WORK_END) || !safeToLightShelter(player)
+      || !inventory.slots.some(stack => stack.id === 'minecraft:cobblestone' && stack.count >= 3)
+      || inventory.slots.some(stack => stack.id.endsWith('_pickaxe') && stack.id !== 'minecraft:wooden_pickaxe')) return false;
+  const { needsTable, wood, planksNeeded } = quarryCraftingSupplies(inventory);
+  // Keep the planks for the bed, even if we need to make sticks first.
+  if (needsTable || wood < planksNeeded + 3) return false;
+  if (!await packQuarryCraftingKit(action, craft, { carriedOnly: true })) return false;
+  const table = await placeBeside(action, TABLE, { required: false });
+  if (!table) return false;
+  try {
+    if (!safeToPack(await action('observe')) || !await openWorkbench(action, table)) return false;
+    await craft('minecraft:stone_pickaxe', 1);
+    return true;
+  } finally {
+    await action('stop', { closeScreen: true });
+    await recoverWorkbench(action, table);
+  }
+}
 
 // P4crJa: a food search can take us well beyond camp before the first quarry.
 export async function packCampTableForForage(action, camp) {

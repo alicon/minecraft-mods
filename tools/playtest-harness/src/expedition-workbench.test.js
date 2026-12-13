@@ -1,6 +1,67 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('jcV6UD: turn mined cobblestone into a pick on the trail and save three planks for the bed', async () => {
+  const { upgradeScoutingPickaxe } = await import('./expedition-workbench.mjs');
+  const table = 'minecraft:crafting_table';
+  const stick = 'minecraft:stick';
+  const pick = 'minecraft:stone_pickaxe';
+  const slots = [
+    { slot: 0, id: table, count: 1 }, { slot: 1, id: stick, count: 1 },
+    { slot: 2, id: 'minecraft:oak_planks', count: 5 }, { slot: 3, id: 'minecraft:cobblestone', count: 3 },
+    { slot: 4, id: 'minecraft:wooden_pickaxe', count: 1, damage: 56, maxDamage: 59 },
+  ];
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+    position: { x: -1.5, y: 118, z: 40.5 }, timeOfDay: 9192, threats: [] };
+  const pos = [0, 118, 40];
+  let placed = false;
+  const crafted = [];
+  const inventory = () => ({ mainHand: placed ? undefined : slots[0], selectedSlot: 0,
+    slots: placed ? slots.slice(1) : slots });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+      case 'select_slot': return inventory();
+      case 'observe': return { ...player, crosshair: { pos, block: table } };
+      case 'get_blocks': return { cells: placed ? [{ x: 0, y: 118, z: 40, b: table }]
+        : [{ x: 0, y: 117, z: 40, b: 'minecraft:stone' }] };
+      case 'place_block':
+        assert.deepEqual(args.pos, pos);
+        placed = true;
+        return { placed: true, blockAtPos: table };
+      case 'interact_block': return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+      case 'look': return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, pos);
+        placed = false;
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, count) => {
+    crafted.push([item, count]);
+    if (item === stick) {
+      slots[2].count -= 2;
+      slots[1].count += 4;
+    } else {
+      assert.ok(placed);
+      slots.push({ slot: 5, id: pick, count: 1, maxDamage: 131 });
+    }
+  };
+  const upgrade = (state = player) => upgradeScoutingPickaxe(action, craft, state, inventory());
+  slots[2].count = 4;
+  assert.equal(await upgrade(), false);
+  slots[2].count = 5;
+  assert.equal(await upgrade({ ...player, timeOfDay: 13300 }), false);
+  assert.equal(await upgrade({ ...player, threats: [{ distance: 5, lineOfSight: true }] }), false);
+  assert.equal(await upgrade(), true);
+  assert.equal(placed, false);
+  assert.equal(slots[2].count, 3);
+  assert.equal(await upgrade(), false);
+  assert.deepEqual(crafted, [[stick, 4], [pick, 1]]);
+});
+
 test('SeQQkz keeps the active workbench break after the bridge reply expires', async () => {
   const { recoverWorkbench } = await import('./expedition-workbench.mjs');
   const pos = [66, 65, 128];

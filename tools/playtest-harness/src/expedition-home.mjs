@@ -84,7 +84,7 @@ const hasScoutingHealth = player => player.health > 4;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const WOOL_SCOUT_FINISH_FLOCK_ROUNDS = 32;
 const CAMP_WORK_END = 11_900;
-const FIELD_CAMP_WORK_END = 11_500;
+export const FIELD_CAMP_WORK_END = 11_500;
 // WOj3WP: gather timber within the same radius used to pack supplies at camp.
 const CAMP_SUPPLY_RADIUS = 12;
 const CAMP_FURNACE_HANDLING_TICKS = 200;
@@ -2771,7 +2771,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (!player?.inWorld || !player.position) throw new Error('The world closed during the wool search');
     assert.ok(!player.dead && hasScoutingHealth(player), 'Sheep search ran out of safe health');
     if (!player.onGround || player.inWater || player.onFire) pursuit = undefined;
-    if (await tendSupplies?.(player)) {
+    if (await tendSupplies?.(player, inventory)) {
       pursuit = undefined;
       continue;
     }
