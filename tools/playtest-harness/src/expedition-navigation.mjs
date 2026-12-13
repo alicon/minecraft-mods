@@ -632,8 +632,9 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   }));
   const overhead = at(x, y + 2, z);
   const ceiling = gap(overhead) ? [] : [[x, y + 2, z]];
-  if (ceiling.length && (!allowCeiling || !removable(overhead)
-      || protectedGround?.has(String(ceiling[0]))
+  // lzFZZl: leaves over the takeoff block can stop a jump just like leaves over the landing.
+  const canClearOverhead = LEAVES.test(overhead) || (allowCeiling && removable(overhead));
+  if (ceiling.length && (!canClearOverhead || protectedGround?.has(String(ceiling[0]))
       || exposed(x, z, [y + 2, y + 3]))) return null;
   const candidates = [];
   for (const [dx, dz] of CARDINAL) {
@@ -647,7 +648,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     // nyYWdZ: cut a single exposed sand or gravel cap, leaving the solid step under it.
     const skim = clear.length === 1 && clear[0] === y + 1 && foothold(support)
       && supportedLooseBlock(at, tx, y + 1, tz);
-    if (!clear.length || (!skim && !clear.every(height => removable(at(tx, height, tz))))) continue;
+    if ((!clear.length && !ceiling.length) || (!skim && !clear.every(height => removable(at(tx, height, tz))))) continue;
     if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
     if (exposed(tx, tz, [y, y + 1, y + 2, y + 3], skim ? y + 1 : undefined)) continue;
     candidates.push({ landing, clear: [...ceiling, ...clear.map(height => [tx, height, tz])] });
