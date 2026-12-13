@@ -93,7 +93,7 @@ export async function moveAwayFromEndCamp(action, player, shelter, routeHazards 
     { hazardsUseBlockCenters: true });
 }
 
-async function swimAwayFromHazards(action, player, danger) {
+export async function swimAwayFromHazards(action, player, danger, toward) {
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [9, 7, 9], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
@@ -102,6 +102,7 @@ async function swimAwayFromHazards(action, player, danger) {
   const passable = id => !id || /^minecraft:(?:air|cave_air|void_air)$/.test(id) || isWaterColumnBlock(id);
   const clearance = (x, z) => Math.min(...danger.map(hazard => hazardClearance(hazard, [x, player.position.y, z])));
   const [x, y, z] = here;
+  const remaining = (x, z) => toward ? Math.hypot(toward[0] + 0.5 - x, toward[2] + 0.5 - z) : 0;
   const canWade = player.inWater && hasDrySupport(at(x, y - 1, z));
   const current = [player.position.x, player.position.y, player.position.z];
   // kuC1Ms: prefer a stroke away from every overlapping hazard, but keep a way out if boxed in.
@@ -117,12 +118,15 @@ async function swimAwayFromHazards(action, player, danger) {
     }))
     .map(([tx, tz]) => ({
       x: tx + 0.5, z: tz + 0.5, clearance: clearance(tx + 0.5, tz + 0.5),
+      remaining: remaining(tx + 0.5, tz + 0.5),
       gainsOnAll: overlapping.every(hazard =>
         hazardClearance(hazard, [tx + 0.5, player.position.y, tz + 0.5]) > hazardClearance(hazard, current)),
       jump: !canWade || !isWaterColumnBlock(at(tx, y, tz)) || !hasDrySupport(at(tx, y - 1, tz)),
     }))
-    .filter(exit => saferHazardStep(danger, current, [exit.x, player.position.y, exit.z]))
-    .sort((a, b) => b.gainsOnAll - a.gainsOnAll || b.clearance - a.clearance);
+    .filter(exit => toward
+      ? exit.clearance >= 0 && exit.remaining < remaining(current[0], current[2])
+      : saferHazardStep(danger, current, [exit.x, player.position.y, exit.z]))
+    .sort((a, b) => a.remaining - b.remaining || b.gainsOnAll - a.gainsOnAll || b.clearance - a.clearance);
   const exit = exits[0];
   if (!exit) return false;
   const yaw = Math.atan2(player.position.x - exit.x, exit.z - player.position.z) * 180 / Math.PI;

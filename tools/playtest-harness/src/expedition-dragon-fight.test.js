@@ -221,6 +221,57 @@ test('a low incoming dragon sweep calls for a sidestep toward the island', async
     frame(17_979, [-10.71, 77.64, 26.02]), fountain), null);
 });
 
+test('a low dragon facing us after a long action is still a threat until we see its movement', async () => {
+  const { dragonSweepDodge } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: 15.85, y: 60, z: -15.99 } };
+  const frame = (tick, head, body, perched = false) => ({ tick, dragon: { uuid: 'original', perched,
+    parts: [{ name: 'head', id: 1, center: head }, { name: 'body', id: 2, center: body }] } });
+  const previous = frame(3952, [-7.65, 65.26, 0.73], [-1.73, 66.08, 1.76]);
+  const charge = frame(3986, [-0.76, 64.17, -9.51], [-6.46, 65.19, -7.63]);
+  const dodge = (current, prior = previous) => dragonSweepDodge(player, prior, current, [0, 59, 0]);
+  const plan = dodge(charge);
+  assert.deepEqual(plan.target, [18, 60, -9]);
+  assert.ok(plan.distance > 17 && plan.distance < 18);
+  assert.equal(dodge(frame(3986, [-6, 64, -8], [0, 65, -10])), null, 'facing away');
+  assert.equal(dodge(frame(3986, [0, 75, -10], [-6, 76, -8])), null, 'above');
+  assert.equal(dodge(frame(3986, [0, 64, -10], [-6, 65, -8], true)), null, 'perched');
+  assert.equal(dodge(frame(3986, [0, 64, -10], [0, 65, -4])), null, 'passing to the side');
+  assert.equal(dodge(charge, frame(3981, [3, 64, -11], [-3, 65, -9])), null, 'measured motion away');
+});
+
+test('y5nYbd: wade sideways before stopping to eat in the path of a charge', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true,
+    position: { x: 15.85, y: 60, z: -15.99 }, health: 17.8, food: 17, gameTime: 3986 };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const water = [15, 16].flatMap(x => [-16, -15].flatMap(z => [
+    { x, y: 59, z, b: 'minecraft:end_stone' }, { x, y: 60, z, b: 'minecraft:water' },
+  ]));
+  const moved = new Error('stepped clear');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:iron_sword', slot: 0 },
+      { id: 'minecraft:cooked_beef', slot: 4, count: 8 }] };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon' ? [
+      { uuid: 'dragon', perched: false, health: 168, parts: [
+        { name: 'head', id: 1, center: [-0.76, 64.17, -9.51] },
+        { name: 'body', id: 2, center: [-6.46, 65.19, -7.63] },
+      ] },
+    ] : [] };
+    if (name === 'get_blocks') return { cells: water };
+    if (name === 'move') {
+      assert.ok(args.forward && Math.abs(args.yaw) < 20, 'leave the flight path toward the island');
+      assert.ok(args.ticks <= 10);
+      throw moved;
+    }
+    assert.fail(`Unexpected ${name} before getting out of the way`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true, campShelter: [20, 60, 3] }),
+    error => error === moved);
+});
+
 test('an interrupted bow draw leaves the last arrow available for a later pass', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const bow = { id: 'minecraft:bow', slot: 1 };

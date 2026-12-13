@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
 import { hasDrySupport, hazardClearance } from './expedition-navigation.mjs';
-import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
+import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, swimAwayFromHazards, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { endWaterInReach, keepLandingBucketOnHotbar, refillEndBucket, swimOutOfEndRunoff, swimToEndBank } from './expedition-end-water.mjs';
 import { releaseSeatedCompanion } from './expedition-gear.mjs';
@@ -82,28 +82,39 @@ export function dragonReadyFlanks(fountain, start, radius, campShelter) {
 }
 
 export function dragonSweepDodge(player, previous, current, fountain) {
-  if (!previous || !current || previous.dragon.uuid !== current.dragon.uuid
-      || previous.dragon.perched || current.dragon.perched) return null;
-  const elapsed = current.tick - previous.tick;
-  if (elapsed < 2 || elapsed > 24) return null;
+  if (!current || current.dragon.perched) return null;
+  const elapsed = current.tick - previous?.tick;
+  const tracked = previous?.dragon.uuid === current.dragon.uuid && !previous?.dragon.perched
+    && elapsed >= 2 && elapsed <= 24;
   const { x, y, z } = player.position;
   for (const part of current.dragon.parts) {
     if (!['head', 'body', 'wing'].includes(part.name)) continue;
-    const prior = previous.dragon.parts.find(box => box.id === part.id);
-    if (!prior) continue;
-    const [dx, dy, dz] = part.center.map((coordinate, axis) => (coordinate - prior.center[axis]) / elapsed);
-    const speed = Math.hypot(dx, dz);
     const [px, py, pz] = part.center;
-    const horizontalRange = Math.hypot(px - x, pz - z);
-    if (speed < 0.35 || speed > 2.5 || horizontalRange > 24) continue;
-    const closest = ((x - px) * dx + (z - pz) * dz) / speed ** 2;
-    if (closest < 1 || closest > 23 || Math.abs(py + closest * dy - y - 1) > 6) continue;
-    const gap = Math.hypot(px + dx * closest - x, pz + dz * closest - z);
-    if (gap > 5.5) continue;
+    if (Math.hypot(px - x, pz - z) > 24) continue;
+    let dx, dy, dz;
+    if (tracked) {
+      const prior = previous.dragon.parts.find(box => box.id === part.id);
+      if (!prior) continue;
+      [dx, dy, dz] = part.center.map((coordinate, axis) => (coordinate - prior.center[axis]) / elapsed);
+    } else {
+      // y5nYbd: after a long action the dragon can have turned completely.
+      // Its body and head still show the lane of a low, head-on charge.
+      const body = partCenter(current.dragon, 'body');
+      if (part.name !== 'head' || !body) continue;
+      [dx, dy, dz] = [px - body[0], 0, pz - body[2]];
+    }
+    const speed = Math.hypot(dx, dz);
+    if (speed < 0.35 || (tracked && speed > 2.5)) continue;
+    const along = ((x - px) * dx + (z - pz) * dz) / speed;
+    const gap = Math.abs((x - px) * dz - (z - pz) * dx) / speed;
+    if (along <= 0 || gap > 5.5) continue;
+    const closest = along / speed;
+    if (tracked && (closest < 1 || closest > 23)) continue;
+    if (Math.abs(py + closest * dy - y - 1) > 6) continue;
     const [fx, , fz] = fountain;
     const options = [-1, 1].map(side => [x - side * 8 * dz / speed, y, z + side * 8 * dx / speed]);
     options.sort((a, b) => Math.hypot(a[0] - fx, a[2] - fz) - Math.hypot(b[0] - fx, b[2] - fz));
-    return { target: options[0].map(Math.floor), part: part.name, ticks: closest };
+    return { target: options[0].map(Math.floor), part: part.name, ...(tracked ? { ticks: closest } : { distance: along }) };
   }
   return null;
 }
@@ -499,6 +510,19 @@ export async function fightEndDragon(action, report, progress = {},
     const { x, y, z } = player.position;
     if (player.inWater && approachClouds.some(cloud => withinDragonBreath(cloud, [x, y, z]))
         && await retreatFromDragonThreat(action, player, approachClouds)) continue;
+    // Step clear before committing to a meal or waiting in the water.
+    if (dodge) {
+      const moved = player.inWater
+        ? await swimAwayFromHazards(action, player, routeHazards, dodge.target)
+        : await stepOut(action, player, [], dodge.target, 'surface', new Set(), undefined,
+          routeHazards.length ? routeHazards : undefined, 18, footing);
+      if (moved) {
+        await report('sweep_dodge', dodge);
+      } else {
+        await setTimeout(200);
+      }
+      continue;
+    }
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player,
       { camp: camp?.[0], clouds: approachClouds, returning: usedRefuge });
     if (sheltered) {
@@ -552,11 +576,7 @@ export async function fightEndDragon(action, report, progress = {},
       recovering = false;
       await report('health_recovered', { health: player.health });
     }
-    if (dodge && await stepOut(action, player, [], dodge.target, 'surface', new Set(), undefined, undefined, 18)) {
-      await report('sweep_dodge', dodge);
-      continue;
-    }
-    if (stopAfterRefuge || recovering || dodge) {
+    if (stopAfterRefuge || recovering) {
       await setTimeout(200);
       continue;
     }
