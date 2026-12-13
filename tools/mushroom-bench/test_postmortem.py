@@ -138,6 +138,20 @@ class PostmortemTests(unittest.TestCase):
         self.assertIn(report['findings'][0]['kind'], {'cycle', 'hollow-arrival'})
         self.assertGreaterEqual(report['findings'][0]['seconds'], 15)
 
+    def test_swimming_to_the_far_shore_is_progress_but_paddling_in_place_is_not(self):
+        def moves(points):
+            return [{'at': at(i), 'action': 'move', 'args': {'forward': True, 'jump': i % 2 == 0},
+                     'observation': {'player': {'position': [x, 62 + i % 2, z]}}}
+                    for i, (x, z) in enumerate(points)]
+        # GqAzXB: the player crosses the river, turns and follows the opposite bank.
+        crossing = [(-99 + i, -275) for i in range(20)] + [(-79, -275 - 1.75 * i) for i in range(18)]
+        self.assertNotIn('cycle', kinds(run(moves(crossing))))
+        pinned = [crossing[-1]] * 24
+        report = run(moves(crossing + pinned))
+        stuck = next(item for item in report['findings'] if item['kind'] == 'cycle')
+        self.assertGreaterEqual(stuck['start'], at(len(crossing) - 1))
+        self.assertIn('cycle', kinds(run(moves([(0, 0), (4, 0), (4, 4), (0, 4)] * 8))))
+
     def test_repeating_with_progress_is_not_a_cycle(self):
         rows = []
         for i in range(10):
