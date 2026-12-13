@@ -1273,7 +1273,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const dropCanopy = leaveCanopy ?? defaultDropCanopy;
   const onCanopy = dropCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
     && cell.y === y - 1 && canopyPattern.test(cell.b));
-  if (onCanopy && await dropCanopy(player)) return true;
+  // PCUAli: walk toward a level or higher sighting before cutting the branch beneath us.
+  const crossCanopy = destination?.[1] >= y;
+  if (onCanopy && !crossCanopy && await dropCanopy(player)) return true;
   // hIKsI8, O0VC9i: take a clear level line across open scouting ground in one walk.
   const smoothWalk = destination ? preferredGround === 'surface' && !avoidOverheadCover
     : preferredGround === 'timber' || preferPasture;
@@ -1395,6 +1397,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (!avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
   }
   if (!pos && requireStoneFace) return false;
+  if (!pos && onCanopy && crossCanopy && await dropCanopy(player)) return true;
   // dDbZhw: when the canopy has no safe drop here, walk across it to a checked landing.
   if (!pos && leaveCanopy && onCanopy && !exactTargets && !volume.stats?.unloadedChunks) {
     pos = dryWaypoint(volume.cells, center, visited, destination, undefined, rejectedSteps, avoid, undefined, {
