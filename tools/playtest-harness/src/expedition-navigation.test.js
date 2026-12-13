@@ -14176,6 +14176,19 @@ test('a skeleton hit during a short retreat forces a new observation before scou
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
 });
 
+test('DS6o5F: eat a spare meal in cover before the next hit stops the wool search', async () => {
+  const { canPauseForHealingMeal, spareExpeditionMeal } = await import('./expedition-home.mjs');
+  const pillager = { type: 'minecraft:pillager', distance: 14.4, lineOfSight: false };
+  const player = { inWorld: true, onGround: true, health: 17, maxHealth: 20, food: 17, threats: [pillager] };
+  const meal = count => spareExpeditionMeal({ slots: [{ id: 'minecraft:mutton', count, slot: 4 }] });
+  assert.equal(canPauseForHealingMeal(player), true);
+  assert.equal(meal(4), 'minecraft:mutton');
+  assert.equal(meal(1), undefined, 'keep the last meal for Mushroom');
+  assert.equal(canPauseForHealingMeal({ ...player, threats: [{ ...pillager, lineOfSight: true }] }), false);
+  assert.equal(canPauseForHealingMeal({ ...player, food: 18 }), false);
+  assert.equal(canPauseForHealingMeal({ ...player, health: 20 }), false);
+});
+
 test('Qnvjhi: a wounded scout waits until the skeleton loses its shot to eat', async () => {
   const { canPauseForHealingMeal } = await import('./expedition-home.mjs');
   const skeleton = { id: 3092, type: 'minecraft:skeleton', distance: 9.2, lineOfSight: true };

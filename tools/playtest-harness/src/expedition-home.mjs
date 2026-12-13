@@ -357,7 +357,8 @@ function isOverworldEnderman(player, threat) {
 export function canPauseForHealingMeal(player) {
   // Qnvjhi and Ird359: finish the extended retreat before stopping to eat.
   return player?.inWorld && !player.dead && !player.screen
-    && player.health < 16 && player.food < 18 && player.onGround && !player.inWater
+    // DS6o5F: take the safe chance to regenerate before getting hurt again.
+    && player.health < (player.maxHealth ?? 20) && player.food < 18 && player.onGround && !player.inWater
     && !player.threats?.some(threat => threat.distance <= 6
       || (threat.distance <= EXTENDED_RETREAT_DISTANCE && (isOverworldEnderman(player, threat)
         || (threat.lineOfSight !== false && isRangedThreat(threat)))));
