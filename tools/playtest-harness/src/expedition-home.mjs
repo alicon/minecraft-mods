@@ -2479,7 +2479,8 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
 
 export async function leaveSearchedShore(action, player, acceptBank, toward, survey) {
   const start = feet(player);
-  const terrain = survey ?? await action('get_blocks', { center: start, size: [23, 9, 23], format: 'json' });
+  // ve9qXp: survey the same depth and reach before stepping off as during a swim.
+  const terrain = survey ?? await action('get_blocks', { center: start, size: [35, 13, 35], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
   const water = new Set(terrain.cells.filter(({ b }) => isWaterColumnBlock(b))
     .map(({ x, y, z }) => String([x, y, z])));
