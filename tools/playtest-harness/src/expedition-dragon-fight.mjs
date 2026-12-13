@@ -194,7 +194,7 @@ export function breathBlocksWalk(player, target, clouds) {
   });
 }
 
-export function perchApproach(player, head, fountain, clouds) {
+export function perchApproach(player, head, fountain, clouds, campShelter) {
   const [hx, hy, hz] = head.center;
   const [fx, , fz] = fountain;
   const dx = hx - fx - 0.5;
@@ -202,6 +202,14 @@ export function perchApproach(player, head, fountain, clouds) {
   const length = Math.hypot(dx, dz) || 1;
   const stance = [Math.floor(hx + 1.3 * dx / length), Math.floor(hy - 1.4), Math.floor(hz + 1.3 * dz / length)];
   if (!breathBlocksWalk(player, stance, clouds)) return { target: stance, waiting: false };
+
+  // dgrMYJ: when the mouth is covered, walk around the cloud to the body.
+  // Only detour through surveyed ground when the cloud boundaries are known.
+  if (clouds.every(cloud => Number.isFinite(cloud.radius))) {
+    const rim = dragonReadyFlanks(fountain, player, 3, campShelter).find(([x, y, z]) =>
+      !clouds.some(cloud => withinDragonBreath(cloud, [x + 0.5, y, z + 0.5])));
+    if (rim) return { target: rim, waiting: false };
+  }
 
   // Move to a clear flank while the breath covers striking distance.
   const here = feet(player);
@@ -478,8 +486,8 @@ export async function fightEndDragon(action, report, progress = {},
     }
     const approachClouds = [...recentBreath.values()];
     const camp = campShelter ? [endCampHazard(campShelter, player.position.y)] : undefined;
-    const swimHazards = camp ? [...approachClouds, ...camp] : approachClouds;
-    if (player.inWater && await swimOutOfEndRunoff(action, player, swimHazards)) continue;
+    const routeHazards = camp ? [...approachClouds, ...camp] : approachClouds;
+    if (player.inWater && await swimOutOfEndRunoff(action, player, routeHazards)) continue;
     const danger = await dragonBreathThreat(action, clouds, player.position);
     if (danger) {
       await retreatFromDragonThreat(action, player, danger, {
@@ -553,7 +561,7 @@ export async function fightEndDragon(action, report, progress = {},
       continue;
     }
     if (player.inWater && player.gameTime >= refugeUntil && await swimToEndBank(action, player, {
-      allows: target => !breathBlocksWalk(player, target, swimHazards),
+      allows: target => !breathBlocksWalk(player, target, routeHazards),
     })) continue;
     // The bridge lists neutral Endermen alongside active threats. The water
     // route looks down, so only an Enderman that attacked interrupts it.
@@ -649,7 +657,7 @@ export async function fightEndDragon(action, report, progress = {},
         await setTimeout(130);
         continue;
       }
-      const approach = perchApproach(player, head, fountain, approachClouds);
+      const approach = perchApproach(player, head, fountain, approachClouds, campShelter);
       if (!approach.target) {
         if (player.pitch < 30) await action('look', { pitch: 50 });
         await setTimeout(350);
@@ -658,7 +666,8 @@ export async function fightEndDragon(action, report, progress = {},
       if (!approach.waiting && player.mainHand?.id !== weapon) await hold(action, weapon);
       visited.push(feet(player));
       const moved = await stepOut(action, player, visited.slice(-24), approach.target,
-        approach.waiting ? 'surface' : 'elevation', rejected, undefined, camp, 26, footing);
+        approach.waiting ? 'surface' : 'elevation', rejected, undefined,
+        routeHazards.length ? routeHazards : undefined, 26, footing);
       if (moved && approach.waiting) await report('perch_flank', { target: approach.target });
       continue;
     }
