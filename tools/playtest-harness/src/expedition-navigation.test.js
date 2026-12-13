@@ -20451,3 +20451,22 @@ test('quarry exit follows stairs after arriving under the landing (unzkYP)', asy
   assert.ok(await climbQuarry(action, exit));
   assert.deepEqual(moves, [exit, ...route]);
 });
+
+test('ysGHCm: finish the surveyed drop onto a village path while scouting for stone', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 17.5, y: 76, z: -17.5 } };
+  const landing = [17, 75, -19];
+  const volume = { cells: [cell(17, 75, -18), cell(17, 74, -19, 'dirt_path')] };
+  const arrivals = [];
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landing);
+      return { arrived: true, position: [17.5, 75.94, -18.38] };
+    }
+    assert.equal(name, 'observe');
+    return { ...player, position: { x: 17.49, y: 74.9375, z: -18.86 } };
+  };
+  assert.equal(await stepOut(action, player, [], undefined, 'stone', undefined, undefined, undefined, 90,
+    { volume, exactTargets: [landing], onDryArrival: at => arrivals.push(at) }), true);
+  assert.deepEqual(arrivals, [[17.49, 74.9375, -18.86]]);
+});
