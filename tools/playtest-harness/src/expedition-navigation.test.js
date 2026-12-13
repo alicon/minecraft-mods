@@ -19756,3 +19756,29 @@ test('NGKY9G: leave the line between pursuers and another bear across open ice',
   };
   assert.equal(await giveBearsSpace(action, player, [], new Set(), undefined, entities), true);
 });
+
+test('8Dpp8z: step into a solid trunk before retracing a canopy branch', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, position: { x: 62.54, y: 71, z: -1.58 }, onGround: true, health: 20 };
+  const here = [62, 71, -2];
+  const back = [61, 71, -2];
+  const cells = [cell(61, 70, -2, 'oak_log'), cell(62, 70, -2, 'oak_log'),
+    ...[69, 70, 71, 73].map(y => cell(63, y, -2, 'oak_log'))];
+  const actions = [];
+  let current = player;
+  const scout = () => stepOut(async (name, args) => {
+    if (name === 'observe') return current;
+    if (name === 'get_blocks') return { cells: cells.filter(c => c.y !== 71) };
+    if (name === 'go_to') current = { ...player, position: { x: 63.5, y: 71, z: -1.5 } };
+    actions.push([name, args.pos]);
+    return { broken: true, arrived: true, position: [63.5, 71, -1.5] };
+  }, player, [here, back, here, back, here], [124.82, 69, 1.23], undefined, new Set(), undefined, undefined, 90,
+  { volume: { cells }, leaveCanopy: async () => false });
+  assert.ok(await scout());
+  assert.deepEqual(actions, [['break_block', [63, 71, -2]], ['go_to', [63, 71, -2]]]);
+  actions.length = 0;
+  current = player;
+  cells.push(cell(63, 72, -2, 'oak_log'));
+  await scout();
+  assert.ok(!actions.some(([name]) => name === 'break_block'));
+});
