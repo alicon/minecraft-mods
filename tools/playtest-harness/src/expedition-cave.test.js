@@ -155,3 +155,33 @@ test('cave expedition steps closer when the entrance stay cue misses', async () 
   assert.deepEqual(walks, [closer, camp, caveEntrance]);
   assert.equal(sitting, true);
 });
+
+test('OLflpf: leave half the native cave clock for the climb back to Mushroom', async () => {
+  const { runCaveExpedition } = await import('./expedition-cave.mjs');
+  const camp = [0, 124, 0];
+  const cells = [0, 1, 2, 3].map(x => ({ x, y: 123 - x, z: 0, b: 'minecraft:stone' }));
+  const walks = [];
+  let here = camp;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [{ uuid: 'original', sitting: true }] };
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+        position: { x: here[0] + 0.5, y: here[1], z: 0.5 },
+        gameTime: 81_000 + ([0, 5_451][walks.length] ?? 12_000),
+      };
+      case 'go_to':
+        here = args.pos;
+        walks.push(here);
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const quiet = async () => {};
+  let result;
+  await runCaveExpedition(action, { camp, dog: 'original', targetY: -47 }, quiet, quiet, score => { result = score; });
+  assert.deepEqual(walks, [[1, 123, 0], [2, 122, 0], [1, 123, 0], camp]);
+  assert.deepEqual(result, { minimumY: 122, turnback: 'time to climb back' });
+});

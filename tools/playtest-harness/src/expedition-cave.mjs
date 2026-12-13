@@ -116,6 +116,9 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
     return remaining ? 'hostile mob blocking the passage' : '';
   }
 
+  // OLflpf: a high entrance can take more steps than a low one. Reserve half
+  // of ExpeditionCaveClientScenario.MAX_TICKS for the climb back to Mushroom.
+  const turnAt = (await action('observe')).gameTime + 24_000 / 2;
   await narrate('Objective', 'Scout the surface for a cave entrance or ravine');
   // SZM2Nv: ask Mushroom to stay while he's close, before surveying the descent.
   const stayed = (await campDog(8))?.sitting || await askCompanionToStay(action, dog);
@@ -130,7 +133,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       assert.ok(await move(current, next), 'Could not follow the surveyed cave mouth');
       current = next;
     }
-    for (let step = 0; step < 170; step++) {
+    for (let step = 0; ; step++) {
       let player = await action('observe');
       if (!player?.inWorld || player.health < 10 || player.onFire) {
         turnback = 'player needs a safe exit';
@@ -139,6 +142,10 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       if (player.inWater) {
         turnback = 'water entered the route';
         await swimToDryGround(action, player, false, current);
+        break;
+      }
+      if (player.gameTime >= turnAt) {
+        turnback = 'time to climb back';
         break;
       }
       if (!await returnToCaveMark(action, current, player)) {
