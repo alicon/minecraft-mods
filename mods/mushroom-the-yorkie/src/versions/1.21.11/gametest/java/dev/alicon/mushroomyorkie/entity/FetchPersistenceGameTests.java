@@ -409,6 +409,11 @@ public final class FetchPersistenceGameTests {
 		ChaseReturnGroundScenarios.returnsGraduallyWithoutJump(helper, false);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 240)
+	public void regroupsBeforeTakingAnotherScent(GameTestHelper helper) {
+		FireEscapeScenarios.regroupsBeforeTakingAnotherScent(helper);
+	}
+
 	/** Mushroom escapes an advancing fire front without contact and regroups when the owner moves clear. */
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 240)
 	public void escapesFireFrontAndRegroups(GameTestHelper helper) {

@@ -9,6 +9,7 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.player.Player;
 
 final class StructureScentGoal extends Goal {
+	private static final int REGROUP_TICKS = 20;
 	private static final int CELEBRATE_TICKS = 80;
 	private static final int NEARBY_SEARCH_INTERVAL_TICKS = 40;
 	private static final int ROOM_PATH_FAILURE_LIMIT = 5;
@@ -33,6 +34,7 @@ final class StructureScentGoal extends Goal {
 	private int celebrateTicks;
 	private boolean completed;
 	private boolean rejoiningOwner;
+	private long togetherSince;
 	private boolean waitingOnCloseLead;
 	private boolean deferSearchUntilOwnerIsClose;
 
@@ -103,13 +105,26 @@ final class StructureScentGoal extends Goal {
 
 	void rejoinBeforeLeading() {
 		this.rejoiningOwner = true;
+		this.togetherSince = -1;
 	}
 
 	private boolean canSniff(ServerLevel level, Player owner) {
-		// Reach the owner after a swim or fire escape before following another scent.
-		this.rejoiningOwner = MushroomYorkieStateQueries.isWetForSitting(this.yorkie)
-				|| this.rejoiningOwner && this.yorkie.distanceTo(owner) > MushroomTrailFollowingGoal.FOLLOW_DISTANCE;
-		return !this.rejoiningOwner && StructureScentEligibility.canSniff(level, this.yorkie, this.config);
+		// NITMW6: crossing paths during an escape is not a reunion. Stay together for a second.
+		if (MushroomYorkieStateQueries.isWetForSitting(this.yorkie)) {
+			this.rejoinBeforeLeading();
+			return false;
+		}
+		if (this.rejoiningOwner) {
+			if (this.yorkie.distanceTo(owner) > MushroomTrailFollowingGoal.FOLLOW_DISTANCE) {
+				this.togetherSince = -1;
+				return false;
+			}
+			long now = level.getGameTime();
+			if (this.togetherSince < 0) this.togetherSince = now;
+			if (now - this.togetherSince < REGROUP_TICKS) return false;
+			this.rejoiningOwner = false;
+		}
+		return StructureScentEligibility.canSniff(level, this.yorkie, this.config);
 	}
 
 	@Override
