@@ -1340,6 +1340,27 @@ test('a ring of harmless ground cover leaves the wool scout a way out (69H4fr)',
   for (const type of ['sweet_berry_bush', 'wither_rose', 'cactus']) assert.equal(route(type), null, type);
 });
 
+test('D4s8ns: a post across the ravine is out of reach even at the same height', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const post = [-75, 71, -42];
+  const tree = [-52, 104, -38];
+  const player = { x: -68.5, y: 72, z: -23.5 };
+  const cache = new Map();
+  const columns = [];
+  const action = async (name, { center }) => {
+    assert.equal(name, 'get_blocks');
+    columns.push(center);
+    return { cells: center[0] === post[0] ? [
+      ...[71, 72, 73].map(height => cell(-75, height, -42, 'dark_oak_log')),
+      cell(-75, 74, -42, 'dark_oak_planks'), cell(-75, 81, -42, 'terracotta'),
+    ] : [cell(...tree, 'oak_log'), cell(-52, 105, -38, 'oak_leaves')] };
+  };
+  assert.deepEqual(await chooseDistantStarterLog(action, [post, tree], player, cache), tree);
+  assert.equal(await chooseDistantStarterLog(action, [[-75, 73, -42]], player, cache), undefined);
+  assert.deepEqual(await chooseDistantStarterLog(action, [post], { x: -73.5, y: 71, z: -41.5 }, cache), post);
+  assert.equal(columns.length, 2);
+});
+
 test('starter scouting skips a mineshaft support and keeps the lower hillside tree', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const player = { x: -469, y: 67, z: -114 };
@@ -1358,7 +1379,8 @@ test('starter scouting skips a mineshaft support and keeps the lower hillside tr
   const surveyedCaps = new Map();
   assert.deepEqual(await chooseDistantStarterLog(action, [tree, post], player, surveyedCaps), tree);
   assert.deepEqual(await chooseDistantStarterLog(action, [post], player, surveyedCaps), undefined);
-  assert.deepEqual(await chooseDistantStarterLog(action, [post], { ...player, y: 39 }, surveyedCaps), post);
+  assert.equal(await chooseDistantStarterLog(action, [post], { ...player, y: 39 }, surveyedCaps), undefined);
+  assert.deepEqual(await chooseDistantStarterLog(action, [post], { x: -462, y: 39, z: -99 }, surveyedCaps), post);
   assert.deepEqual(surveys, [[-461, 46, -99], [-483, 67, -96]]);
 });
 
