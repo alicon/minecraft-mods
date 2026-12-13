@@ -22,7 +22,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -3615,8 +3615,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const retraced = ascent.stalled >= 3 && recent.slice(0, -1).some(tile => String(tile) === String(here));
         if (!climbed && (retraced || !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected,
           undefined, lastRetreat, 90, { avoidNearbyMobs: true }))) {
-          const cut = !retraced && await cutScoutingFoothold(action, await action('observe'), ascent);
-          if (!cut && ascent.stalled >= 3) {
+          // cs4xNN: when neither walking nor cutting gets us up, try the blocks in hand.
+          const advanced = (!retraced && await cutScoutingFoothold(action, await action('observe'), ascent))
+            || await climbWithEarth(action, await action('observe'));
+          if (!advanced && ascent.stalled >= 3) {
             // xBFx7v: before abandoning an uphill tree, check for a walkable bank closer to it.
             if (!ascent.returning && await crossToFreshBank(await action('observe'), ascent.anchor)) {
               ascent = undefined;
