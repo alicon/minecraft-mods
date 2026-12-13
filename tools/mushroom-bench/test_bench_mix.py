@@ -1,6 +1,7 @@
 from collections import Counter
 from concurrent.futures import CancelledError
 import fcntl
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -16,6 +17,49 @@ from worker import admit_workers
 
 
 class WorkMixTest(unittest.TestCase):
+    def test_staging_a_new_bridge_does_not_change_the_default_or_trust_a_filename(self):
+        from bench import native_bridge
+
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            runtime = home / 'mac-runtime'
+            (runtime / 'staged').mkdir(parents=True)
+            installed = runtime / 'mc-agent-mcp-installed.jar'
+            installed.write_bytes(b'live')
+            candidate = runtime / 'staged/mc-agent-mcp-candidate.jar'
+            candidate.write_bytes(b'candidate')
+            digest = sha256(candidate)
+            self.assertEqual(native_bridge(home), installed)
+            self.assertEqual(native_bridge(home, digest), candidate)
+            candidate.write_bytes(b'different')
+            self.assertIsNone(native_bridge(home, digest))
+
+    def test_linux_smoke_uses_the_exact_staged_bridge_and_rejects_an_old_runtime(self):
+        from gate_runtime import prepare_linux_revisions
+
+        current, staged = 'a' * 64, 'b' * 64
+        base = dict(bridge='/bin/installed.jar', bridge_sha256=current, node='/node', node_sha256='c' * 64)
+        original = dict(archive_sha256='zip', bridge_sha256=current)
+        with TemporaryDirectory() as folder, patch('gate_runtime.LinuxBenchmark') as linux, \
+                patch('gate_runtime.snapshot') as snapshot:
+            home = Path(folder)
+            write_json(home / 'dads-beast/pool-config.json', {'linux_benchmark': {}})
+            archive = home / 'source.zip'
+            archive.write_bytes(b'zip')
+            snapshot.return_value = archive, 'zip'
+            worker = linux.return_value
+            worker.root = Path('/bench')
+            worker.runner = worker.root / 'linux_job.py'
+            worker.command.return_value = json.dumps(base)
+            worker.worker.side_effect = [None, {**original, 'bridge_sha256': staged}, original, original]
+            prepare_linux_revisions(home, 'live', ['candidate'], bridge_sha256=staged)
+            args = worker.command.call_args.args
+            self.assertEqual(args[args.index('--bridge') + 1], f'/bench/bin/mc-agent-mcp-{staged}.jar')
+            self.assertEqual(args[args.index('--bridge-sha256') + 1], staged)
+            with self.assertRaisesRegex(ValueError, 'pinned inputs'):
+                prepare_linux_revisions(home, 'live', ['stale'], bridge_sha256=staged)
+            prepare_linux_revisions(home, 'live', ['ordinary'])
+
     def test_mac_admission_waits_for_a_complete_sample_after_inspection_timeout(self):
         with TemporaryDirectory() as folder:
             pool = Path(folder)

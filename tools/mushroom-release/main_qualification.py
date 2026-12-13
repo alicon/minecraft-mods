@@ -196,6 +196,22 @@ def native_slot(home, lane):
             marker.unlink()
 
 
+def bridge_digest(revision, files, installed):
+    """A new patch stack needs a staged build bound to the candidate's exact Git tree."""
+    patches = 'tools/playtest-harness/patches'
+    lock = 'tools/playtest-harness/bridge.json'
+    if lock not in files:
+        if any(path.startswith(f'{patches}/mc-agent-mcp-') for path in files):
+            raise ValueError('Rebuild the native bridge and update bridge.json for the changed patches')
+        return installed
+    build = json.loads(release.git('show', f'{revision}:{lock}', text=True))
+    tree = release.git('rev-parse', f'{revision}:{patches}', text=True).strip()
+    digest = build.get('jar_sha256') if isinstance(build, dict) else None
+    if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest) or build.get('patch_tree') != tree:
+        raise ValueError('bridge.json must identify the exact patch tree and compiled JAR')
+    return digest
+
+
 def qualify_native(home, directory, lane, base, revision, files, checks):
     from bench import DEFINITIONS, installed_walk_profile, native_bridge
     from bet_selection import exact_java_canary
@@ -203,10 +219,6 @@ def qualify_native(home, directory, lane, base, revision, files, checks):
     from forward_pass import evidence
     from ladders import load_practice_catalog
 
-    # The launcher uses a separately compiled MCP jar. Ordinary main changes
-    # inherit it. A patch-stack change needs matching native bridge evidence.
-    if any(path.startswith('tools/playtest-harness/patches/mc-agent-mcp-') for path in files):
-        raise ValueError('A changed external MCP patch stack needs a qualified native bridge artifact')
     catalog = load_practice_catalog(home, 'mac', 3,
                                     {row['id']: row for row in release.load(DEFINITIONS)})
     rung = smoke_rung(files, catalog.definitions)
@@ -215,9 +227,10 @@ def qualify_native(home, directory, lane, base, revision, files, checks):
     if case is None:
         raise ValueError(f'No prepared public start for {rung}')
     profile = installed_walk_profile(home, lane)
-    bridge = native_bridge(home, profile.get('bridge_sha256'))
+    digest = bridge_digest(revision, files, profile.get('bridge_sha256'))
+    bridge = native_bridge(home, digest)
     if bridge is None:
-        raise ValueError('The installed native bridge is missing')
+        raise ValueError(f'The native bridge {digest} is missing or does not match its checksum')
     baritone = profile.get('baritone_sha256')
     jar = home / 'mac-runtime' / f'baritone-{baritone}.jar' if baritone else None
     gate = {'base': base, 'prepared_ladder': {'version': 3}, 'bridge_sha256': release.sha(bridge),

@@ -359,6 +359,8 @@ def native_bridge(qa_home, expected=None):
     jars = sorted((qa_home / 'mac-runtime').glob('mc-agent-mcp-*.jar'),
                   key=lambda path: path.stat().st_mtime_ns, reverse=True)
     if expected:
+        # Only an explicit digest can select a pre-release JAR. Standing play still sees the installed version.
+        jars.extend((qa_home / 'mac-runtime/staged').glob('mc-agent-mcp-*.jar'))
         return next((jar for jar in jars if sha256(jar) == expected), None)
     return jars[0] if jars else None
 
