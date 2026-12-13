@@ -1,0 +1,32 @@
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -207,0 +208,2 @@
++		Vec3 landing = landingPoint(p);
++		if (landing == null) return false;
+@@ -210 +212,4 @@
+-		p.setXRot(90);
++		float previousYaw = p.getYRot();
++		Vec3 aim = landing.subtract(p.getEyePosition());
++		if (aim.horizontalDistance() > 0) p.setYRot((float) Math.toDegrees(Math.atan2(-aim.x, aim.z)));
++		p.setXRot((float) Math.toDegrees(Math.atan2(-aim.y, aim.horizontalDistance())));
+@@ -214 +219 @@
+-					|| block.getDirection() != Direction.UP) return false;
++					|| block.getDirection() != Direction.UP || Math.abs(block.getLocation().y - landing.y) > 0.001) return false;
+@@ -220,0 +226 @@
++			p.setYRot(previousYaw);
+@@ -223,0 +230,15 @@
++	}
++
++	// 1GFPhj: the first block to catch our feet can be higher than the floor below our eyes.
++	private static Vec3 landingPoint(LocalPlayer p) {
++		Vec3 eye = p.getEyePosition();
++		double edge = p.getBbWidth() * 0.5 - 0.0001;
++		Vec3 best = null;
++		for (int i = 0; i < 5; i++) {
++			Vec3 from = i == 0 ? eye : eye.add((i & 1) == 0 ? -edge : edge, 0, i <= 2 ? -edge : edge);
++			var hit = p.level().clip(new ClipContext(from, from.add(0, -p.blockInteractionRange(), 0),
++					ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
++			if (hit.getType() == HitResult.Type.BLOCK && hit.getDirection() == Direction.UP
++					&& (best == null || hit.getLocation().y > best.y)) best = hit.getLocation();
++		}
++		return best;

@@ -289,8 +289,9 @@ final class ExpeditionEndCrystalClientScenario {
 		Files.writeString(status.resolveSibling("end-crystal-companion"), camp.dogId().toString());
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
-		if (duelOnly && "1".equals(System.getenv("MUSHROOM_EXPEDITION_FALL_ONLY"))) {
-			verifyWaterLanding(context, server, ownerId, status, camp, liveView);
+		String fall = System.getenv("MUSHROOM_EXPEDITION_FALL_ONLY");
+		if (duelOnly && ("1".equals(fall) || "ledge".equals(fall))) {
+			ExpeditionWaterLanding.verify(context, server, ownerId, status, camp, liveView, "ledge".equals(fall));
 			return;
 		}
 		if (duelOnly && "1".equals(System.getenv("MUSHROOM_EXPEDITION_REFUGE_ONLY"))) {
@@ -431,43 +432,6 @@ final class ExpeditionEndCrystalClientScenario {
 		});
 		if (!"finished".equals(Files.readString(status))) throw new AssertionError("The client did not confirm the Enderman refuge");
 		context.takeScreenshot("expedition-survival-enderman-refuge");
-	}
-
-	private static void verifyWaterLanding(ClientGameTestContext context, TestServerContext server, UUID ownerId,
-			Path status, GeneratedCamp camp, boolean liveView) throws IOException {
-		for (int tick = 0; tick < 200 && !"fall-ready".equals(Files.readString(status)); tick += 5) {
-			if ("failed".equals(Files.readString(status))) break;
-			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
-			context.waitTicks(5);
-		}
-		if (!"fall-ready".equals(Files.readString(status))) throw new AssertionError("The bucket reflex was not armed");
-		int bucketsBefore = server.computeOnServer(minecraft -> {
-			var owner = minecraft.getPlayerList().getPlayer(ownerId);
-			var end = minecraft.getLevel(Level.END);
-			var start = camp.start();
-			// Reproduce the landing window from the recorded dragon launch with vanilla gravity.
-			owner.teleportTo(end, start.getX() + 0.5, start.getY() + 110, start.getZ() + 0.5, Set.of(), 0, 0, false);
-			return owner.getInventory().countItem(Items.WATER_BUCKET);
-		});
-		for (int tick = 0; tick < 300 && !"finished".equals(Files.readString(status)); tick += 5) {
-			if ("failed".equals(Files.readString(status))) break;
-			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
-			context.waitTicks(5);
-		}
-		server.runOnServer(minecraft -> {
-			var owner = minecraft.getPlayerList().getPlayer(ownerId);
-			var end = minecraft.getLevel(Level.END);
-			if (bucketsBefore < 1 || !owner.isAlive() || owner.getHealth() < 15
-					|| owner.getInventory().countItem(Items.WATER_BUCKET) != bucketsBefore - 1
-					|| !end.getBlockState(camp.start()).is(Blocks.WATER) || !end.getFluidState(camp.start()).isSource()
-					|| !(end.getEntity(camp.dogId()) instanceof MushroomYorkieEntity dog) || !dog.isAlive()
-					|| dog.getHealth() < camp.dogHealth()) {
-				throw new AssertionError("Expected the native bucket landing to save the player and leave the original dog unharmed");
-			}
-			System.out.printf("Expedition native water landing passed: health=%.2f dog=%s%n", owner.getHealth(), dog.getUUID());
-		});
-		if (!"finished".equals(Files.readString(status))) throw new AssertionError("The client did not observe the water landing");
-		context.takeScreenshot("expedition-survival-dragon-water-landing");
 	}
 
 	private static UUID beginDuel(TestServerContext server, GeneratedCamp camp, Set<UUID> crystals) {
