@@ -162,13 +162,15 @@ export async function runDeepDive(action, report, narrate, mark) {
   try {
     await narrate('Objective', 'DIVE · enter from the pier and check where Mushroom goes');
     const descending = profile === 'currents';
-    const descent = descending ? [down[0], floor + 4, down[2]] : work;
+    // xNJLSN: the column keeps pulling while we turn. Leave room for a full stroke across it.
+    const descent = descending ? [down[0], floor + 10, down[2]] : work;
     entered = await reach(descending ? [down[0], surface - 1, down[2]] : entry,
       { horizontalOnly: !descending, descending, pulses: 18 });
     const submerged = await observe();
     entered ||= submerged.inWater;
     if (!entered) throw new Error('Could not enter the native dive lane');
     assert.ok(await reach(descent, { descending }), 'Could not safely reach the ocean floor');
+    if (descending) await swimPulse(action, work, await observe(), true);
     assert.ok(await reach(work), 'Could not line up with the wreck and ruin');
     if (profile === 'wreck') {
       assert.ok(await tryProbe(door), 'The Java door did not place underwater');
