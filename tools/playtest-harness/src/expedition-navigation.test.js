@@ -866,7 +866,11 @@ test('n36L2I: use carried dirt to reach a supported shelf before retracing the b
 test('J8zW0P: build up from below when the only uphill step just led back here', () =>
   checkBankClimb([[-69, 72, -24], [-68, 73, -24]], [cell(-68, 72, -24)]));
 
-async function checkBankClimb(trail, bank) {
+test('mEXjGQ: finish a climb with sand only on a supported bank', () =>
+  checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24), cell(-69, 70, -24, 'stone')],
+    ['dirt', 'red_sand', 'red_sand', 'sand']));
+
+async function checkBankClimb(trail, bank, blocks = Array(4).fill('dirt')) {
   const { stepOut } = await import('./expedition-home.mjs');
   const { scoutingPillarExit } = await import('./expedition-navigation.mjs');
   const start = [-69, 72, -24];
@@ -879,22 +883,28 @@ async function checkBankClimb(trail, bank) {
   assert.equal(route([cell(-70, 74, -24, 'gravel')]), undefined, 'no support below loose gravel');
   assert.equal(route([cell(-69, 76, -24, 'sand')]), undefined, 'no falling block overhead');
   assert.equal(route([cell(-70, 73, -24, 'water')]), undefined);
-  let aimed;
+  const loose = scoutingPillarExit(volume, start, 0, 4);
+  if (bank.some(block => block.x === -69)) assert.equal(loose?.top, 76);
+  else assert.equal(loose, undefined, 'the survey does not show what supports the sand');
+  let aimed, held;
   const placed = [];
   const observe = () => ({ inWorld: true, onGround: true, health: 20, threats: [],
     position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
     crosshair: aimed && { type: 'block', pos: aimed, block: 'minecraft:orange_terracotta' } });
   const action = async (name, args) => {
-    const dirt = { id: 'minecraft:dirt', count: 4 - placed.length, slot: 1 };
+    const rest = blocks.slice(placed.length);
+    const slots = [...new Set(rest)].map((block, slot) =>
+      ({ id: 'minecraft:' + block, count: rest.filter(b => b === block).length, slot }));
     switch (name) {
       case 'observe': return observe();
       case 'get_blocks': return volume;
       case 'look': aimed = args.at; return {};
-      case 'get_inventory': return { slots: [dirt] };
-      case 'select_slot': return { mainHand: dirt };
+      case 'get_inventory': return { slots };
+      case 'select_slot': held = slots[args.slot]; return { mainHand: held };
       case 'place_block':
         assert.deepEqual(args.pos, position);
-        cells.push(cell(...position, 'dirt'));
+        assert.equal(held.id, 'minecraft:' + blocks[placed.length]);
+        cells.push(cell(...position, blocks[placed.length]));
         placed.push(position);
         position = [-69, position[1] + 1, -24];
         return { placed: true };

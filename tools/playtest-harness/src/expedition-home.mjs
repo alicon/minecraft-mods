@@ -1354,9 +1354,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
       maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
         destination[1] - player.position.y, destination[2] - player.position.z),
     })) return true;
-    // n36L2I: if the wall resists the cut, use carried dirt before retracing the bank.
+    // n36L2I: if the wall resists the cut, build up before retracing the bank.
     if (!avoid && !exactTargets && !stayNear && safeCompanionWait(player)
-        && await climbWithDirt(action, player)) return true;
+        && await climbWithEarth(action, player)) return true;
   }
   if (!pos && requireStoneFace) return false;
   // dDbZhw: when the canopy has no safe drop here, walk across it to a checked landing.
@@ -2284,22 +2284,33 @@ export async function pillarUp(action, player, top, dangerous) {
   return player;
 }
 
-async function climbWithDirt(action, player) {
+async function climbWithEarth(action, player) {
   const stock = await action('get_inventory');
   const dirt = count(stock, 'minecraft:dirt');
-  if (!dirt || stock.slots.some(isReserveTool)) return false;
+  const loose = ['minecraft:red_sand', 'minecraft:sand', 'minecraft:gravel'];
+  const falling = loose.reduce((sum, id) => sum + count(stock, id), 0);
+  if ((!dirt && !falling) || stock.slots.some(isReserveTool)) return false;
   const [x, y, z] = feet(player);
   const survey = await action('get_blocks', { center: [x, y + 6, z], size: [15, 17, 15], format: 'json' });
-  const plan = scoutingPillarExit(survey, [x, y, z], dirt);
+  const plan = scoutingPillarExit(survey, [x, y, z], dirt, falling);
   if (!plan) return false;
   const { top, clear, landing } = plan;
   if (clear && !(await breakVisible(action, [x, clear.y, z], undefined, { expectedBlock: clear.b }))?.broken) return false;
-  if (!await hold(action, 'minecraft:dirt', { allowConsumed: true })) return false;
   const unsafe = p => !safeCompanionWait(p) || Math.floor(p.position.x) !== x || Math.floor(p.position.z) !== z;
-  const here = await action('observe');
-  if (unsafe(here) || Math.floor(here.position.y) !== y) return true;
-  const raised = await pillarUp(action, here, top, unsafe);
-  if (unsafe(raised) || Math.floor(raised.position.y) !== top) return raised !== here;
+  let height = y;
+  let raised = player;
+  for (const id of ['minecraft:dirt', ...loose]) {
+    const size = count(stock, id);
+    if (!size) continue;
+    if (!await hold(action, id, { allowConsumed: true })) return height > y;
+    const here = await action('observe');
+    if (unsafe(here) || Math.floor(here.position.y) !== height) return true;
+    const next = Math.min(top, height + size);
+    raised = await pillarUp(action, here, next, unsafe);
+    if (unsafe(raised) || Math.floor(raised.position.y) !== next) return height > y || raised !== here;
+    height = next;
+    if (height === top) break;
+  }
   const landed = await stepOut(action, raised, [], undefined, undefined, new Set(), undefined, undefined, 45,
     { exactTargets: [landing] });
   if (landed && plan.step) {
@@ -2358,7 +2369,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)) break;
     if (allowHandRock && clear.some(([x, y, z]) => survey.cells.some(c =>
       c.x === x && c.y === y && c.z === z && (SCOUTING_ROCK.test(c.b) || TERRACOTTA.test(c.b))))
-        && await climbWithDirt(action, current)) return true;
+        && await climbWithEarth(action, current)) return true;
     const currentDogs = bed ? await nearbyDog() : [];
     if (!currentDogs || !await cutScoutingFoothold(action, current, {
       anchor: landing, landing, allowCeiling: true, allowHandRock, rejectedClimbs, protectedGround: campGround,
