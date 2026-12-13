@@ -37,7 +37,7 @@ import {
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
   isRewindableFailure, readExpeditionDeath, retoolOverworldCheckpoint,
 } from './expedition-checkpoint.mjs';
-import { packCampTableForForage, recoverOrReplaceWorkbench, recoverWorkbench } from './expedition-workbench.mjs';
+import { packCampTableForForage, recoverOrReplaceWorkbench, recoverWorkbench, upgradeScoutingPickaxe } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { createCompanionTether } from './expedition-companion-tether.mjs';
 import { createScentFollower, isFollowingScent, withScentTargets } from './expedition-scent-follow.mjs';
@@ -2135,7 +2135,8 @@ async function playExpedition(start, stage, continued, takeover, kit) {
       const prepareCampForAdoption = observedTrail => prepareAdoptionCamp(action, craft, descendFromCanopy, {
         ...policy, observedTrail, timberSite: checkpoint.timberSite, prepareStoneKit: stage !== 'adoption',
         tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
-        tendSupplies: fleetReview && reviewFleetBoundary,
+        tendSupplies: async (player, inventory) => (fleetReview && await reviewFleetBoundary(player))
+          || upgradeScoutingPickaxe(action, craft, player, inventory),
       });
       if (checkpoint.phase === 'provision') {
         await reviewFleetJob();
