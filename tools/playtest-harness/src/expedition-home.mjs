@@ -1149,18 +1149,25 @@ async function clearBlockingPlant(action, result, target, view, feetY) {
 }
 
 // eKICcJ: take fuel from an exposed face beside the walk, leaving the floor intact.
-async function takeTorchCoal(action, [x, y, z], volume) {
-  if (volume.stats?.unloadedChunks) return false;
-  const ore = volume.cells.find(cell => cell.y === y && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1
-    && /^minecraft:(?:deepslate_)?coal_ore$/.test(cell.b));
-  if (!ore) return false;
-  const pos = [ore.x, y, ore.z];
-  const opening = volume.cells.filter(cell => cell !== ore && Math.abs(cell.x - ore.x) <= 1
-    && Math.abs(cell.z - ore.z) <= 1 && Math.abs(cell.y - y) <= 1);
-  // SARAuu: a solid block over the coal prevents entry, but we can pick it up from beside the wall.
-  const ceiling = opening.find(c => c.x === ore.x && c.y === y + 1 && c.z === ore.z && quarryBlock(c.b));
-  const clear = quarryLandingIsClear(opening.filter(c => c !== ceiling), pos);
-  if (!clear || opening.some(cell => /:(?:fire|soul_fire)$/.test(cell.b))) return false;
+function torchCoalFaces([x, y, z], volume) {
+  if (volume.stats?.unloadedChunks) return [];
+  const faces = [];
+  for (const ore of volume.cells) {
+    if (Math.abs(ore.y - y) > 1 || Math.abs(ore.x - x) + Math.abs(ore.z - z) > 3
+        || !/^minecraft:(?:deepslate_)?coal_ore$/.test(ore.b)) continue;
+    const pos = [ore.x, ore.y, ore.z];
+    const opening = volume.cells.filter(cell => cell !== ore && Math.abs(cell.x - ore.x) <= 1
+      && Math.abs(cell.z - ore.z) <= 1 && Math.abs(cell.y - ore.y) <= 1);
+    // SARAuu: a solid block over the coal prevents entry, but we can pick it up from beside the wall.
+    const ceiling = opening.find(c => c.x === ore.x && c.y === ore.y + 1 && c.z === ore.z && quarryBlock(c.b));
+    if (!quarryLandingIsClear(opening.filter(c => c !== ceiling), pos)
+        || opening.some(cell => /:(?:fire|soul_fire)$/.test(cell.b))) continue;
+    faces.push({ ore, pos, ceiling });
+  }
+  return faces;
+}
+
+async function takeTorchCoal(action, { ore, pos, ceiling }) {
   if (!(await breakVisible(action, pos, undefined, { expectedBlock: ore.b }))?.broken) return false;
   if (ceiling) {
     await setTimeout(600); // Give the adjacent drop its pickup delay without walking into the wall.
@@ -1213,7 +1220,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
   if (web && await cutCobweb(action, [web.x, web.y, web.z])) return true;
-  if (needTorchCoal && await takeTorchCoal(action, center, volume)) return true;
+  const coal = needTorchCoal ? torchCoalFaces(center, volume) : [];
+  const besideCoal = ([x, y, z]) => coal.find(({ ore }) => ore.y === y && Math.abs(ore.x - x) + Math.abs(ore.z - z) === 1);
+  const adjacentCoal = besideCoal(center);
+  if (adjacentCoal && await takeTorchCoal(action, adjacentCoal)) return true;
   if (salvagePlanks && await salvageNearbyPlanks(action, player, center, volume, visited, rejectedSteps)) return true;
   const defaultDropCanopy = !leaveCanopy && preferredGround === 'surface' && !avoid && !exactTargets
     ? current => descendExpeditionCanopy(action, current, { maxDrop: 3, visited, toward: destination, rejected: rejectedSteps })
@@ -1292,6 +1302,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
       if (pos) avoid = hazards;
       else routeFooting = footing;
     }
+  }
+  // r67aTY: walk up to a safe coal face within two steps. Check the ore again from there.
+  if (!pos && !avoid && !scoutBears.length && !adjacentCoal && coal.length) {
+    const approach = { ...footing, searchSteps: 2, maxDrop: 1, avoidCanopy: true,
+      acceptEndpoint: step => besideCoal(step) && !visited.some(tile => String(tile) === String(step)) };
+    pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, undefined, undefined, approach);
+    if (pos) routeFooting = approach;
   }
   if (!pos && avoidReversal) {
     const withoutReversal = new Set([...rejectedSteps, dryStepKey(center, avoidReversal)]);
