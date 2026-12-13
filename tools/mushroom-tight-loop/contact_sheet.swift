@@ -20,4 +20,24 @@ for (i, img) in imgs.enumerated() {
     (label as NSString).draw(at: NSPoint(x: rect.minX + 4, y: rect.minY + 4), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 14), .foregroundColor: NSColor.yellow, .backgroundColor: NSColor.black])
 }
 NSGraphicsContext.restoreGraphicsState()
-try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: a[1]))
+
+// Both public reviewers render the same frames. Share storage only after comparing the
+// rendered PNG with an independent snapshot, so a later review can replace either file.
+func publish(_ png: Data, to output: URL) throws {
+    let folder = output.deletingLastPathComponent()
+    let viewer = folder.deletingLastPathComponent()
+    let peers = ["tight-loop": "deep-record", "deep-record": "tight-loop"]
+    if folder.lastPathComponent == "sheets", let peer = peers[viewer.lastPathComponent] {
+        let source = viewer.deletingLastPathComponent().appendingPathComponent(peer)
+            .appendingPathComponent("sheets").appendingPathComponent(output.lastPathComponent)
+        let temp = folder.appendingPathComponent("." + UUID().uuidString)
+        if source.resolvingSymlinksInPath() == source.standardizedFileURL,
+           clonefile(source.path, temp.path, UInt32(CLONE_NOFOLLOW)) == 0 {
+            defer { try? FileManager.default.removeItem(at: temp) }
+            if (try? Data(contentsOf: temp)) == png, rename(temp.path, output.path) == 0 { return }
+        }
+    }
+    try png.write(to: output, options: .atomic)
+}
+
+try publish(rep.representation(using: .png, properties: [:])!, to: URL(fileURLWithPath: a[1]))
