@@ -212,8 +212,13 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   }
   if (escape) return { surface, waypoint: escape };
   if (toward || bank) {
-    const exit = directedBanks.sort((first, second) => first.score - second.score)
-      .find(({ landing }) => dryWaypoint(cells, landing, [], undefined, 'surface'));
+    directedBanks.sort((first, second) => first.score - second.score);
+    // sRIwvg: before leaving shore for a distant target, prefer a bank with room to walk inland.
+    // A tiny island still works for a target in reach, a swimmer or the only way across.
+    const walkable = range => directedBanks.find(({ landing }) =>
+      dryWaypoint(cells, landing, [], undefined, 'surface', undefined, undefined, undefined,
+        { minimumRange: distance(toward, landing) > range ? range : 0 }));
+    const exit = (fromShore && walkable(3)) || walkable(0);
     return exit ? { surface, waypoint: exit.waypoint, bank: exit.landing } : { surface, waypoint: null };
   }
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
