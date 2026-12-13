@@ -2,6 +2,8 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dismantleCrystalPillar } from './expedition-end-cage.mjs';
+import { endermanThatHit, enterEndermanRefuge } from './expedition-end-crystals.mjs';
+import { refillEndBucket } from './expedition-end-water.mjs';
 import { MAT, markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hold, observeAfterLanding, pillarUp, settleOnDryStep } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
@@ -143,15 +145,27 @@ async function occupiedCamp(action, dog, { shelter, mat }) {
 export async function walkEndCampStep(action, from, waypoint) {
   const walk = () => action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
   let moved = await walk();
+  const first = await action('observe');
+  const attacker = endermanThatHit({ events: [moved?.reason, ...(first?.events ?? [])] });
   // xIIO9O, BsaOHK: a hit can cancel a step just as it starts. Check where
   // we landed. Only finish that step if the surveyed footing still applies.
-  if (!moved?.arrived && moved?.reason?.startsWith('interrupted: took damage')) {
-    const player = await observeAfterLanding(action);
+  if (attacker !== undefined || moved?.reason?.startsWith('interrupted: took damage')) {
+    let player = await observeAfterLanding(action, first);
+    // rVFtDM, tvWl3A: an Enderman can keep hitting us down the whole flight.
+    // Shake the attacker off and recover the water before moving on.
+    if (attacker !== undefined && player?.inWorld && player.dimension === END && !player.dead
+        && player.onGround && !player.inWater
+        && player.threats?.some(mob => mob.id === attacker && mob.distance < 4 && mob.lineOfSight !== false)
+        && await enterEndermanRefuge(action, player, { pourOnly: true })) {
+      await setTimeout(500);
+      await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
+      player = await observeAfterLanding(action);
+    }
     assert.ok(player?.inWorld && player.dimension === END && !player.dead && player.onGround
       && !player.inWater && !player.onFire && player.health >= 12, 'The lower End camp approach became unsafe');
     const landed = tile([player.position.x, player.position.y, player.position.z]);
     if (String(landed) === String(from)) moved = await walk();
-    else moved = { ...moved, position: landed };
+    else moved = { ...moved, arrived: false, position: landed };
   }
   const stoppedOnTile = Array.isArray(moved?.position) && String(tile(moved.position)) === String(waypoint);
   assert.ok((moved?.arrived || stoppedOnTile) && await settleOnDryStep(action, waypoint, setTimeout, !moved?.arrived, 12),

@@ -334,3 +334,47 @@ test('xIIO9O, BsaOHK: resume only the same supported End step after a hit', asyn
     assert.equal(calls, walks);
   }
 });
+
+test('rVFtDM, tvWl3A: break an Enderman chase with water before continuing down to camp', async () => {
+  const { walkEndCampStep } = await import('./expedition-end-camp.mjs');
+  const from = [63, 63, 6];
+  const next = [64, 62, 6];
+  for (const hit of ['during', 'after', 'none']) {
+    const inputs = [];
+    let wet = false;
+    let here = from;
+    let selectedSlot = 0;
+    const bucket = () => ({ slot: 8, id: wet ? 'minecraft:bucket' : 'minecraft:water_bucket', count: 1 });
+    const action = async (name, args) => {
+      switch (name) {
+        case 'go_to':
+          inputs.push('walk');
+          if (hit === 'during' && inputs.length === 1) {
+            return { arrived: false, reason: 'interrupted: took damage from minecraft:enderman #56 (health 18.1)' };
+          }
+          here = next;
+          return { arrived: true };
+        case 'observe': return {
+          inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 18.1, inWater: wet,
+          events: hit === 'after' && inputs.length === 1 ? ['took 1.9 damage from minecraft:enderman #56'] : [],
+          threats: inputs.length === 1 ? [{ id: 56, type: 'minecraft:enderman', distance: 2 }] : [],
+          position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
+        };
+        case 'get_inventory': return { slots: [bucket()], selectedSlot };
+        case 'select_slot':
+          selectedSlot = args.slot;
+          return { mainHand: selectedSlot === 8 ? bucket() : {} };
+        case 'look': assert.equal(args.pitch, 90); return {};
+        case 'use_item':
+          assert.equal(selectedSlot, 8);
+          inputs.push(wet ? 'refill' : 'pour');
+          wet = !wet;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    await walkEndCampStep(action, from, next);
+    assert.deepEqual(inputs, hit === 'none' ? ['walk']
+      : hit === 'after' ? ['walk', 'pour', 'refill'] : ['walk', 'pour', 'refill', 'walk']);
+  }
+});
