@@ -883,3 +883,31 @@ test('AnBKg4: replant spare oaks on separate clear sites before bed', async () =
     anchor: [74.5, 64, 167.5], leash: 5, due: 11500, gatherSupplies: false, tried });
   assert.deepEqual(planted, [[77, 64, 164], [76, 64, 170]]);
 });
+
+test('0bstBl: a blocked planting site leaves other soil available next pulse', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const cells = [41, 42].map(x => ({ x, y: 64, z: -151, b: 'minecraft:brown_bed' }));
+  for (const x of [41, 43]) cells.push({ x, y: 63, z: -154, b: 'minecraft:grass_block' });
+  const sapling = { slot: 1, id: 'minecraft:acacia_sapling', count: 1 };
+  const planted = [];
+  let player;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [sapling], selectedSlot: 1 };
+      case 'select_slot': return { mainHand: sapling };
+      case 'place_block':
+        planted.push(args.pos);
+        return args.pos[0] === 41 ? { status: 'blocked', blockedAt: [42, 64, -153] } : { blockAtPos: sapling.id };
+      default: assert.fail(name);
+    }
+  };
+  const tried = new Set(['look']);
+  for (const tick of [9003, 9103]) {
+    player = pose(tick, { position: { x: 43.646, y: 64, z: -150.607 } });
+    await doIdleWork(action, player, { activity: 'before-bed', anchor: [42.5, 64, -150.5],
+      leash: 5, due: 11500, gatherSupplies: false, tried });
+  }
+  assert.deepEqual(planted, [[41, 64, -154], [43, 64, -154]]);
+});
