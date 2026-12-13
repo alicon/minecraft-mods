@@ -270,11 +270,11 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
     if (!positions.length) return;
     const entrance = plan?.entrance;
     await hold(action, COBBLE);
-    let scaffoldPick;
+    let scaffold;
     const restoreFloor = async () => {
-      const restored = await dismantleCrystalPillar(action, await action('observe'), entrance, COBBLE, scaffoldPick);
+      const restored = await dismantleCrystalPillar(action, await action('observe'), scaffold.base, COBBLE, scaffold.pickaxe);
       assert.ok(restored, 'Could not clear the temporary End camp step');
-      scaffoldPick = undefined;
+      scaffold = undefined;
     };
     for (const pos of positions) {
       let placed;
@@ -284,7 +284,7 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
         placed = result?.blockAtPos;
         // A finished roof edge can hide the next face from above. Back on
         // the floor the placement check can find a clear side approach (w987o1).
-        if (retry === 0 && scaffoldPick && needsClearance(result)) {
+        if (retry === 0 && scaffold && needsClearance(result)) {
           await restoreFloor();
           await hold(action, COBBLE);
           continue;
@@ -292,19 +292,20 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
         // GQPl28: reaching a roof edge can move us too far from the opposite wall.
         // Return to the surveyed work spot before trying that block again.
         if (retry === 0 && result?.status === 'out_of_range' && await reachEntrance()) continue;
-        // When the wall hides its own top face, work from a temporary step
-        // on the dry outside footing where the bridge can reach it (DUObbb).
-        if (retry === 0 && entrance && !scaffoldPick && needsClearance(result)) {
-          const top = offset(entrance, 0, 1, 0);
+        // DUObbb, SWIXf8: work one step higher on the surveyed tile we
+        // actually reached. Remove the step from that same spot afterward.
+        if (retry === 0 && plan && !scaffold && needsClearance(result)) {
           const reach = await askReach(action, { pos, operation: 'place', suggest: true });
-          if (reach?.pillar && String(reach.reposition) === String(top)) {
+          const base = reach?.pillar && [entrance, ...plan.sideSteps]
+            .find(foot => String(reach.reposition) === String(offset(foot, 0, 1, 0)));
+          if (base) {
             const player = await action('observe');
             const pickaxe = (await action('get_inventory')).slots.find(item => item.id.endsWith('_pickaxe'))?.id;
             if (pickaxe && player.onGround && !player.inWater && !player.onFire && player.health >= 12
-                && String(tile([player.position.x, player.position.y, player.position.z])) === String(entrance)) {
-              const raised = await pillarUp(action, player, top[1], view => view.health < 12);
-              assert.ok(raised.onGround && Math.floor(raised.position.y) === top[1], 'Could not step up to build the End roof');
-              scaffoldPick = pickaxe;
+                && String(tile([player.position.x, player.position.y, player.position.z])) === String(base)) {
+              const raised = await pillarUp(action, player, base[1] + 1, view => view.health < 12);
+              assert.ok(raised.onGround && Math.floor(raised.position.y) === base[1] + 1, 'Could not step up to build the End roof');
+              scaffold = { base, pickaxe };
               continue;
             }
           }
@@ -314,7 +315,7 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
       // A wall can hide the roof face from the bridge's last work position.
       // Try the surveyed dry tiles beside the entrance before giving up.
       if (placed !== COBBLE && needsClearance(result) && plan && pos[1] === entrance[1] + 2) {
-        if (scaffoldPick) {
+        if (scaffold) {
           await restoreFloor();
           await hold(action, COBBLE);
         }
@@ -328,7 +329,7 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
       }
       assert.equal(placed, COBBLE, `Could not build End cover at ${pos}`);
     }
-    if (scaffoldPick) await restoreFloor();
+    if (scaffold) await restoreFloor();
   };
   let searchedForLowerCamp = false;
   for (let attempt = 0; attempt < 18; attempt++) {

@@ -92,7 +92,7 @@ test('the End camp leaves its closest threshold open until the far side is built
   assert.deepEqual(distances, [...distances].sort((a, b) => b - a));
 });
 
-async function buildCamp(startsSeated, hasRoof = true, returnToGround = false) {
+async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false, fromSide = false } = {}) {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const cells = platform();
   const dog = { uuid: 'original', id: 12, health: 12, sitting: startsSeated, pos: [100.5, 49, 0.5], distance: 2 };
@@ -136,7 +136,11 @@ async function buildCamp(startsSeated, hasRoof = true, returnToGround = false) {
       case 'get_inventory': return { slots, mainHand: selected };
       case 'place_block':
         if (!hasRoof && args.pos[1] === 51) {
-          if (!firstHighBlock && position.y === 49) return { status: 'blocked' };
+          if (!firstHighBlock && position.y === 49) {
+            // SWIXf8: the preceding placement shifted the player to an outside tile beside the entrance.
+            if (fromSide) position = { x: 99.5, y: 49, z: 2.5 };
+            return { status: 'blocked' };
+          }
           if (returnToGround && firstHighBlock && position.y === 50) {
             lowerAngleNeeded = true;
             return { status: 'blocked' };
@@ -156,6 +160,7 @@ async function buildCamp(startsSeated, hasRoof = true, returnToGround = false) {
           reposition: [Math.floor(position.x), position.y + 1, Math.floor(position.z)] };
       case 'break_block':
         assert.deepEqual(args.pos, [scaffold.x, scaffold.y, scaffold.z]);
+        if (fromSide) assert.deepEqual(args.pos, [99, 49, 2]);
         assert.equal(selected.id, 'minecraft:diamond_pickaxe');
         position = { ...position, y: position.y - 1 };
         removedScaffold = true;
@@ -178,7 +183,10 @@ async function buildCamp(startsSeated, hasRoof = true, returnToGround = false) {
 test('a prepared camp adds side cover without releasing the original seated dog', () => buildCamp(true));
 test('End camp waits for a delayed sit and builds around the new footing', () => buildCamp(false));
 test('End camp steps up to place a blocked roof and removes its temporary step', () => buildCamp(true, false));
-test('End camp returns to the ground when a finished roof block hides the next face', () => buildCamp(true, false, true));
+test('End camp returns to the ground when a finished roof block hides the next face', () =>
+  buildCamp(true, false, { returnToGround: true }));
+test('SWIXf8: step up beside the entrance and remove the same scaffold after finishing the roof', () =>
+  buildCamp(true, false, { fromSide: true }));
 
 test('jtYYH5: mark the mat while its floor is still visible from the entrance', async () => {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
