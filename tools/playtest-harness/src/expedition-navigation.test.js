@@ -2120,6 +2120,21 @@ test('Wi7ss9: swim to new walking ground instead of a tiny island when exploring
   assert.deepEqual(waterExitWaypoint(survey, start, 69, { ...options, toward: [10, 63, 0] }).bank, [9, 63, 0]);
 });
 
+test('sRIwvg: aim for a bank with room to walk toward a distant flock', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [62, 63, -63];
+  const water = Array.from({ length: 5 }, (_, i) => cell(61, 62, -63 + i, 'water'));
+  const island = [cell(62, 62, -59), cell(63, 62, -59)];
+  const bank = Array.from({ length: 4 }, (_, i) => cell(59, 62, -61 + i));
+  const approach = [cell(62, 62, -63), cell(60, 62, -61, 'water'), ...water, ...island];
+  const flock = [43.42, 63, 0.37];
+  const exit = (cells, toward = flock) => waterExitWaypoint(cells, start, 69,
+    { fromShore: true, toward, acceptBank: ([, , z]) => z > start[2] }).bank;
+  assert.deepEqual(exit([...approach, ...bank]), [59, 63, -61]);
+  assert.deepEqual(exit(approach), [62, 63, -59], 'Keep the sole landing');
+  assert.deepEqual(exit([...approach, ...bank], [63, 63, -59]), [62, 63, -59], 'The target is on the island');
+});
+
 test('bKLgX1: a swimmer goes around a bank lip when repeated strokes only bob in place', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const terrain = [
