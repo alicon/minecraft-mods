@@ -6468,6 +6468,20 @@ export async function shelterUnderRangedFire(action, player, {
     useEmergencyDugout(action, player, here, volume.cells, plan, material, { report, waitThroughNight, tendShelter, wait }));
 }
 
+// WoY9IX, SjYfE2: a knockback can briefly clear the opening. Wait for quiet before digging in either direction.
+async function quietDugoutFooting(action, footing, wait, minimumHealth) {
+  let quiet = 0;
+  for (let poll = 0; poll <= 32; poll++) {
+    const player = await action('observe');
+    if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.onFire
+        || !(player.health >= minimumHealth) || String(feet(player)) !== String(footing)) return false;
+    quiet = player.threats?.some(threat => threat.distance <= 4 && threat.lineOfSight !== false) ? 0 : quiet + 1;
+    if (quiet >= 3) return true;
+    if (poll < 32) await wait(250);
+  }
+  return false;
+}
+
 async function useEmergencyDugout(action, player, here, cells, plan, material, {
   report, waitThroughNight, tendShelter, wait,
 }) {
@@ -6498,8 +6512,8 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     // sRHafN: while the floor is intact an interrupted scout can still retreat.
     if (footing === here && !removed?.broken && removed?.reason?.startsWith('interrupted:')) return false;
     if (!removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) {
-      // Native defense took its turn. Resume the cut once from the last confirmed landing.
-      if (await settleOnDryStep(action, footing, setTimeout, false, 0)) removed = await breakVisible(action, block);
+      if (await settleOnDryStep(action, footing, wait, false, 0, feet, { allowNudge: false })
+          && await quietDugoutFooting(action, footing, wait, 0)) removed = await breakVisible(action, block);
     }
     assert.ok(removed?.broken && await settleOnDryStep(action, block, setTimeout, false, 0),
       'Could not reach verified footing in the emergency dugout');
@@ -6675,19 +6689,7 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
       if (!removed || (!removed.broken && /^interrupted: (?:defending against|took damage from) minecraft:/.test(removed.reason ?? ''))) {
         // FymM0x: a hop can lift the crosshair past the next stair. Re-aim once from verified footing.
         if (await settleOnDryStep(action, footing, wait, true, 8, feet, { allowNudge: false })) {
-          // SjYfE2: a hostile knocked briefly out of reach can still be guarding the opening.
-          let quiet = 0;
-          for (let poll = 0; poll <= 32; poll++) {
-            const settled = await action('observe');
-            if (!settled?.inWorld || !settled.onGround || settled.dead || settled.inWater || settled.onFire
-                || !(settled.health >= 8) || String(feet(settled)) !== String(footing)) break;
-            quiet = settled.threats?.some(threat => threat.distance <= 4 && threat.lineOfSight !== false) ? 0 : quiet + 1;
-            if (quiet >= 3) {
-              removed = await breakVisible(action, block);
-              break;
-            }
-            if (poll < 32) await wait(250);
-          }
+          if (await quietDugoutFooting(action, footing, wait, 8)) removed = await breakVisible(action, block);
         }
       }
       if (removed?.broken) continue;
