@@ -3572,7 +3572,7 @@ async function observeAfterLanding(action) {
   return player;
 }
 
-async function cookAtCamp(action, craft) {
+async function cookAtCamp(action, craft, morningBed) {
   const player = await observeAfterLanding(action);
   // 7wheaF: a furnace menu can keep the player exposed to a nearby pursuer.
   if (!safeCampCooking(player)) return;
@@ -3582,6 +3582,19 @@ async function cookAtCamp(action, craft) {
   if (batch < 1 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
   const fuel = campCookingFuel(supplies.slots, batch);
   const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
+  // f9WaGq: short on fuel on a clear morning, take one nearby log before setting out the furnace.
+  if (morningBed && !log && (fuel?.meals ?? 0) < batch && player.timeOfDay < 6_000
+      && !player.raining && safeCompanionWait(player) && withinBedReach(player, morningBed)) {
+    await harvestReachableLog(action, morningBed, undefined, { attempts: 1, detours: 0 });
+    const here = await observeAfterLanding(action);
+    if (!safeCompanionWait(here)) return;
+    if (!withinBedReach(here, morningBed)) {
+      await action('go_to', { pos: morningBed, stopDistance: 1.6, maxTicks: 55 });
+      const back = await observeAfterLanding(action);
+      if (!safeCompanionWait(back) || !withinBedReach(back, morningBed)) return;
+    }
+    return cookAtCamp(action, craft);
+  }
   const makePlanks = (fuel?.meals ?? 0) < batch && log;
   const meals = makePlanks ? batch : (fuel?.meals ?? 0);
   // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
@@ -3635,12 +3648,12 @@ async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, ho
     if (count(inventory, FIELD_GUIDE)) return;
     const rawMeals = count(inventory, MUTTON);
     // iuftYb, 5U7NoP: with a morning to spare, use the tools at camp to cook
-    // before adoption. Keep Mushroom's first portion and leave timber trips for later.
+    // before adoption. Keep Mushroom's first portion and stay close to the bed.
     if (!prepareStoneKit && dogMealCount(inventory) >= 2) {
       if (rawMeals > 1 && !count(inventory, 'minecraft:cooked_mutton') && safeCompanionWait(player)
           && !player.raining && player.timeOfDay < 6_000) {
         if (table && canMakeCampKitchen(inventory)) await earnStoneKit(action, craft, camp, { beforeNight: true });
-        await cookAtCamp(action, craft);
+        await cookAtCamp(action, craft, bed);
       }
       return;
     }
