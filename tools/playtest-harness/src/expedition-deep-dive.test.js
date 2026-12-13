@@ -147,3 +147,44 @@ test('qPi2Mf: rise over the glass around the kelp when swimming to the up column
     throw moved;
   }, report, kind => { if (kind === 'Decision') returning = true; }), moved);
 });
+
+test('l8sX4z and YDMIr5 keep swimming from outside the door until the native monitor sees air', async () => {
+  const { breatheAtDoor } = await import('./expedition-deep-dive.mjs');
+  for (const gap of [0.716, 0.618]) {
+    const samples = [gap, 0.28, 0.12];
+    const moves = [];
+    let waits = 0;
+    const observe = () => {
+      const dz = samples.shift();
+      return { inWater: dz !== 0.12, air: 220, position: { x: 0.5, y: 29, z: 0.5 - dz }, doorPocket: dz === 0.12 };
+    };
+    assert.ok(await breatheAtDoor((name, args) => {
+      if (name === 'move') moves.push(args);
+    }, observe, [0, 29, 0], [0, 29, -1], () => waits++));
+    assert.equal(moves.length, 1);
+    assert.ok(moves[0].forward);
+    assert.equal(waits, 1);
+    assert.equal(samples.length, 0);
+  }
+});
+
+test('7WFAnR rises alongside the support and keeps enough air for the return', async () => {
+  const { breatheAtDoor } = await import('./expedition-deep-dive.mjs');
+  const moves = [];
+  const observe = () => ({ inWater: true, air: moves.length ? 50 : 217,
+    position: { x: -241.43, y: 26.188, z: -47.85 } });
+  assert.equal(await breatheAtDoor((name, args) => {
+    if (name === 'move') moves.push(args);
+  }, observe, [-242, 29, -48], [-242, 29, -49]), false);
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0].forward && moves[0].jump && Math.abs(moves[0].yaw) > 135);
+});
+
+test('a full air bar in the doorway still needs a real breathable pocket', async () => {
+  const { breatheAtDoor } = await import('./expedition-deep-dive.mjs');
+  const player = { position: { x: 0.5, y: 29, z: 0.5 }, air: 300, waterBreathing: true };
+  const success = () => breatheAtDoor(assert.fail, () => player, [0, 29, 0], [0, 29, -1], () => {});
+  assert.equal(await success(), false);
+  player.doorPocket = true;
+  assert.equal(await success(), true);
+});
