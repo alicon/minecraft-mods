@@ -335,11 +335,13 @@ test('xIIO9O, BsaOHK: resume only the same supported End step after a hit', asyn
   }
 });
 
-test('rVFtDM, tvWl3A: break an Enderman chase with water before continuing down to camp', async () => {
+test('rVFtDM, tvWl3A, GEjkHI: break an Enderman chase with water before continuing down to camp', async () => {
   const { walkEndCampStep } = await import('./expedition-end-camp.mjs');
   const from = [63, 63, 6];
   const next = [64, 62, 6];
-  for (const hit of ['during', 'after', 'none']) {
+  const lower = [65, 62, 6];
+  for (const hit of ['during', 'after', 'none', 'downstream']) {
+    let draining = 0;
     const inputs = [];
     let wet = false;
     let here = from;
@@ -349,13 +351,13 @@ test('rVFtDM, tvWl3A: break an Enderman chase with water before continuing down 
       switch (name) {
         case 'go_to':
           inputs.push('walk');
-          if (hit === 'during' && inputs.length === 1) {
+          if ((hit === 'during' || hit === 'downstream') && inputs.length === 1) {
             return { arrived: false, reason: 'interrupted: took damage from minecraft:enderman #56 (health 18.1)' };
           }
           here = next;
           return { arrived: true };
         case 'observe': return {
-          inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 18.1, inWater: wet,
+          inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 18.1, inWater: wet || draining-- > 0,
           events: hit === 'after' && inputs.length === 1 ? ['took 1.9 damage from minecraft:enderman #56'] : [],
           threats: inputs.length === 1 ? [{ id: 56, type: 'minecraft:enderman', distance: 2 }] : [],
           position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
@@ -368,13 +370,18 @@ test('rVFtDM, tvWl3A: break an Enderman chase with water before continuing down 
         case 'use_item':
           assert.equal(selectedSlot, 8);
           inputs.push(wet ? 'refill' : 'pour');
+          if (wet && hit === 'downstream') {
+            here = lower;
+            draining = 2;
+          }
           wet = !wet;
           return { success: true };
         default: assert.fail(name);
       }
     };
-    await walkEndCampStep(action, from, next);
+    const landed = await walkEndCampStep(action, from, next, [lower]);
+    if (hit === 'downstream') assert.equal(landed, lower);
     assert.deepEqual(inputs, hit === 'none' ? ['walk']
-      : hit === 'after' ? ['walk', 'pour', 'refill'] : ['walk', 'pour', 'refill', 'walk']);
+      : hit === 'during' ? ['walk', 'pour', 'refill', 'walk'] : ['walk', 'pour', 'refill']);
   }
 });

@@ -142,7 +142,7 @@ async function occupiedCamp(action, dog, { shelter, mat }) {
     hasDrySupport(at(pos, -1)) && !at(pos, 1) && hasDrySupport(at(pos, 2) ?? at(pos, 3)));
 }
 
-export async function walkEndCampStep(action, from, waypoint) {
+export async function walkEndCampStep(action, from, waypoint, ahead = []) {
   const walk = () => action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
   let moved = await walk();
   const first = await action('observe');
@@ -159,19 +159,33 @@ export async function walkEndCampStep(action, from, waypoint) {
         && await enterEndermanRefuge(action, player, { pourOnly: true })) {
       await setTimeout(500);
       await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
-      player = await observeAfterLanding(action);
+      // GEjkHI: the source is gone, but runoff can carry us to a lower
+      // step. Let it drain and resume only on the surveyed route.
+      player = await action('observe');
+      for (let check = 0; check < 14 && player?.inWater && !player.dead && player.health >= 12; check++) {
+        await setTimeout(125);
+        player = await action('observe');
+      }
+      player = await observeAfterLanding(action, player);
     }
     assert.ok(player?.inWorld && player.dimension === END && !player.dead && player.onGround
       && !player.inWater && !player.onFire && player.health >= 12, 'The lower End camp approach became unsafe');
     const landed = tile([player.position.x, player.position.y, player.position.z]);
     if (String(landed) === String(from)) moved = await walk();
-    else moved = { ...moved, arrived: false, position: landed };
+    else {
+      if (String(landed) !== String(waypoint)) {
+        waypoint = ahead.find(step => String(step) === String(landed));
+        assert.ok(waypoint, 'Knockback left the surveyed lower End camp route');
+      }
+      moved = { ...moved, arrived: false, position: landed };
+    }
   }
   const stoppedOnTile = Array.isArray(moved?.position) && String(tile(moved.position)) === String(waypoint);
   assert.ok((moved?.arrived || stoppedOnTile) && await settleOnDryStep(action, waypoint, setTimeout, !moved?.arrived, 12),
     `Could not reach the lower End camp step at ${waypoint}: ${moved?.reason ?? 'landing unverified'}`);
   const view = await action('observe');
   assert.ok(view.dimension === END && !view.onFire, 'The player became unsafe on the lower End camp approach');
+  return waypoint;
 }
 
 export async function shelterAtEndArrival(action, uuid, report, saved) {
@@ -266,9 +280,9 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
         inPlace: true, confirmSitChange: true,
       }))) {
         let from = owner;
-        for (const waypoint of route) {
-          await walkEndCampStep(action, from, waypoint);
-          from = waypoint;
+        for (let step = 0; step < route.length; step++) {
+          from = await walkEndCampStep(action, from, route[step], route.slice(step + 1));
+          step = route.indexOf(from, step);
         }
         const destination = route.at(-1);
         let followed;
