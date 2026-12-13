@@ -7307,16 +7307,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         }
       }
     }
-    if (!triedMovingFollow && action.followMovingCompanion && nearbyFooting !== true
-        && safeCompanionWait(player) && dog?.health >= 9 && dog.sitting === false
-        && dog.sleeping === false && !dog.recentlyHurt && dog.distance >= 3 && dog.distance <= 24) {
-      triedMovingFollow = true;
-      await action.followMovingCompanion(uuid, player, async () => {
-        const target = await findDog();
-        return target?.health >= 9 && !target.sitting && !target.sleeping && !target.recentlyHurt ? target.pos : undefined;
-      }, { radius: confirmRetreat ? 2 : 3 });
-      continue;
-    }
+    // 1HiiuJ: when safe, call a nearby companion with food before walking back to him.
     if (!triedRecallFood && nearbyFooting !== true && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 14
         && Math.abs(dog.pos[1] - player.position.y) <= 4) {
@@ -7331,6 +7322,16 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         // The dog or nearby threats may have moved during the offer.
         continue;
       }
+    }
+    if (!triedMovingFollow && action.followMovingCompanion && nearbyFooting !== true
+        && safeCompanionWait(player) && dog?.health >= 9 && dog.sitting === false
+        && dog.sleeping === false && !dog.recentlyHurt && dog.distance >= 3 && dog.distance <= 24) {
+      triedMovingFollow = true;
+      await action.followMovingCompanion(uuid, player, async () => {
+        const target = await findDog();
+        return target?.health >= 9 && !target.sitting && !target.sleeping && !target.recentlyHurt ? target.pos : undefined;
+      }, { radius: confirmRetreat ? 2 : 3 });
+      continue;
     }
     if (shoreWaits.length < 2 && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.sitting === false && dog.sleeping === false && dog.health >= 9 && !dog.recentlyHurt
