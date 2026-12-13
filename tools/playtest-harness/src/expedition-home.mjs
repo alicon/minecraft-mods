@@ -6193,6 +6193,16 @@ export async function leaveQuarry(action, stairs, {
       surfaced = !landed && await reachedSurface();
     }
     if (!landed && !surfaced) surfaced = await seekAlternateQuarrySurface(action, entry[1]);
+    if (!landed && !surfaced) {
+      // wsco4p: a slip into a cave left the next stair four blocks up, with dirt, stone and a
+      // pickaxe in the pack. A player digs and pillars back to the stairs.
+      await tunnelTowardCompanion(action, async () => {
+        const at = (await action('observe'))?.position;
+        return at && { pos, distance: Math.hypot(pos[0] + 0.5 - at.x, pos[1] - at.y, pos[2] + 0.5 - at.z) };
+      }, 32);
+      landed = await climbQuarry(action, pos, chooseEscape, entry[1]);
+      surfaced = !landed && await reachedSurface();
+    }
     if (!landed && !surfaced) throw new ExpeditionStall('Could not find a safe way back up the quarry stairs');
     // Mushroom may be asleep well above the bottom. Check from each settled
     // stair without letting the wake attempt step away from the known route.

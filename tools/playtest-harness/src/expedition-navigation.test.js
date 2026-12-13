@@ -21795,3 +21795,50 @@ test('1HiiuJ: call a nearby Mushroom with food before walking back to him', asyn
     assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).distance, 1.1);
   }
 });
+
+test('a player who slipped under the quarry stairs builds back up to them (wsco4p)', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  // The cave floor, and the stone under the lowest stair four blocks above the player.
+  const blocks = new Map();
+  for (let x = -30; x <= -22; x++) {
+    for (let z = -231; z <= -221; z++) blocks.set(String([x, 91, z]), 'minecraft:stone');
+  }
+  blocks.set(String([-26, 95, -227]), 'minecraft:stone');
+  const stair = [-26, 96, -227];
+  let at = [-26, 92, -225];
+  const slots = [{ id: 'minecraft:dirt', count: 12, slot: 1 }, { id: 'minecraft:cobblestone', count: 11, slot: 3 },
+    { id: 'minecraft:wooden_pickaxe', count: 1, slot: 6, damage: 11, maxDamage: 59 }];
+  let mainHand = slots[2];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17, threats: [],
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+      case 'get_blocks': {
+        const cells = [...blocks].map(([key, b]) => {
+          const [x, y, z] = key.split(',').map(Number);
+          return { x, y, z, b };
+        }).filter(cell => [cell.x, cell.y, cell.z].every((value, axis) =>
+          Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2)));
+        return { cells, stats: { unloadedChunks: 0 } };
+      }
+      case 'get_inventory': return { selectedSlot: mainHand.slot, mainHand, slots };
+      case 'select_slot': mainHand = slots.find(stack => stack.slot === args.slot); return { selectedSlot: args.slot, mainHand };
+      case 'get_entities': return { entities: [] };
+      case 'place_block':
+        blocks.set(String(args.pos), mainHand.id);
+        if (String(args.pos) === String(at)) at = [at[0], at[1] + 1, at[2]];
+        return { placed: true, blockAtPos: mainHand.id };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        const step = Math.abs(x - at[0]) + Math.abs(z - at[2]) <= 1 && y - at[1] <= 1 && at[1] - y <= 3;
+        if (!step || !blocks.has(String([x, y - 1, z]))) return { arrived: false, reason: 'blocked' };
+        at = [x, y, z];
+        return { arrived: true };
+      }
+      case 'break_block': blocks.delete(String(args.pos)); return { broken: true };
+      default: return {};
+    }
+  };
+  await leaveQuarry(action, [stair]);
+  assert.deepEqual(at, stair);
+});
