@@ -65,6 +65,40 @@ test('n5d9iR: step through soft snow to the bed in a covered camp without a door
   assert.deepEqual(camp, { bed, table: workbench });
 });
 
+test('kaPVbP: when there are no sheep, look for a real bed near a sighted villager', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let x = -36;
+  let looked = false;
+  let found = false;
+  const approaching = new Error('Walking to the house');
+  const fields = Array.from({ length: 36 }, (_, i) => cell(i - 36, 63, 0, 'sand'));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18, threats: [],
+        position: { x: x + 0.5, y: 64, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks':
+        if (x === -36) return { matches: [] };
+        assert.ok(looked && x >= -29);
+        found = true;
+        return { matches: [{ positions: [bed] }] };
+      case 'get_entities':
+        if (args.type !== 'minecraft:villager') return { entities: [] };
+        looked = true;
+        return { entities: [{ id: 77, type: 'minecraft:villager', pos: [-13.5, 64, 0.5], distance: 23 }] };
+      case 'get_blocks': return { cells: [...fields, ...house] };
+      case 'go_to':
+        assert.ok(looked, 'Check for a village before wandering away from the houses');
+        assert.ok(Array.isArray(args.pos) && args.pos[0] > x, 'Walk on dry ground toward the houses');
+        if (found) throw approaching;
+        x = args.pos[0];
+        return { arrived: true, position: [x + 0.5, 64, 0.5], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, async () => {}), error => error === approaching);
+});
+
 test('VKGxPg: a hungry scout approaches the snow-covered doorstep of a packed ice house', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const bed = [-285, 103, -172];
