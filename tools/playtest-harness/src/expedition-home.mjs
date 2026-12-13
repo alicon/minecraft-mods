@@ -76,7 +76,7 @@ const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const SCOUT_GROUND_RANGE = 4;
 const LIVESTOCK_HUNT_RANGE = 6;
 const NEARBY_FLOCK_RANGE = 20;
-const FLOCK_SIGHTING_ROUNDS = 6;
+const SCOUT_SIGHTING_ROUNDS = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
 const LIVESTOCK_REAPPROACH_MOVEMENT = 8;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
@@ -2690,7 +2690,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let detour;
   let shelter;
   let dyeTarget;
-  let sheepSighting;
+  const checkedVillages = [];
+  let sighting;
   let shelterSteps = 0;
   let stalls = 0;
   let walksWithoutTarget = 0;
@@ -2845,7 +2846,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
       detour = undefined;
     }
-    if (craft && !shelter && round % 8 === 0) {
+    const nearVillage = sighting?.village
+      && Math.hypot(...feet(player).map((value, i) => value - sighting.pos[i])) <= 16;
+    if (craft && !shelter && (nearVillage || round % 8 === 0)) {
+      if (nearVillage) sighting = undefined;
       shelter = await findShelteredBed(action, player, blockedShelters, { allowOpen: true });
       shelterSteps = 0;
     }
@@ -2920,15 +2924,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         await reportScouting?.('Reached daylight in the shelter. Resuming the wool search.');
         detour = undefined;
         pursuit = undefined;
-        sheepSighting = undefined;
+        sighting = undefined;
         scoutingTrail.length = 0;
         stalls = 0;
         continue;
       }
     }
     const sheep = await nextSheep();
-    if (sheep) sheepSighting = sheep.distance > LIVESTOCK_HUNT_RANGE
-      ? { pos: sheep.pos, best: sheep.distance, expires: round + FLOCK_SIGHTING_ROUNDS } : undefined;
+    if (sheep) sighting = sheep.distance > LIVESTOCK_HUNT_RANGE
+      ? { pos: sheep.pos, best: sheep.distance, expires: round + SCOUT_SIGHTING_ROUNDS } : undefined;
     let target = sheep;
     const lookForFood = !meal && player.food <= 15;
     const entities = (await action('get_entities', lookForFood
@@ -2964,7 +2968,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         const afterHunt = await action('observe');
         if (afterHunt?.onGround && afterHunt.position.y > player.position.y - 2) {
           deferredAnimals.set(sheep.id, { pos: sheep.pos, distance: sheep.distance, heightGap });
-          sheepSighting = undefined;
+          sighting = undefined;
           await reportScouting?.('Could not reach the sheep below the ledge. Looking for another flock.');
           continue;
         }
@@ -3072,7 +3076,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           const flock = target === sheep ? sheep : undefined;
           // P3tmBP: when a dry pursuit loops, take a surveyed crossing that gains ground on the flock.
           // a4DwBy: with no flock in sight, try a surveyed crossing to fresh ground before retracing the loop.
-          if (flock || !target && (!sheepSighting || sheepSighting.expires < round)) {
+          if (flock || !target && (!sighting || sighting.expires < round)) {
             const searched = [...visited, ...scoutingTrail];
             // FNj3F8: when following sheep, even a narrow stream can lead to new ground.
             // Require a wider gap from the trail only when exploring without a target.
@@ -3106,7 +3110,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           } else if (target) {
             deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance, from: here.position });
           }
-          sheepSighting = undefined;
+          sighting = undefined;
           scoutingTrail.length = 0;
           await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
           continue;
@@ -3115,10 +3119,23 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     // A flock can leave the next scan while the player crosses a ridge. Its
     // last position can guide dry walking, but only a fresh entity can be hunted.
-    const lastSeen = !target && sheepSighting?.expires >= round
-      && Math.hypot(...tile.map((axis, index) => axis - sheepSighting.pos[index])) > LIVESTOCK_HUNT_RANGE
-      ? sheepSighting.pos : undefined;
-    const next = lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
+    // kaPVbP: a villager is a clue to nearby beds. Check that neighborhood once
+    // using the same dry approach and progress limit as a lost flock.
+    if (craft && !target && !lastRetreat && !(sighting?.expires >= round)) {
+      const villagers = await action('get_entities', { type: 'minecraft:villager', radius: 96, max: 16 });
+      const village = villagers?.entities?.find(({ type, distance, pos }) =>
+        type === 'minecraft:villager' && distance > 16
+        && !checkedVillages.some(([x, , z]) => Math.hypot(x - pos[0], z - pos[2]) <= 32));
+      if (village) {
+        checkedVillages.push(village.pos);
+        sighting = { village: true, pos: village.pos, best: village.distance, expires: round + SCOUT_SIGHTING_ROUNDS };
+      }
+    }
+    const lastSeen = !target && sighting?.expires >= round
+      && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE
+      ? sighting.pos : undefined;
+    const next = lastSeen && sighting.village ? 'Spotted a villager. Looking for a bed near the houses.'
+      : lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
       : target === sheep ? 'No sheep nearby. Looking for open grassland.'
       : dyeSource === target ? 'Looking for dye to make the wool match.'
         : 'Looking for food before continuing the wool search.';
@@ -3192,13 +3209,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     checkingFreshGround = !target && !lastSeen && landing && !nearScoutedGround(landing.map(Math.floor), SCOUT_GROUND_RANGE);
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
-    if (lastSeen && !moved) sheepSighting = undefined;
+    if (lastSeen && !moved) sighting = undefined;
     else if (lastSeen && landing) {
       // ZQ8OI1: keep the flock bearing while short dry steps gain new ground. Pacing cannot renew it.
       const distance = Math.hypot(...landing.map((value, axis) => value - lastSeen[axis]));
-      if (distance <= sheepSighting.best - 1) {
-        sheepSighting.best = distance;
-        sheepSighting.expires = round + FLOCK_SIGHTING_ROUNDS;
+      if (distance <= sighting.best - 1) {
+        sighting.best = distance;
+        sighting.expires = round + SCOUT_SIGHTING_ROUNDS;
       }
     }
     if (moved || await leaveCanopy(here)) {
