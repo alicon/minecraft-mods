@@ -6931,6 +6931,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   let covered = false;
   let coveredPolls = 0;
   let combatInterrupt = true;
+  let spiderDistance;
   let finalCutInterrupts = 0;
   let selectedSlot = 0;
   const slots = [{ slot: 0, id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131 },
@@ -6953,12 +6954,20 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
         const timeOfDay = covered ? [11_050, 13_000, 1_000][Math.min(coveredPolls++, 2)] : 11_000;
         const gameTime = timeOfDay === 1_000 ? 25_000 : timeOfDay;
         return { ...player, health, position, timeOfDay, gameTime,
+          threats: spiderDistance ? [{ type: 'minecraft:spider', distance: spiderDistance, lineOfSight: true }] : [],
           crosshair: hit && { pos: hit, block: terrain.get(String(hit))?.b } };
       }
       case 'break_block':
         if (combatInterrupt && String(args.pos) === '0,63,0') {
           combatInterrupt = false;
           return { broken: false, reason: 'interrupted: defending against minecraft:zombie' };
+        }
+        if (String(args.pos) === '0,62,0') {
+          if (spiderDistance === undefined) {
+            spiderDistance = 3.6;
+            return { broken: false, ticks: 8, reason: 'interrupted: defending against minecraft:spider' };
+          }
+          assert.equal(spiderDistance, null, 'WoY9IX: finish defending before resuming the second cut');
         }
         if (String(args.pos) === '0,61,0' && finalCutInterrupts++ === 0) {
           assert.equal(position.y, 62);
@@ -6994,7 +7003,10 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   };
   assert.equal(await shelterUnderRangedFire(action, player), false);
   assert.ok(!covered && terrain.has('0,63,0') && !terrain.has('0,64,0'));
-  assert.equal(await shelterUnderRangedFire(action, player, { waitThroughNight: true }), true);
+  const wait = async () => {
+    if (spiderDistance) spiderDistance = spiderDistance === 3.6 ? 3.4 : null;
+  };
+  assert.equal(await shelterUnderRangedFire(action, player, { waitThroughNight: true, wait }), true);
   assert.equal(finalCutInterrupts, 2, 'Retry the interrupted cut once after verifying footing');
   assert.deepEqual(ascents, [62, 63, 64]);
 });

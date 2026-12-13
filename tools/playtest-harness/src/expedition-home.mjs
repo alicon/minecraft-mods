@@ -3098,20 +3098,25 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   throw new Error('Sheep search ended before earning three matching wool blocks');
 }
 
+// 2Iahrm, WoY9IX: give native defense time to finish a close fight before resuming work.
+async function waitForCloseDefense(action, state, wait, polls = 20) {
+  while (polls > 0 && state?.threats?.some(t => t.lineOfSight && t.distance <= 4)) {
+    polls--;
+    await wait(250);
+    state = await action('observe');
+  }
+  return polls;
+}
+
 export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed, replaceTable } = {}) {
   const table = item === 'minecraft:crafting_table';
   const gravel = item === 'minecraft:gravel';
   let defensePolls = 20;
   const equipForPlacement = async () => {
-    let state = await action('observe');
+    const state = await action('observe');
     // dRTMO1: lingering meal input placed the workbench as soon as it entered the player's hand.
     if (state?.agent?.useTicksLeft > 0) await action('stop');
-    // 2Iahrm: give native defense time to finish a close fight before switching away from the sword.
-    while (defensePolls > 0 && state?.threats?.some(t => t.lineOfSight && t.distance <= 4)) {
-      defensePolls--;
-      await setTimeout(250);
-      state = await action('observe');
-    }
+    defensePolls = await waitForCloseDefense(action, state, setTimeout, defensePolls);
     await hold(action, item);
   };
   await equipForPlacement();
@@ -6498,7 +6503,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     // sRHafN: while the floor is intact an interrupted scout can still retreat.
     if (footing === here && !removed?.broken && removed?.reason?.startsWith('interrupted:')) return false;
     if (!removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) {
-      // Native defense took its turn. Resume the cut once from the last confirmed landing.
+      await waitForCloseDefense(action, await action('observe'), wait);
       if (await settleOnDryStep(action, footing, setTimeout, false, 0)) removed = await breakVisible(action, block);
     }
     assert.ok(removed?.broken && await settleOnDryStep(action, block, setTimeout, false, 0),
