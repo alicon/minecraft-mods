@@ -5108,14 +5108,19 @@ async function lightFieldBed(action, player, bed) {
   const smelt = FIELD_CAMP_WORK_END - player.timeOfDay >= FURNACE_COOK_TICKS + CAMP_FURNACE_HANDLING_TICKS
     && Boolean(usableQuarryPickaxe(stock));
   const placeTorch = async (act, _here, cells) => {
-    if (!cells.some(cell => VANILLA_BED.test(cell.b) && hasPlacedBed(cells, bed, cell.b))) return;
+    // B3gdHm: either half of the field bed can have clear ground beside it.
+    const anchor = cells.find(({ x, y, z, b }) => x === bed[0] && y === bed[1] && z === bed[2] && VANILLA_BED.test(b));
+    if (!anchor) return;
+    const halves = cells.filter(({ x, y, z, b }) => b === anchor.b && y === anchor.y
+      && Math.abs(x - anchor.x) + Math.abs(z - anchor.z) <= 1);
+    if (halves.length < 2) return;
     const current = await act('observe');
     if (!safeToLightShelter(current)) return;
     // M7fs63: light the bed from here rather than stepping onto a blocked torch target.
     // VD7Bht: include adjacent torch sites that clear the player and pass native reach.
     for (const pos of nearbyBuildingSpots(cells, current.position, false, true)) {
       const [x, y, z] = pos;
-      if (y !== bed[1] || Math.abs(x - bed[0]) + Math.abs(z - bed[2]) !== 1) continue;
+      if (y !== anchor.y || !halves.some(half => Math.abs(x - half.x) + Math.abs(z - half.z) === 1)) continue;
       if (!(await askReach(act, { pos, operation: 'place' })).ok) continue;
       if (!await hold(act, torch, { allowConsumed: true })) return;
       const placement = await act('place_block', { pos });
