@@ -14243,6 +14243,32 @@ test('a wounded player retreats from a close zombie before digging cover from a 
   }
 });
 
+test('pqTWS3: step off the leaf edge onto a dropped log without cutting its support', async () => {
+  const { clearPickupLeaves } = await import('./expedition-home.mjs');
+  const drop = { pos: [1.13, 168, -2.62] };
+  for (const hazard of ['none', 'water', 'deeper', 'unloaded', 'blocked']) {
+    const cells = [cell(0, 168, -3, 'spruce_leaves'), cell(1, hazard === 'deeper' ? 166 : 167, -3, 'spruce_log')];
+    if (hazard === 'water') cells.push(cell(1, 168, -2, 'water'));
+    if (hazard === 'blocked') {
+      for (const [x, z] of [[0, -3], [2, -3], [1, -2], [1, -4]]) cells.push(cell(x, 169, z, 'stone'));
+    }
+    let stepped = false;
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells, stats: { unloadedChunks: Number(hazard === 'unloaded') } };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: stepped ? { x: 1.5, y: 168, z: -2.5 } : { x: 1.11, y: 169, z: -2.6 } };
+      assert.equal(name, 'go_to');
+      assert.deepEqual(args.pos, [1, 168, -3]);
+      assert.ok(args.stopDistance <= 0.2);
+      stepped = true;
+      return { arrived: true };
+    };
+    const result = { arrived: true, position: [1.11, 169, -2.6] };
+    assert.equal(await clearPickupLeaves(action, result, new Set(), drop), hazard === 'none', hazard);
+    assert.equal(stepped, hazard === 'none');
+  }
+});
+
 for (const [gap, reason] of [
   ['no block ahead', 'stuck 2 blocks away: no block directly ahead'],
   ['DQItq6 deep drop', 'drop of more than 3 blocks ahead, stopped'],
