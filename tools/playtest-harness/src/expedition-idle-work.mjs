@@ -209,7 +209,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       // AnBKg4: keep replanting on separate open sites while we have spare saplings.
       const clearOf = bedside.concat(area.cells.filter(cell => cell.b.endsWith('_sapling'))
         .map(({ x, y, z }) => [x, y, z]));
-      const sites = area.cells.filter(({ x, y, z, b }) => y === origin[1] - 1
+      // KZK0Qo: plant on reachable ground up to one step above or below our feet.
+      const sites = area.cells.filter(({ x, y, z, b }) => Math.abs(y + 1 - origin[1]) <= 1
         && /^minecraft:(?:grass_block|dirt|podzol)$/.test(b) && inBounds([x, y + 1, z])
         && eyeDistance({ x, y, z }) <= 4.5
         && !tried.has(String([x, y + 1, z]))

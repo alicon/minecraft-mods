@@ -1098,3 +1098,29 @@ test('iTfLsi: finish a reachable birch above a dry pickup lane while waiting for
   };
   await assert.rejects(adoptAtNight(action, { bed }, null, { prepareStoneKit: false, sleepStarted: true }), done);
 });
+
+test('KZK0Qo: plant spare birch on clear ground one step below the field bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(7020, { position: { x: 50.508, y: 77, z: 8.5 } });
+  const cells = [
+    { x: 51, y: 77, z: 8, b: 'minecraft:white_bed' },
+    { x: 51, y: 77, z: 7, b: 'minecraft:white_bed' },
+    { x: 47, y: 77, z: 7, b: 'minecraft:oak_sapling' },
+    { x: 48, y: 75, z: 11, b: 'minecraft:grass_block' },
+    { x: 49, y: 75, z: 11, b: 'minecraft:grass_block' },
+  ];
+  const sapling = { slot: 1, id: 'minecraft:birch_sapling', count: 2 };
+  const planted = [];
+  await doIdleWork(async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': return { slots: [sapling], selectedSlot: 1 };
+      case 'select_slot': return { mainHand: sapling };
+      case 'place_block': planted.push(args.pos); return { blockAtPos: sapling.id };
+      default: assert.fail(name);
+    }
+  }, player, { activity: 'before-bed', anchor: [51.5, 77, 8.5], leash: 5, due: 11_500, tried: new Set(['look']) });
+  assert.deepEqual(planted, [[49, 76, 11]]);
+});
