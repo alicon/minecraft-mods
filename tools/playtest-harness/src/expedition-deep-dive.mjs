@@ -45,6 +45,22 @@ export async function swimPulse(action, target, player, horizontalOnly = false) 
     jump: player.inWater && dy > 0 && !horizontalOnly, ticks: horizontal > 3 ? 18 : 8 });
 }
 
+// YDMIr5: reaching the door is an approach. Wait for the native eye-level air check.
+export async function breatheAtDoor(action, observe, target, approach, wait = setTimeout) {
+  for (let stroke = 0; stroke < 14; stroke++) {
+    const player = await observe();
+    if (player.doorPocket) return true;
+    if (!player.waterBreathing && player.air <= 50) return false;
+    if (atSwimTarget(target, player, { enter: true })) {
+      await wait(300);
+      continue;
+    }
+    // 7WFAnR: rise beside the support before swimming into the door above it.
+    await swimPulse(action, player.position.y < target[1] - 1 ? approach : target, player);
+  }
+  return (await observe()).doorPocket === true;
+}
+
 export async function regroupOnPier(action, dry, uuid, wait = setTimeout) {
   if (!dry.onGround || dry.inWater || !uuid) return false;
   // 1xA4Ed: the player bridge can omit the owner flag. Follow the dog that started the dive.
@@ -78,7 +94,8 @@ export async function runDeepDive(action, report, narrate, mark) {
       lastHud = goal;
       await narrate('Objective', goal);
     }
-    return { ...player, waterBreathing: sample?.water_breathing === true };
+    return { ...player, waterBreathing: sample?.water_breathing === true,
+      doorPocket: sample?.door_pocket_breathable === true };
   }
 
   async function breathe() {
@@ -91,11 +108,11 @@ export async function runDeepDive(action, report, narrate, mark) {
     return drunk?.completed === true;
   }
 
-  async function reach(target, { horizontalOnly = false, enter = false, descending = false, minimumAir = 80, pulses = 38 } = {}) {
+  async function reach(target, { horizontalOnly = false, enter = false, descending = false, pulses = 38 } = {}) {
     for (let tries = 0; tries < pulses; tries++) {
       const player = await observe();
       if (atSwimTarget(target, player, { horizontalOnly, enter, descending })) return true;
-      if (player.inWater && !player.waterBreathing && player.air <= minimumAir && !await breathe() && player.air <= 45) return false;
+      if (player.inWater && !player.waterBreathing && player.air <= 80 && !await breathe() && player.air <= 45) return false;
       await swimPulse(action, target, player, horizontalOnly);
     }
     return false;
@@ -161,9 +178,7 @@ export async function runDeepDive(action, report, narrate, mark) {
       await hold(action, 'minecraft:iron_pickaxe');
       await action('interact_block', { pos: door.target });
       for (let sample = 0; sample < 25 && (await observe()).air > 265; sample++) await setTimeout(300);
-      await reach(door.target, { enter: true, minimumAir: 50, pulses: 14 });
-      await setTimeout(650);
-      await observe();
+      assert.ok(await breatheAtDoor(action, observe, door.target, work), 'Could not breathe in the wreck doorway');
       // Finish the remaining trials with breathing time to spare. Native
       // scoring checks the resulting fluid state for each actual placement.
       await breathe();
