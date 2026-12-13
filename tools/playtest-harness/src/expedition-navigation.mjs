@@ -222,6 +222,27 @@ export function shoreDropEntry(cells, [x, y, z], acceptBank) {
   return null;
 }
 
+// U8zUT9: a continuous trunk gives a stranded scout one solid step at a time down to the ground.
+export function adjacentTrunkExit(cells, [x, y, z], rejected) {
+  const at = (tx, ty, tz) => cells.find(c => c.x === tx && c.y === ty && c.z === tz)?.b;
+  const branch = id => /_(?:log|leaves)$/.test(id ?? '');
+  if (!branch(at(x, y - 1, z))) return;
+  for (const [dx, dz] of CARDINAL) {
+    const tx = x + dx;
+    const tz = z + dz;
+    const landing = [tx, y, tz];
+    if (rejected.has(String(landing))) continue;
+    let base = y - 1;
+    while (/_log$/.test(at(tx, base, tz) ?? '')) base--;
+    const floor = at(tx, base, tz);
+    if (base === y - 1 || !hasDrySupport(floor) || branch(floor)) continue;
+    if (cells.some(c => c.y > base && c.y <= y + 2 && Math.abs(c.x - tx) + Math.abs(c.z - tz) <= 1
+        && (QUARRY_HAZARD.test(c.b) || isWaterColumnBlock(c.b)))) continue;
+    const clear = [y + 1, y].filter(h => !gap(at(tx, h, tz)));
+    if (clear.every(h => branch(at(tx, h, tz)))) return { landing, clear: clear.map(h => [tx, h, tz]) };
+  }
+}
+
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
@@ -915,20 +936,25 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
   const previous = !destination && !exactTargets && visited.findLast(([x, , z]) => x !== start[0] || z !== start[2]);
-  // fR2Iq7: only the first straight leg is walked. On tied scouting paths keep the current heading.
-  const forward = ([dx, dz]) => Math.max(0, dx * (start[0] - previous[0]) + dz * (start[2] - previous[2]));
-  const scoutingOrder = previous && preferPasture && !hazards.length
-    ? [...CARDINAL].sort((a, b) => forward(b) - forward(a)) : undefined;
+  // 0ef55E: a distant route is replanned after the first straight leg. Lead with the stronger bearing.
+  let heading = CARDINAL;
+  if (destination && !exactTargets && !hazards.length && distance(start, destination) > searchSteps) {
+    const along = ([dx, dz]) => (destination[0] - start[0]) * dx + (destination[2] - start[2]) * dz;
+    heading = [...CARDINAL].sort((a, b) => along(b) - along(a));
+  } else if (previous && preferPasture && !hazards.length) {
+    // fR2Iq7: on tied scouting paths, keep walking forward before taking a sidestep.
+    const forward = ([dx, dz]) => Math.max(0, dx * (start[0] - previous[0]) + dz * (start[2] - previous[2]));
+    heading = [...CARDINAL].sort((a, b) => forward(b) - forward(a));
+  }
   const walkDirections = pos => {
     const [x, y, z] = pos;
     // OIeBPs: on equally short scouting routes, turn onto new ground before retracing the last walk.
     if (pos === start && previous && !hazards.length) {
       const back = dryStepKey(start, previous);
       const retraces = ([dx, dz]) => dryStepKey(start, [x + dx, y, z + dz]) === back;
-      return [...(scoutingOrder ?? CARDINAL)].sort((a, b) => Number(retraces(a)) - Number(retraces(b)));
+      return [...heading].sort((a, b) => Number(retraces(a)) - Number(retraces(b)));
     }
-    if (scoutingOrder) return scoutingOrder;
-    if (!hazards.length || stayOutsideHazards || escapeHazards) return CARDINAL;
+    if (!hazards.length || stayOutsideHazards || escapeHazards) return heading;
     // 2HXOT5: equal-length routes share a destination, but we walk only the first straight leg.
     // Explore the direction that opens the most space from the nearest threat first.
     const clearance = ([dx, dz]) => {

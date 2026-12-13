@@ -5,6 +5,55 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('U8zUT9: step into a neighboring trunk with a checked descent instead of circling the canopy', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [62, 71, -2];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 2150,
+    position: { x: 62.5, y: 71, z: -1.5 } };
+  const trunk = Array.from({ length: 11 }, (_, i) => cell(63, 63 + i, -2, 'oak_log'));
+  const run = async (ground, current = player) => {
+    const cuts = [], walks = [];
+    let cells = [cell(61, 70, -2, 'oak_leaves'), cell(62, 70, -2, 'oak_log'), ...trunk, ...ground];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return current;
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+        return { broken: true };
+      }
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true, position: args.pos };
+    };
+    await stepOut(action, current, [start, start, start], undefined, 'grass', new Set(),
+      undefined, undefined, 90, { leaveCanopy: async () => false, rejectedClimbs: new Set() });
+    return { cuts, walks };
+  };
+  const ground = cell(63, 62, -2, 'dirt');
+  assert.deepEqual(await run([ground]), { cuts: [[63, 72, -2], [63, 71, -2]], walks: [[63, 71, -2]] });
+  assert.deepEqual((await run([])).cuts, [], 'No visible floor');
+  assert.deepEqual((await run([ground, cell(64, 66, -2, 'lava')])).cuts, [], 'Fluid beside the descent');
+  assert.deepEqual((await run([ground], { ...player, threats: [{ distance: 6 }] })).cuts, [], 'Nearby danger');
+});
+
+test('0ef55E: start equal routes with a full stride toward distant timber', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 79, 0];
+  const cells = [];
+  for (let x = -11; x <= 11; x++) {
+    for (let z = -11; z <= 11; z++) cells.push(cell(x, 78, z));
+  }
+  // Only the first straight run is walked before the scout surveys again.
+  for (const [dx, dz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+    const goal = [94 * dx + 30 * dz, 97, 94 * dz + 30 * dx];
+    const walk = terrain => dryWaypoint(terrain, start, [start], goal, 'elevation');
+    assert.deepEqual(walk(cells), [10 * dx, 79, 10 * dz], String(goal));
+    const ledge = cells.filter(c => c.x !== dx || c.z !== dz);
+    assert.deepEqual(walk(ledge), [dz, 79, dx], 'turn before a gap');
+  }
+});
+
 test('dsaQnz: keep a finished retreat when the drop warning is for the next block', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 184, type: 'minecraft:pillager', pos: [71.5, 73, -49.1],
@@ -11414,6 +11463,26 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   };
   assert.equal(await chopStarterTrunk(action, [log], [], new Set()), true);
   assert.deepEqual(swings, [log, leaf, log]);
+});
+
+test('Ji2wwj: clear a lower leaf in front of the log unless it supports the player', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [63, 73, -2];
+  const leaf = [64, 74, -1];
+  for (const z of [0.5, 0.28]) {
+    const swings = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 64.5, y: 75, z } };
+      if (name === 'get_blocks') return { cells: [cell(...leaf, 'oak_leaves')] };
+      assert.equal(name, 'break_block');
+      swings.push(args.pos);
+      return swings.length === 1 ? { status: 'blocked', blockedAt: leaf } : { broken: true };
+    };
+    const clear = z === 0.5;
+    assert.equal(await chopStarterTrunk(action, [log], [], new Set()), clear);
+    assert.deepEqual(swings, clear ? [log, leaf, log] : [log]);
+  }
 });
 
 test('starter trunk clears successive leaves on the way to the third log (54KtTg)', async () => {
