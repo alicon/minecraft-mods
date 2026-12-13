@@ -6684,6 +6684,30 @@ for (const [cover, position, timeOfDay] of [
   assert.deepEqual(attempted, [surface, floor]);
 });
 
+test('sRHafN: yield to a native retreat before the first dugout block opens', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 11, position: { x: 0.5, y: 78, z: 0.5 } };
+  const cells = [];
+  for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
+    for (let y = 74; y <= 77; y++) cells.push(cell(x, y, z, y === 77 ? 'grass_block' : 'dirt'));
+  }
+  let cuts = 0;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_planks', count: 5 }] };
+    if (name === 'look') return {};
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: [0, 77, 0], block: 'minecraft:grass_block' } };
+    if (name === 'break_block') {
+      cuts++;
+      assert.deepEqual(args.pos, [0, 77, 0]);
+      return { broken: false, ticks: 3, reason: 'interrupted: retreating from a nearby threat' };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), false);
+  assert.equal(cuts, 1);
+});
+
 test('a watcher request after the first dugout landing cannot interrupt the shelter (vTQ2gz)', async t => {
   const { mkdtemp, rm, writeFile } = require('node:fs/promises');
   const { tmpdir } = require('node:os');

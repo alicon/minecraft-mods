@@ -6441,8 +6441,9 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   let footing = here;
   for (const block of plan.dig) {
     let removed = await breakVisible(action, block);
+    // sRHafN: while the floor is intact an interrupted scout can still retreat.
+    if (footing === here && !removed?.broken && removed?.reason?.startsWith('interrupted:')) return false;
     if (!removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) {
-      if (footing === here) return false;
       // Native defense took its turn. Resume the cut once from the last confirmed landing.
       if (await settleOnDryStep(action, footing, setTimeout, false, 0)) removed = await breakVisible(action, block);
     }
