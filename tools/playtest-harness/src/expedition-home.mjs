@@ -1795,16 +1795,18 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
 
 export async function chooseDistantStarterLog(action, positions, { x, y, z }, surveyedCaps) {
   const distance = ([logX, , logZ]) => Math.hypot(logX - x, logZ - z);
+  // jc8jUy: a mineshaft open to the sky is wood too. Take it when no tree is in the survey.
+  let openPost;
   for (const pos of positions.sort((a, b) => distance(a) - distance(b))) {
     const [logX, logY, logZ] = pos;
     // D4s8ns: a distant mineshaft post can be level with the scout across a ridge.
     if (canReachStarterWood({ x, y, z }, pos)) return pos;
 
-    // Take reachable wood, but don't scout toward a post holding up planks.
+    // Take reachable wood, and prefer a tree over a post holding up planks.
     const key = String(pos);
-    let supportsPlanks = surveyedCaps.get(key);
-    if (supportsPlanks === undefined) {
-      const rise = 8;
+    const rise = 8;
+    let post = surveyedCaps.get(key);
+    if (post === undefined) {
       const overhead = await action('get_blocks', {
         center: [logX, logY + rise, logZ], size: [1, 2 * rise + 1, 1], format: 'json',
       });
@@ -1817,14 +1819,17 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
       let top = logY;
       while (column.get(top + 1) === log) top++;
       if (top === logY + 2 * rise) return pos;
-      supportsPlanks = /^minecraft:\w+_planks$/.test(column.get(top + 1) ?? '');
+      post = /^minecraft:\w+_planks$/.test(column.get(top + 1) ?? '') && (overhead.cells.some(cell => cell.y > top
+        && hasDrySupport(cell.b) && !/(_planks|_log|_fence|rail)$/.test(cell.b)) ? 'buried' : 'open');
       for (let height = logY; height <= top; height++) {
-        surveyedCaps.set(String([logX, height, logZ]), supportsPlanks);
+        surveyedCaps.set(String([logX, height, logZ]), post);
       }
     }
-    if (!supportsPlanks) return pos;
+    if (!post) return pos;
+    // The clear column has to reach our own height, or the post is deep underground.
+    if (post === 'open' && logY + 2 * rise >= y) openPost ??= pos;
   }
-  return undefined;
+  return openPost;
 }
 
 export function canReachStarterWood(position, [x, y, z]) {
