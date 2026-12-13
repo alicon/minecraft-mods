@@ -3551,9 +3551,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           continue;
         }
         // XCnvcp: a surveyed crossing can reach the trees when dry steps only repeat the shore.
-        if (await crossToFreshBank(positionAtStart, target)) {
+        if (await crossToFreshBank(positionAtStart, target, { alternatives: horizonTrees })) {
           await narrate('Decision', 'Crossed to a new dry bank closer to the trees.');
           positionAtStart = await action('observe');
+          horizonTimber = await closestLog(horizonTrees, positionAtStart.position) ?? horizonTimber;
           continue;
         }
         rejectedTrunks.set(trunkColumn(target), { target, range: trunkRange(target, positionAtStart.position) });
@@ -3593,7 +3594,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         // YrDzWf: before walking back uphill, check for a connected bank closer to the tree.
         if (higherTrail && target && canCrossBank(positionAtStart)) {
           const shore = await action('get_blocks', { center: here, size: [23, 9, 23], format: 'json' });
-          if (shore && await crossToFreshBank(positionAtStart, target, shore)) {
+          if (shore && await crossToFreshBank(positionAtStart, target, { survey: shore })) {
             await narrate('Decision', 'Crossed to a new dry bank closer to the trees.');
             positionAtStart = await action('observe');
             continue;
@@ -3692,11 +3693,17 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       && !isBedtime(player) && !player.threats?.some(threat => threat.distance <= 12);
   }
 
-  async function crossToFreshBank(player, target, survey) {
-    const distanceToTree = (x, z) => Math.hypot(target[0] - x, target[2] - z);
-    return canCrossBank(player) && leaveSearchedShore(action, player, ([bx, , bz]) =>
-        (!target || distanceToTree(bx, bz) < distanceToTree(player.position.x, player.position.z))
-        && visited.every(([x, , z]) => Math.hypot(bx - x, bz - z) >= 8), target, survey);
+  async function crossToFreshBank(player, target, { survey, alternatives = [] } = {}) {
+    if (!canCrossBank(player)) return false;
+    // Q6L94j: a stalled route can still lead across the river toward another known tree.
+    const trees = alternatives.flatMap(match => match.positions)
+      .filter(pos => !rejectedTrunks.has(trunkColumn(pos)));
+    if (target) trees.push(target);
+    return leaveSearchedShore(action, player, ([bx, , bz]) => {
+      if (visited.some(([x, , z]) => Math.hypot(bx - x, bz - z) < 8)) return false;
+      const landing = { x: bx + 0.5, z: bz + 0.5 };
+      return !target || trees.some(tree => trunkRange(tree, landing) < trunkRange(tree, player.position));
+    }, target, survey);
   }
 }
 
