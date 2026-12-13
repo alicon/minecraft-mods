@@ -1008,6 +1008,24 @@ test('a deeper scouting ledge can use a verified five-step route to the surface'
     [[1, 65, 0], [2, 66, 0], [3, 67, 0], [4, 68, 0], [5, 69, 0]]);
 });
 
+test('nyYWdZ: shave the loose top off a two-block step without undercutting a stack', async () => {
+  const { uphillScoutingStep } = await import('./expedition-navigation.mjs');
+  const start = [-44, 67, -12];
+  const next = [-44, 68, -13];
+  const footing = [cell(-44, 66, -12, 'red_sand'), cell(-44, 67, -13, 'orange_terracotta')];
+  const stair = (cells, options) => uphillScoutingStep(cells, start, [-52, 104, -38], new Set(), options);
+  for (const surface of ['red_sand', 'sand', 'gravel']) {
+    const bank = [...footing, cell(...next, surface)];
+    assert.deepEqual(stair(bank), { landing: next, clear: [next] });
+    assert.equal(stair(bank.slice(2)), null, 'no support');
+    assert.equal(stair(bank, { protectedGround: new Set([String(next)]) }), null);
+    assert.equal(stair([...bank, cell(-44, 69, -13, surface)]), null, 'stacked');
+    assert.equal(stair([...bank, cell(-44, 69, -13, 'stone')]), null, 'no open headroom');
+    assert.equal(stair([...bank, cell(-43, 68, -13, 'water')]), null, 'flooding');
+    assert.equal(stair([...bank, cell(-43, 68, -13, 'gravel')]), null, 'unsupported neighbor');
+  }
+});
+
 test('a scout can cut the pit wall beside supported sand, never under it (ksZ1it)', async () => {
   const { scoutingStairExit } = await import('./expedition-navigation.mjs');
   const start = [0, 64, 0];
