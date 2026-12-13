@@ -6488,13 +6488,16 @@ async function waitAtShelterForDaylight(action, bed, report, {
   }
 }
 
-export function canContinueTimberScout(player, trail, radius) {
-  // liMcEl: renew a search only if the last stretch cleared a full survey radius of old ground.
-  const earlier = trail.slice(0, -24);
-  return Boolean(earlier.length && player?.inWorld && player.position && !player.dead && player.onGround && !player.inWater
+export function canContinueTimberScout(player, trail, radius, woodCounts = []) {
+  // T3lv18, liMcEl: a real pickup also counts as progress on familiar ground.
+  const stretch = 24;
+  const earlier = trail.slice(0, -stretch);
+  const gainedWood = woodCounts.length > stretch && woodCounts.at(-1) > woodCounts.at(-stretch - 1);
+  return Boolean(player?.inWorld && player.position && !player.dead && player.onGround && !player.inWater
     && !player.onFire && player.health >= 14 && player.food > 6 && player.dimension === 'minecraft:overworld'
     && player.timeOfDay < FIELD_CAMP_WORK_END && !player.threats?.some(threat => threat.distance <= 12)
-    && earlier.every(([x, , z]) => Math.hypot(player.position.x - x, player.position.z - z) >= radius));
+    && (gainedWood || (earlier.length && earlier.every(([x, , z]) =>
+      Math.hypot(player.position.x - x, player.position.z - z) >= radius))));
 }
 
 export function canShelterTimberScout(player) {

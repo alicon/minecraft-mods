@@ -20452,17 +20452,22 @@ test('VOjK6p: only dig out the floor over Mushroom when the next step can hold t
   }
 });
 
-test('only a healthy daylight scout reaching fresh ground continues the timber search (liMcEl)', async () => {
+test('a healthy daylight scout continues on new ground or after gathering wood (liMcEl, T3lv18)', async () => {
   const { canContinueTimberScout } = await import('./expedition-home.mjs');
   const scout = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 4020,
     position: { x: -628, y: 93, z: 226 }, food: 19, health: 20, threats: [] };
   const trail = Array.from({ length: 48 }, (_, i) => [-628, 93, 130 + 2 * i]);
   assert.equal(canContinueTimberScout(scout, trail, 32), true);
-  assert.equal(canContinueTimberScout(scout, [[-628, 82, 221], ...trail], 32), false);
+  const nearby = [[-628, 82, 221], ...trail];
+  const pickup = [...Array(24).fill(0), 1];
+  assert.equal(canContinueTimberScout(scout, nearby, 32), false);
+  assert.equal(canContinueTimberScout(scout, nearby, 32, pickup), true);
+  assert.equal(canContinueTimberScout(scout, nearby, 32, Array(25).fill(1)), false);
   assert.equal(canContinueTimberScout(scout, trail.slice(-12), 32), false);
   for (const change of [{ position: undefined }, { onGround: false }, { inWater: true }, { food: 6 }, { health: 11 },
     { timeOfDay: 12_000 }, { threats: [{ distance: 8 }] }]) {
     assert.equal(canContinueTimberScout({ ...scout, ...change }, trail, 32), false);
+    assert.equal(canContinueTimberScout({ ...scout, ...change }, nearby, 32, pickup), false);
   }
 });
 

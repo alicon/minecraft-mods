@@ -3369,20 +3369,23 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     return column.cells.some(({ b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b));
   };
   const searchLength = 110;
+  const woodCounts = [];
   let maxScoutSteps = searchLength;
   for (let step = 0; step <= maxScoutSteps; step++) {
     // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
     const inventory = await action('get_inventory');
-    if (carriedWoodInPlanks(inventory) >= planksNeeded) return;
+    const wood = carriedWoodInPlanks(inventory);
+    if (wood >= planksNeeded) return;
+    woodCounts.push(wood);
     if (step === maxScoutSteps) {
-      if (step > searchLength || companion || !canContinueTimberScout(positionAtStart, visited, widerRadius)) {
+      if (step > searchLength || companion || !canContinueTimberScout(positionAtStart, visited, widerRadius, woodCounts)) {
         // OEDdUo: the last walk can land at the tree. Finish the safe harvest without another search.
         if (await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs, inventory)
             && carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
         break;
       }
       maxScoutSteps += searchLength;
-      await narrate('Decision', 'Still finding new ground in daylight. Keep looking for wood.');
+      await narrate('Decision', 'Still making progress in daylight. Keep looking for wood.');
     }
     if (await escapePowderSnow(action, positionAtStart)) {
       positionAtStart = await action('observe');
