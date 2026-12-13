@@ -182,3 +182,23 @@ test('a full batch of fuel or Mushroom’s last portion keeps the cook at camp',
     await assert.rejects(adoptAtNight(action, { bed }, assert.fail, { prepareStoneKit: false }), error => error === ready);
   }
 });
+
+test('qFgEbl: cook the spare portion inside the village house before waiting hungry', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [-160, 73, 113], door: [-159, 73, 116] };
+  const slots = [{ id: 'minecraft:furnace', count: 1, slot: 34 },
+    { id: 'minecraft:stone_pickaxe', count: 1, slot: 35 }, { id: 'minecraft:mutton', count: 2, slot: 4 },
+    { id: 'minecraft:oak_planks', count: 3, slot: 8 }];
+  const ready = new Error('fetch furnace');
+  const action = async name => {
+    if (name === 'observe') return { ...player, raining: false, timeOfDay: 5930, gameTime: 5930,
+      food: 17, position: { x: -158.68, y: 73, z: 114.17 } };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'look') return {};
+    if (name === 'get_container') throw ready;
+    assert.fail(name);
+  };
+  action.reportStationary = () => assert.fail('waiting hungry with a spare portion');
+  await assert.rejects(adoptAtNight(action, camp, assert.fail), error => error === ready);
+});
