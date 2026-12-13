@@ -1945,13 +1945,19 @@ export async function descendExpeditionCanopy(action, player, {
   const [x, y, z] = start;
   const volume = await action('get_blocks', { center: [x, y - (allowLongDrop ? 3 : 2), z],
     size: [3, allowLongDrop ? 11 : 7, 3], format: 'json' });
+  // pqTWS3: our feet may still rest on a neighboring leaf after reaching the item column.
+  const openStep = !volume?.cells?.some(cell => cell.x === x && cell.z === z && cell.y === y - 1);
   const landing = !volume?.stats?.unloadedChunks
-    && canopyLanding(volume?.cells ?? [], start, player.health, { starterRecovery: allowLongDrop });
+    && canopyLanding(volume?.cells ?? [], start, player.health, { starterRecovery: allowLongDrop, openStep });
   if (!landing) {
     return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
       ? action('observe') : null;
   }
   if (y - landing[1] > maxDrop) return null;
+  if (openStep) {
+    await action('go_to', { pos: landing, stopDistance: 0.15, maxTicks: 18 });
+    return await settleOnDryStep(action, landing) ? action('observe') : null;
+  }
   // The player is wider than a point. Center over the checked column so
   // the edge of a neighboring leaf does not catch the fall.
   for (let adjustment = 0; adjustment < 4; adjustment++) {
