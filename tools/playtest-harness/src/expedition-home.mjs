@@ -2576,6 +2576,18 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
   return swimToDryGround(action, edge, true, toward, { acceptBank });
 }
 
+async function enterBedShelter(action, player, site) {
+  if (site.door) return enterShelter(action, site);
+  if (!safeCompanionWait(player)) return false;
+  for (const pos of site.snow) {
+    if (!(await breakVisible(action, pos, undefined, { expectedBlock: 'minecraft:snow_block' }))?.broken) return false;
+  }
+  await action('go_to', { pos: site.inside, stopDistance: 0.3, maxTicks: 40 });
+  if (!await settleOnDryStep(action, site.inside)) return false;
+  const hit = await aimAtBlock(action, { at: site.bed });
+  return String(hit?.pos) === String(site.bed) && VANILLA_BED.test(hit.block);
+}
+
 export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
     { tendShelter, tendSupplies } = {}) {
   // 4ZA72r: keep the wheel while dry steps close on a live target. A stalled or abandoned approach can take fresh advice.
@@ -2757,19 +2769,19 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       detour = undefined;
     }
     if (craft && !shelter && round % 8 === 0) {
-      shelter = await findShelteredBed(action, player, blockedShelters);
+      shelter = await findShelteredBed(action, player, blockedShelters, { allowOpen: true });
       shelterSteps = 0;
     }
     // VKGxPg: even hungry, take a reachable sheltered bed before spending more food scouting for wool.
     if (shelter) {
       pursuit = undefined;
-      await reportScouting?.('Found a sheltered bed. Looking for a dry approach to the door.');
+      await reportScouting?.('Found a sheltered bed. Looking for a dry way inside.');
       const here = feet(player);
       const [entranceX, entranceY, entranceZ] = shelter.entrance;
       // A village dirt path is one sixteenth of a block below the standing block coordinate.
       if (player.onGround && here[0] === entranceX && here[2] === entranceZ
           && Math.abs(player.position.y - entranceY) <= 0.125) {
-        if (await enterShelter(action, shelter)) return shelter;
+        if (await enterBedShelter(action, player, shelter)) return shelter;
       } else if (shelterSteps++ < (shelter.approach ? 96 : 20)) {
         visited.push(here);
         const approach = shelter.approach && {
@@ -4748,6 +4760,7 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
     const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
       { tendShelter, tendSupplies });
     if (typeof bedding !== 'string') {
+      if (bedding.table) return { bed: bedding.bed, table: bedding.table };
       return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
     }
     await ensurePlanks(action, craft, 3, timberSite);

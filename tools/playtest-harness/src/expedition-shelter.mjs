@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { dryWaypoint, hasDrySupport, hasPlacedBed } from './expedition-navigation.mjs';
+import { dryWaypoint, hasDrySupport, hasPlacedBed, QUARRY_HAZARD } from './expedition-navigation.mjs';
 
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
@@ -29,7 +29,7 @@ function outsideLanding(at, [x, y, z], dx, dz) {
   return [porch, [x + dx, y - 1, z + dz]].find(pos => canStand(at, pos));
 }
 
-export function shelteredBed(cells, bed) {
+export function shelteredBed(cells, bed, { allowOpen = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = ([x, y, z], offset = 0) => blocks.get(`${x},${y + offset},${z}`);
   const covered = pos => [2, 3, 4, 5].some(height => ROOF.test(at(pos, height) ?? ''));
@@ -45,15 +45,36 @@ export function shelteredBed(cells, bed) {
       if (entrance && distance(entrance, bed) > distance(inside, bed)) return { bed, door, entrance, inside };
     }
   }
+  // n5d9iR: a furnished shelter can have a walk-in entrance or a lip of soft snow instead of a door.
+  if (!allowOpen) return;
+  const table = cells.find(c => c.b === 'minecraft:crafting_table' && distance([c.x, c.y, c.z], bed) <= 5);
+  if (!table) return;
+  const [x, y, z] = bed;
+  for (const [dx, dz] of CARDINAL) {
+    const inside = [x + dx, y, z + dz];
+    if (!canStand(at, inside) || !covered(inside)) continue;
+    for (const [ax, az] of CARDINAL) {
+      const threshold = [inside[0] + ax, y, inside[2] + az];
+      if (!hasDrySupport(at(threshold, -1))) continue;
+      const entrance = outsideLanding(at, threshold, ax, az);
+      if (!entrance || (entrance[1] < y && at(entrance, 2))) continue;
+      const passage = [[threshold[0], y + 1, threshold[2]], threshold];
+      const snow = passage.filter(pos => at(pos));
+      if (snow.some(pos => at(pos) !== 'minecraft:snow_block')) continue;
+      if (cells.some(c => Math.abs(c.x - threshold[0]) + Math.abs(c.z - threshold[2]) <= 1
+          && c.y >= y && c.y <= y + 2 && QUARRY_HAZARD.test(c.b))) continue;
+      return { bed, inside, entrance, snow, table: [table.x, table.y, table.z] };
+    }
+  }
 }
 
-export async function findShelteredBed(action, player, excluded) {
+export async function findShelteredBed(action, player, excluded, options) {
   const scan = await action('scan_blocks', { blocks: BEDS, radius: 32, max: 8 });
   const here = feet(player);
   const beds = scan?.matches.flatMap(match => match.positions).filter(pos => !excluded.has(String(pos))) ?? [];
   for (const bed of beds.sort((a, b) => distance(a, here) - distance(b, here)).slice(0, 4)) {
     const area = await action('get_blocks', { center: bed, size: [11, 13, 11], format: 'json' });
-    const site = area && shelteredBed(area.cells, bed);
+    const site = area?.cells && !area.stats?.unloadedChunks && shelteredBed(area.cells, bed, options);
     if (site) {
       const entrance = site.entrance;
       if (distance(entrance, here) <= 8 && Math.abs(entrance[1] - here[1]) <= 3) return site;

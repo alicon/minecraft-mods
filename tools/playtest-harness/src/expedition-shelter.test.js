@@ -21,6 +21,50 @@ test('a sheltered bed needs a complete bed, overhead cover and a supported doorw
   assert.equal(shelteredBed(house.filter(c => !(c.x === 0 && c.y === 63)), bed), undefined);
 });
 
+test('n5d9iR: step through soft snow to the bed in a covered camp without a door', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [-204, 82, -249];
+  const workbench = [-205, 82, -253];
+  const start = [-203, 81, -247];
+  const landing = [-203, 82, -249];
+  const wall = [cell(-203, 82, -248, 'snow_block'), cell(-203, 83, -248, 'snow_block')];
+  const cells = [
+    cell(...bed, 'red_bed'), cell(-205, 82, -249, 'red_bed'), cell(...workbench, 'crafting_table'),
+    ...[-205, -204, -203].flatMap(x => [cell(x, 81, -249, 'snow_block'), cell(x, 84, -249, 'snow_block')]),
+    cell(-203, 81, -248, 'snow_block'), cell(-203, 80, -247, 'grass_block'), ...wall,
+  ];
+  assert.equal(shelteredBed(cells, bed), undefined, 'a caller needing a closable door must still get one');
+  const open = cells => shelteredBed(cells, bed, { allowOpen: true });
+  assert.deepEqual(open(cells).inside, landing);
+  assert.deepEqual(open(cells.filter(c => !wall.includes(c))).snow, []);
+  assert.equal(open(cells.filter(c => c.y !== 80)), undefined);
+  assert.equal(open([...cells, cell(-203, 84, -248, 'sand')]), undefined);
+  assert.equal(open([...cells, cell(-202, 83, -248, 'water')]), undefined);
+  assert.equal(open([...cells, cell(-203, 83, -247, 'stone')]), undefined);
+  let tile = start;
+  let aim;
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 10, timeOfDay: 10977, threats: [],
+        position: { x: tile[0] + 0.5, y: tile[1], z: tile[2] + 0.5 },
+        crosshair: aim && { type: 'block', pos: aim, block: String(aim) === String(bed) ? 'minecraft:red_bed' : 'minecraft:snow_block' } };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks': return { matches: [{ positions: [bed] }] };
+      case 'get_blocks': return { cells };
+      case 'look': aim = args.at; return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'go_to': tile = args.pos; return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const camp = await prepareAdoptionCamp(action, () => assert.fail('already furnished'), async () => false);
+  assert.deepEqual(cuts, [[-203, 83, -248], [-203, 82, -248]]);
+  assert.deepEqual(tile, landing);
+  assert.deepEqual(camp, { bed, table: workbench });
+});
+
 test('VKGxPg: a hungry scout approaches the snow-covered doorstep of a packed ice house', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const bed = [-285, 103, -172];
