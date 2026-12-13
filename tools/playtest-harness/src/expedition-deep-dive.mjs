@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { breakVisible, hold, swimToDryGround } from './expedition-home.mjs';
+import { showCompanionRecallFood } from './expedition-gear.mjs';
+import { cameAlong, DOG } from './expedition-noelle-play.mjs';
 
 const WATER_BREATHING = 'minecraft:potion';
 const VERTICAL_TOLERANCE = 0.8;
@@ -40,6 +42,18 @@ export async function swimPulse(action, target, player, horizontalOnly = false) 
   await action('move', { yaw, forward: true, sprint: player.inWater && horizontal > 1.2,
     // B1idO5: even a fraction of a block below the lip still blocks forward motion.
     jump: player.inWater && dy > 0 && !horizontalOnly, ticks: horizontal > 3 ? 18 : 8 });
+}
+
+export async function regroupOnPier(action, dry, wait = setTimeout) {
+  if (!dry.onGround || dry.inWater) return false;
+  // 3BU0js: finish a swim together, even when the player reaches the pier first.
+  const dogs = await action('get_entities', { type: DOG, radius: 48 });
+  const dog = dogs?.entities.find(entity => entity.tameable?.ownedByPlayer && entity.health > 0);
+  if (!dog) return false;
+  const near = 4;
+  if (dog.distance <= near) return true;
+  await showCompanionRecallFood(action);
+  return cameAlong(action, dog.uuid, { near, wait });
 }
 
 export async function runDeepDive(action, report, narrate, mark) {
@@ -119,7 +133,7 @@ export async function runDeepDive(action, report, narrate, mark) {
     if (player.inWater && !player.waterBreathing && player.air <= 100) await breathe();
     if (!await swimToDryGround(action, player, false, deck)) return false;
     const dry = await observe();
-    return dry.onGround && !dry.inWater;
+    return regroupOnPier(action, dry);
   }
 
   const work = [chest[0] + 1, floor + 1, chest[2]];
@@ -182,7 +196,7 @@ export async function runDeepDive(action, report, narrate, mark) {
     const player = await observe();
     if (entered || player.inWater) {
       await narrate('Decision', 'Return to air and regroup on the pier.');
-      assert.ok(await ascend(), 'The diver could not get back to a dry pier');
+      assert.ok(await ascend(), 'The diver and Mushroom could not regroup at the dry pier');
     }
   }
   assert.ok(earned, 'The dive ended before the underwater objective was collected');
