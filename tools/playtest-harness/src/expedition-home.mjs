@@ -4802,9 +4802,11 @@ export async function joinCompanionOnForagingFooting(action, player, dog, { maxD
   return reachQuarryLanding(action, landing, 2);
 }
 
-function safeCompanionWait(owner) {
+// GpRGXe: while standing still for a recall, recheck cover on every poll.
+function safeCompanionWait(owner, { inPlace = false } = {}) {
   return owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater && !owner.onFire
-    && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);
+    && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12
+      && (!inPlace || isImmediateShelterThreat(threat)));
 }
 
 export async function companionWaterAtFeet(action, position) {
@@ -4818,7 +4820,7 @@ export async function companionWaterAtFeet(action, position) {
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
     { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableArrival = false, onStall } = {}) {
-  if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player)
+  if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player, { inPlace: true })
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const { x, y, z } = player.position;
   // A ten-block swim can take nine seconds even with a clear path.
@@ -4828,7 +4830,7 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
     // bWb2oA: a small nudge can cross a block boundary. Stop after a player width or a change of level.
-    if (!safeCompanionWait(owner) || owner.dimension !== player.dimension || owner.position.y !== y
+    if (!safeCompanionWait(owner, { inPlace: true }) || owner.dimension !== player.dimension || owner.position.y !== y
         || Math.hypot(owner.position.x - x, owner.position.z - z) >= 0.6) return false;
     const nearby = await action('get_entities', { type: DOG, radius: 24 });
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);

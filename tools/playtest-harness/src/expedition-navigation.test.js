@@ -16441,6 +16441,22 @@ test('the forager holds safe footing while the original dog catches up', async (
   assert.equal(await waitForForagingCompanion(action, threatened, dog), false);
 });
 
+test('GpRGXe: wait for Mushroom under cover until the skeleton can see us or gets close', async () => {
+  const { waitForForagingCompanion } = await import('./expedition-home.mjs');
+  const skeleton = { type: 'minecraft:skeleton', distance: 11.9, lineOfSight: false };
+  const owner = { inWorld: true, onGround: true, health: 20, threats: [skeleton],
+    position: { x: -15.5, y: -44, z: -47.5 } };
+  const dog = { uuid: 'original', health: 12, distance: 4.4, pos: [-18.64, -43.8, -44.43] };
+  for (const threat of [skeleton, { ...skeleton, lineOfSight: true }, { ...skeleton, distance: 7 }]) {
+    const action = async name => {
+      if (name === 'observe') return { ...owner, threats: [threat] };
+      if (name === 'get_entities') return { entities: [{ ...dog, distance: 3.5, pos: [-18, -44, -45] }] };
+      assert.fail(name);
+    };
+    assert.equal(await waitForForagingCompanion(action, owner, dog, 4), threat === skeleton);
+  }
+});
+
 test('bWb2oA: a nudge across a tile seam is still the same place to wait for Mushroom', async () => {
   const { waitForForagingCompanion } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, threats: [], dimension: 'minecraft:overworld',
