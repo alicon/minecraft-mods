@@ -1928,7 +1928,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
 }
 
 export async function descendExpeditionCanopy(action, player, {
-  starterRecovery = false, visited, toward, rejected, maxDrop = Infinity,
+  starterRecovery = false, visited, toward, rejected, maxDrop = Infinity, pickupBelow = false,
 } = {}) {
   const safe = current => current?.inWorld && !current.dead && !current.inWater && !current.onFire && current.health >= 8;
   // A pickup walk can return while the scout is still dropping through the canopy.
@@ -1945,8 +1945,10 @@ export async function descendExpeditionCanopy(action, player, {
   const [x, y, z] = start;
   const volume = await action('get_blocks', { center: [x, y - (allowLongDrop ? 3 : 2), z],
     size: [3, allowLongDrop ? 11 : 7, 3], format: 'json' });
+  // pqTWS3: a neighboring leaf can hold us above an open pickup column. Center over the verified landing.
+  const openColumn = pickupBelow && !volume?.cells?.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z);
   const landing = !volume?.stats?.unloadedChunks
-    && canopyLanding(volume?.cells ?? [], start, player.health, { starterRecovery: allowLongDrop });
+    && canopyLanding(volume?.cells ?? [], start, player.health, { starterRecovery: allowLongDrop, openColumn });
   if (!landing) {
     return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
       ? action('observe') : null;
@@ -1957,6 +1959,10 @@ export async function descendExpeditionCanopy(action, player, {
   for (let adjustment = 0; adjustment < 4; adjustment++) {
     const dx = x + 0.5 - player.position.x;
     const dz = z + 0.5 - player.position.z;
+    if (openColumn) {
+      await action('move', { forward: true, ticks: 2, yaw: Math.atan2(-dx, dz) * 180 / Math.PI });
+      return await settleOnDryStep(action, landing) ? action('observe') : null;
+    }
     // A 0.6-block-wide player still fits in this column at a 0.2-block offset.
     if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.2) {
       // 4R08CU: clear loose cover over a checked drop before cutting its support.
@@ -3258,7 +3264,9 @@ export async function clearPickupLeaves(action, result, triedLeaves, drop) {
       const maxDrop = y - Math.floor(drop.pos[1]);
       if (maxDrop >= 1 && maxDrop <= 3 && Math.abs(drop.pos[0] - x - 0.5) <= 1.3
           && Math.abs(drop.pos[2] - z - 0.5) <= 1.3
-          && await descendExpeditionCanopy(action, player, { maxDrop })) return true;
+          && await descendExpeditionCanopy(action, player, {
+            maxDrop, pickupBelow: Math.floor(drop.pos[0]) === x && Math.floor(drop.pos[2]) === z,
+          })) return true;
     }
   }
   const obstruction = result?.reason?.match(/^blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);

@@ -221,3 +221,29 @@ test('DQItq6: collect the bench two blocks below without cutting past its level'
     assert.deepEqual(cuts, floor === 76 ? [[-1, 78, 4]] : []);
   }
 });
+
+test('pqTWS3: step off the leaf edge onto the dropped log only with a verified landing', async () => {
+  const { clearPickupLeaves } = await import('./expedition-home.mjs');
+  const drop = { id: 547, pos: [1.13, 168, -2.62] };
+  const stopped = { arrived: true, ticks: 0, position: [1.11, 169, -2.6] };
+  for (const floor of [167, 166]) {
+    let moves = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+          position: moves ? { x: 1.5, y: 168, z: -2.5 } : { x: 1.11, y: 169, z: -2.6 } };
+        case 'get_blocks': return { cells: [
+          { x: 0, y: 168, z: -3, b: 'minecraft:spruce_leaves' },
+          { x: 1, y: floor, z: -3, b: 'minecraft:spruce_log' },
+        ] };
+        case 'move':
+          assert.ok(args.forward && !args.sneak && args.yaw > -90 && args.yaw < -70);
+          moves++;
+          return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await clearPickupLeaves(action, stopped, new Set(), drop), floor === 167);
+    assert.equal(moves, floor === 167 ? 1 : 0);
+  }
+});
