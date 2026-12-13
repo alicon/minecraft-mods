@@ -1,0 +1,7 @@
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -179 +179,3 @@
+-		List<Entity> hostiles = hostiles(mc, p, THREAT_RADIUS);
++		List<Entity> hostiles = hostiles(mc, p, THREAT_RADIUS);
++		// tz2kvy: keep a silent creeper behind a wall in observations, not in reflex decisions.
++		hostiles.removeIf(e -> e instanceof Creeper c && c.getSwellDir() <= 0 && !p.hasLineOfSight(c));

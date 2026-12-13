@@ -812,6 +812,11 @@ try {
   const archivedEnd = stage === 'end-return';
   const duel = archivedEnd || (stage === 'generated-end-crystals' && process.env.MUSHROOM_EXPEDITION_DUEL_ONLY === '1');
   await narrate('Run', `${resume ? 'Reattached to the same save' : 'Started the Survival controller'}. Stage ${stage}, policy ${policy}.`);
+  if (process.env.MUSHROOM_EXPEDITION_HAZARD_PROBE === 'cover') {
+    await awaitNativeProof('cover-retreat', 'verified', 'Did not respect the stone wall');
+    await reportStatus('finished');
+    process.exit(0);
+  }
   if (process.env.MUSHROOM_EXPEDITION_HAZARD_PROBE === 'escape') {
     const settings = await playerAction('set_reflexes', { autoDefend: false, interruptOnDamage: false });
     assert.equal(settings.interruptOnDamage, false);
