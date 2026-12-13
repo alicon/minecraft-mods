@@ -1642,8 +1642,10 @@ async function engageMountedThreat(action, player, target) {
   return true;
 }
 
+const CLOSE_CREEPER_RANGE = 6;
+
 export function isCloseCreeper(threat) {
-  return threat.type === 'minecraft:creeper' && threat.distance <= 6;
+  return threat.type === 'minecraft:creeper' && threat.distance <= CLOSE_CREEPER_RANGE;
 }
 
 export async function retreatFromCloseCreeper(action, player, destination) {
@@ -2102,25 +2104,28 @@ export async function stepOffStarterCanopy(action, player, visited, toward, reje
 }
 
 // Pbpw0G, gP8aAc: a creeper outside a sealed tunnel can run downhill alongside it.
-// Follow the air from the player. An open edge or an enemy in the same space rules out cover.
+// OLflpf, bn71gT: a covered staircase can keep going beyond the survey.
+// Trace connected air within a warning range for each side. A nearby opening
+// into unknown terrain, or a creeper in this passage, still calls for retreat.
 async function sealedStep(action, [x, y, z], destination, enemy, rock) {
-  if (![y, y - 1].includes(destination?.[1]) || !destination.every(Number.isInteger)
+  if (!destination?.every(Number.isInteger) || Math.abs(destination[1] - y) > 1
       || Math.abs(destination[0] - x) + Math.abs(destination[2] - z) !== 1) return false;
-  const view = await action('get_blocks', { center: [x, y + 1, z], size: [17, 6, 17], format: 'json' });
+  const view = await action('get_blocks', { center: [x, y, z], size: [17, 17, 17], format: 'json' });
   if (!view?.cells || view.stats?.unloadedChunks) return false;
   const walls = new Set(view.cells.filter(({ b }) => rock.test(b) || /^minecraft:\w+_planks$/.test(b))
     .map(({ x, y, z }) => String([x, y, z])));
+  if (!walls.has(String([destination[0], destination[1] - 1, destination[2]]))) return false;
   const danger = String(enemy.map(Math.floor));
   const seen = new Set();
-  const queue = [[x, y, z]];
-  for (const tile of queue) {
-    const key = String(tile);
+  const queue = [[x, y, z, 0]];
+  for (const [tx, ty, tz, steps] of queue) {
+    const key = String([tx, ty, tz]);
     if (seen.has(key) || walls.has(key)) continue;
-    const [tx, ty, tz] = tile;
-    if (key === danger || ty < y - 1 || ty > y + 2 || Math.abs(tx - x) >= 8 || Math.abs(tz - z) >= 8) return false;
+    if (key === danger || Math.max(Math.abs(tx - x), Math.abs(ty - y), Math.abs(tz - z)) >= 8) return false;
     seen.add(key);
-    queue.push([tx + 1, ty, tz], [tx - 1, ty, tz], [tx, ty + 1, tz],
-      [tx, ty - 1, tz], [tx, ty, tz + 1], [tx, ty, tz - 1]);
+    if (steps >= 2 * CLOSE_CREEPER_RANGE) continue;
+    queue.push([tx + 1, ty, tz, steps + 1], [tx - 1, ty, tz, steps + 1], [tx, ty + 1, tz, steps + 1],
+      [tx, ty - 1, tz, steps + 1], [tx, ty, tz + 1, steps + 1], [tx, ty, tz - 1, steps + 1]);
   }
   return seen.has(String(destination));
 }
