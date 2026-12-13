@@ -1184,7 +1184,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
-    requireStoneFace, avoidNearbyMobs, scoutBears = [], allowRetreatGap, needTorchCoal,
+    requireStoneFace, avoidNearbyMobs, scoutBears = [], allowRetreatGap, preferShelter, needTorchCoal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1197,6 +1197,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
       || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center: origin, size: [width, height, width], format: 'json' });
   if (!volume) return false;
+  // IKQBsu: use the same terrain survey to take cover before running past a safe spot.
+  if (preferShelter && await shelterUnderRangedFire(action, player, { volume })) return true;
   // PdRQpE: support can reach the edge of the native 0.6f-wide collision box.
   const supportReach = 0.5 + Math.fround(0.6) / 2;
   const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
@@ -1673,8 +1675,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     // ohSDdb: measure mob clearance at the block centers the player walks to.
     // NGKY9G: drop the escape bearing if it would leave us closer to another threat.
     const bearing = saferHazardStep(hazards, blockCenter(here), blockCenter(away)) ? away : undefined;
+    const preferShelter = exposedToRangedThreat && allowRetreatGap && threats.every(t => t.distance > 7);
     const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, hazards,
-      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, onBlocked: reason => {
+      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, preferShelter, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.
         nativeFlee = reason === 'interrupted: fleeing a creeper'
           || reason === 'interrupted: retreating from a nearby threat';
@@ -6350,11 +6353,11 @@ export function canShelterTimberScout(player) {
 }
 
 export async function shelterUnderRangedFire(action, player, {
-  report, waitThroughNight = false, allowNearbySite = false, tendShelter, wait = setTimeout,
+  report, waitThroughNight = false, allowNearbySite = false, tendShelter, wait = setTimeout, volume: observed,
 } = {}) {
   if (!player.onGround || player.inWater) return false;
   let here = feet(player);
-  let volume = await action('get_blocks', { center: here,
+  let volume = observed ?? await action('get_blocks', { center: here,
     size: allowNearbySite && !waitThroughNight ? [15, 11, 15] : [9, 11, 9], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   let plan = planEmergencyDugout(volume.cells, here);
