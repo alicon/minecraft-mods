@@ -3350,13 +3350,20 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
   }
 }
 
+async function ensureLog(action, slots, camp, timberSite) {
+  const carried = items => items.find(stack => stack.id.endsWith('_log') && stack.count > 0)?.id;
+  // swfjbj: even an unsuccessful walk to the next tree can pick up logs from the last one.
+  return carried(slots) ?? await harvestReachableLog(action, camp, timberSite)
+    ?? carried((await action('get_inventory')).slots);
+}
+
 export async function ensurePlanks(action, craft, needed, timberSite, { camp } = {}) {
   for (let batch = 0; batch <= Math.ceil(needed / 4); batch++) {
     const { slots } = await action('get_inventory');
     const planks = slots.filter(stack => stack.id.endsWith('_planks')).reduce((total, stack) => total + stack.count, 0);
     if (planks >= needed) return true;
     if (batch === Math.ceil(needed / 4)) break;
-    const log = slots.find(stack => stack.id.endsWith('_log'))?.id ?? await harvestReachableLog(action, camp, timberSite);
+    const log = await ensureLog(action, slots, camp, timberSite);
     if (!log && camp) return false;
     assert.ok(log, 'Could not collect a reachable log for more planks');
     await craft(log.replace(/_log$/, '_planks'), 4);
@@ -8433,8 +8440,8 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   const preparedInventory = ore ? await action('get_inventory') : inventory;
   const fuel = ore ? carriedIronFuel(preparedInventory, ore, recipePlanks) : undefined;
   const needsCharcoal = ore > 0 && !fuel;
-  if (needsCharcoal && !(await action('get_inventory')).slots.some(stack => stack.id.endsWith('_log'))) {
-    assert.ok(await harvestReachableLog(action), 'Could not collect a reachable log for charcoal');
+  if (needsCharcoal) {
+    assert.ok(await ensureLog(action, (await action('get_inventory')).slots), 'Could not collect a reachable log for charcoal');
   }
   let furnace;
   if (ore) {

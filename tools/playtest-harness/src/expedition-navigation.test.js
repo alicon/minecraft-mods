@@ -11566,6 +11566,39 @@ test('a blocked trunk base leaves upper logs to collect from dry footing (GjwYE9
   }
 });
 
+test('swfjbj: craft with logs picked up on a blocked walk to the next tree', async () => {
+  const { ensurePlanks } = await import('./expedition-home.mjs');
+  const log = 'minecraft:mangrove_log';
+  const planks = 'minecraft:mangrove_planks';
+  const tree = [159, 68, -54];
+  let stock = [];
+  let walks = 0;
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: stock };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: 159.53, y: 67, z: -50.7 }, crosshair: { type: 'miss' } };
+    if (name === 'scan_blocks') return { matches: [{ name: log, positions: [tree] }] };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      walks++;
+      stock = [{ id: log, count: 3 }];
+      return { arrived: false, reason: 'timed out 3.2 blocks away' };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [] };
+    assert.fail(name);
+  };
+  const craft = async (item, amount) => {
+    assert.equal(item, planks);
+    assert.equal(amount, 4);
+    assert.ok(stock[0].count > 0);
+    stock = [{ id: log, count: stock[0].count - 1 }, { id: planks, count: (stock[1]?.count ?? 0) + amount }];
+  };
+  assert.equal(await ensurePlanks(action, craft, 12), true);
+  assert.equal(walks, 1);
+  assert.equal(stock[1].count, 12);
+});
+
 test('timber collection clears leaves blocking the walk and the mining crosshair', async () => {
   const { ensurePlanks } = await import('./expedition-home.mjs');
   const entrance = [1, 65, 0];
