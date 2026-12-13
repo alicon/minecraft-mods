@@ -1102,3 +1102,35 @@ test('the player leaves Mushroom in follow mode when his paws overlap a drop and
   assert.deepEqual(uses, []);
   assert.deepEqual(proofs, []);
 });
+
+test('D5499F: give Stay while the original dog is still in sight at the ravine edge', async () => {
+  const { askCompanionToStay } = await import('./expedition-gear.mjs');
+  for (const hurt of [false, true]) {
+    const dog = { id: 243, uuid: 'original', health: 12, sleeping: false, sitting: false };
+    let reads = 0;
+    let aimed = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities':
+          // Each update carries him closer to the drop. From below the lip he is out of sight.
+          return { entities: [{ ...dog, distance: [1, 1.72, 2.72, 3.58][Math.min(reads++, 3)],
+            recentlyHurt: hurt && reads > 1 }] };
+        case 'get_inventory': return { selectedSlot: 0, slots: [] };
+        case 'look':
+          assert.equal(args.entityId, dog.id);
+          aimed = true;
+          return { pitch: 26 };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+          crosshair: aimed && reads < 3 ? { type: 'entity', id: dog.id } : { type: 'miss' } };
+        case 'interact_entity':
+          assert.equal(args.entityId, dog.id);
+          assert.equal(hurt, false);
+          dog.sitting = true;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await askCompanionToStay(action, dog.uuid), !hurt);
+    assert.equal(dog.sitting, !hurt);
+  }
+});

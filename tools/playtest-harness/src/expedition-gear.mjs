@@ -750,13 +750,13 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
   // The guide sends Mushroom to the mat. The first empty-hand use may clear
   // that camp order before a second use can put him into a durable sit.
   for (let press = 0; press < (mat ? 2 : 1); press++) {
-    const ready = await findDog();
-    if (ready?.sleeping !== false || ready.recentlyHurt || (mat && !onMat(ready))) return false;
+    // D5499F: use the pose we just aimed at. Rechecking the hand and finding
+    // Mushroom again can leave him out of sight below the lip of the ravine.
+    const ready = mat ? await findDog() : (await aimAtDogInPlace(action, uuid))?.dog;
+    if (ready?.sleeping !== false || ready.health < 9 || ready.recentlyHurt || (mat && !onMat(ready))) return false;
     if (awakeAndSeated(ready)) return true;
-    const used = mat
-      ? ready.distance <= 3.3 && (await action('interact_entity', { entityId: ready.id }))?.success
-      : await useEmptyHandOnCompanion(action, uuid, { inPlace: true });
-    if (!used) return false;
+    if (mat && !(ready.distance <= 3.3)) return false;
+    if (!(await action('interact_entity', { entityId: ready.id }))?.success) return false;
     for (let check = 0; check < (mat ? 1 : 5); check++) {
       await setTimeout(100);
       const stayed = await findDog();
