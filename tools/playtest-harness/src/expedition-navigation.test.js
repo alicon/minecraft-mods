@@ -8425,6 +8425,35 @@ test('QAOHuL: escaping a close creeper takes priority over a nearer spider', asy
     `Retreat stepped toward the creeper at ${walks[0]}`);
 });
 
+test('OLflpf, bn71gT: stay on enclosed stairs beside a separate creeper tunnel', async () => {
+  const { retreatFromCloseCreeper } = await import('./expedition-home.mjs');
+  const enemy = { id: 963, type: 'minecraft:creeper', hostile: true, pos: [11.91, -9, 27.5], distance: 3.4 };
+  const player = { onGround: true, health: 20, position: { x: 11.5, y: -8, z: 30.5 },
+    threats: [{ ...enemy, lineOfSight: false }] };
+  const stairs = [];
+  for (let x = 3; x <= 19; x++) {
+    for (let z = 29; z <= 31; z++) {
+      for (let y = x - 20; y <= x - 16; y++) {
+        if (z !== 30 || y === x - 20 || y === x - 16) stairs.push(cell(x, y, z, 'deepslate'));
+      }
+    }
+  }
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [enemy] };
+    if (name === 'get_blocks') return { cells: stairs };
+    if (name === 'set_reflexes' || name === 'stop') return {};
+    if (name === 'look' || name === 'go_to') return { arrived: true };
+    assert.fail(name);
+  };
+  const retreats = () => retreatFromCloseCreeper(action, player, [12, -7, 30]);
+  assert.equal(await retreats(), false, 'follow the covered climb');
+  enemy.pos = [13.5, -6, 30.5];
+  assert.equal(await retreats(), true, 'a creeper farther up the same stairs can reach us');
+  enemy.pos = [11.91, -9, 27.5];
+  stairs.find(c => c.x === 12 && c.y === -7 && c.z === 29).b = 'minecraft:air';
+  assert.equal(await retreats(), true, 'a gap beside the landing exposes us');
+});
+
 test('Pbpw0G, gP8aAc: keep walking while the creeper stays outside a sealed passage', async () => {
   const { retreatFromCloseCreeper } = await import('./expedition-home.mjs');
   const creeper = { id: 90, type: 'minecraft:creeper', hostile: true, pos: [-1.39, 66, -115.65], distance: 3.34 };
