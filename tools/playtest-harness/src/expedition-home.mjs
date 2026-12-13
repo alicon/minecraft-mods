@@ -5725,7 +5725,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
 }
 
 export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8,
-  footing = feet, { allowNudge = true, onLanding } = {}) {
+  footing = feet, { allowNudge = true, stepOffRim = false, onLanding } = {}) {
   const target = landing.join(',');
   let previous;
   for (let attempt = 0; attempt < (confirmStopped ? 14 : 8); attempt++) {
@@ -5751,6 +5751,17 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
       const dx = landing[0] + 0.5 - player.position.x;
       const dz = landing[2] + 0.5 - player.position.z;
       const [x, , z] = feet(player);
+      // M8QFe1: a shove during the first cut can leave us one block beside the opening.
+      // Check the actual drop before taking a single step back in. Verify the landing on the next poll.
+      if (stepOffRim && !player.onFire && Math.abs(x - landing[0]) + Math.abs(z - landing[2]) === 1) {
+        stepOffRim = false;
+        const survey = await action('get_blocks', { center: landing, size: [5, 7, 5], format: 'json' });
+        if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+        const step = dryWaypoint(survey.cells, feet(player), [], landing, 'surface', new Set(), undefined,
+          [landing], { survey });
+        if (String(step) !== target) return false;
+        await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 15 });
+      }
       // gHKuqU: the rim still supports a 0.6-block-wide player until their whole body fits.
       // Take short steps toward the center of the verified opening while still on its rim.
       if (x === landing[0] && z === landing[2] && (dx !== 0 || dz !== 0)) {
@@ -6654,7 +6665,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       if (await settleOnDryStep(action, footing, wait, false, 0, feet, { allowNudge: false })
           && await quietDugoutFooting(action, footing, wait, 0)) removed = await breakVisible(action, block);
     }
-    assert.ok(removed?.broken && await settleOnDryStep(action, block, setTimeout, false, 0),
+    assert.ok(removed?.broken && await settleOnDryStep(action, block, wait, false, 0, feet, { stepOffRim: footing === here }),
       'Could not reach verified footing in the emergency dugout');
     footing = block;
     if (!material) {

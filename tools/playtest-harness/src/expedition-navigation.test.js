@@ -7069,6 +7069,46 @@ test('a scout can take one supported step away from arrows to a usable dugout si
   await assert.rejects(shelterUnderRangedFire(action, owner, { allowNearbySite: true }), error => error === checkedMove);
 });
 
+for (const obstacle of [null, 'water', 'no floor', 'unloaded', 'diagonal', 'missed step']) {
+  test(`M8QFe1: after a shove, step back into the first dugout cut (${obstacle ?? 'dry landing'})`, async () => {
+    const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+    let cells = [59, 60, 61, 62].flatMap(y => Array.from({ length: 49 }, (_, i) =>
+      cell(-219 + i % 7, y, -360 + Math.floor(i / 7), y === 62 ? 'grass_block' : 'dirt')));
+    const player = { inWorld: true, onGround: true, health: 14, position: { x: -215.5, y: 63, z: -356.5 } };
+    let current = player, aim, steps = 0, opened = false;
+    const nextCut = new Error('Verified the landing and resumed shelter');
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [{ id: 'minecraft:dirt', slot: 0, count: 6 }] };
+        case 'get_blocks': return { cells, stats: { unloadedChunks: Number(opened && obstacle === 'unloaded') } };
+        case 'look': aim = args.at; return {};
+        case 'observe': return { ...current, crosshair: { pos: aim, block: opened ? 'minecraft:dirt' : 'minecraft:grass_block' } };
+        case 'break_block':
+          if (opened) {
+            assert.deepEqual(args.pos, [-216, 61, -357]);
+            assert.equal(current.position.y, 62);
+            throw nextCut;
+          }
+          assert.deepEqual(args.pos, [-216, 62, -357]);
+          opened = true;
+          cells = cells.filter(b => b.x !== -216 || b.z !== -357 || b.y < (obstacle === 'no floor' ? 61 : 62));
+          if (obstacle === 'water') cells.push(cell(-216, 62, -357, 'water'));
+          current = { ...player, health: 10, position: { x: obstacle === 'diagonal' ? -216.2 : -215.85, y: 63, z: -357.25 } };
+          return { broken: true };
+        case 'go_to':
+          assert.deepEqual(args.pos, [-216, 62, -357]);
+          steps++;
+          if (obstacle !== 'missed step') current = { ...current, position: { x: -215.5, y: 62, z: -356.5 } };
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(shelterUnderRangedFire(action, player, { wait: async () => {} }),
+      obstacle ? /Could not reach verified footing/ : error => error === nextCut);
+    assert.equal(steps, !obstacle || obstacle === 'missed step' ? 1 : 0);
+  });
+}
+
 test('a zombie can interrupt the first dugout cut before shelter is retried from safe footing', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
