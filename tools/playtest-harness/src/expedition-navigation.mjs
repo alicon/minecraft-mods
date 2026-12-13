@@ -259,6 +259,9 @@ export function canopyLanding(cells, [x, y, z], health, { starterRecovery = fals
   const nextSegment = bamboo && floor?.b === support.b && floor.y === y - 2;
   if (!floor || (!hasDrySupport(floor.b) && !nextSegment)) return null;
   const landingY = floor.y + 1;
+  // r67aTY: keep our footing instead of cutting into a shaft with no headroom to step out.
+  if (CARDINAL.every(([dx, dz]) => cells.some(cell => cell.y === landingY + 1
+      && cell.x === x + dx && cell.z === z + dz && !gap(cell.b)))) return null;
   // KCaryl: keep the support if cutting it could let adjacent fluid into the drop.
   if (cells.some(cell => cell.y >= landingY && cell.y < y
       && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1

@@ -2408,6 +2408,16 @@ test('iySSqQ: descend a stalk one verified bamboo segment at a time', async () =
   assert.equal(canopyLanding([cell(-48, 70, -16, 'lava'), bamboo[2]], start, 20), null);
 });
 
+test('r67aTY keeps the last leaf when every exit at head height is blocked', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const start = [-634, 69, -84];
+  const shaft = [cell(-634, 68, -84, 'dark_oak_leaves'), cell(-634, 67, -84, 'grass_block'),
+    cell(-635, 69, -84, 'dark_oak_leaves'), cell(-633, 69, -84, 'dark_oak_leaves'),
+    cell(-634, 69, -85, 'dark_oak_leaves'), cell(-634, 69, -83, 'dark_oak_leaves')];
+  assert.equal(canopyLanding(shaft, start, 20), null);
+  assert.deepEqual(canopyLanding(shaft.slice(0, -1), start, 20), [-634, 68, -84]);
+});
+
 test('canopy drops are measured to the top of the landing block and reject hazardous floors', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [160, 78, 161];
