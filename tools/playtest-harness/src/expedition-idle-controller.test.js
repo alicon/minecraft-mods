@@ -322,6 +322,13 @@ test('8hlcjM: a before-bed survey turns past close leaves to a clear view', asyn
   assert.deepEqual(await doIdleWork(action, player, {
     anchor: [279.5, 73, 816.5], due: 11_500, tried: new Set(), leash: 4,
   }), { job: 'survey' });
+  // Skip the first sector covered by leaves. A blocked camera still overrides the scan.
+  assert.deepEqual(turns, [player.yaw + 110, player.yaw + 165]);
+
+  turns.length = 0;
+  await doIdleWork(action, player, {
+    anchor: [279.5, 73, 816.5], due: 11_500, tried: new Set(), leash: 4, lookOnly: true,
+  });
   assert.deepEqual(turns, [player.yaw + 55, player.yaw + 110]);
 });
 
@@ -1097,4 +1104,28 @@ test('iTfLsi: finish a reachable birch above a dry pickup lane while waiting for
     throw done;
   };
   await assert.rejects(adoptAtNight(action, { bed }, null, { prepareStoneKit: false, sleepStarted: true }), done);
+});
+
+test('qcLmKM: survey the open side of camp instead of the first gap in the leaves', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5881, { timeOfDay: 5881, food: 20, yaw: 102.820526, pitch: 4,
+    position: { x: -313.572, y: 88, z: 403.484 },
+    crosshair: { type: 'block', pos: [-318, 89, 402], block: 'minecraft:oak_leaves' } });
+  const cells = [-318, -317, -316, -315, -314, -313].flatMap(x =>
+    [399, 400, 401].map(z => ({ x, y: 89, z, b: 'minecraft:birch_leaves' })));
+  cells.push({ x: -318, y: 89, z: 402, b: 'minecraft:oak_leaves' });
+  const turns = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { ...player, yaw: turns.at(-1),
+      crosshair: turns.at(-1) < 180 ? { type: 'block', block: 'minecraft:birch_leaves' } : { type: 'miss' } };
+    assert.equal(name, 'look');
+    turns.push(args.yaw);
+  };
+  const wait = { activity: 'before-bed', anchor: [-313.5, 88, 404.5], due: 11_500, tried: new Set(), leash: 5 };
+  assert.deepEqual(await doIdleWork(action, player, wait), { job: 'survey' });
+  assert.deepEqual(turns, [player.yaw + 165]);
+  assert.equal(await doIdleWork(action, await action('observe'), wait), undefined);
+  assert.equal(turns.length, 1);
 });
