@@ -13780,6 +13780,43 @@ test('Ird359: a wounded scout keeps retreating from an Overworld Enderman before
   assert.equal(canPauseForHealingMeal({ ...player, dimension: 'minecraft:the_end' }), true);
 });
 
+test('IKQBsu: a wounded scout can break sight before sprinting past a safe dugout', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const enemy = { id: 165, type: 'minecraft:pillager', pos: [4.5, 88, -201.28],
+    distance: 15, hostile: true, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, health: 14, food: 13, timeOfDay: 2509,
+    position: { x: 4.5, y: 86, z: -215.55 }, threats: [enemy] };
+  const ground = [];
+  for (let x = 0; x <= 8; x++) {
+    for (let z = -220; z <= -212; z++) {
+      for (let y = 82; y <= 85; y++) ground.push(cell(x, y, z, y === 85 ? 'grass_block' : 'dirt'));
+    }
+  }
+  const lid = { id: 'minecraft:dark_oak_planks', count: 5, slot: 1 };
+  let slots = [lid];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [enemy] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'set_reflexes') return {};
+    if (name === 'observe') return player;
+    if (name === 'look') {
+      assert.deepEqual(args.at, [4, 85, -216]);
+      throw new Error('dig at the last sheltered crossing');
+    }
+    assert.equal(name, 'go_to');
+    throw new Error('keep running');
+  };
+  const retreat = () => retreatFromNearbyMob(action, player, [], new Set());
+  await assert.rejects(retreat(), /dig at the last sheltered crossing/);
+  slots = [];
+  await assert.rejects(retreat(), /keep running/);
+  slots = [lid];
+  enemy.distance = 4;
+  enemy.pos = [4.5, 86, -211.5];
+  await assert.rejects(retreat(), /keep running/);
+});
+
 test('6nmOeJ: a wounded scout takes cover when a visible archer pins the retreat', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const { dryStepKey } = await import('./expedition-navigation.mjs');
