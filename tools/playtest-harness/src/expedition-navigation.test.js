@@ -5,6 +5,27 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('zr0JUz: a free detour remembers the shore it just crossed', async () => {
+  const { scoutingDetourVisits, stepOut } = await import('./expedition-home.mjs');
+  const east = [85, 63, -166], west = [75, 63, -166];
+  const walked = [[85, 63, -162], east, west];
+  const visited = [[65, 66, -170], [70, 63, -169], [78, 63, -159], [78, 64, -164], [83, 64, -168], [83, 63, -164]];
+  assert.deepEqual(scoutingDetourVisits({ walked, anchor: visited[0] }, visited), walked);
+  const cells = [cell(83, 62, -166, 'stone'), cell(84, 62, -166, 'stone'), cell(85, 62, -166, 'dirt')];
+  for (let x = 75; x <= 80; x++) cells.push(cell(x, 63, -167, 'stone'));
+  for (let x = 76; x <= 82; x++) cells.push(cell(x, 63, -166, 'stone'));
+  const player = { inWorld: true, onGround: true, health: 11.81, food: 6, position: { x: 75.5, y: 63, z: -165.5 } };
+  let goal;
+  await stepOut(async (name, args) => {
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    goal = args.pos;
+    return { arrived: true, position: goal };
+  }, player, scoutingDetourVisits({ walked }, visited), undefined, 'grass', new Set(), undefined, undefined,
+    90, { volume: { cells } });
+  assert.deepEqual(goal, [75, 64, -167]);
+});
+
 test('e20hIA: reaching for a branch still protects the edge of the stance and respects arm length', async () => {
   const { canReachStarterWood } = await import('./expedition-home.mjs');
   const edge = { x: 128.2, y: 96, z: -63.5 };
