@@ -2409,7 +2409,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
         && await climbWithEarth(action, current)) return true;
     const currentDogs = bed ? await nearbyDog() : [];
     if (!currentDogs || !await cutScoutingFoothold(action, current, {
-      anchor: landing, landing, allowCeiling: true, allowHandRock, rejectedClimbs, protectedGround: campGround,
+      anchor: landing, landing, allowCeiling: true, levelApproach: true, allowHandRock, rejectedClimbs, protectedGround: campGround,
       canopyStep: Boolean(canopyRoute),
       protectedDog: currentDogs.find(entity => entity.health > 0)?.pos,
     })) break;
