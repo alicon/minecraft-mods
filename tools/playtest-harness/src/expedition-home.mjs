@@ -6712,7 +6712,7 @@ export async function shelterUnderRangedFire(action, player, {
     if (!waitThroughNight || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
         || cutBlocks.some(requiresPickaxe)) return false;
   }
-  if (cutBlocks.some(block => TERRACOTTA_OR_SANDSTONE.test(block))) {
+  if (cutBlocks.some(requiresPickaxe)) {
     const pickaxeUses = [material, ...cutBlocks].filter(requiresPickaxe).length;
     const remaining = stock.slots.filter(({ id }) => TOOL_TIERS.some(tier => id === `minecraft:${tier}_pickaxe`))
       .reduce((total, stack) => total + durability(stack), 0);
