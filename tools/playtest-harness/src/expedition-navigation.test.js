@@ -82,6 +82,32 @@ test('OXWvEg: clear leaves beside a stranded scout only for a short dry descent 
   assert.deepEqual((await run(roots, path, 'stone')).cuts, [], 'solid wall');
 });
 
+test('erjJAl: look for a short descent with an onward path before giving up on a dry ledge', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, air: 300, timeOfDay: 1082,
+    position: { x: 123.38, y: 87.0625, z: -63.49 } };
+  const walked = new Error('first walk');
+  const run = async path => {
+    const steps = [];
+    const cells = [cell(123, 86, -64, 'mangrove_roots'), cell(123, 87, -64, 'moss_carpet'), ...path];
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'go_to') { steps.push(args.pos); throw walked; }
+      assert.fail(name);
+    };
+    await assert.rejects(gatherWool(action, async () => false),
+      error => error === walked || error.message.includes('Could not find a dry way out'));
+    return steps;
+  };
+  const path = Array.from({ length: 6 }, (_, i) => cell(123 - i, 83, -63, 'mud'));
+  assert.deepEqual(await run(path), [[123, 84, -63]]);
+  assert.deepEqual(await run(path.slice(0, 1)), [], 'isolated landing');
+  assert.deepEqual(await run(path.map(c => ({ ...c, y: c.y - 1 }))), [], 'too far down');
+});
+
 test('0ef55E: start equal routes with a full stride toward distant timber', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 79, 0];
