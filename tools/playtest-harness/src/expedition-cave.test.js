@@ -235,3 +235,49 @@ test('OLflpf: leave half the native cave clock for the climb back to Mushroom', 
   assert.deepEqual(walks, [[1, 123, 0], [2, 122, 0], [1, 123, 0], camp]);
   assert.deepEqual(result, { minimumY: 122, turnback: 'time to climb back' });
 });
+
+test('xqEr8h, VoaVUq: leave mobs behind the rock alone and heed visible or audible danger', async () => {
+  const { defendCavePassage } = await import('./expedition-cave.mjs');
+  const defend = (...threats) => defendCavePassage(name => assert.fail(name), { threats, health: 20 });
+  const zombie = { id: 215, type: 'minecraft:zombie', distance: 2.5, lineOfSight: false };
+  const creeper = { id: 233, type: 'minecraft:creeper', distance: 9.5, lineOfSight: false };
+  assert.equal(await defend(zombie, creeper), '');
+  assert.equal(await defend(zombie, { ...creeper, lineOfSight: true }), 'creeper nearby');
+  assert.equal(await defend({ ...creeper, lineOfSight: undefined }), 'creeper nearby');
+  assert.equal(await defend({ ...creeper, hissing: true }), 'creeper nearby');
+  assert.equal(await defend({ ...zombie, type: 'minecraft:warden' }), 'Warden nearby');
+});
+
+test('follow the visible mob by id and stop as soon as stone blocks the hit', async () => {
+  const { defendCavePassage } = await import('./expedition-cave.mjs');
+  const sword = { id: 'minecraft:iron_sword', slot: 1, count: 1 };
+  const player = { health: 20, threats: [false, true].map((lineOfSight, i) =>
+    ({ id: 215 + i, type: 'minecraft:zombie', distance: 2.5, health: 20, lineOfSight })) };
+  let hits = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [sword] };
+    if (name === 'select_slot') return { mainHand: sword };
+    if (name === 'attack_entity') {
+      assert.equal(args.entityId, 216);
+      hits++;
+      return { status: 'blocked', blockedAt: [4, -14, 31] };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await defendCavePassage(action, player), '');
+  assert.equal(hits, 1);
+});
+
+test('stop engaging a mob that stepped behind cover while switching tools', async () => {
+  const { defendCavePassage } = await import('./expedition-cave.mjs');
+  const sword = { id: 'minecraft:iron_sword', slot: 0, count: 1 };
+  const zombie = { id: 19, type: 'minecraft:zombie', distance: 2, health: 20, lineOfSight: true };
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [sword] };
+    if (name === 'select_slot') return { mainHand: sword };
+    if (name === 'observe') return { health: 20, threats: [{ ...zombie, lineOfSight: false }] };
+    assert.fail(name);
+  };
+  assert.equal(await defendCavePassage(action, { health: 20, threats: [zombie] }), '');
+});

@@ -58,6 +58,38 @@ async function placeRightTorch(action, here, cells, heading) {
   }
 }
 
+// VoaVUq, xqEr8h: mobs behind stone are not in the passage. A fuse or a
+// nearby Warden still means turn back. Each walk also checks the next step.
+function caveThreats(player) {
+  return (player.threats ?? []).filter(mob => mob.lineOfSight !== false || mob.hissing || mob.type === 'minecraft:warden');
+}
+
+export async function defendCavePassage(action, player) {
+  let target;
+  let hits = 0;
+  while (true) {
+    const threats = caveThreats(player);
+    if (threats.some(mob => mob.type === 'minecraft:warden' && mob.distance <= 10)) return 'Warden nearby';
+    if (threats.some(mob => mob.type === 'minecraft:creeper' && mob.distance <= 10)) return 'creeper nearby';
+    if (target && player.health < 12) return 'low health during cave combat';
+    const nearby = threats.find(mob => mob.distance <= 3.4 && mob.health !== 0 && (!target || mob.id === target.id));
+    if (!nearby) return '';
+    if (player.health < 12) return 'low health with hostile mobs nearby';
+    if (!target) {
+      target = nearby;
+      await hold(action, 'minecraft:iron_sword');
+    } else {
+      if (hits === 4) return nearby.distance <= 2.5 ? 'hostile mob blocking the passage' : '';
+      const result = await action('attack_entity', { entityId: target.id });
+      if (result?.status === 'blocked' && result.blockedAt) return '';
+      hits++;
+    }
+    // Recheck the same mob after the tool swap and every hit.
+    await setTimeout(625);
+    player = await action('observe');
+  }
+}
+
 export async function runCaveExpedition(action, { camp, dog, targetY }, narrate, capture, record) {
   const surveyedPath = [camp];
   const visited = new Set([String(camp)]);
@@ -87,34 +119,6 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
     protectedGround.add(String(offset(to, 0, -1, 0)));
     minimumY = Math.min(minimumY, to[1]);
     return true;
-  }
-
-  async function defend(player) {
-    const threats = player.threats ?? [];
-    if (threats.some(({ type, distance }) => /:(?:warden|creeper)$/.test(type) && distance <= 10)) {
-      return threats.some(({ type }) => type.endsWith(':warden')) ? 'Warden nearby' : 'creeper nearby';
-    }
-    const threat = threats.find(({ distance }) => distance <= 3.4);
-    if (!threat || player.health < 12) return threat ? 'low health with hostile mobs nearby' : '';
-    const mobs = await action('get_entities', { type: threat.type, radius: 5 });
-    const target = mobs?.entities.find(entity => entity.distance <= 3.4 && entity.health > 0);
-    if (!target) return threat.distance <= 2.5 ? 'hostile mob blocking the passage' : '';
-    await hold(action, 'minecraft:iron_sword');
-    // Let the weapon cool down after a tool swap. If a hit knocks a mob down
-    // the stairs, resume only the surveyed descent and reassess from there.
-    await setTimeout(625);
-    for (let hit = 0; hit < 4; hit++) {
-      if ((await action('observe')).health < 12) return 'low health during cave combat';
-      const nearby = (await action('get_entities', { type: threat.type, radius: 5 }))?.entities
-        .find(entity => entity.id === target.id && entity.health > 0);
-      if (!nearby) return '';
-      if (nearby.distance > 3.4) return '';
-      await action('attack_entity', { entityId: target.id });
-      await setTimeout(625);
-    }
-    const remaining = (await action('get_entities', { type: threat.type, radius: 5 }))?.entities
-      .some(entity => entity.id === target.id && entity.health > 0 && entity.distance <= 2.5);
-    return remaining ? 'hostile mob blocking the passage' : '';
   }
 
   // OLflpf: a high entrance can take more steps than a low one. Reserve half
@@ -160,13 +164,13 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       }
       const hazard = survey.hazard(current);
       player = await action('observe');
-      const threat = await defend(player);
+      const threat = await defendCavePassage(action, player);
       await announce(current, threat || hazard);
       if (hazard === 'sculk shrieker nearby' || hazard === 'deep dark nearby' || threat) {
         turnback = threat || hazard;
         break;
       }
-      if (player.food <= 15 && !player.threats?.some(mob => mob.distance <= 8)) {
+      if (player.food <= 15 && !caveThreats(player).some(mob => mob.distance <= 8)) {
         await eatExpeditionMeal(action, player, 'minecraft:cooked_beef');
       }
       const previous = surveyedPath.at(-2);
