@@ -119,6 +119,7 @@ const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
+const PREPARED_FOOD = [...COOKED_FOOD, BREAD];
 const PLAYER_FOOD = [
   MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT,
   BREAD, SWEET_BERRIES, MELON_SLICE,
@@ -199,7 +200,7 @@ export function companionRecallFood(inventory) {
 
 export function spareExpeditionMeal(inventory) {
   if (dogMealCount(inventory) <= 1) return;
-  return [...COOKED_FOOD, BREAD, ...BACKUP_FOOD, MUTTON, GOLDEN_CARROT].find(item => count(inventory, item));
+  return [...PREPARED_FOOD, ...BACKUP_FOOD, MUTTON, GOLDEN_CARROT].find(item => count(inventory, item));
 }
 
 export async function packRecoveryMeal(action) {
@@ -2618,7 +2619,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const emergencyFood = 'minecraft:rotten_flesh';
     // ewQ7hf: use the emergency ration when its four food points let a wounded scout regenerate.
     const canStartHealing = player.health <= 14 && player.food >= 14 && player.food < 18;
-    const meal = [...COOKED_FOOD, BREAD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
+    const meal = [...PREPARED_FOOD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
       ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
       ?? ((player.food <= 8 || canStartHealing) && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
     if ((player.food <= 16 || canStartHealing) && meal && safeToEat && await eatExpeditionMeal(action, player, meal)) {
@@ -3358,13 +3359,20 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
   }
 }
 
+async function ensureLog(action, slots, camp, timberSite) {
+  const carried = items => items.find(stack => stack.id.endsWith('_log') && stack.count > 0)?.id;
+  // swfjbj: even an unsuccessful walk to the next tree can pick up logs from the last one.
+  return carried(slots) ?? await harvestReachableLog(action, camp, timberSite)
+    ?? carried((await action('get_inventory')).slots);
+}
+
 export async function ensurePlanks(action, craft, needed, timberSite, { camp } = {}) {
   for (let batch = 0; batch <= Math.ceil(needed / 4); batch++) {
     const { slots } = await action('get_inventory');
     const planks = slots.filter(stack => stack.id.endsWith('_planks')).reduce((total, stack) => total + stack.count, 0);
     if (planks >= needed) return true;
     if (batch === Math.ceil(needed / 4)) break;
-    const log = slots.find(stack => stack.id.endsWith('_log'))?.id ?? await harvestReachableLog(action, camp, timberSite);
+    const log = await ensureLog(action, slots, camp, timberSite);
     if (!log && camp) return false;
     assert.ok(log, 'Could not collect a reachable log for more planks');
     await craft(log.replace(/_log$/, '_planks'), 4);
@@ -5014,12 +5022,12 @@ export async function adoptAtNight(action, camp, craft,
             continue;
           }
         }
-        // 3K7scS, 9Sy2NK: eat a spare cooked meal below the regeneration threshold, keeping Mushroom's portion.
+        // 3K7scS, 9Sy2NK, ZWYyz8: eat a prepared meal below the regeneration threshold, keeping Mushroom's portion.
         if (player.food < 18 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
             && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE)) {
           idleJobs.add('meal');
           const meal = spareExpeditionMeal(await action('get_inventory'));
-          if (COOKED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
+          if (PREPARED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
         }
         // 3hE218: use a spare torch to light an unlit field camp while daylight is safe.
         if (!door && daylight < FIELD_CAMP_WORK_END && safeToLightShelter(player) && !idleJobs.has('camp-light')) {
@@ -8441,8 +8449,8 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   const preparedInventory = ore ? await action('get_inventory') : inventory;
   const fuel = ore ? carriedIronFuel(preparedInventory, ore, recipePlanks) : undefined;
   const needsCharcoal = ore > 0 && !fuel;
-  if (needsCharcoal && !(await action('get_inventory')).slots.some(stack => stack.id.endsWith('_log'))) {
-    assert.ok(await harvestReachableLog(action), 'Could not collect a reachable log for charcoal');
+  if (needsCharcoal) {
+    assert.ok(await ensureLog(action, (await action('get_inventory')).slots), 'Could not collect a reachable log for charcoal');
   }
   let furnace;
   if (ore) {

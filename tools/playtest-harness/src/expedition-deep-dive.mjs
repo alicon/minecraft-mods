@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises';
 import { breakVisible, hold, swimToDryGround } from './expedition-home.mjs';
 
 const WATER_BREATHING = 'minecraft:potion';
+const VERTICAL_TOLERANCE = 0.8;
 
 async function blockAt(action, pos) {
   return (await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' }))?.cells?.[0]?.b;
@@ -21,7 +22,7 @@ function towards([x, y, z], player) {
 export function atSwimTarget(target, player, { horizontalOnly = false, enter = false } = {}) {
   const { dx, dy, dz } = towards(target, player);
   const horizontal = Math.hypot(dx, dz);
-  if (enter) return horizontal < 0.5 && Math.abs(dy) <= 0.8;
+  if (enter) return horizontal < 0.5 && Math.abs(dy) <= VERTICAL_TOLERANCE;
   return horizontal <= 0.8 && (horizontalOnly || Math.abs(dy) <= 1.15);
 }
 
@@ -29,7 +30,7 @@ export async function swimPulse(action, target, player, horizontalOnly = false) 
   const { dx, dy, dz, yaw } = towards(target, player);
   const horizontal = Math.hypot(dx, dz);
   if (horizontal < 0.5) {
-    if (horizontalOnly || Math.abs(dy) <= 0.8) return;
+    if (horizontalOnly || Math.abs(dy) <= VERTICAL_TOLERANCE) return;
     await action('move', { [dy > 0 ? 'jump' : 'sneak']: true, ticks: Math.abs(dy) > 3 ? 16 : 7 });
     return;
   }
