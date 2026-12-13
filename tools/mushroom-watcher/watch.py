@@ -205,7 +205,8 @@ def respect_calm_wait(verdict, patient):
     """A current, safe controller wait overrides advice based on sampled frames."""
     if not patient:
         return verdict
-    return {'noticed': [], 'line': "I'm waiting here on purpose.", 'suggestion': '',
+    provenance = {key: verdict[key] for key in ('model', 'review_only') if key in verdict}
+    return {**provenance, 'noticed': [], 'line': "I'm waiting here on purpose.", 'suggestion': '',
             'take_wheel': False, 'intent': ''}
 
 
@@ -252,7 +253,7 @@ def think_deep(model, key, frames, report, why, memory='', older=(), skill_conte
 
 
 def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', waits='',
-        skill_context=None):
+        skill_context=None, *, kind='look'):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
     if waits:
         context += (f'\nThe autopilot is deliberately waiting right now ({waits}). Waiting is not being stuck: '
@@ -276,8 +277,40 @@ def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', le
             **({'reasoning_effort': 'minimal'} if model.startswith('gpt-5') else {})}
     offer_skills(body, skill_context)
     started = time.monotonic()
-    reply = budget.call(body, key, 60, 'look')
+    reply = budget.call(body, key, 60, kind)
     return skill_reply(reply['choices'][0]['message']), round(time.monotonic() - started, 1)
+
+
+class LiveLooks:
+    """Keep reviewing a Java game on the configured Codex plan while its API key is rate limited."""
+
+    def __init__(self):
+        self.retry_at = 0
+
+    def limited(self):
+        return time.monotonic() < self.retry_at
+
+    def due(self, elapsed, bumped, interval):
+        return elapsed >= 60 if self.limited() else bumped or elapsed >= interval
+
+    def review(self, model, key, *args, **kwargs):
+        if not self.limited():
+            try:
+                return ask(model, key, *args, **kwargs)
+            except urllib.error.HTTPError as error:
+                if error.code != 429 or not budget.via_codex('deep') or not budget.allows('look'):
+                    raise
+                self.retry_at = time.monotonic() + 900
+                print('Watcher API limited (429). Reviewing frames with Codex once a minute.', flush=True)
+        if not budget.allows('look') or not budget.via_codex('deep'):
+            raise budget.OverBudget('frame reviews are paused')
+        # A slower look can describe what happened but must never steer from old frames.
+        kwargs['skill_context'] = None
+        model = budget.CODEX_MODELS['deep'][0]
+        verdict, seconds = ask(model, '', *args, **kwargs, kind='deep')
+        verdict.pop('_skill_calls', None)
+        verdict.update(model=model, review_only=True, take_wheel=False, intent='')
+        return verdict, seconds
 
 
 def main():
@@ -301,6 +334,7 @@ def main():
     frames = deque(maxlen=args.frames)
     capture = live_views.LiveCapture(timeout=2.5)
     last_look = 0.0
+    looks = LiveLooks()
     seen_bumps = set()
     spoke_at = -1e9
     spoke_kinds = frozenset()
@@ -376,7 +410,7 @@ def main():
             speak(plan.get('line'), frozenset({'deep'}))
             intent = plan.get('intent')
             raw_fallback = plan.get('take_wheel') is True or not skills.available
-            if (raw_fallback and not patient and not skill_requested and not skills.active() and rested() and avatar_may_drive(knobs)
+            if (raw_fallback and not looks.limited() and not patient and not skill_requested and not skills.active() and rested() and avatar_may_drive(knobs)
                     and isinstance(intent, str) and intent.strip()):
                 intent = 'Prefrontal · ' + ' '.join(intent.split())[:280]
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
@@ -394,15 +428,16 @@ def main():
             print('    (deep plan dropped: in danger)', flush=True)
 
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
-        due = time.monotonic() - last_look >= every * (1 - 0.6 * stress)  # stressed: glance more often
-        if frames and (due or new_bumps):
+        if frames and (picture or not looks.limited()) and looks.due(
+                time.monotonic() - last_look, new_bumps, every * (1 - 0.6 * stress)):
             seen_bumps.update(new_bumps)
             last_look = time.monotonic()
             try:
-                verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts, (stress, why),
-                                       memory.recall(time.time(), lines=10),
-                                       sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'),
-                                       waits=waits, skill_context=skills.context() if skills.available else None)
+                verdict, seconds = looks.review(
+                    args.model, key, list(frames), actions, recent_thoughts, (stress, why),
+                    memory.recall(time.time(), lines=10),
+                    sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'),
+                    waits=waits, skill_context=skills.context() if skills.available else None)
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
@@ -419,7 +454,8 @@ def main():
                 continue
             patient = cortisol.calm_wait_in_trace(report / 'actions.jsonl', time.time())
             verdict = respect_calm_wait(verdict, patient)
-            skill_requested = mode != 'danger' and not patient and skills.apply(verdict, observed_at)
+            skill_requested = (not verdict.get('review_only') and mode != 'danger' and not patient
+                               and skills.apply(verdict, observed_at))
             row = {'at': datetime.now(timezone.utc).isoformat(), 'model': args.model, 'seconds': seconds,
                    'stress': stress, 'mode': mode,
                    'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
