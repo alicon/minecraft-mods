@@ -224,6 +224,44 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
 }
 
+// bYGnM8: the scout paced seven dry tiles of a river terrace for 96 seconds, with shallow water on the way off.
+// A player walled into a small patch of dry ground wades out. Water may step down the slope; keep the head above it.
+export function wadeExit(cells, start) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
+  const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const dry = ([x, y, z]) => hasDrySupport(at(x, y - 1, z)) && gap(at(x, y, z)) && gap(at(x, y + 1, z));
+  const wet = ([x, y, z]) => isWaterColumnBlock(at(x, y, z)) && gap(at(x, y + 1, z))
+    && (hasDrySupport(at(x, y - 1, z)) || isWaterColumnBlock(at(x, y - 1, z)));
+  const lava = ([x, y, z]) => [[0, 0], ...CARDINAL].some(([dx, dz]) => [-1, 0, 1]
+    .some(dy => at(x + dx, y + dy, z + dz) === 'minecraft:lava'));
+  const search = (from, open, found) => {
+    const queue = [{ tile: from, path: [] }];
+    const seen = new Set([String(from)]);
+    for (const { tile: [x, y, z], path } of queue) {
+      for (const [dx, dz] of CARDINAL) {
+        for (const ny of [y + 1, y, y - 1, y - 2, y - 3]) {
+          const next = [x + dx, ny, z + dz];
+          if (seen.has(String(next)) || !open(next) || lava(next)) continue;
+          if (ny > y && !gap(at(x, y + 2, z))) continue;
+          // The body has to fit through the whole drop.
+          let clear = true;
+          for (let above = ny + 2; above <= y + 1; above++) clear &&= gap(at(next[0], above, next[2]));
+          if (!clear) continue;
+          seen.add(String(next));
+          const route = [...path, next];
+          if (found(next)) return route;
+          queue.push({ tile: next, path: route });
+        }
+      }
+    }
+  };
+  const roomy = from => search(from, dry, ([x, , z]) => Math.hypot(x - from[0], z - from[2]) >= 8);
+  if (roomy(start)) return;
+  const patch = new Set([String(start)]);
+  search(start, dry, tile => { patch.add(String(tile)); return false; });
+  return search(start, tile => dry(tile) || wet(tile), tile => dry(tile) && !patch.has(String(tile)) && roomy(tile));
+}
+
 export function shoreDropEntries(cells, [x, y, z]) {
   const entries = [];
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));

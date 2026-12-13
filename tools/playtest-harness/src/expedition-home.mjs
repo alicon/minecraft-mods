@@ -12,7 +12,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   dugoutStone, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
+  saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -1439,6 +1439,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // When the only walks lead back through searched ground, cut supported steps toward fresh terrain.
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
     { survey: volume, allowHandRock: true, searched: visited })) return true;
+  // bYGnM8: nothing to cut either? Then get our feet wet before pacing the same patch again.
+  if (repeated && rejectedClimbs && !avoid && !exactTargets && !stayNear && !volume.stats?.unloadedChunks) {
+    const waded = await wadeOut(action, player, volume.cells);
+    if (waded !== undefined) return waded;
+  }
   // 9TUUOL: clear a supported exit before walking back into the same dead end.
   const repeatsDeadEnd = avoidReversal && pos && dryStepKey(center, pos) === dryStepKey(center, avoidReversal);
   // UBTLOJ, 40vmkl: before retracing a scouting route, clear a supported exit toward the goal if known.
@@ -2479,6 +2484,27 @@ async function standingOverWater(action, [x, y, z]) {
   const floor = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
   return floor?.cells?.some(block => block.x === x && block.y === y - 1 && block.z === z
     && isWaterColumnBlock(block.b));
+}
+
+// Returns undefined when there is nowhere to wade.
+async function wadeOut(action, player, cells) {
+  if (!safeCompanionWait(player)) return;
+  const route = wadeExit(cells, feet(player));
+  if (!route) return;
+  for (const [x, y, z] of route) {
+    for (let stroke = 0; ; stroke++) {
+      if (!player?.inWorld || player.dead || player.onFire || player.health < 12 || player.air < 200) return false;
+      const dx = x + 0.5 - player.position.x;
+      const dz = z + 0.5 - player.position.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance <= 0.4) break;
+      if (stroke === 6) return false;
+      await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true,
+        jump: player.inWater || y > Math.floor(player.position.y), ticks: Math.max(2, Math.min(6, Math.ceil(distance * 5))) });
+      player = await action('observe');
+    }
+  }
+  return settleOnDryStep(action, route.at(-1), setTimeout, true, 12);
 }
 
 async function surveyOpenWater(action, [x, y, z]) {
