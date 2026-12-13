@@ -131,7 +131,10 @@ final class ExpeditionShelterClientScenario {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			BlockPos center = owner.blockPosition().above(8);
 			for (BlockPos pos : BlockPos.betweenClosed(center.offset(-7, -5, -7), center.offset(7, -1, 7))) {
-				level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState());
+				// A dirt shaft in stone gives the scout a choice of work without opening the roof.
+				boolean wall = pos.getY() == center.getY() - 3
+						&& (pos.getX() != center.getX() || pos.getZ() != center.getZ());
+				level.setBlockAndUpdate(pos, (wall ? Blocks.STONE : Blocks.DIRT).defaultBlockState());
 			}
 			for (BlockPos pos : BlockPos.betweenClosed(center.offset(-7, 0, -7), center.offset(7, 5, 7))) {
 				level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
@@ -139,6 +142,7 @@ final class ExpeditionShelterClientScenario {
 			owner.teleportTo(center.getX() + 0.5, center.getY(), center.getZ() + 0.5);
 			owner.getInventory().setItem(0, new ItemStack(Items.IRON_SHOVEL));
 			owner.getInventory().setItem(1, new ItemStack(Items.DIRT, 8));
+			owner.getInventory().setItem(2, new ItemStack(Items.WOODEN_PICKAXE));
 			level.setDayTime(22_000);
 			return center;
 		});
@@ -147,15 +151,18 @@ final class ExpeditionShelterClientScenario {
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		long closedAt = -1;
+		int gathered = 0;
 		for (int tick = 0; tick < 3_200; tick += 5) {
 			var observed = server.computeOnServer(minecraft -> {
 				var level = minecraft.overworld();
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
 				return new DugoutWitness(level.getDayTime(), owner.blockPosition(), owner.isAlive(),
-						owner.onGround(), level.getBlockState(surface.below()).is(Blocks.DIRT));
+						owner.onGround(), level.getBlockState(surface.below()).is(Blocks.DIRT),
+						owner.getInventory().countItem(Items.COBBLESTONE));
 			});
 			boolean covered = observed.roofClosed() && observed.position().equals(surface.below(3));
 			if (covered && closedAt < 0) closedAt = observed.time();
+			if (covered && observed.time() < 24_000) gathered = observed.cobblestone();
 			if (closedAt >= 0 && observed.time() < 24_000 && (!covered || !observed.alive())) {
 				throw new AssertionError("The dugout opened or the owner left before dawn");
 			}
@@ -165,8 +172,9 @@ final class ExpeditionShelterClientScenario {
 						|| observed.position().getY() < surface.getY() || !observed.alive() || !observed.grounded()) {
 					throw new AssertionError("Expected a closed dugout through dawn and a safe surface exit");
 				}
-				System.out.printf("Expedition native dugout night passed: capTick=%d dawn=24000 exitTick=%d%n",
-						closedAt, observed.time());
+				if (gathered < 3) throw new AssertionError("Expected stone for a pick before dawn, gathered " + gathered);
+				System.out.printf("Expedition native dugout night passed: capTick=%d dawn=24000 exitTick=%d cobblestone=%d%n",
+						closedAt, observed.time(), gathered);
 				context.takeScreenshot("expedition-survival-dugout-night");
 				return;
 			}
@@ -177,7 +185,8 @@ final class ExpeditionShelterClientScenario {
 		throw new AssertionError("The native dugout night did not finish");
 	}
 
-	private record DugoutWitness(long time, BlockPos position, boolean alive, boolean grounded, boolean roofClosed) {
+	private record DugoutWitness(long time, BlockPos position, boolean alive, boolean grounded, boolean roofClosed,
+			int cobblestone) {
 	}
 
 	static void runFieldSleep(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
