@@ -3361,7 +3361,12 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     const inventory = await action('get_inventory');
     if (carriedWoodInPlanks(inventory) >= planksNeeded) return;
     if (step === maxScoutSteps) {
-      if (step > searchLength || companion || !canContinueTimberScout(positionAtStart, visited, widerRadius)) break;
+      if (step > searchLength || companion || !canContinueTimberScout(positionAtStart, visited, widerRadius)) {
+        // OEDdUo: the last walk can land at the tree. Finish the safe harvest without another search.
+        if (await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs, inventory)
+            && carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
+        break;
+      }
       maxScoutSteps += searchLength;
       await narrate('Decision', 'Still finding new ground in daylight. Keep looking for wood.');
     }

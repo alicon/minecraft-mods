@@ -1231,10 +1231,21 @@ test('the scout waits for the village to load before leaving the landing (SQMPuP
   assert.ok(next[2] > -252);
 });
 
+test('OEDdUo: harvest the oak in reach on the last scouting step', { timeout: 25_000 }, async t => {
+  const cut = await firstStarterScoutStep(t, {
+    position: { x: -161.5, y: 104, z: -36.5 }, yaw: -90, food: 20,
+    replayedLandings: Array.from({ length: 110 }, (_, i) => [-161 + i, 104, -37]),
+    finalCrosshair: { type: 'block', pos: [-52, 105, -38], block: 'minecraft:oak_log', face: 'south' },
+    cells: [104, 105, 106].map(y => ({ x: -52, y, z: -38, b: 'minecraft:oak_log' })),
+    recordCut: true,
+  });
+  assert.deepEqual(cut, { break: [-52, 105, -38] });
+});
+
 async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
   expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans,
-  healthAfterLanding = 20 }) {
+  healthAfterLanding = 20, finalCrosshair }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1285,6 +1296,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
     } else if (name === 'go_to' && landings.length) {
       const [x, y, z] = landings.shift();
       player.threats = threatsAfterLanding;
+      if (!landings.length && finalCrosshair) player.crosshair = finalCrosshair;
       player.health = healthAfterLanding;
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,
