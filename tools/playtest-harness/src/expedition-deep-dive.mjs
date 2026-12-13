@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises';
 import { breakVisible, hold, swimToDryGround } from './expedition-home.mjs';
 
 const WATER_BREATHING = 'minecraft:potion';
+const VERTICAL_TOLERANCE = 0.8;
 
 async function blockAt(action, pos) {
   return (await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' }))?.cells?.[0]?.b;
@@ -16,13 +17,20 @@ function towards([x, y, z], player) {
   return { dx, dz, dy: y - player.position.y, yaw: Math.atan2(-dx, dz) * 180 / Math.PI };
 }
 
+// Being within reach of a block is enough to mine it. To breathe in a dry
+// cell, swim into the block itself, including over a raised edge.
+export function atSwimTarget(target, player, { horizontalOnly = false, enter = false } = {}) {
+  const { dx, dy, dz } = towards(target, player);
+  const horizontal = Math.hypot(dx, dz);
+  if (enter) return horizontal < 0.5 && Math.abs(dy) <= VERTICAL_TOLERANCE;
+  return horizontal <= 0.8 && (horizontalOnly || Math.abs(dy) <= 1.15);
+}
+
 export async function swimPulse(action, target, player, horizontalOnly = false) {
   const { dx, dy, dz, yaw } = towards(target, player);
   const horizontal = Math.hypot(dx, dz);
-  // vWELjC: swim up while advancing too, or a one-block ledge stops forward motion.
-  const verticalTolerance = 0.8;
-  if (horizontal < 0.55) {
-    if (horizontalOnly || Math.abs(dy) <= verticalTolerance) return;
+  if (horizontal < 0.5) {
+    if (horizontalOnly || Math.abs(dy) <= VERTICAL_TOLERANCE) return;
     await action('move', { [dy > 0 ? 'jump' : 'sneak']: true, ticks: Math.abs(dy) > 3 ? 16 : 7 });
     return;
   }
@@ -30,7 +38,8 @@ export async function swimPulse(action, target, player, horizontalOnly = false) 
     : Math.max(-78, Math.min(78, -Math.atan2(dy, horizontal) * 180 / Math.PI));
   await action('look', { yaw, pitch });
   await action('move', { yaw, forward: true, sprint: player.inWater && horizontal > 1.2,
-    jump: player.inWater && !horizontalOnly && dy > verticalTolerance, ticks: horizontal > 3 ? 18 : 8 });
+    // B1idO5: even a fraction of a block below the lip still blocks forward motion.
+    jump: player.inWater && dy > 0 && !horizontalOnly, ticks: horizontal > 3 ? 18 : 8 });
 }
 
 export async function runDeepDive(action, report, narrate, mark) {
@@ -67,11 +76,10 @@ export async function runDeepDive(action, report, narrate, mark) {
     return drunk?.completed === true;
   }
 
-  async function reach(target, { horizontalOnly = false, minimumAir = 80, pulses = 38 } = {}) {
+  async function reach(target, { horizontalOnly = false, enter = false, minimumAir = 80, pulses = 38 } = {}) {
     for (let tries = 0; tries < pulses; tries++) {
       const player = await observe();
-      const { dx, dy, dz } = towards(target, player);
-      if (Math.hypot(dx, dz) <= 0.8 && (horizontalOnly || Math.abs(dy) <= 1.15)) return true;
+      if (atSwimTarget(target, player, { horizontalOnly, enter })) return true;
       if (player.inWater && !player.waterBreathing && player.air <= minimumAir && !await breathe() && player.air <= 45) return false;
       await swimPulse(action, target, player, horizontalOnly);
     }
@@ -134,7 +142,7 @@ export async function runDeepDive(action, report, narrate, mark) {
       await hold(action, 'minecraft:iron_pickaxe');
       await action('interact_block', { pos: door.target });
       for (let sample = 0; sample < 25 && (await observe()).air > 265; sample++) await setTimeout(300);
-      await reach(door.target, { minimumAir: 50, pulses: 14 });
+      await reach(door.target, { enter: true, minimumAir: 50, pulses: 14 });
       await setTimeout(650);
       await observe();
       // Finish the remaining trials with breathing time to spare. Native
