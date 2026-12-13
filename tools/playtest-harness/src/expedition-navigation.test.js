@@ -1717,6 +1717,37 @@ for (const distance of [13, 24]) test(`ve9qXp: check a bank ${distance} blocks a
   assert.ok(moves[1].forward && moves[1].jump);
 });
 
+test('qVj8Ut: step off isolated ice into shallow water only with solid footing and a dry route', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300, food: 6,
+    position: { x: 349.5, y: 73, z: 124.5 } };
+  const shore = [cell(349, 72, 124, 'packed_ice'), cell(349, 71, 123, 'water'),
+    cell(348, 71, 123, 'packed_ice')];
+  const bottom = cell(349, 70, 123, 'snow_block');
+  const onward = cell(348, 71, 122, 'packed_ice');
+  const cross = async (...extra) => {
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: [...shore, ...extra] };
+      if (name === 'move') { moves.push(args); return {}; }
+      if (name === 'observe') return moves.length === 1
+        ? { ...player, inWater: true, position: { x: 349.5, y: 71, z: 123.5 } }
+        : { ...player, position: { x: 348.5, y: 72, z: 123.5 } };
+      assert.fail(name);
+    };
+    const reached = await leaveSearchedShore(action, player);
+    assert.equal(reached, moves.length > 0);
+    return moves;
+  };
+  assert.deepEqual(await cross(onward), [], 'unseen bottom');
+  assert.deepEqual(await cross(bottom), [], 'isolated landing');
+  assert.deepEqual(await cross(bottom, onward, cell(349, 73, 123, 'packed_ice')), [], 'blocked entry');
+  const moves = await cross(bottom, onward);
+  assert.equal(moves.length, 2);
+  assert.ok(moves[0].forward && !moves[0].jump && Math.abs(moves[0].yaw) === 180);
+  assert.ok(moves[1].forward && moves[1].yaw === 90);
+});
+
 test('Tm1415: a stranded scout steps down into surveyed water with a walkable bank', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,

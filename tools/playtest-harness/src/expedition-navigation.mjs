@@ -215,7 +215,10 @@ export function shoreDropEntries(cells, [x, y, z]) {
     // The water surface is at the top of its block. Allow a drop of up to three blocks.
     for (let surface = y - 2; surface >= y - 4; surface--) {
       if (gap(at(surface))) continue;
-      if (isWaterColumnBlock(at(surface)) && isWaterColumnBlock(at(surface - 1))) {
+      // qVj8Ut: a one-block step down can land in ankle-deep water over a sound floor.
+      const floor = at(surface - 1);
+      if (isWaterColumnBlock(at(surface))
+          && (isWaterColumnBlock(floor) || (surface === y - 2 && hasDrySupport(floor)))) {
         entries.push([tx, surface, tz]);
       }
       break;

@@ -3082,7 +3082,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       stalls = 0;
     } else {
       stalls++;
-      if (stalls === 2 && here.onGround && await swimToDryGround(action, here, true)) {
+      if (stalls === 2 && here.onGround && await leaveSearchedShore(action, here)) {
         await reportScouting?.('Swam around the cliff to a bank with a dry walking route.');
         stalls = 0;
         scoutingTrail.length = 0;
