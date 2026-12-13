@@ -233,3 +233,40 @@ test('M7fs63: light the reachable side of the bed when roses block the nearer si
   };
   assert.equal(await adoptAtNight(action, { bed: [91, 64, 143] }, undefined, { prepareStoneKit: false }), 'pup');
 });
+
+test('lDaJAd: try another side when the torch click activates the bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const torch = { id: 'minecraft:torch', count: 4, slot: 0 };
+  const cells = [
+    ...[48, 49].map(x => ({ x, y: 101, z: 85, b: 'minecraft:white_bed' })),
+    ...[[47, 85], [48, 84], [48, 86]].map(([x, z]) => ({ x, y: 100, z, b: 'minecraft:grass_block' })),
+  ];
+  const clicks = [];
+  let position = { x: 46.501, y: 102, z: 85.347 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+        dimension: 'minecraft:overworld', gameTime: 8207, timeOfDay: 8207,
+        position };
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': return { slots: [torch, { id: 'minecraft:mutton', count: 1 }] };
+      case 'get_blocks':
+        // The player moved while making charcoal after starting the camp survey.
+        position = { x: 45.359, y: 102, z: 84.386 };
+        return { cells };
+      case 'select_slot': return { mainHand: torch };
+      case 'can_reach': return { ok: true };
+      case 'place_block':
+        clicks.push(args.pos);
+        if (clicks.length === 1) return { placed: false, blockAtPos: 'minecraft:air', clicked: [48, 101, 85] };
+        cells.push({ x: 48, y: 101, z: 84, b: torch.id });
+        return { placed: true, blockAtPos: torch.id };
+      case 'look': return {};
+      default: assert.fail(name);
+    }
+  };
+  const wait = new Error('bedtime wait');
+  action.idlePulse = async () => { throw wait; };
+  await assert.rejects(adoptAtNight(action, { bed: [48, 101, 85] }, undefined, { prepareStoneKit: false }), wait);
+  assert.deepEqual(clicks, [[47, 101, 85], [48, 101, 84]]);
+});
