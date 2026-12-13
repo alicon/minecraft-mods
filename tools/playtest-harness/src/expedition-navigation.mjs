@@ -605,6 +605,15 @@ export function scoutingDescent(cells, [x, y, z], toward, rejected = new Set()) 
   }
 }
 
+// Sand and gravel beside an ascent stay put if we leave their supporting column intact.
+function supportedLooseBlock(at, x, y, z) {
+  const falling = /^minecraft:(?:sand|red_sand|gravel)$/;
+  if (!falling.test(at(x, y, z))) return false;
+  let base = y - 1;
+  while (falling.test(at(x, base, z))) base--;
+  return hasDrySupport(at(x, base, z));
+}
+
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
   { allowCeiling = false, allowHandRock = false, canopyStep = false, protectedGround, approachSurvey } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
@@ -618,11 +627,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const exposed = (cx, cz, heights) => [[0, 0], ...CARDINAL].some(([dx, dz]) => heights.some(height => {
     const block = at(cx + dx, height, cz + dz);
     if (!QUARRY_HAZARD.test(block)) return false;
-    const falling = /^minecraft:(?:sand|red_sand|gravel)$/;
-    if ((!dx && !dz) || !falling.test(block)) return true;
-    let base = height - 1;
-    while (falling.test(at(cx + dx, base, cz + dz))) base--;
-    return !hasDrySupport(at(cx + dx, base, cz + dz));
+    return (!dx && !dz) || !supportedLooseBlock(at, cx + dx, height, cz + dz);
   }));
   const overhead = at(x, y + 2, z);
   const ceiling = gap(overhead) ? [] : [[x, y + 2, z]];
@@ -673,6 +678,7 @@ export function scoutingPillarExit(survey, [x, y, z], dirt) {
   if (!survey?.cells || survey.stats?.unloadedChunks || !survey.origin || !survey.size) return;
   const { cells } = survey;
   const ceiling = survey.origin[1] + survey.size[1] - 1;
+  const at = (a, b, c) => cells.find(cell => cell.x === a && cell.y === b && cell.z === c)?.b;
   const heights = cells.filter(c => Math.abs(c.x - x) + Math.abs(c.z - z) === 1
     && c.y > y && c.y <= y + dirt && c.y + 2 <= ceiling && hasDrySupport(c.b))
     .map(c => c.y);
@@ -683,7 +689,8 @@ export function scoutingPillarExit(survey, [x, y, z], dirt) {
     if (clear && (column.length > 1 || clear.y < y + 2 || clear.y > y + 3
         || !/^minecraft:(?:dirt|grass_block)$/.test(clear.b))) continue;
     if (cells.some(c => Math.abs(c.x - x) + Math.abs(c.z - z) <= 1 && c.y >= y && c.y <= top + 3
-        && QUARRY_HAZARD.test(c.b))) continue;
+        && QUARRY_HAZARD.test(c.b)
+        && ((c.x === x && c.z === z) || !supportedLooseBlock(at, c.x, c.y, c.z)))) continue;
     const terrain = cells.filter(c => c !== clear);
     const wayOff = ground => {
       let path;
@@ -693,7 +700,8 @@ export function scoutingPillarExit(survey, [x, y, z], dirt) {
       return path;
     };
     const route = wayOff(terrain);
-    if (route) return { top, landing: route[0], clear };
+    // Save the dirt if we can already jump onto the first step.
+    if (route && route[0][1] > y + 1) return { top, landing: route[0], clear };
     // YAGtOp: a safe shelf can be one soft step below the path. Prefer a walk if we can reach one.
     if (softExit) continue;
     for (const cut of terrain) {

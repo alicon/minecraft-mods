@@ -1341,12 +1341,16 @@ export async function stepOut(action, player, visited, destination, preferredGro
       return false;
     }
   }
-  if (rejectedClimbs && (retracing || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1
-      && await cutScoutingFoothold(action, player, {
-        anchor: destination, rejectedClimbs, approachSurvey: volume,
-        maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
-          destination[1] - player.position.y, destination[2] - player.position.z),
-      })) return true;
+  if (rejectedClimbs && (retracing || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1) {
+    if (await cutScoutingFoothold(action, player, {
+      anchor: destination, rejectedClimbs, approachSurvey: volume,
+      maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
+        destination[1] - player.position.y, destination[2] - player.position.z),
+    })) return true;
+    // n36L2I: if the wall resists the cut, use carried dirt before retracing the bank.
+    if (!avoid && !exactTargets && !stayNear && safeCompanionWait(player)
+        && await climbWithDirt(action, player)) return true;
+  }
   if (!pos && requireStoneFace) return false;
   // dDbZhw: when the canopy has no safe drop here, walk across it to a checked landing.
   if (!pos && leaveCanopy && onCanopy && !exactTargets && !volume.stats?.unloadedChunks) {
@@ -2250,7 +2254,7 @@ export async function pillarUp(action, player, top, dangerous) {
   return player;
 }
 
-async function climbWithDirt(action, player, safeToCut) {
+async function climbWithDirt(action, player) {
   const stock = await action('get_inventory');
   const dirt = count(stock, 'minecraft:dirt');
   if (!dirt || stock.slots.some(isReserveTool)) return false;
@@ -2261,7 +2265,7 @@ async function climbWithDirt(action, player, safeToCut) {
   const { top, clear, landing } = plan;
   if (clear && !(await breakVisible(action, [x, clear.y, z], undefined, { expectedBlock: clear.b }))?.broken) return false;
   if (!await hold(action, 'minecraft:dirt', { allowConsumed: true })) return false;
-  const unsafe = p => !safeToCut(p) || Math.floor(p.position.x) !== x || Math.floor(p.position.z) !== z;
+  const unsafe = p => !safeCompanionWait(p) || Math.floor(p.position.x) !== x || Math.floor(p.position.z) !== z;
   const here = await action('observe');
   if (unsafe(here) || Math.floor(here.position.y) !== y) return true;
   const raised = await pillarUp(action, here, top, unsafe);
@@ -2270,7 +2274,7 @@ async function climbWithDirt(action, player, safeToCut) {
     { exactTargets: [landing] });
   if (landed && plan.step) {
     const current = await action('observe');
-    if (safeToCut(current) && String(feet(current)) === String(landing)) {
+    if (safeCompanionWait(current) && String(feet(current)) === String(landing)) {
       await cutScoutingFoothold(action, current, { anchor: plan.step, landing: plan.step,
         expectedBlock: plan.cut.b, rejectedClimbs: new Set() });
     }
@@ -2281,10 +2285,7 @@ async function climbWithDirt(action, player, safeToCut) {
 async function escapeScoutingLedge(action, player, rejectedClimbs, {
   bed, table, protectedGround, survey: observed, allowHandRock = false, searched, followExit = false,
 } = {}) {
-  const safeToCut = observed => observed?.inWorld && !observed.dead && observed.onGround
-    && !observed.inWater && !observed.onFire && observed.health >= 14
-    && !observed.threats?.some(threat => threat.distance <= 12);
-  if (!safeToCut(player)) return false;
+  if (!safeCompanionWait(player)) return false;
   const start = feet(player);
   const survey = observed ?? await action('get_blocks', { center: start, size: [27, 21, 27], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
@@ -2293,11 +2294,11 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     rejectedClimbs.add(String(exit.landing));
     for (const pos of exit.clear) {
       const current = await action('observe');
-      if (!safeToCut(current) || String(feet(current)) !== String(start)) return false;
+      if (!safeCompanionWait(current) || String(feet(current)) !== String(start)) return false;
       if (!(await action('break_block', { pos, maxTicks: 100 }))?.broken) return false;
     }
     const current = await action('observe');
-    return safeToCut(current) && String(feet(current)) === String(start)
+    return safeCompanionWait(current) && String(feet(current)) === String(start)
       && stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
         { exactTargets: [exit.landing], maxDrop: 3, checkDropExit: true });
   }
@@ -2324,10 +2325,10 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   let expected = start;
   for (const { landing, clear } of stairs) {
     const current = await action('observe');
-    if (!safeToCut(current) || String(feet(current)) !== String(expected)) break;
+    if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)) break;
     if (allowHandRock && clear.some(([x, y, z]) => survey.cells.some(c =>
       c.x === x && c.y === y && c.z === z && (SCOUTING_ROCK.test(c.b) || TERRACOTTA.test(c.b))))
-        && await climbWithDirt(action, current, safeToCut)) return true;
+        && await climbWithDirt(action, current)) return true;
     const currentDogs = bed ? await nearbyDog() : [];
     if (!currentDogs || !await cutScoutingFoothold(action, current, {
       anchor: landing, landing, allowCeiling: true, allowHandRock, rejectedClimbs, protectedGround: campGround,
@@ -2339,14 +2340,14 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   if (walkRoute || (canopyRoute && expected === stairs.at(-1).landing)) {
     for (const tile of walkRoute ?? canopyRoute) {
       const current = await action('observe');
-      if (!safeToCut(current) || String(feet(current)) !== String(expected)
+      if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)
           || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
             { exactTargets: [tile], longDryRoute: true })) break;
       expected = tile;
     }
     if (canopyRoute && expected === canopyRoute.at(-1)) {
       const current = await action('observe');
-      if (safeToCut(current) && String(feet(current)) === String(expected)) {
+      if (safeCompanionWait(current) && String(feet(current)) === String(expected)) {
         await descendExpeditionCanopy(action, current);
       }
     }
