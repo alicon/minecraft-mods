@@ -795,16 +795,27 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
     if (!companion.sitting && await askCompanionToStay(action, uuid)) return true;
   }
   if (companion.sitting) return true;
-  const nearer = survey.nextSteps(camp).filter(tile => tile[1] === camp[1]
-    && fromCompanion(tile) < companion.distance && survey.nextSteps(tile).some(back => sameTile(back, camp)))
-    .sort((a, b) => fromCompanion(a) - fromCompanion(b))[0];
-  if (!nearer || !await walkFlat(action, nearer)) return false;
+  // nQu3RQ: a single step can leave the rim between us and Mushroom.
+  // Approach on reversible level ground, then follow those same steps back.
+  const path = [camp];
   try {
-    const ready = await findDog();
-    return ready?.pos && distance(camp, ready.pos) <= CAMP_STAY_RADIUS
-      && (ready.sitting || await askCompanionToStay(action, uuid));
+    while (path.length <= CAMP_STAY_RADIUS) {
+      const here = path.at(-1);
+      const nearer = survey.nextSteps(here).filter(tile => tile[1] === camp[1]
+        && fromCompanion(tile) < fromCompanion(here) && !path.some(step => sameTile(step, tile))
+        && survey.nextSteps(tile).some(back => sameTile(back, here)))
+        .sort((a, b) => fromCompanion(a) - fromCompanion(b))[0];
+      if (!nearer || !await walkFlat(action, nearer)) return false;
+      path.push(nearer);
+      companion = await findDog();
+      if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
+      if (companion.sitting || await askCompanionToStay(action, uuid)) return true;
+    }
+    return false;
   } finally {
-    assert.ok(await walkFlat(action, camp), 'Could not return to the surveyed entrance');
+    for (const step of path.slice(0, -1).reverse()) {
+      assert.ok(await walkFlat(action, step), 'Could not return to the surveyed entrance');
+    }
   }
 }
 
