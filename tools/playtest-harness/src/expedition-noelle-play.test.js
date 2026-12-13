@@ -385,6 +385,39 @@ test('1nSRTb: resume the interrupted pond waypoint after the ranged threat clear
   }
 });
 
+test('Me3EDC: finish the swim after repeated defense without restarting the wait budget', async () => {
+  const { playLikeNoelle } = await load();
+  const home = [-48, 135, 64];
+  const crossings = [[-22.79, 135, 64.65], [-26.34, 134.57, 65.92]];
+  for (const clears of [true, false]) {
+    const { action, helpers, state } = world();
+    state.player = home;
+    let interruptions = 0;
+    let checks = 0;
+    const swim = async (name, args) => {
+      if (name === 'go_to' && args.pos[0] === -27 && state.walks.some(([x]) => x === -20)) {
+        if (interruptions < crossings.length) {
+          state.player = crossings[interruptions++];
+          return { arrived: false, reason: 'interrupted: committed to minecraft:witch', position: state.player };
+        }
+        assert.ok(clears, 'stay in defense while the witch can see Noelle');
+      }
+      if (name === 'observe' && interruptions && state.player[0] > -27) {
+        checks++;
+        const visible = interruptions > 1 && (!clears || checks < 3);
+        return { ...await action(name, args), inWater: true,
+          threats: [{ type: 'minecraft:witch', id: 180, lineOfSight: visible }] };
+      }
+      return action(name, args);
+    };
+    const play = playLikeNoelle(swim, UUID, home, 'pond-swim', helpers);
+    if (clears) assert.equal(await play, true);
+    else await assert.rejects(play, /could not return to the home bank/);
+    assert.equal(interruptions, 2);
+    assert.equal(checks, clears ? 3 : 30);
+  }
+});
+
 test('a companion who stops closing the gap is regrouped before retrying the same play destination', async () => {
   const { playLikeNoelle } = await load();
   const home = [0, 71, 0];

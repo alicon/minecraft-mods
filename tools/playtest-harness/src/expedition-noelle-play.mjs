@@ -43,18 +43,22 @@ async function waitForPlayToResume(action, wait, ready) {
     await wait(1000);
     const player = await action('observe');
     if (!player?.inWorld || player.dead) break;
-    if (ready(player)) return true;
+    if (await ready(player)) return true;
   }
   return false;
 }
 
 async function moveForPlay(action, waypoint, wait) {
-  const result = await action('go_to', waypoint);
-  const threatType = result?.reason?.match(/^interrupted: (?:committed to|defending against) (\S+)$/)?.[1];
-  if (!result?.arrived && threatType && await waitForPlayToResume(action, wait,
-    player => player.threats?.every(threat => threat.type !== threatType || threat.lineOfSight === false))) {
-    return action('go_to', waypoint);
-  }
+  let result = await action('go_to', waypoint);
+  const interruptedBy = () => !result?.arrived
+    && result?.reason?.match(/^interrupted: (?:committed to|defending against) (\S+)$/)?.[1];
+  // Me3EDC: defense can resume mid-crossing. Keep the waypoint and share one recovery window.
+  if (interruptedBy()) await waitForPlayToResume(action, wait, async player => {
+    const type = interruptedBy();
+    if (!player.threats?.every(threat => threat.type !== type || threat.lineOfSight === false)) return false;
+    result = await action('go_to', waypoint);
+    return !interruptedBy();
+  });
   return result;
 }
 
