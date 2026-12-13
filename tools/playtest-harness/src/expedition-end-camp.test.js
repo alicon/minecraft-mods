@@ -180,6 +180,61 @@ test('End camp waits for a delayed sit and builds around the new footing', () =>
 test('End camp steps up to place a blocked roof and removes its temporary step', () => buildCamp(true, false));
 test('End camp returns to the ground when a finished roof block hides the next face', () => buildCamp(true, false, true));
 
+test('a blocked lower terrace roof can be built from the supported side of the entrance', async () => {
+  const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
+  // sueXrq: the two wall tops hid [48,56,2] after the bridge moved to the south side.
+  const tops = [
+    [0, 0, 53, 53, 53, 53, 53, 53],
+    [0, 53, 53, 53, 53, 53, 53, 54],
+    [0, 53, 53, 53, 53, 53, 54, 54],
+    [53, 53, 53, 53, 53, 54, 54, 54],
+    [53, 53, 53, 54, 54, 54, 54, 54],
+    [53, 53, 54, 54, 54, 54, 54, 54],
+    [53, 54, 54, 54, 54, 54, 54, 54],
+  ];
+  const cells = tops.flatMap((row, z) => row.flatMap((y, column) => y ? [
+    { x: 46 + column, y: 53, z, b: 'minecraft:end_stone' },
+    ...(y === 54 ? [{ x: 46 + column, y, z, b: 'minecraft:end_stone' }] : []),
+  ] : []));
+  const dog = { uuid: 'original', health: 12, sitting: true, pos: [48.9, 54, 2.23], distance: 3 };
+  const slots = [{ slot: 0, id: 'minecraft:cobblestone', count: 64 },
+    { slot: 1, id: 'mushroom_yorkie:camp_mat', count: 1 }];
+  let selected;
+  let position = { x: 49.56, y: 54, z: 3.53 };
+  let sideUsed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, position };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_blocks': return { cells };
+      case 'set_reflexes': return {};
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'get_inventory': return { slots, mainHand: selected };
+      case 'select_slot':
+        selected = slots.find(slot => slot.slot === args.slot);
+        return { mainHand: selected };
+      case 'can_reach': return { status: 'blocked', blockedAt: [48, 56, 3] };
+      case 'place_block':
+        if (String(args.pos) === '47,56,3') position = { x: 48.76, y: 55, z: 5.36 };
+        if (String(args.pos) === '48,56,2') {
+          sideUsed ||= position.x === 50.5 && position.y === 54 && position.z === 2.5;
+          if (!sideUsed) return { status: 'blocked', blockedAt: [48, 56, 3] };
+        }
+        return { blockAtPos: selected.id };
+      case 'interact_block': return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await shelterAtEndArrival(action, dog.uuid, () => {}), {
+    shelter: [48, 54, 2], mat: [47, 54, 2],
+  });
+  assert.equal(sideUsed, true);
+});
+
 test('the generated dragon arena puts the mat beside Mushroom under the existing roof', async () => {
   const { planEndCamp } = await import('./expedition-end-camp.mjs');
   const cells = [];
