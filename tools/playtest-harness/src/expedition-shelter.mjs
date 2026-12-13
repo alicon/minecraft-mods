@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { dryWaypoint, hasDrySupport, hasPlacedBed, QUARRY_HAZARD } from './expedition-navigation.mjs';
+import { dryWaypoint, hasDrySupport, hasPlacedBed, isQuarryHazard } from './expedition-navigation.mjs';
 
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
@@ -77,7 +77,7 @@ export function shelteredBed(cells, bed, { allowOpen = false } = {}) {
       const snow = passage.filter(pos => at(pos));
       if (snow.some(pos => at(pos) !== 'minecraft:snow_block')) continue;
       if (cells.some(c => Math.abs(c.x - threshold[0]) + Math.abs(c.z - threshold[2]) <= 1
-          && c.y >= y && c.y <= y + 2 && QUARRY_HAZARD.test(c.b))) continue;
+          && c.y >= y && c.y <= y + 2 && isQuarryHazard(c.b))) continue;
       return { bed, inside, entrance, snow, table: [table.x, table.y, table.z] };
     }
   }
