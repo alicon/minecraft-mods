@@ -25,6 +25,20 @@ export function caveSurvey(cells) {
           && !GRAVITY_BLOCK.test(at(offset(tile, 0, 2, 0)) ?? '') && !touchesHazard(tile);
       });
   }
+  // 75mJhy, GcuXjQ: a slide or pickup can put more than one step between us and the mark.
+  function routeBack(from, mark) {
+    const queue = [[from]];
+    const seen = new Set([String(from)]);
+    for (const path of queue) {
+      for (const next of nextSteps(path.at(-1))) {
+        const key = String(next);
+        if (seen.has(key)) continue;
+        if (key === String(mark)) return [...path.slice(1), next];
+        seen.add(key);
+        queue.push([...path, next]);
+      }
+    }
+  }
   function opening(from) {
     const queue = [[from]];
     const visited = new Set([String(from)]);
@@ -65,7 +79,7 @@ export function caveSurvey(cells) {
     const priorities = [['lava', 'lava nearby'], ['water', 'water nearby'], ['gravel', 'gravel nearby']];
     return priorities.find(([name]) => near.some(({ b }) => b === `minecraft:${name}`))?.[1] ?? '';
   }
-  return { at, roof, nextSteps, opening, gravelFace, hazard };
+  return { at, roof, nextSteps, routeBack, opening, gravelFace, hazard };
 }
 
 export function rightWallTorch(cells, from, heading) {

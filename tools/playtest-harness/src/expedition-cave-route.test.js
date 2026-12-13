@@ -48,3 +48,22 @@ test('a shrieker warning takes priority over the water and lava shown on the HUD
   assert.equal(caveSurvey([...hazards, block([0, 1, 2], 'minecraft:sculk_shrieker')])
     .hazard([0, 0, 0]), 'sculk shrieker nearby');
 });
+
+test('75mJhy: a slide down two stairs can return to the last marked cave tile one step at a time', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const floor = [[98, 62, -64], [99, 61, -64], [100, 60, -64]].map(pos => block(pos));
+  const from = [100, 61, -64];
+  const mark = [98, 63, -64];
+  assert.deepEqual(caveSurvey(floor).routeBack(from, mark), [[99, 62, -64], mark]);
+  for (const obstacle of [block([99, 62, -63], 'minecraft:lava'), block([99, 64, -64])]) {
+    assert.equal(caveSurvey([...floor, obstacle]).routeBack(from, mark), undefined);
+  }
+  assert.equal(caveSurvey([floor[0], floor[2]]).routeBack(from, mark), undefined);
+});
+
+test('GcuXjQ: after a diagonal ore pickup, use the supported corner back to the mark', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const floor = [[52, 20, 167], [52, 19, 166], [53, 20, 166]].map(pos => block(pos));
+  const mark = [53, 21, 166];
+  assert.deepEqual(caveSurvey(floor).routeBack([52, 21, 167], mark), [[52, 20, 166], mark]);
+});

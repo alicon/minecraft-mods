@@ -25,6 +25,21 @@ async function traverse(action, from, to) {
   return walkFlat(action, to);
 }
 
+async function regainMark(action, mark, stalledAt) {
+  const player = await action('observe');
+  if (!player?.inWorld || !player.onGround || player.inWater || player.dead || player.onFire || player.health < 8) return false;
+  let here = feet(player);
+  if (stalledAt && sameTile(here, stalledAt)) return false;
+  if (sameTile(here, mark)) return settleOnDryStep(action, mark, setTimeout, true);
+  const route = (await surveyAt(action, here))?.routeBack(here, mark);
+  if (!route) return false;
+  for (const next of route) {
+    if (!await traverse(action, here, next)) return false;
+    here = next;
+  }
+  return true;
+}
+
 async function placeRightTorch(action, here, cells, heading) {
   const mark = rightWallTorch(cells, here, heading);
   if (!mark) return;
@@ -58,7 +73,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   }
 
   async function move(from, to) {
-    if (!await traverse(action, from, to)) return false;
+    if (!await traverse(action, from, to) && !await regainMark(action, to, from)) return false;
     surveyedPath.push(to);
     visited.add(String(to));
     protectedGround.add(String(offset(to, 0, -1, 0)));
@@ -120,7 +135,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         break;
       }
       if (!await settleOnDryStep(action, current, setTimeout, true)
-          && !await traverse(action, feet(player), current)) {
+          && !await regainMark(action, current)) {
         turnback = 'could not recover settled cave footing';
         break;
       }
@@ -158,8 +173,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         for (let ore = 0; ore < 3; ore++) {
           const found = await mineVisible(action, camp, mined, ORE_BLOCKS, ORE_DROPS, protectedGround, { guardExposures: true });
           if (!found) break;
-          const now = await action('observe');
-          if (!await settleOnDryStep(action, current, setTimeout, true) && !await traverse(action, feet(now), current)) {
+          if (!await settleOnDryStep(action, current, setTimeout, true) && !await regainMark(action, current)) {
             throw new Error('Could not regain the marked route after an ore pickup');
           }
           await announce(current, hazard);
@@ -210,12 +224,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
     for (const tile of [...surveyedPath].reverse()) {
       const player = await action('observe');
       if (player.inWater) await swimToDryGround(action, player, false, tile);
-      const here = feet(await action('observe'));
-      if (!sameTile(here, tile)) {
-        const surveyed = await surveyAt(action, here);
-        assert.ok(surveyed?.nextSteps(here).some(next => sameTile(next, tile))
-          && await traverse(action, here, tile), `Could not retrace the cave footing at ${tile}`);
-      }
+      assert.ok(await regainMark(action, tile), `Could not retrace the cave footing at ${tile}`);
     }
   }
   assert.ok((await campDog(8))?.sitting, 'The original Mushroom was not waiting safely at the cave entrance');
