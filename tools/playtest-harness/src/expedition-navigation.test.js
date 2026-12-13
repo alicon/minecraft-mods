@@ -2470,6 +2470,17 @@ test('a stone kit quarry takes the stair that cuts recipe stone', async () => {
     [457, 58, 667]);
 });
 
+test('KnN2xq: leave the wall beside seagrass intact and turn onto the dry stair', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const stairs = [[-58, 64, -189], [-58, 63, -190], [-59, 62, -190]];
+  const bank = [59, 60, 61, 62].flatMap(y => [cell(-59, y, -188, 'dirt'), cell(-60, y, -189, 'dirt')]);
+  const step = block => quarryStep([...bank, cell(-58, 62, -188, block)], [-59, 61, -189], [-60, 64, -230], stairs);
+  assert.deepEqual(step('dirt').landing, [-59, 60, -188]);
+  for (const block of ['water', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'bubble_column']) {
+    assert.deepEqual(step(block).landing, [-60, 60, -189], block);
+  }
+});
+
 test('a dry level turn at the quarry waterline preserves the stairs and opens another descent', async () => {
   const { quarryStep } = await import('./expedition-navigation.mjs');
   const here = [-218, 56, -84];
@@ -2488,6 +2499,8 @@ test('a dry level turn at the quarry waterline preserves the stairs and opens an
   }
   assert.equal(quarryStep(cells, here, bed, walked), null);
   const turn = quarryStep(cells, here, bed, walked, { waterBypass: true });
+  const kelp = cells.map(c => c.b === 'minecraft:water' ? { ...c, b: 'minecraft:kelp_plant' } : c);
+  assert.deepEqual(quarryStep(kelp, here, bed, walked, { waterBypass: true }), turn);
   assert.deepEqual(turn, { landing: [-218, 56, -83], clear: [[-218, 57, -83], [-218, 56, -83]] });
   const opened = cells.filter(({ x, y, z }) => !turn.clear.some(pos => String(pos) === `${x},${y},${z}`));
   assert.equal(quarryStep(opened, turn.landing, bed, [...walked, here])?.landing[1], 55);
