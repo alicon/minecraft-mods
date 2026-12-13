@@ -40,7 +40,8 @@ export function caveSurvey(cells) {
         if (next[1] < from[1] && nextSteps(next).some(deeper => deeper[1] < next[1])) {
           choices.push({ route: path.slice(1), sheltered: roof(next) });
         }
-        if (path.length < 7 && next[1] === from[1]) queue.push(path);
+        // EGZSTB: search the connected surface in view, including detours around obstacles.
+        if (next[1] === from[1]) queue.push(path);
       }
     }
     choices.sort((a, b) => Number(b.sheltered) - Number(a.sheltered) || a.route.length - b.route.length);
