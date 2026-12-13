@@ -119,6 +119,8 @@ final class ExpeditionDeepDiveClientScenario {
 		int z = owner.blockPosition().getZ();
 		var floor = new BlockPos(x, SEABED, z);
 		for (var pos : BlockPos.betweenClosed(floor.offset(-9, 0, -7), floor.offset(9, SURFACE - SEABED + 3, 7))) {
+			// Without a base, sand falls into natural caves and drains the tank (DIibnl).
+			if (pos.getY() == SEABED) level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 2);
 			boolean perimeter = Math.abs(pos.getX() - x) == 9 || Math.abs(pos.getZ() - z) == 7;
 			boolean pier = pos.getX() <= x - 6 && Math.abs(pos.getZ() - z) <= 2 && pos.getY() == SURFACE;
 			var block = pos.getY() == SEABED ? Blocks.SAND : pier ? Blocks.OAK_PLANKS
