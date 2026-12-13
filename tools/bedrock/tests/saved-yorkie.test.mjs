@@ -86,11 +86,13 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
   let tick = 0;
   let aimTick;
   let staged;
+  let placements = 0;
+  let bump = false;
   let obstruct = true;
   let uses = 0;
   const guest = {
     id: "guest", typeId: "minecraft:player",
-    teleport(location) { this.location = location; staged = tick; },
+    teleport(location) { this.location = location; staged = tick; placements++; },
   };
   const leather = { typeId: "minecraft:leather" };
   const owner = {
@@ -101,9 +103,14 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
     lookAtLocation() { aimTick = tick; },
     getEntitiesFromViewDirection() {
       assert.equal(aimTick, tick - 1, "Sample a fresh aim");
+      if (bump) {
+        guest.location = { ...guest.location, x: guest.location.x + 1 };
+        bump = false;
+      }
       // #1809 returned no entity even one tick after both players were in position.
       if (tick <= staged + 2) return [];
-      const blocking = obstruct && this.location.x === dog.location.x && this.location.z < dog.location.z;
+      const blocking = obstruct && guest.location.x === dog.location.x
+        && this.location.x === dog.location.x && this.location.z < dog.location.z;
       return blocking ? [{ entity: guest }, { entity: dog }] : [{ entity: dog }];
     },
     interact() {
@@ -117,8 +124,13 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
   await use(owner, dog, leather, guest);
   assert.equal(uses, 1);
   assert.ok(messages.some(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_BLOCKED ")));
+  assert.equal(placements, 1, "A delayed ray must not restart guest placement");
+  bump = true;
+  await use(owner, dog, leather, guest);
+  assert.equal(uses, 2);
+  assert.equal(placements, 3, "One displacement needs just one correction after staging");
   obstruct = false;
   await assert.rejects(use(owner, dog, leather, guest), /guest did not block.*"first":"dog".*"owner":.*"guest":.*"dog":/);
   assert.ok(tick - staged <= 8, "A missing guest must fail within the aim budget");
-  assert.equal(uses, 1, "A missing obstruction must fail the setup before use");
+  assert.equal(uses, 2, "A missing obstruction must fail the setup before use");
 });
