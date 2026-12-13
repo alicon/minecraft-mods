@@ -3217,6 +3217,39 @@ test('gravel placement requires a server block before the miner reuses the mater
   }
 });
 
+test('PCUAli: keep the branch underfoot while walking toward a flock at our height or above', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  for (const [height, branch] of [[68, true], [66, true], [59, true], [68, false]]) {
+    const cells = [
+      ...[62, 63, 64, 65].map(y => cell(-243, y, -258, 'oak_leaves')),
+      cell(-243, 58, -258), cell(-243, 59, -258, 'leaf_litter'),
+      ...(branch ? [-259, -260, -261, -262].map(z => cell(-243, 65, z, 'oak_leaves')) : []),
+    ];
+    const firstMove = new Error('Chose the first step');
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
+          position: { x: -242.5, y: 66, z: -257.35 }, timeOfDay: 1400 };
+        case 'get_entities': return { entities: args.type === 'sheep'
+          ? [{ id: 943, type: 'minecraft:sheep', pos: [-242.8, height, -302.49], distance: 45 }] : [] };
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'look': return {};
+        case 'go_to':
+          assert.ok(height >= 66);
+          assert.equal(args.pos[1], 66);
+          assert.ok(args.pos[2] < -258);
+          throw firstMove;
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(gatherWool(action, () => {
+      assert.ok(!branch || height < 66, 'Keep a walkable branch when the sheep are above us');
+      throw firstMove;
+    }), error => error === firstMove);
+  }
+});
+
 test('a wool scout takes a checked canopy descent before walking farther along the leaves', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const terrain = [
