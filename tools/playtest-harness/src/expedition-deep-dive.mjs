@@ -37,7 +37,8 @@ export async function swimPulse(action, target, player, horizontalOnly = false) 
     : Math.max(-78, Math.min(78, -Math.atan2(dy, horizontal) * 180 / Math.PI));
   await action('look', { yaw, pitch });
   await action('move', { yaw, forward: true, sprint: player.inWater && horizontal > 1.2,
-    jump: player.inWater && dy > 0.8 && horizontalOnly === false, ticks: horizontal > 3 ? 18 : 8 });
+    // B1idO5: even a fraction of a block below the lip still blocks forward motion.
+    jump: player.inWater && dy > 0 && !horizontalOnly, ticks: horizontal > 3 ? 18 : 8 });
 }
 
 export async function runDeepDive(action, report, narrate, mark) {

@@ -15,6 +15,13 @@ test('vWELjC: swim up as well as forward over a one-block underwater lip', async
   assert.ok(move.forward && move.jump);
 });
 
+test('B1idO5: keep rising while feet are still below the lip', async () => {
+  for (const y of [28.67, 28.92]) {
+    const [move] = await strokes({ x: -1.51, y, z: -0.30 });
+    assert.ok(move.forward && move.jump);
+  }
+});
+
 test('HH0WTT: keep swimming until inside the target block when entering an air pocket', async () => {
   const { atSwimTarget } = await import('./expedition-deep-dive.mjs');
   const target = [-2, 29, 0];
