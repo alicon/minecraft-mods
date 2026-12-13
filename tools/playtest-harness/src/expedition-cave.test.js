@@ -281,3 +281,67 @@ test('stop engaging a mob that stepped behind cover while switching tools', asyn
   };
   assert.equal(await defendCavePassage(action, { health: 20, threats: [zombie] }), '');
 });
+
+test('bckupJ: after mining coal above a gravel plug, look for the newly exposed way down', async () => {
+  const { runCaveExpedition } = await import('./expedition-cave.mjs');
+  const camp = [0, 22, 0];
+  const floor = [21, 20, 19, 19, 18].map((y, x) => ({ x, y, z: 0, b: 'minecraft:stone' }));
+  const tool = { id: 'minecraft:iron_pickaxe', slot: 0, count: 1, maxDamage: 250, damage: 0 };
+  let here = camp;
+  let surveyed = false;
+  const dug = [];
+  const action = async (name, args) => {
+    const coal = dug.length === 0;
+    const face = [3, coal ? 21 : 20, 0];
+    switch (name) {
+      case 'get_entities': return { entities: args.type === 'item' ? [] : [{ uuid: 'original', sitting: true }] };
+      case 'get_blocks': {
+        if (dug.length === 1 && here[0] === 2 && args.size[0] === 17) surveyed = true;
+        const cells = floor.slice();
+        if (dug.length < 2) cells.push({ x: 3, y: 20, z: 0, b: 'minecraft:gravel' });
+        if (coal) cells.push({ x: 3, y: 21, z: 0, b: here[0] >= 2 ? 'minecraft:coal_ore' : 'minecraft:stone' });
+        return { cells };
+      }
+      case 'get_inventory': return { slots: coal ? [tool] : [tool, { id: 'minecraft:coal', count: 1, slot: 2 }] };
+      case 'select_slot': return { mainHand: tool };
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 20, food: 20, threats: [], gameTime: 100,
+        position: { x: here[0] + 0.5, y: here[1], z: 0.5 },
+        crosshair: { type: 'block', pos: face, block: coal ? 'minecraft:coal_ore' : 'minecraft:gravel' },
+      };
+      case 'look': return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, face);
+        if (!coal) assert.ok(surveyed, 'the gravel needs a fresh check for footing and hazards');
+        dug.push(face);
+        return { broken: true };
+      case 'go_to':
+        here = args.pos;
+        if (here[0] >= 3) assert.equal(dug.length, 2);
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const quiet = async () => {};
+  let score;
+  await runCaveExpedition(action, { camp, dog: 'original', targetY: 19 }, quiet, quiet, result => { score = result; });
+  assert.deepEqual(dug, [[3, 21, 0], [3, 20, 0]]);
+  assert.equal(score.minimumY, 19);
+  assert.deepEqual(here, camp);
+});
+
+test('PmVCEz, xGM4PF: wait for the landing before deciding where to rejoin the cave trail', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  const mark = [12, 21, 24];
+  const jump = { inWorld: true, onGround: false, health: 20, position: { x: 12.7, y: 22.2, z: 24.3 } };
+  for (const inWater of [false, true]) {
+    let observations = 0;
+    const action = async name => {
+      assert.equal(name, 'observe', 'no movement or survey before landing');
+      return ++observations === 1 ? jump : { ...jump, onGround: !inWater, inWater,
+        position: { x: 12.7, y: 21, z: 24.3 } };
+    };
+    assert.equal(await returnToCaveMark(action, mark, jump), !inWater);
+    assert.ok(observations >= 2);
+  }
+});

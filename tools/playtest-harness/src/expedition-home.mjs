@@ -3705,8 +3705,8 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
   await action('go_to', { pos: bed, stopDistance: 1.6, maxTicks: 55 });
 }
 
-async function observeAfterLanding(action) {
-  let player = await action('observe');
+export async function observeAfterLanding(action, player) {
+  player ??= await action('observe');
   // eykIeY: allow a full landing before skipping camp work. A bed bounce took 20 ticks.
   for (let check = 0; check < 10 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; check++) {
     await setTimeout(125);
