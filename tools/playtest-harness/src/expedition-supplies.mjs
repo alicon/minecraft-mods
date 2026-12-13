@@ -3401,9 +3401,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       positionAtStart = await action('observe');
       continue;
     }
-    // qXlYxC: finish an active retreat before stopping to survey the next tree.
+    // qXlYxC, OWiDH0: the health needed to scout for wood must not stop an active escape.
     if (escapedThreat && positionAtStart?.onGround && !positionAtStart.inWater && !positionAtStart.dead
-        && positionAtStart.health >= 8 && await retreat()) {
+        && positionAtStart.health > 0 && await retreat()) {
       positionAtStart = await action('observe');
       continue;
     }
