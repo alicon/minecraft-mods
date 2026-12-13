@@ -11448,6 +11448,26 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   assert.deepEqual(swings, [log, leaf, log]);
 });
 
+test('Ji2wwj: clear a lower leaf in front of the log unless it supports the player', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [63, 73, -2];
+  const leaf = [64, 74, -1];
+  for (const z of [0.5, 0.28]) {
+    const swings = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 64.5, y: 75, z } };
+      if (name === 'get_blocks') return { cells: [cell(...leaf, 'oak_leaves')] };
+      assert.equal(name, 'break_block');
+      swings.push(args.pos);
+      return swings.length === 1 ? { status: 'blocked', blockedAt: leaf } : { broken: true };
+    };
+    const clear = z === 0.5;
+    assert.equal(await chopStarterTrunk(action, [log], [], new Set()), clear);
+    assert.deepEqual(swings, clear ? [log, leaf, log] : [log]);
+  }
+});
+
 test('starter trunk clears successive leaves on the way to the third log (54KtTg)', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const logs = [[-2, 110, 11], [-2, 111, 11], [-2, 112, 11]];
