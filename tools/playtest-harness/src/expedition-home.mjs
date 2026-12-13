@@ -2801,8 +2801,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       // gjUrAO: weigh the climb or descent before leaving the wool route for food.
       const urgent = player.food <= 8;
       const food = entities.filter(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20))
-        // eKICcJ: save repeat chases for urgent hunger while scouting for wool.
-        .filter(entity => urgent || !triedAnimals.has(entity.id))
+        // eKICcJ, h2sQ9W: urgent hunger warrants one more attempt at the same meal.
+        .filter(entity => (triedAnimals.get(entity.id)?.attempts ?? 0) < (urgent ? 2 : 1))
         // YbGnpA, YJDwWy: unless hunger is urgent, at least half the food trip must close the gap to the flock.
         .filter(entity => !sheep || urgent
           || Math.hypot(...entity.pos.map((value, axis) => value - sheep.pos[axis])) <= sheep.distance - entity.distance / 2)
@@ -2811,7 +2811,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     if (target?.id !== pursuit?.id) pursuit = undefined;
     if (target?.distance <= LIVESTOCK_HUNT_RANGE) {
-      triedAnimals.set(target.id, { round, distance: target.distance });
+      const attempts = (triedAnimals.get(target.id)?.attempts ?? 0) + 1;
+      triedAnimals.set(target.id, { round, distance: target.distance, attempts });
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
       const earned = await hunt(action, target, earns);
       pursuit = undefined;

@@ -3047,7 +3047,8 @@ test('eKICcJ: only urgent hunger warrants chasing the same escaped food again wh
     let hunts = 0;
     const action = async (name, args) => {
       switch (name) {
-        case 'get_inventory': return { slots: searches >= 5 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+        // h2sQ9W: stay in range through several cooldowns. The same meal cannot keep restarting the search.
+        case 'get_inventory': return { slots: searches >= 13 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
         case 'observe': return player;
         case 'get_entities':
           if (args.type === rabbit.type) hunts++; // Escaped before the hunt could close in.
