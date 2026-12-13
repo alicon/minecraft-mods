@@ -1117,6 +1117,25 @@ test('the timber scout climbs out toward a distant acacia high above the cave (K
   assert.deepEqual(step, steps[0]);
 });
 
+test('Q6L94j: leave a repeated riverbank when the crossing approaches another known oak', { timeout: 25_000 }, async t => {
+  // The west bank is farther from the northern tree, but leads toward the oak on the west plateau.
+  const start = [-24, 63, -15];
+  const east = [-23, 63, -15];
+  const route = {
+    position: { x: -11.5, y: 81, z: 16.5 }, yaw: 180, food: 20,
+    replayedLandings: [east, start, east, start, east, start, east, start],
+    timber: [{ name: 'minecraft:oak_log', positions: [[-23, 111, -49], [-52, 104, -38]] }],
+    cells: Array.from({ length: 12 }, (_, i) => {
+      const x = i - 34;
+      return { x, y: 62, z: -15, b: x > -32 && x < -24 ? 'minecraft:water' : 'minecraft:terracotta' };
+    }),
+  };
+  const stay = await firstStarterScoutStep(t, { ...route, timber: undefined, oak: [-23, 111, -49] });
+  assert.deepEqual(stay, east, 'the crossing gains nothing without the western oak');
+  const swim = await firstStarterScoutStep(t, route);
+  assert.ok(swim.forward && swim.yaw > 0, `expected a swim west, got ${JSON.stringify(swim)}`);
+});
+
 test('YrDzWf: check the bank toward the oak before retracing the high route', { timeout: 25_000 }, async t => {
   const bank = [[-47, 64, 4], [-48, 64, 4], [-48, 63, 3], [-47, 63, 3], [-47, 63, -7], [-46, 64, -7]];
   const route = {
