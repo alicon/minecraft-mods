@@ -850,6 +850,8 @@ try {
     || (resume && ['nether', 'nether-powder', 'stronghold', 'expedition'].includes(stage) && start.dimension === NETHER)
     || (resume && stage === 'expedition' && start.dimension === END)),
   'The controller was not in its expected starting dimension');
+  // rVFtDM: looking straight ahead while checking camp can start a chase before our first step.
+  if (start.dimension === END) await lookAlongWalk(playerAction, start);
   if (!resume) await enableRestoredReflexes(dirname(statusFile), playerAction);
   const kit = resume ? null : await collectCreativeKit(playerAction, dirname(statusFile));
   if (kit) await narrate('Run', `Assisted starter kit ${kit.kit_id} · ${kit.delivery}.`);
