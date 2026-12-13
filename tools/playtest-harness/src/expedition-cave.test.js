@@ -49,6 +49,56 @@ test('GcuXjQ: use a surveyed side step after a pickup and verify an interrupted 
   }
 });
 
+test('N27aMI: recheck interrupted gravel from the mark before giving up or moving on', async () => {
+  const { runCaveExpedition } = await import('./expedition-cave.mjs');
+  const camp = [0, 22, 0];
+  const face = [3, 20, 0];
+  const floor = [21, 20, 19, 19, 18].map((y, x) => ({ x, y, z: 0, b: 'minecraft:stone' }));
+  for (const after of ['clear', 'lava', 'interrupted']) {
+    let here = camp;
+    let attempts = 0;
+    let cleared = false;
+    let checkedAgain = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [{ uuid: 'original', sitting: true }] };
+        case 'get_blocks': {
+          if (attempts && here[0] === 2) checkedAgain = true;
+          const cells = floor.slice();
+          if (!cleared) cells.push({ x: 3, y: 20, z: 0, b: 'minecraft:gravel' });
+          if (after === 'lava' && attempts) cells.push({ x: 3, y: 20, z: 1, b: 'minecraft:lava' });
+          return { cells };
+        }
+        case 'get_inventory': return { slots: [] };
+        case 'observe': return {
+          inWorld: true, onGround: true, health: 20, food: 20, threats: [], gameTime: 100,
+          position: { x: here[0] + 0.5, y: here[1], z: 0.5 },
+          crosshair: { type: 'block', pos: face, block: 'minecraft:gravel' },
+        };
+        case 'look': return {};
+        case 'break_block':
+          assert.deepEqual(args.pos, face);
+          assert.ok(++attempts <= 2);
+          if (attempts === 1 || after === 'interrupted') return { broken: false, reason: 'interrupted: defending' };
+          assert.ok(checkedAgain);
+          cleared = true;
+          return { broken: true };
+        case 'go_to':
+          here = args.pos;
+          if (here[0] >= 3) assert.ok(cleared && after === 'clear');
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    const quiet = async () => {};
+    let score;
+    await runCaveExpedition(action, { camp, dog: 'original', targetY: 19 }, quiet, quiet, result => { score = result; });
+    assert.equal(attempts, after === 'lava' ? 1 : 2);
+    assert.equal(score.minimumY, after === 'clear' ? 19 : 20);
+    assert.deepEqual(here, camp);
+  }
+});
+
 test('ravine expedition asks Mushroom to stay before surveying the approach', async () => {
   const { runCaveExpedition } = await import('./expedition-cave.mjs');
   const camp = [-592, 107, -144];
