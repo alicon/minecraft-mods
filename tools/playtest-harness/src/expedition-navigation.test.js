@@ -5,6 +5,38 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('U8zUT9: step into a neighboring trunk with a checked descent instead of circling the canopy', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [62, 71, -2];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 2150,
+    position: { x: 62.5, y: 71, z: -1.5 } };
+  const trunk = Array.from({ length: 11 }, (_, i) => cell(63, 63 + i, -2, 'oak_log'));
+  const run = async (ground, current = player) => {
+    const cuts = [], walks = [];
+    let cells = [cell(61, 70, -2, 'oak_leaves'), cell(62, 70, -2, 'oak_log'), ...trunk, ...ground];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return current;
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+        return { broken: true };
+      }
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true, position: args.pos };
+    };
+    await stepOut(action, current, [start, start, start], undefined, 'grass', new Set(),
+      undefined, undefined, 90, { leaveCanopy: async () => false, rejectedClimbs: new Set() });
+    return { cuts, walks };
+  };
+  const ground = cell(63, 62, -2, 'dirt');
+  assert.deepEqual(await run([ground]), { cuts: [[63, 72, -2], [63, 71, -2]], walks: [[63, 71, -2]] });
+  assert.deepEqual((await run([])).cuts, [], 'No visible floor');
+  assert.deepEqual((await run([ground, cell(64, 66, -2, 'lava')])).cuts, [], 'Fluid beside the descent');
+  assert.deepEqual((await run([ground], { ...player, threats: [{ distance: 6 }] })).cuts, [], 'Nearby danger');
+});
+
 test('0ef55E: start equal routes with a full stride toward distant timber', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 79, 0];
@@ -19772,4 +19804,30 @@ test('NGKY9G: leave the line between pursuers and another bear across open ice',
     return { arrived: true, position: args.pos };
   };
   assert.equal(await giveBearsSpace(action, player, [], new Set(), undefined, entities), true);
+});
+
+test('8Dpp8z: step into a solid trunk before retracing a canopy branch', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, position: { x: 62.54, y: 71, z: -1.58 }, onGround: true, health: 20 };
+  const here = [62, 71, -2];
+  const back = [61, 71, -2];
+  const cells = [cell(61, 70, -2, 'oak_log'), cell(62, 70, -2, 'oak_log'),
+    ...[69, 70, 71, 73].map(y => cell(63, y, -2, 'oak_log'))];
+  const actions = [];
+  let current = player;
+  const scout = () => stepOut(async (name, args) => {
+    if (name === 'observe') return current;
+    if (name === 'get_blocks') return { cells: cells.filter(c => c.y !== 71) };
+    if (name === 'go_to') current = { ...player, position: { x: 63.5, y: 71, z: -1.5 } };
+    actions.push([name, args.pos]);
+    return { broken: true, arrived: true, position: [63.5, 71, -1.5] };
+  }, player, [here, back, here, back, here], [124.82, 69, 1.23], undefined, new Set(), undefined, undefined, 90,
+  { volume: { cells }, leaveCanopy: async () => false });
+  assert.ok(await scout());
+  assert.deepEqual(actions, [['break_block', [63, 71, -2]], ['go_to', [63, 71, -2]]]);
+  actions.length = 0;
+  current = player;
+  cells.push(cell(63, 72, -2, 'oak_log'));
+  await scout();
+  assert.ok(!actions.some(([name]) => name === 'break_block'));
 });
