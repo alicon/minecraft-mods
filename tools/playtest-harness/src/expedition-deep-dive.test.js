@@ -1,0 +1,39 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+async function strokes(position, { inWater = true, horizontalOnly = false } = {}) {
+  const { swimPulse } = await import('./expedition-deep-dive.mjs');
+  const moves = [];
+  await swimPulse(async (action, args) => {
+    if (action === 'move') moves.push(args);
+  }, [-2, 29, 0], { position, inWater }, horizontalOnly);
+  return moves;
+}
+
+test('vWELjC: swim up as well as forward over a one-block underwater lip', async () => {
+  const [move] = await strokes({ x: -1.53, y: 28.02, z: -0.30 });
+  assert.ok(move.forward && move.jump);
+});
+
+test('HH0WTT: keep swimming until inside the target block when entering an air pocket', async () => {
+  const { atSwimTarget } = await import('./expedition-deep-dive.mjs');
+  const target = [-2, 29, 0];
+  const player = { position: { x: -1.60, y: 29, z: -0.12 } };
+  assert.ok(atSwimTarget(target, player));
+  assert.ok(!atSwimTarget(target, player, { enter: true }));
+  player.position.z = -0.01;
+  assert.ok(!atSwimTarget(target, player, { enter: true }));
+  assert.ok((await strokes(player.position))[0]?.forward);
+  player.position.z = 0.38;
+  assert.ok(atSwimTarget(target, player, { enter: true }));
+  player.position.y = 28;
+  assert.ok(!atSwimTarget(target, player, { enter: true }));
+});
+
+test('level, descending, horizontal-only and dry approaches keep their height control', async () => {
+  const here = { x: -1.21, y: 28, z: -0.60 };
+  assert.equal((await strokes({ ...here, y: 29 }))[0].jump, false);
+  assert.equal((await strokes({ ...here, y: 30 }))[0].jump, false);
+  assert.equal((await strokes(here, { horizontalOnly: true }))[0].jump, false);
+  assert.equal((await strokes(here, { inWater: false }))[0].jump, false);
+});
