@@ -90,6 +90,15 @@ export async function defendCavePassage(action, player) {
   }
 }
 
+export async function plugSideSpring(action, source) {
+  const scan = await action('scan_blocks', { blocks: ['water'], radius: 3, max: 32, waterSourcesOnly: true });
+  if (!scan?.waterSourcesOnly || !scan.matches?.some(match => match.name === 'minecraft:water'
+      && match.positions.some(pos => sameTile(pos, source)))) return false;
+  if (!stockAmount(await action('get_inventory'), 'cobblestone')) return false;
+  await hold(action, 'minecraft:cobblestone');
+  return (await action('place_block', { pos: source }))?.blockAtPos === 'minecraft:cobblestone';
+}
+
 export async function runCaveExpedition(action, { camp, dog, targetY }, narrate, capture, record) {
   const surveyedPath = [camp];
   const visited = new Set([String(camp)]);
@@ -227,6 +236,14 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
           await setTimeout(300);
           const refreshed = await surveyAt(action, current);
           next = refreshed?.nextSteps(current).find(tile => sameTile(tile, blockage));
+        }
+      }
+      if (!next) {
+        const source = survey.sideSpring(current);
+        if (source && await plugSideSpring(action, source)) {
+          await narrate('Action', 'Blocked the spring in the side wall. Waiting for the steps to drain.');
+          await setTimeout(800);
+          continue;
         }
       }
       if (next) {

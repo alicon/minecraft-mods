@@ -377,3 +377,28 @@ test('hA1pye: regain a ledge after sliding just past it on the descent', async (
   assert.deepEqual(score, { minimumY: 19, turnback: 'depth target' });
   assert.deepEqual(walked, [1, 2, 3, 3, 4, 3, 2, 1, 0]);
 });
+
+test('ggbCZF: plug only a confirmed source with available stone from dry footing', async () => {
+  const { plugSideSpring } = await import('./expedition-cave.mjs');
+  const source = [5, -13, 32];
+  const stone = { id: 'minecraft:cobblestone', count: 2, slot: 3 };
+  for (const test of ['flow', 'no stone', 'source', 'blocked']) {
+    const placed = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'scan_blocks':
+          assert.equal(args.waterSourcesOnly, true);
+          return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water',
+            positions: [test === 'flow' ? [4, -13, 32] : source] }] };
+        case 'get_inventory': return { slots: test === 'no stone' ? [] : [stone] };
+        case 'select_slot': return { mainHand: stone };
+        case 'place_block':
+          placed.push(args.pos);
+          return { blockAtPos: test === 'blocked' ? 'minecraft:water' : stone.id };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await plugSideSpring(action, source), test === 'source');
+    assert.deepEqual(placed, test === 'source' || test === 'blocked' ? [source] : []);
+  }
+});
