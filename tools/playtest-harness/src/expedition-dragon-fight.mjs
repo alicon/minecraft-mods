@@ -1,7 +1,7 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
+import { eatExpeditionMeal, hold, breakVisible, PREPARED_PLAYER_FOOD, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
 import { hasDrySupport, hazardClearance } from './expedition-navigation.mjs';
 import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, swimAwayFromHazards, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
@@ -23,7 +23,6 @@ const ARROW = 'minecraft:arrow';
 const ENDERMAN = 'minecraft:enderman';
 const BUCKET = 'minecraft:bucket';
 const SWORDS = ['netherite', 'diamond', 'iron', 'stone'].map(tier => `minecraft:${tier}_sword`);
-const RATIONS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread'].map(id => `minecraft:${id}`);
 const feet = ({ position }) => [position.x, position.y, position.z].map(Math.floor);
 const partCenter = (dragon, part) => dragon.parts.find(box => box.name === part)?.center;
 const arrowCount = ({ slots }) => slots.filter(stack => stack.id === ARROW).reduce((sum, stack) => sum + stack.count, 0);
@@ -534,7 +533,7 @@ export async function fightEndDragon(action, report, progress = {},
     }
     if ((player.health < 16 || player.food < 18) && player.gameTime >= nextMeal) {
       const inventory = await action('get_inventory');
-      const choices = player.health < 14 ? [APPLE, ...RATIONS] : RATIONS;
+      const choices = player.health < 14 ? [APPLE, ...PREPARED_PLAYER_FOOD] : PREPARED_PLAYER_FOOD;
       const meal = choices.find(id => (id === APPLE || player.food < 20) && inventory.slots.some(stack => stack.id === id));
       if (meal) {
         if (meal === APPLE) {

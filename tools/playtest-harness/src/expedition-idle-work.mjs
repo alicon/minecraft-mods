@@ -12,8 +12,22 @@ const adjacentStop = 0.3;
 const pickupTicks = 18;
 
 // AgC1wm: a window stops the crosshair, but we can still see outside.
-const blocksView = crosshair => crosshair?.type === 'block'
-  && !/^minecraft:(?:[a-z_]+_stained_)?glass(?:_pane)?$/.test(crosshair.block);
+const isWindow = block => /^minecraft:(?:[a-z_]+_stained_)?glass(?:_pane)?$/.test(block);
+const blocksView = crosshair => crosshair?.type === 'block' && !isWindow(crosshair.block);
+
+// qcLmKM: the crosshair can miss through a narrow gap in the leaves.
+// Check the clearest sector at eye level first, then trust the camera.
+function surveyHeadings(pose, cells) {
+  const step = 55;
+  const turns = Array.from({ length: 6 }, (_, i) => (pose.yaw ?? 0) + (i + 1) * step);
+  if (!cells) return turns;
+  const { x, y, z } = pose.position;
+  const obstacles = cells.filter(cell => cell.y === Math.floor(y) + 1 && !isWindow(cell.b))
+    .map(cell => Math.atan2(x - cell.x - 0.5, cell.z + 0.5 - z));
+  const edge = Math.cos(step * Math.PI / 360);
+  const coverage = yaw => obstacles.filter(angle => Math.cos(angle - yaw * Math.PI / 180) >= edge).length;
+  return turns.sort((a, b) => coverage(a) - coverage(b));
+}
 
 export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
@@ -37,7 +51,7 @@ async function plantSapling(action, soil, sapling, due) {
 export async function doIdleWork(action, pose, { activity, anchor, due, tried, leash = 3,
   lookOnly = false, surveyFirst = false, gatherSupplies = true }) {
   if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
-  const lookAround = async () => {
+  const lookAround = async cells => {
     // drMdJj: a clear view from the previous stance doesn't help when we stop facing a wall.
     const stance = `look:${coords(pose).map(Math.floor)}`;
     const obstructed = blocksView(pose.crosshair);
@@ -48,8 +62,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // aKFdfA: survey a blocked view at scouting pitch so every turn doesn't stare at the ground.
     const pitch = obstructed ? 4 : pose.pitch;
     // 8hlcjM: when waiting against an obstruction, look for a clear view from the same spot.
-    for (let turn = 1; turn <= 6; turn++) {
-      await action('look', { yaw: yaw + turn * 55, pitch });
+    for (const heading of surveyHeadings(pose, obstructed && cells)) {
+      await action('look', { yaw: heading, pitch });
       if (!['miss', 'block'].includes(pose.crosshair?.type)) break;
       const facing = await action('observe');
       if (!safeIdleWork(facing) || facing.gameTime + 12 >= due || !blocksView(facing.crosshair)) break;
@@ -141,7 +155,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return { job: 'gather', arrived: moved?.arrived === true, item: item.item.id, gathered: Math.max(0, count(after) - count(before)) };
   }
   // 9JGbCu: a watcher can ask us to look first. Resume unfinished work after that look.
-  if (surveyFirst && !tried.has('look')) return lookAround();
+  if (surveyFirst && !tried.has('look')) return lookAround(area.cells);
   const eyeDistance = ({ x, y, z }) => range([x + 0.5, y + 0.5, z + 0.5],
     [pose.position.x, pose.position.y + 1.62, pose.position.z]);
   // iTfLsi: use Survival block reach for both logs and grass. The drop still needs a dry route.
@@ -239,5 +253,5 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   if (!gatherSupplies) tried.add('area-clear');
   // WSjEbF: During a wait, walk only for a specific errand. Survey from here otherwise.
-  return lookAround();
+  return lookAround(area.cells);
 }

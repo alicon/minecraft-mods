@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dismantleCrystalPillar } from './expedition-end-cage.mjs';
 import { MAT, markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
-import { hold, pillarUp, settleOnDryStep } from './expedition-home.mjs';
+import { hold, observeAfterLanding, pillarUp, settleOnDryStep } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { withCompanion } from './expedition-nether.mjs';
 import { askReach, needsClearance } from './expedition-target-reach.mjs';
@@ -140,6 +140,26 @@ async function occupiedCamp(action, dog, { shelter, mat }) {
     hasDrySupport(at(pos, -1)) && !at(pos, 1) && hasDrySupport(at(pos, 2) ?? at(pos, 3)));
 }
 
+export async function walkEndCampStep(action, from, waypoint) {
+  const walk = () => action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
+  let moved = await walk();
+  // xIIO9O, BsaOHK: a hit can cancel a step just as it starts. Check where
+  // we landed. Only finish that step if the surveyed footing still applies.
+  if (!moved?.arrived && moved?.reason?.startsWith('interrupted: took damage')) {
+    const player = await observeAfterLanding(action);
+    assert.ok(player?.inWorld && player.dimension === END && !player.dead && player.onGround
+      && !player.inWater && !player.onFire && player.health >= 12, 'The lower End camp approach became unsafe');
+    const landed = tile([player.position.x, player.position.y, player.position.z]);
+    if (String(landed) === String(from)) moved = await walk();
+    else moved = { ...moved, position: landed };
+  }
+  const stoppedOnTile = Array.isArray(moved?.position) && String(tile(moved.position)) === String(waypoint);
+  assert.ok((moved?.arrived || stoppedOnTile) && await settleOnDryStep(action, waypoint, setTimeout, !moved?.arrived, 12),
+    `Could not reach the lower End camp step at ${waypoint}: ${moved?.reason ?? 'landing unverified'}`);
+  const view = await action('observe');
+  assert.ok(view.dimension === END && !view.onFire, 'The player became unsafe on the lower End camp approach');
+}
+
 export async function shelterAtEndArrival(action, uuid, report, saved) {
   await withCompanion(action, END, uuid);
   await action('set_reflexes', { autoDefend: false, waterLanding: true });
@@ -231,13 +251,10 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
       if (route.length && (!dog.sitting || await useEmptyHandOnCompanion(action, uuid, {
         inPlace: true, confirmSitChange: true,
       }))) {
+        let from = owner;
         for (const waypoint of route) {
-          const moved = await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
-          const stoppedOnTile = Array.isArray(moved?.position) && String(tile(moved.position)) === String(waypoint);
-          assert.ok((moved?.arrived || stoppedOnTile) && await settleOnDryStep(action, waypoint, setTimeout, !moved?.arrived, 12),
-            `Could not reach the lower End camp step at ${waypoint}: ${moved?.reason ?? 'landing unverified'}`);
-          const view = await action('observe');
-          assert.ok(view.dimension === END && !view.onFire, 'The player became unsafe on the lower End camp approach');
+          await walkEndCampStep(action, from, waypoint);
+          from = waypoint;
         }
         const destination = route.at(-1);
         let followed;

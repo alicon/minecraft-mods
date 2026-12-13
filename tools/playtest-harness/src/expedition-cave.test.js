@@ -345,3 +345,32 @@ test('PmVCEz, xGM4PF: wait for the landing before deciding where to rejoin the c
     assert.ok(observations >= 2);
   }
 });
+
+test('hA1pye: regain a ledge after sliding just past it on the descent', async () => {
+  const { runCaveExpedition } = await import('./expedition-cave.mjs');
+  const camp = [0, 22, 0];
+  const cells = [21, 20, 19, 19, 18].map((y, x) => ({ x, y, z: 0, b: 'minecraft:stone' }));
+  const walked = [];
+  let [x, y] = camp;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [{ uuid: 'original', sitting: true }] };
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 20, food: 20, threats: [], gameTime: 100,
+        position: { x: walked.length === 3 ? 4.02269 : x + 0.5, y, z: 0.5 },
+      };
+      case 'look': return {};
+      case 'go_to':
+        walked.push(args.pos[0]);
+        [x, y] = args.pos;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  let score;
+  await runCaveExpedition(action, { camp, dog: 'original', targetY: 19 }, () => {}, () => {}, s => { score = s; });
+  assert.deepEqual(score, { minimumY: 19, turnback: 'depth target' });
+  assert.deepEqual(walked, [1, 2, 3, 3, 4, 3, 2, 1, 0]);
+});

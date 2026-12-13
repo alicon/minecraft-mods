@@ -99,6 +99,8 @@ test('5U7NoP: use a long clear morning to cook spare mutton before meeting Mushr
   for (const [reason, changes, meat, expected, sticks = 5, planks = 2, tool = pick, logs = 0] of [
     ['DmaFZQ: one spare portion', {}, 2, 'get_blocks', 5, 0, pick, 10],
     ['clear morning', {}, 6, 'get_blocks'],
+    ['GqAzXB: use early afternoon for the spare portion', { timeOfDay: 6195, food: 19 }, 2, 'get_blocks', 1],
+    ['keep the return window', { timeOfDay: 9000 }, 2, 'look', 1],
     ['F63KDn: two planks make both the handle and fuel', {}, 5, 'get_blocks', 1],
     ['no sticks yet', {}, 5, 'get_blocks', 0],
     ['a carried log supplies the planks', {}, 5, 'get_blocks', 0, 0, pick, 1],

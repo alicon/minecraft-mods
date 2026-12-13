@@ -304,3 +304,33 @@ test('Kv0kdv checks the occupied camp below the surface before trying to build a
     await assert.rejects(play(dog, blocks, unloaded), error => error === build);
   }
 });
+
+test('xIIO9O, BsaOHK: resume only the same supported End step after a hit', async () => {
+  const { walkEndCampStep } = await import('./expedition-end-camp.mjs');
+  const from = [63, 63, 6];
+  const next = [64, 62, 6];
+  for (const [landing, health, expected, walks] of [
+    [from, 18.1, true, 2], [next, 18.1, true, 1], [from, 11, false, 1], [[63, 63, 7], 18, false, 1],
+    [from, 14, false, 2],
+  ]) {
+    let calls = 0;
+    let samples = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        const [x, y, z] = calls === 2 && expected ? next : landing;
+        return { inWorld: true, dimension: 'minecraft:the_end', health, onGround: ++samples > 1,
+          position: { x: x + 0.45, y, z: z + 0.5 } };
+      }
+      assert.equal(name, 'go_to');
+      assert.deepEqual(args.pos, next);
+      assert.ok(++calls <= walks);
+      if (calls === 2 && expected) return { arrived: true };
+      return { arrived: false, position: [63.44, 63, 6.5],
+        reason: 'interrupted: took damage from minecraft:enderman #70 (health 18.1)' };
+    };
+    const result = walkEndCampStep(action, from, next);
+    if (expected) await result;
+    else await assert.rejects(result, /lower End camp/);
+    assert.equal(calls, walks);
+  }
+});
