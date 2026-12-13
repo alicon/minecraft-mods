@@ -3008,8 +3008,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // PXDxs5: follow livestock downhill by separate short drops with a dry way onward.
     // fkqggT: the route to an animal beyond the survey can dip below its elevation.
     const downhillPursuit = Boolean(liveTarget && here.health >= 8 && liveTarget.pos[1] < tile[1] - 1);
-    const checkedDescent = downhillPursuit || Boolean(liveTarget && here.health >= 8
+    const beyondSurvey = Boolean(liveTarget
       && Math.max(Math.abs(liveTarget.pos[0] - tile[0]), Math.abs(liveTarget.pos[2] - tile[2])) > 11);
+    // erjJAl: when the ordinary walk stalls, check a short descent and the dry path beyond it.
+    const checkedDescent = here.health >= 8 && (downhillPursuit || beyondSurvey || stalls > 0);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
     // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.
