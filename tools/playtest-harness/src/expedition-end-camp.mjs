@@ -380,11 +380,11 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
       continue;
     }
     const reachEntrance = () => reachEndCampEntrance(action, plan.entrance, dog.pos);
-    await reachEntrance();
-    await buildCover(plan.placements, reachEntrance, plan);
-    // Step out from under the new roof before laying the mat under it.
+    // jtYYH5: the nearest wall can hide the floor from the entrance.
     await reachEntrance();
     const mat = await markExpeditionCamp(action, plan.mat);
+    await reachEntrance();
+    await buildCover(plan.placements, reachEntrance, plan);
     await reachEntrance();
     await buildCover(plan.threshold.slice(0, -1), reachEntrance);
     if (plan.threshold.length) {
