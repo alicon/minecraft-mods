@@ -165,10 +165,18 @@ def run_arm(home, work, key, revision, bundle_path, bundle_sha, addon_sha, case,
     source_root = (config.get('linux_gameplay') or {}).get('source_root') or str(release_repo(home))
     settings = {'revision': revision, 'source_root': source_root, 'addon_sha256': addon_sha}
     log_path = arm_dir / 'server.log'
-    code = gameplay.run_linux(
-        lane, settings, bundle_sha, case, seed, PLAY_SECONDS, log_path,
-        archive_path=bundle_path, work_type='exam',
-    )
+    deferred = arm_dir / 'deferred.json'
+    try:
+        code = gameplay.run_linux(
+            lane, settings, bundle_sha, case, seed, PLAY_SECONDS, log_path,
+            archive_path=bundle_path, work_type='exam',
+        )
+    except gameplay.CapacityUnavailable as error:
+        # No server started. Leave the pair unscored so the next visit resumes this arm.
+        write_json(deferred, dict(case=case, seed=seed, revision=revision, reason=str(error),
+                                  at=datetime.now(timezone.utc).isoformat()))
+        return None
+    deferred.unlink(missing_ok=True)
     if code == gameplay.WORKER_UNAVAILABLE:
         raise gameplay.WorkerUnavailable(f'The {rejoin.WORKER} SSH connection is unavailable')
     output = log_path.read_text(errors='replace')
@@ -255,6 +263,8 @@ def compare_step(home, base, candidate, *, cases=DEFAULT_CASES, pairs_per_case=P
                         home, work, key, rev, b_path, b_sha, a_sha, case, seed,
                         gameplay=gameplay, runner=runner, rejoin=rejoin,
                     )
+                if receipt is None:
+                    return summary
                 status = receipt.get('status')
                 pair[label] = 'pass' if status == 'passed' else 'fail' if status == 'failed' else 'blocked'
         pairs.append(pair)
