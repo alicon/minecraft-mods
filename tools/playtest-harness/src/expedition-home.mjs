@@ -2876,13 +2876,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
     }
+    const horizontalDistance = ([x, , z]) => Math.hypot(x - player.position.x, z - player.position.z);
     const canPursue = (entity, maxHeightDifference) => {
-      const [x, y, z] = entity.pos;
-      const heightGap = Math.abs(y - player.position.y);
-      const horizontalDistance = Math.hypot(x - player.position.x, z - player.position.z);
+      const heightGap = Math.abs(entity.pos[1] - player.position.y);
       // VFu9Yr: the hill can get steeper as we close in. Let the dry route
       // planner find a climb. Keep the drop limit for animals below a cliff.
-      if (player.position.y - y > Math.max(maxHeightDifference, horizontalDistance)) return false;
+      if (player.position.y - entity.pos[1] > Math.max(maxHeightDifference, horizontalDistance(entity.pos))) return false;
       // OCEhid, 82i1VU: a much closer approach earns a retry, even right after a missed chase.
       const closer = distance => distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, distance / 3);
       const tried = triedAnimals.get(entity.id);
@@ -2957,9 +2956,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (food && (!sheep || food.distance + (urgent ? 0 : 5) < sheep.distance)) target = food;
     }
     if (target?.id !== pursuit?.id) pursuit = undefined;
-    // oO7LaK: walking straight to a nearby flock can leave us underneath it.
-    // Follow the surveyed climb until we are within two blocks of its elevation.
-    if (target?.distance <= LIVESTOCK_HUNT_RANGE && target.pos[1] <= player.position.y + 2) {
+    // oO7LaK: if the rise exceeds one step per block, keep climbing on surveyed
+    // footing until the flock is within reach instead of walking underneath it.
+    if (target?.distance <= LIVESTOCK_HUNT_RANGE
+        && target.pos[1] - player.position.y <= Math.max(2, horizontalDistance(target.pos))) {
       const attempts = (triedAnimals.get(target.id)?.attempts ?? 0) + 1;
       triedAnimals.set(target.id, { round, distance: target.distance, attempts });
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
