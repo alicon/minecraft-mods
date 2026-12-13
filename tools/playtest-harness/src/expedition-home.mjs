@@ -11,7 +11,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
+  dugoutStone, missingQuarryExitSupport, nearestCover, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -6716,10 +6716,33 @@ async function moveUnderCover(action, player, plan, threats, wait) {
   return { ...next, passage: [...dug, ...next.passage] };
 }
 
+function stoneForKit(stock, needPick) {
+  return (needPick ? 3 : 0) + (count(stock, FURNACE) ? 0 : 8);
+}
+
+async function quarryShelterWalls(action, plan, report) {
+  const stock = await action('get_inventory');
+  const pick = stock.slots.find(item => item.id === PICKAXE);
+  if (!pick) return;
+  const needed = stoneForKit(stock, !count(stock, STONE_PICKAXE)) - count(stock, COBBLESTONE);
+  const cuts = Math.min(needed, durability(pick) - PICKAXE_EXIT_RESERVE);
+  if (cuts <= 0) return;
+  const area = await action('get_blocks', { center: plan.floor, size: [5, 5, 5], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks) return;
+  const walls = dugoutStone(area.cells, plan);
+  if (walls.length) await report?.('Gathering stone for tomorrow without opening the shelter.');
+  for (const pos of walls.slice(0, cuts)) {
+    const player = await action('observe');
+    if (!safeToLightShelter(player) || player.timeOfDay >= 23_800 || String(feet(player)) !== String(plan.floor)) break;
+    await breakVisible(action, pos, undefined, { expectedBlock: 'minecraft:stone' });
+  }
+}
+
 async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
   let coveredHealth;
   let sawNight = !waitThroughNight;
   let triedLight = false;
+  let triedStone = false;
   const clearanceTicks = 400;
   let exitDeadline;
   let previousThreats = [];
@@ -6808,6 +6831,14 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
         }
       } catch (error) {
         await report?.(`Skipped a shelter torch: ${error.message}`);
+      }
+    }
+    if (waitThroughNight && !triedStone && !daylight && hidden.timeOfDay < 23_800 && safeToLightShelter(hidden)) {
+      triedStone = true;
+      try {
+        await quarryShelterWalls(action, plan, report);
+      } catch (error) {
+        await report?.(`Skipped shelter mining: ${error.message}`);
       }
     }
     await tendShelter?.(hidden);
@@ -7835,7 +7866,7 @@ async function quarryStoneKit(playerAction, craft, camp,
   const campRange = beforeNight ? 9 : 40;
   // 2d0Uoy: Mine and craft only the parts of the kit still missing after camp chores.
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
-  const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
+  const cobblestoneNeeded = inventory => stoneForKit(inventory, needsPickaxe(inventory));
   const initial = await action('get_inventory');
   if (!cobblestoneNeeded(initial)) return;
   // A longer quarry can end on the far side of terrain that blocks the return to camp.
