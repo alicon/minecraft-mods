@@ -922,6 +922,21 @@ test('the timber scout gives a newly visible zombie room before walking downhill
   assert.ok(next[2] > 431, 'take the open slope south of the zombie');
 });
 
+test('qXlYxC: keep running while the group is still chasing instead of scanning for trees between steps',
+  { timeout: 25_000 }, async t => {
+    const scans = [];
+    const pursuer = z => ({ id: 273, type: 'minecraft:pillager', hostile: true, lineOfSight: true,
+      pos: [-39.5, 85, z], distance: 10.4 });
+    const cells = Array.from({ length: 16 }, (_, i) => ({ x: -40, y: 84, z: 55 + i, b: 'minecraft:grass_block' }));
+    const next = await firstStarterScoutStep(t, {
+      position: { x: -39.5, y: 85, z: 55.5 }, yaw: 0, food: 15, stage: 'stone',
+      threats: [pursuer(45.1)], replayedLandings: [[-40, 85, 61]], threatsAfterLanding: [pursuer(51.1)],
+      cells, scans,
+    });
+    assert.ok(next[2] > 61);
+    assert.ok(!scans.includes(61), 'the pursuer is still in sight at the landing');
+  });
+
 test('the timber scout keeps the hill between it and a pursuing pillager (wxxGwN)', { timeout: 25_000 }, async t => {
   // Survey 216. The pillager was behind the ridge on observation 217. Its next fix was at 226.
   const cells = [82, 82, 82, 81, 80, 79, 79, 79, 79, 79, 80, 80, 81, 82, 83, 83, 83, 83, 83, 84, 84, 84, 84]
@@ -1190,7 +1205,7 @@ test('the scout waits for the village to load before leaving the landing (SQMPuP
 
 async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
-  expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false }) {
+  expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1227,6 +1242,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
     }
     if (name === 'get_entities') result = { entities: [...player.threats, ...wildlife] };
     if (name === 'scan_blocks') {
+      scans?.push(Math.floor(player.position.z));
       const center = args.center ?? Object.values(player.position).map(Math.floor);
       result = { matches: timber.map(({ name, positions }) => {
         const found = positions.filter(pos => pos.every((value, axis) => Math.abs(value - center[axis]) <= args.radius));
@@ -1239,7 +1255,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
       delete reply.result;
     } else if (name === 'go_to' && landings.length) {
       const [x, y, z] = landings.shift();
-      player.threats = [];
+      player.threats = threatsAfterLanding;
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,
         position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };

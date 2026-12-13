@@ -3401,6 +3401,12 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       positionAtStart = await action('observe');
       continue;
     }
+    // qXlYxC: finish an active retreat before stopping to survey the next tree.
+    if (escapedThreat && positionAtStart?.onGround && !positionAtStart.inWater && !positionAtStart.dead
+        && positionAtStart.health >= 8 && await retreat()) {
+      positionAtStart = await action('observe');
+      continue;
+    }
     if (!ascent) {
       const harvested = await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs, inventory);
       if (harvested !== undefined) {
