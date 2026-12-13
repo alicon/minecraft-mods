@@ -10,6 +10,8 @@ const range = (first, second) => Math.hypot(...first.map((axis, index) => axis -
 const tileCenter = ([x, y, z]) => [x + 0.5, y, z + 0.5];
 const adjacentStop = 0.3;
 const pickupTicks = 18;
+const woodReserve = 12;
+const treeWalk = 8;
 
 // AgC1wm: a window stops the crosshair, but we can still see outside.
 const isWindow = block => /^minecraft:(?:[a-z_]+_stained_)?glass(?:_pane)?$/.test(block);
@@ -35,6 +37,17 @@ export function safeIdleWork(pose) {
     && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < 11_500
     && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
     && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10);
+}
+
+/** The straight legs of a short dry walk, or nothing if it takes more than a few. Leaves can be broken. */
+function walkLegs(area, from, to) {
+  const cells = area.filter(cell => !cell.b.endsWith('_leaves'));
+  const legs = [];
+  for (let here = from; String(here) !== String(to); legs.push(here)) {
+    here = legs.length < 4 && dryWaypoint(cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1 });
+    if (!here) return;
+  }
+  return legs;
 }
 
 async function plantSapling(action, soil, sapling, due) {
@@ -107,7 +120,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   const need = item => {
     const id = item.item.id;
     if (pose.food < 14 && id === 'minecraft:apple') return 0;
-    if (wood < 12 && id.endsWith('_log')) return 0;
+    if (wood < woodReserve && id.endsWith('_log')) return 0;
     return 1;
   };
   wanted.sort((first, second) => need(first) - need(second)
@@ -168,12 +181,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     [pose.position.x, pose.position.y + 1.62, pose.position.z]);
   // iTfLsi: use Survival block reach for both logs and grass. The drop still needs a dry route.
   const inReach = (x, y, z) => eyeDistance({ x, y, z }) <= 4.5;
+  const standingTree = ({ x, y, z, b }) => naturalLog.test(b) && !tried.has(String([x, y, z]))
+    && area.cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
+      && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3);
   const tree = gatherSupplies && pose.gameTime + 70 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
-    if (!naturalLog.test(b) || tried.has(String([x, y, z]))
-        || !inReach(x, y, z)
-        || !area.cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
-          && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3)) return false;
+    if (!inReach(x, y, z) || !standingTree(log)) return false;
 
     // ijfNB1: Only chop during a wait when the drop can land on reachable footing.
     const [startX, footY, startZ] = origin;
@@ -197,6 +210,55 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const broken = await action('break_block', { pos: tile, maxTicks: 60 });
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };
     }
+  }
+  // 4Ol0G3: short of wood with a tree a few steps from the bed, walk over and take it.
+  // The camp loop brings us back after this job, so finish the trunk and its drops in one visit.
+  if (gatherSupplies && activity === 'before-bed' && !dog && pose.gameTime + 600 < due) {
+    const [visit] = area.cells.filter(log => log.y === origin[1] && standingTree(log)
+        && area.cells.some(c => c.x === log.x && c.z === log.z && c.y === log.y - 1 && hasDrySupport(c.b)))
+      .flatMap(log => [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        .map(([dx, dz]) => ({ log, stance: [log.x + dx, log.y, log.z + dz] })))
+      .filter(({ stance }) => range(tileCenter(stance), anchor) <= treeWalk
+        && walkLegs(area.cells, origin, stance) && walkLegs(area.cells, stance, origin))
+      .sort((a, b) => range(tileCenter(a.stance), coords(pose)) - range(tileCenter(b.stance), coords(pose)));
+    const stock = visit && await action('get_inventory');
+    const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
+      .reduce((sum, item) => sum + item.count, 0);
+    if (visit && carried < woodReserve) return fellTree(visit);
+  }
+  async function fellTree({ log: { x, y, z, b }, stance }) {
+    tried.add(String([x, y, z]));
+    for (const leg of walkLegs(area.cells, origin, stance)) {
+      if (!await pushThrough(leg, adjacentStop, 45)) return;
+    }
+    let logs = 0;
+    for (let height = y; area.cells.some(c => c.x === x && c.z === z && c.y === height && c.b === b); height++) {
+      const tile = [x, height, z];
+      await action('look', { at: tile });
+      let aimed = await action('observe');
+      if (safeIdleWork(aimed) && aimed.crosshair?.block?.endsWith('_leaves')) {
+        await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
+        aimed = await action('observe');
+      }
+      if (!safeIdleWork(aimed) || aimed.gameTime + 60 >= due || String(aimed.crosshair?.pos) !== String(tile)) break;
+      tried.add(String(tile));
+      if (!(await action('break_block', { pos: tile, maxTicks: 60 }))?.broken) break;
+      logs++;
+    }
+    // Step under the trunk to sweep up what fell there.
+    if (logs) await pushThrough([x, y, z], 0.35, pickupTicks);
+    return { job: 'gather-wood', block: b, broken: logs > 0, logs };
+  }
+  // A player punches through a low canopy to get to the trunk.
+  async function pushThrough(pos, stopDistance, maxTicks) {
+    for (let leaves = 0; leaves < 4; leaves++) {
+      const walked = await action('go_to', { pos, stopDistance, maxTicks });
+      if (walked?.arrived) return true;
+      const leaf = /blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/.exec(walked?.reason);
+      if (!leaf) return false;
+      await action('break_block', { pos: leaf.slice(1).map(Number), maxTicks: 60 });
+    }
+    return false;
   }
   // n9KANp: clear adjacent grass before sleep so it won't intercept feeding or calling Mushroom.
   if (activity === 'before-bed' && !dog && pose.gameTime + 30 < due) {

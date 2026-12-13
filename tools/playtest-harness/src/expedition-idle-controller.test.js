@@ -1206,3 +1206,56 @@ test('2zCkPP: continue a productive pickup walk, then stop if stalled', async ()
   await doIdleWork(action, player, options);
   assert.equal(walks.length, 2);
 });
+
+test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells it', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(5138, { timeOfDay: 5138, position: { x: -80.503, y: 69, z: -141.551 } });
+  const cells = [{ x: -81, y: 69, z: -143, b: 'minecraft:white_bed' }, { x: -80, y: 69, z: -143, b: 'minecraft:white_bed' },
+    { x: -85, y: 73, z: -138, b: 'minecraft:oak_leaves' }];
+  // The canopy starts at head height all around the trunk.
+  for (let x = -85; x <= -83; x++) {
+    for (let z = -140; z <= -138; z++) if (x !== -85 || z !== -138) cells.push({ x, y: 70, z, b: 'minecraft:oak_leaves' });
+  }
+  for (let x = -86; x <= -77; x++) {
+    for (let z = -146; z <= -137; z++) cells.push({ x, y: 68, z, b: 'minecraft:grass_block' });
+  }
+  for (let y = 69; y <= 72; y++) cells.push({ x: -85, y, z: -138, b: 'minecraft:oak_log' });
+  let planks = 1;
+  let aimed;
+  const walks = [];
+  const broken = [];
+  const punched = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:birch_planks', count: planks }] };
+    if (name === 'observe') {
+      const hidden = aimed?.[1] === 71 && !punched.includes(71);
+      return { ...player, crosshair: hidden ? { pos: [-84, 71, -138], block: 'minecraft:oak_leaves' } : { pos: aimed } };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, , z] = args.pos;
+      return !punched.length && x <= -83 && z >= -140
+        ? { arrived: false, reason: `blocked by minecraft:oak_leaves at ${x},70,${z} (head); break it or go around` }
+        : { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    (args.pos[0] === -85 && args.pos[2] === -138 ? broken : punched).push(args.pos[1]);
+    return { broken: true };
+  };
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-80.5, 69, -142.5],
+    due: 11_500, tried: new Set(['look', 'sapling']), leash: 5 });
+
+  planks = 12;
+  assert.notEqual((await pulse())?.job, 'gather-wood', 'a stocked player stays by the bed');
+  assert.deepEqual(walks, []);
+  planks = 1;
+  assert.deepEqual(await pulse(), { job: 'gather-wood', block: 'minecraft:oak_log', broken: true, logs: 4 });
+  assert.deepEqual(broken, [69, 70, 71, 72]);
+  assert.deepEqual(punched, [70, 71], 'breaks the leaves in the way of the feet and the eyes');
+  assert.deepEqual(walks.at(-1), [-85, 69, -138], 'ends under the trunk for the drops');
+  const [x, , z] = walks.at(-2);
+  assert.equal(Math.abs(x + 85) + Math.abs(z + 138), 1, 'chops from beside the trunk');
+});
