@@ -4132,7 +4132,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     if (destination && Math.abs(destination[1] - player.position.y) > 2) ground = 'elevation';
     // Check the dog again before a long bank walk takes the player up several levels.
     if (await stepOut(action, player, visited, destination, ground, rejectedSteps,
-      undefined, undefined, keepCompanion ? 22 : 90)) {
+      undefined, undefined, keepCompanion ? 22 : 90, { preferPasture: ground === 'grass' })) {
       if (visibleFood) return { pos: visibleFood.pos, stepsLeft: 5, distance: visibleFood.distance };
       if (remembered?.stepsLeft > 1) return { ...remembered, stepsLeft: remembered.stepsLeft - 1 };
     } else if (looseMeal) attempts.drops.add(looseMeal.id);
