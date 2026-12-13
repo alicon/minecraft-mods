@@ -878,8 +878,11 @@ export function clearWalkingLine(block, start, target, [fromX, fromZ], hazardMar
       for (let bz = Math.floor(pz - sweptRadius); bz <= Math.floor(pz + sweptRadius); bz++) {
         const footing = block(bx, y - 1, bz);
         if (hazardMargins.size && hazardMargins.has(`${bx},${y},${bz}`)) return false;
+        // aEEUwJ: walk across ordinary snow as on a straight step, allowing for its height.
+        const feet = block(bx, y, bz);
         if (!hasDrySupport(footing) || /_(?:leaves|log)$/.test(footing) || overheadCover?.(bx, y, bz)
-            || !gap(block(bx, y, bz)) || !gap(block(bx, y + 1, bz))) return false;
+            || !gap(block(bx, y + 1, bz))
+            || (feet === 'minecraft:snow' ? !gap(block(bx, y + 2, bz)) : !gap(feet))) return false;
       }
     }
   }
