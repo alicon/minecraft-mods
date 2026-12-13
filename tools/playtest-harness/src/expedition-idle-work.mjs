@@ -26,11 +26,8 @@ export function safeIdleWork(pose) {
     && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10);
 }
 
-async function plantSapling(action, soil, stock, due) {
-  const supply = stock ?? await action('get_inventory');
-  // Only trees that can grow from a single sapling.
-  const sapling = supply?.slots?.find(stack => /^minecraft:(?:oak|spruce|birch|jungle|acacia|cherry)_sapling$/.test(stack.id));
-  if (!sapling || !safeIdleWork(await action('observe'))) return;
+async function plantSapling(action, soil, sapling, due) {
+  if (!safeIdleWork(await action('observe'))) return;
   if (!await hold(action, sapling.id, { allowConsumed: true })) return;
   const fresh = await action('observe');
   if (!safeIdleWork(fresh) || fresh.gameTime + 30 >= due) return;
@@ -187,7 +184,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
       && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])))
       .sort((a, b) => eyeDistance(a) - eyeDistance(b))[0];
-    if (grass) {
+    if (grass) return clearGrass(grass);
+    async function clearGrass(grass) {
       const tile = [grass.x, grass.y, grass.z];
       tried.add(String(tile));
       await action('look', { at: tile });
@@ -204,15 +202,27 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       // AnBKg4: keep replanting on separate open sites while we have spare saplings.
       const clearOf = bedside.concat(area.cells.filter(cell => cell.b.endsWith('_sapling'))
         .map(({ x, y, z }) => [x, y, z]));
-      const soil = area.cells.find(({ x, y, z, b }) => y === origin[1] - 1
+      const sites = area.cells.filter(({ x, y, z, b }) => y === origin[1] - 1
         && /^minecraft:(?:grass_block|dirt|podzol)$/.test(b) && inBounds([x, y + 1, z])
         && eyeDistance({ x, y, z }) <= 4.5
         && !tried.has(String([x, y + 1, z]))
-        && clearOf.every(([bx, , bz]) => Math.hypot(x - bx, z - bz) >= 3)
-        && !area.cells.some(cell => cell.x === x && cell.z === z && cell.y > y));
-      if (soil) {
+        && clearOf.every(([bx, , bz]) => Math.hypot(x - bx, z - bz) >= 3))
+        .map(soil => ({ soil, above: area.cells.filter(c => c.x === soil.x && c.z === soil.z && c.y > soil.y) }));
+      // NBuMOl: prefer bare soil. With a spare sapling, clear a single tuft and resurvey before planting.
+      const site = sites.find(s => !s.above.length) ?? sites.find(({ soil, above }) =>
+        above.length === 1 && above[0].y === soil.y + 1 && /^minecraft:(?:short_grass|fern)$/.test(above[0].b));
+      if (site) {
+        const { soil, above: [cover] } = site;
+        const supply = stock ?? await action('get_inventory');
+        // Only trees that can grow from a single sapling.
+        const sapling = supply?.slots?.find(stack => /^minecraft:(?:oak|spruce|birch|jungle|acacia|cherry)_sapling$/.test(stack.id));
+        if (sapling && cover) {
+          const cleared = await clearGrass(cover);
+          if (cleared?.broken) tried.delete(String([cover.x, cover.y, cover.z]));
+          return cleared;
+        }
         tried.add(String([soil.x, soil.y + 1, soil.z]));
-        const job = await plantSapling(action, soil, stock, due);
+        const job = sapling && await plantSapling(action, soil, sapling, due);
         // 0bstBl: a failed placement rules out this site only. Try different soil next pulse.
         if (job) return job;
         tried.add('sapling');
