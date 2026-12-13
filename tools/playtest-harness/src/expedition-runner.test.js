@@ -1341,7 +1341,18 @@ test('OEDdUo: harvest the oak in reach on the last scouting step', { timeout: 25
   assert.deepEqual(cut, { break: [-52, 105, -38] });
 });
 
-async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
+test('T3lv18: keep going after picking up a plank on the last scouting step', { timeout: 25_000 }, async t => {
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -168.5, y: 72, z: -20.5 }, yaw: -90, food: 20, timeOfDay: 3350,
+    replayedLandings: Array.from({ length: 110 }, (_, i) => [-168 + i, 72, -21]),
+    slots: [{ slot: 0, id: 'minecraft:dark_oak_planks', count: 1 }],
+    cells: [-59, -58].map(x => ({ x, y: 71, z: -21, b: 'minecraft:terracotta' })),
+    expectedDecision: /Still making progress in daylight/,
+  });
+  assert.deepEqual(next, [-58, 72, -21]);
+});
+
+async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
   expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans,
   healthAfterLanding = 20, finalCrosshair, slots = [] }) {
@@ -1352,7 +1363,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   const status = join(report, 'status');
   const player = {
     name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
-    health: 20, food, air: 300, gameTime: 3700, position, yaw, pitch: 4, threats,
+    health: 20, food, air: 300, gameTime: 3700, timeOfDay, position, yaw, pitch: 4, threats,
   };
   let firstStep;
   const landings = [...replayedLandings];
