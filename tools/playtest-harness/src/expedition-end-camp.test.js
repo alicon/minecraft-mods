@@ -335,12 +335,12 @@ test('xIIO9O, BsaOHK: resume only the same supported End step after a hit', asyn
   }
 });
 
-test('rVFtDM, tvWl3A, GEjkHI: break an Enderman chase with water before continuing down to camp', async () => {
+test('rVFtDM, tvWl3A, GEjkHI, m6fIWN: break an Enderman chase with water before continuing down to camp', async () => {
   const { walkEndCampStep } = await import('./expedition-end-camp.mjs');
   const from = [63, 63, 6];
   const next = [64, 62, 6];
   const lower = [65, 62, 6];
-  for (const hit of ['during', 'after', 'none', 'downstream']) {
+  for (const hit of ['during', 'after', 'none', 'downstream', 'beside']) {
     let draining = 0;
     const inputs = [];
     let wet = false;
@@ -351,10 +351,11 @@ test('rVFtDM, tvWl3A, GEjkHI: break an Enderman chase with water before continui
       switch (name) {
         case 'go_to':
           inputs.push('walk');
-          if ((hit === 'during' || hit === 'downstream') && inputs.length === 1) {
+          if (hit !== 'after' && hit !== 'none' && inputs.length === 1) {
             return { arrived: false, reason: 'interrupted: took damage from minecraft:enderman #56 (health 18.1)' };
           }
-          here = next;
+          assert.deepEqual(args.pos, hit === 'beside' ? lower : next);
+          here = args.pos;
           return { arrived: true };
         case 'observe': return {
           inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 18.1, inWater: wet || draining-- > 0,
@@ -370,8 +371,8 @@ test('rVFtDM, tvWl3A, GEjkHI: break an Enderman chase with water before continui
         case 'use_item':
           assert.equal(selectedSlot, 8);
           inputs.push(wet ? 'refill' : 'pour');
-          if (wet && hit === 'downstream') {
-            here = lower;
+          if (wet && ['downstream', 'beside'].includes(hit)) {
+            here = hit === 'downstream' ? lower : [66, 62, 6];
             draining = 2;
           }
           wet = !wet;
@@ -380,8 +381,8 @@ test('rVFtDM, tvWl3A, GEjkHI: break an Enderman chase with water before continui
       }
     };
     const landed = await walkEndCampStep(action, from, next, [lower]);
-    if (hit === 'downstream') assert.equal(landed, lower);
+    if (['downstream', 'beside'].includes(hit)) assert.equal(landed, lower);
     assert.deepEqual(inputs, hit === 'none' ? ['walk']
-      : hit === 'during' ? ['walk', 'pour', 'refill', 'walk'] : ['walk', 'pour', 'refill']);
+      : ['during', 'beside'].includes(hit) ? ['walk', 'pour', 'refill', 'walk'] : ['walk', 'pour', 'refill']);
   }
 });

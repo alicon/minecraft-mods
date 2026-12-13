@@ -171,13 +171,19 @@ export async function walkEndCampStep(action, from, waypoint, ahead = []) {
     assert.ok(player?.inWorld && player.dimension === END && !player.dead && player.onGround
       && !player.inWater && !player.onFire && player.health >= 12, 'The lower End camp approach became unsafe');
     const landed = tile([player.position.x, player.position.y, player.position.z]);
-    if (String(landed) === String(from)) moved = await walk();
-    else {
-      if (String(landed) !== String(waypoint)) {
-        waypoint = ahead.find(step => String(step) === String(landed));
+    const remaining = [waypoint, ...ahead];
+    const reached = remaining.find(step => close(step, landed) === 0);
+    if (reached) {
+      waypoint = reached;
+      moved = { ...moved, arrived: false, position: landed };
+    } else {
+      // m6fIWN: runoff can also leave us beside a later step. Rejoin
+      // with one level step onto known footing, never across a gap.
+      if (close(landed, from) !== 0) {
+        waypoint = remaining.find(step => step[1] === landed[1] && close(step, landed) === 1);
         assert.ok(waypoint, 'Knockback left the surveyed lower End camp route');
       }
-      moved = { ...moved, arrived: false, position: landed };
+      moved = await walk();
     }
   }
   const stoppedOnTile = Array.isArray(moved?.position) && String(tile(moved.position)) === String(waypoint);
