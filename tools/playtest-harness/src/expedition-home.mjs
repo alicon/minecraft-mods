@@ -5300,19 +5300,23 @@ export async function adoptAtNight(action, camp, craft,
             console.warn('Skipped a camp torch:', error.message);
           }
         }
-        // 9Ls1tv, lGvuCu: pack tomorrow's kit from carried wood even when gathering is off.
-        if (craft && !fallen && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('quarry-kit')) {
-          idleJobs.add('quarry-kit');
-          const stock = await action('get_inventory');
-          // qY1OyJ: a stone pick can also wear out away from the camp workbench.
-          if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && quarryCraftingSupplies(stock).planksNeeded
-              && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) continue;
-        }
         action.reportStationary?.('before-bed', player.gameTime);
       }
     }
     if (bedtime) finishingBed = false;
     if (camp.bed !== bed) continue;
+    // 9Ls1tv, lGvuCu: pack tomorrow's kit from carried wood even when gathering is off.
+    if (craft && !fallen && !idleJobs.has('quarry-kit') && inReach && !bedtime
+        && player.dimension === 'minecraft:overworld' && player.timeOfDay < FIELD_CAMP_WORK_END
+        // kOI9D6: crafting from inventory needs safe footing in place, not a clear route outside.
+        && safeCompanionWait(player, { inPlace: true })
+        && !player.threats?.some(threat => threat.distance <= 8)) {
+      idleJobs.add('quarry-kit');
+      const stock = await action('get_inventory');
+      // qY1OyJ: a stone pick can also wear out away from the camp workbench.
+      if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && quarryCraftingSupplies(stock).planksNeeded
+          && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) continue;
+    }
     const job = await action.idlePulse?.('before-bed', player, {
       ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
       // iTfLsi: use daylight for safe field errands even when adoption skips the stone kit.

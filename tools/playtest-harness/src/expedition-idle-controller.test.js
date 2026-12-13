@@ -1206,3 +1206,28 @@ test('2zCkPP: continue a productive pickup walk, then stop if stalled', async ()
   await doIdleWork(action, player, options);
   assert.equal(walks.length, 2);
 });
+
+test('kOI9D6: pack a workbench in place only while a distant creeper stays behind cover', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  for (const [distance, lineOfSight, expected] of [[11.6, false, ['oak_planks', 'crafting_table']],
+    [11.6, true, []], [8, false, []]]) {
+    const slots = Object.entries({ stone_pickaxe: 1, oak_log: 14, oak_planks: 2, stick: 3 })
+      .map(([item, count]) => ({ id: 'minecraft:' + item, count }));
+    const crafts = [];
+    const action = async name => {
+      if (name === 'look') return {};
+      if (name === 'observe') return pose(7110, { timeOfDay: 7110, position: { x: 9.63, y: 70, z: 143.50 },
+        threats: [{ type: 'minecraft:creeper', distance, lineOfSight }] });
+      if (name === 'get_inventory') return { slots };
+      if (name === 'get_entities') return { entities: [] };
+      assert.fail(name);
+    };
+    const done = new Error('First wait');
+    action.idlePulse = async () => { throw done; };
+    await assert.rejects(adoptAtNight(action, { bed: [8, 70, 143] }, async (id, count) => {
+      crafts.push(id.slice(10));
+      slots.push({ id, count });
+    }), done);
+    assert.deepEqual(crafts, expected);
+  }
+});
