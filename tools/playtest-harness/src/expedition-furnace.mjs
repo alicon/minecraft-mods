@@ -52,6 +52,8 @@ async function scheduleFurnace(action, menu, pos, { input, output, amount, canCo
 // XZoSL4: cook as many complete portions as the fuel on hand can finish.
 export function campCookingFuel(slots, spareMeals = 2) {
   const fuels = [
+    // f9WaGq: burn leaf litter before spending crafting supplies on the same batch.
+    { accepts: id => id === 'minecraft:leaf_litter', ticks: 100 },
     { accepts: id => id.endsWith('_planks') && !/^minecraft:(crimson|warped)_planks$/.test(id), ticks: 300 },
     { accepts: id => id === 'minecraft:stick', ticks: 100 },
     { accepts: id => id === COAL || id === CHARCOAL, ticks: 1600 },
