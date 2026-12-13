@@ -3078,6 +3078,29 @@ test('gjUrAO: the wool scout heads toward food on the surface instead of a chick
   await assert.rejects(gatherWool(action, async () => false), error => error === walked);
 });
 
+test('r67aTY: step up to exposed torch coal on a short dry path and skip an unsafe face', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 3442,
+    dimension: 'minecraft:overworld', position: { x: -435.5, y: 75, z: -136.5 }, threats: [] };
+  const ground = Array.from({ length: 11 }, (_, i) => cell(-436 + i, 74, -137, 'stone'));
+  for (const hazard of [false, true]) {
+    const cells = [...ground, cell(-436, 74, -138, 'stone'), cell(-436, 75, -139, 'stone'),
+      cell(-436, 75, -140, 'coal_ore'), cell(-436, 76, -140, 'coal_ore')];
+    if (hazard) cells.push(cell(-437, 76, -140, 'lava'));
+    const walks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'look') return {};
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true };
+    };
+    await stepOut(action, player, [], undefined, 'grass', new Set(), undefined, undefined, 90,
+      { volume: { cells }, needTorchCoal: true, preferPasture: true });
+    assert.deepEqual(walks, [hazard ? [-426, 75, -137] : [-436, 76, -139]]);
+  }
+});
+
 test('eKICcJ, SARAuu: take one exposed coal for a shelter torch without leaving the wool route', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   async function scout({ torch, hazard, sheep, noPick, roof } = {}) {
