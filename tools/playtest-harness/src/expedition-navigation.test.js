@@ -1525,6 +1525,35 @@ test('a submerged wool scout rises for air before aiming and returning to dry gr
   assert.deepEqual(moves, [{ jump: true, ticks: 18 }, { yaw: -90, forward: true, jump: true, ticks: 14 }]);
 });
 
+test('iw39gi: swim away from a pursuer even when the near bank lies on the way to the goal', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const creeper = { id: 77, type: 'minecraft:creeper', distance: 6.9, lineOfSight: true };
+  const player = { inWorld: true, health: 19, inWater: true, air: 300, threats: [creeper],
+    position: { x: -663.5, y: 61.8, z: -30.5 } };
+  const water = [-667, -666, -665, -664, -663, -662].map(x => cell(x, 62, -31, 'water'));
+  const cells = [...water, ...[-669, -668, -661, -660].map(x => cell(x, 62, -31))];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [{ ...creeper, hostile: true, pos: [-658.34, 65.55, -28.77] }] };
+    if (name === 'move') { moves.push(args.yaw); return {}; }
+    if (name === 'observe') return { ...player, onGround: true, inWater: false, position: { x: -667.5, y: 63, z: -30.5 } };
+    assert.fail(name);
+  };
+  assert.ok(await swimToDryGround(action, player, false, [-655, 63, -31]));
+  assert.deepEqual(moves, [90]);
+});
+
+test('iw39gi: with no safe bank in view, paddle into clear water for one stroke and reassess', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const hazards = [[3.5, 63, 0.5]];
+  const water = [cell(0, 62, 0, 'water'), cell(1, 62, 0), cell(-1, 62, 0, 'water'), cell(0, 62, 1, 'water')];
+  const plan = cells => waterExitWaypoint(cells, [0, 62, 0], 68, { hazards });
+  assert.deepEqual(plan(water), { surface: 62, waypoint: [-1, 0] });
+  assert.deepEqual(plan([...water, cell(-1, 63, 0, 'stone')]), { surface: 62, waypoint: [0, 1] });
+  assert.deepEqual(plan(water.slice(0, 2)), { surface: 62, waypoint: null });
+});
+
 test('r9B6pR: a surveyed swim checks the stroke before yielding to a shore search', async t => {
   const { mkdtemp, rm, writeFile } = require('node:fs/promises');
   const { tmpdir } = require('node:os');
