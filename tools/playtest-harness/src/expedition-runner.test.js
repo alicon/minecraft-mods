@@ -1121,6 +1121,20 @@ test('YrDzWf: check the bank toward the oak before retracing the high route', { 
   assert.deepEqual(await firstStarterScoutStep(t, { ...route, cells: openWater }), [-48, 64, 4]);
 });
 
+test('FqJXFh: stay on the surveyed descent while the oak is still high across the valley', { timeout: 25_000 }, async t => {
+  // The 32-block scan just picked up the oak again. The player is still 28 blocks below it.
+  const heights = [[74, 74, 75, 75, 75], [71, 72, 72, 72, 72], [69, 69, 70, 70, 70]];
+  const cells = heights.flatMap((row, dz) => row.map((y, dx) => ({
+    x: -20 + dx, y: y - 1, z: -dz, b: 'minecraft:terracotta',
+  })));
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -15.5, y: 78, z: 2.5 }, yaw: 180, food: 20,
+    replayedLandings: [[-16, 77, 1], [-16, 75, 0]],
+    cells, oak: [-31, 103, -28],
+  });
+  assert.deepEqual(step, [-16, 72, -1]);
+});
+
 test('uZYYcM: stay on a descent that is closing on timber across the valley', { timeout: 25_000 }, async t => {
   const bank = [[-30, 75, 6], [-30, 74, 5], [-30, 72, 4], [-30, 71, 3], [-30, 69, 2],
     [-29, 76, 6], [-28, 76, 6], [-27, 77, 6], [-26, 78, 6], [-25, 79, 6], [-24, 79, 6],

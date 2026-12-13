@@ -3634,7 +3634,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             : 'No timber in sight. Look for fresh ground and a rise to scout from.');
         }
         // dCSfaw, uPafd0: climb toward surveyed trees. Cross the valley first for trees beyond that survey.
-        const distantTree = !companion && target && trunkRange(target, positionAtStart.position) > widerRadius;
+        // FqJXFh: a tree across a valley is still far away when most of the distance is vertical.
+        const distantTree = !companion && target
+          && Math.hypot(trunkRange(target, positionAtStart.position), target[1] - y) > widerRadius;
         // Kg9M3b: favor a climb toward a tree far above us even beyond the local survey.
         const terrain = highTree || (!distantTree && target?.[1] > y) ? 'elevation' : descendingRidge ? 'downhill'
           : sustainedSearch ? 'timber' : 'surface';
