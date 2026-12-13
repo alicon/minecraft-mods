@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { breakVisible, hold, swimToDryGround } from './expedition-home.mjs';
 import { showCompanionRecallFood } from './expedition-gear.mjs';
-import { cameAlong, DOG } from './expedition-noelle-play.mjs';
+import { cameAlong, findMushroom } from './expedition-noelle-play.mjs';
 
 const WATER_BREATHING = 'minecraft:potion';
 const VERTICAL_TOLERANCE = 0.8;
@@ -44,12 +44,12 @@ export async function swimPulse(action, target, player, horizontalOnly = false) 
     jump: player.inWater && dy > 0 && !horizontalOnly, ticks: horizontal > 3 ? 18 : 8 });
 }
 
-export async function regroupOnPier(action, dry, wait = setTimeout) {
-  if (!dry.onGround || dry.inWater) return false;
+export async function regroupOnPier(action, dry, uuid, wait = setTimeout) {
+  if (!dry.onGround || dry.inWater || !uuid) return false;
+  // 1xA4Ed: the player bridge can omit the owner flag. Follow the dog that started the dive.
+  const dog = await findMushroom(action, uuid);
+  if (!(dog?.health > 0) || dog.tameable?.ownedByPlayer === false) return false;
   // 3BU0js: finish a swim together, even when the player reaches the pier first.
-  const dogs = await action('get_entities', { type: DOG, radius: 48 });
-  const dog = dogs?.entities.find(entity => entity.tameable?.ownedByPlayer && entity.health > 0);
-  if (!dog) return false;
   const near = 4;
   if (dog.distance <= near) return true;
   await showCompanionRecallFood(action);
@@ -133,7 +133,7 @@ export async function runDeepDive(action, report, narrate, mark) {
     if (player.inWater && !player.waterBreathing && player.air <= 100) await breathe();
     if (!await swimToDryGround(action, player, false, deck)) return false;
     const dry = await observe();
-    return regroupOnPier(action, dry);
+    return regroupOnPier(action, dry, config.dog_uuid);
   }
 
   const work = [chest[0] + 1, floor + 1, chest[2]];

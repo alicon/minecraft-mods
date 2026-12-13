@@ -52,6 +52,21 @@ test('level, descending, horizontal-only and dry approaches keep their height co
   assert.equal((await strokes(here, { inWater: false }))[0].jump, false);
 });
 
+test('1xA4Ed: check the original dog at the pier even when the bridge omits the owner flag', async () => {
+  const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
+  const dry = { onGround: true, inWater: false };
+  const original = { uuid: 'diver', health: 12, distance: 3.29 };
+  const other = { uuid: 'other', health: 12, distance: 1, tameable: { ownedByPlayer: true } };
+  const check = (...entities) => regroupOnPier(async name => {
+    assert.equal(name, 'get_entities');
+    return { entities };
+  }, dry, original.uuid);
+  assert.equal(await check(original), true);
+  assert.equal(await check(other), false);
+  assert.equal(await check(other, { ...original, health: 0 }), false);
+  assert.equal(await check({ ...original, tameable: { ownedByPlayer: false } }), false);
+});
+
 test('3BU0js recalls Mushroom from seven blocks away before finishing on dry planks', async () => {
   const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
   const dry = { inWorld: true, onGround: true, inWater: false, health: 20 };
@@ -70,7 +85,7 @@ test('3BU0js recalls Mushroom from seven blocks away before finishing on dry pla
     ] };
     assert.fail(name);
   };
-  assert.equal(await regroupOnPier(action, dry, async () => {}), true);
+  assert.equal(await regroupOnPier(action, dry, 'dog', async () => {}), true);
   assert.deepEqual(selected, [7]);
   assert.deepEqual(gaps, []);
 });

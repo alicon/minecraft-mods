@@ -61,6 +61,7 @@ final class ExpeditionDeepDiveClientScenario {
 				&& client.level.getEntity(dog.getId()) instanceof MushroomYorkieEntity);
 		var config = new JsonObject();
 		config.addProperty("profile", profile);
+		config.addProperty("dog_uuid", dog.getUUID().toString());
 		config.addProperty("surface_y", SURFACE);
 		config.addProperty("floor_y", SEABED);
 		config.add("deck", coords(fixture.deck()));
