@@ -10424,6 +10424,38 @@ test('a hunt rechecks safety after approaching and can cancel the swing', async 
   assert.equal(checks, 2);
 });
 
+test('4tleO7: clear snow at our feet before detouring past nearby prey', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const rabbit = { id: 1703, type: 'minecraft:rabbit', pos: [-132.8, 76.46, -110.8], distance: 0.95 };
+  const snow = { type: 'block', block: 'minecraft:snow', pos: [-134, 77, -111] };
+  let cleared = false;
+  let struck = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: struck ? [] : [rabbit] };
+      case 'go_to': return { arrived: true, ticks: 0 };
+      case 'look': return {};
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6,
+        position: { x: -133.49, y: 77, z: -110.42 },
+        crosshair: cleared ? { type: 'entity', id: rabbit.id } : snow };
+      case 'break_block':
+        assert.deepEqual(args.pos, snow.pos);
+        cleared = true;
+        return { broken: true };
+      case 'attack_entity':
+        assert.ok(cleared);
+        assert.equal(args.entityId, rabbit.id);
+        struck = true;
+        return {};
+      case 'get_blocks': assert.fail('detoured with snow still blocking aim');
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await hunt(action, rabbit, id => id === 'minecraft:rabbit'), true);
+  assert.ok(struck);
+});
+
 test('o8oEDS: after arrival a hunt aims again once before detouring past moving prey', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 4527, type: 'minecraft:rabbit', pos: [327.7, 66.34, 149.8], distance: 1.62 };

@@ -451,7 +451,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   const approachRange = 1.65;
   let useSurveyedRoute = false;
   let blockedApproaches = 0;
-  let plantClearances = 0;
+  let aimClearances = 0;
   const findPrey = async () => (await action('get_entities', { type: animal.type, radius: 16 }))
     ?.entities.find(entity => entity.id === animal.id);
   for (let hit = 0; hit < 12;) {
@@ -487,9 +487,12 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       const leavesBlockHead = livestock && present.pos && hit?.pos && /_leaves$/.test(hit.block)
         && movement?.reason?.includes(`blocked by ${hit.block} at ${hit.pos} (head)`)
         && hit.pos[1] > Math.floor(player.position.y) && !player.threats?.some(threat => threat.distance <= 6);
-      if (player.onGround && hit?.pos && plantClearances < 3
-          && (leavesBlockHead || /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block))) {
-        plantClearances++;
+      // 4tleO7: clear the snow layer in our own feet cell before detouring around nearby prey.
+      const snowAtFeet = hit?.block === 'minecraft:snow' && present.distance <= approachRange
+        && String(hit.pos) === String(feet(player));
+      if (player.onGround && hit?.pos && aimClearances < 3
+          && (snowAtFeet || leavesBlockHead || /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block))) {
+        aimClearances++;
         if ((await action('break_block', { pos: hit.pos, maxTicks: 20 }))?.broken) continue;
       }
       if (++blockedApproaches > 3) return false;
