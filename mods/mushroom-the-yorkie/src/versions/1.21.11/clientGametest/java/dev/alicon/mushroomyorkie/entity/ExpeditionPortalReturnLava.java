@@ -95,13 +95,14 @@ final class ExpeditionPortalReturnLava {
 						throw new AssertionError("The second flow must start after refusal at the original bank: " + pair);
 					}
 					verifyHealth(pair);
+					original.forEach(nether::setBlockAndUpdate);
 					if (secondFlow) {
+						// DyCLQE saw the original corridor dry again before the second flow reached the bank.
+						clearBankLava(nether);
 						if (!nether.getBlockState(SECOND_SOURCE).isAir()) {
 							throw new AssertionError("Expected a dry entry for the second portal flow at " + SECOND_SOURCE);
 						}
 						nether.setBlockAndUpdate(SECOND_SOURCE, Blocks.LAVA.defaultBlockState());
-					} else {
-						original.forEach(nether::setBlockAndUpdate);
 					}
 					System.out.printf("Native portal return safely refused: owner=%s dog=%s %s%n", ownerId, dogId, pair);
 				});
