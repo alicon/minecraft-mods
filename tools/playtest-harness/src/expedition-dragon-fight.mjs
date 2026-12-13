@@ -666,7 +666,8 @@ export async function fightEndDragon(action, report, progress = {},
       if (!approach.waiting && player.mainHand?.id !== weapon) await hold(action, weapon);
       visited.push(feet(player));
       const moved = await stepOut(action, player, visited.slice(-24), approach.target,
-        approach.waiting ? 'surface' : 'elevation', rejected, undefined, routeHazards, 26, footing);
+        approach.waiting ? 'surface' : 'elevation', rejected, undefined,
+        routeHazards.length ? routeHazards : undefined, 26, footing);
       if (moved && approach.waiting) await report('perch_flank', { target: approach.target });
       continue;
     }
