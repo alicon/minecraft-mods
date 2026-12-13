@@ -1,5 +1,5 @@
 import { hold } from './expedition-home.mjs';
-import { dryWaypoint } from './expedition-navigation.mjs';
+import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
 const useful = /^minecraft:(?:[a-z_]+_(?:log|sapling)|stick|apple|wheat_seeds|coal|cobblestone|raw_iron|poppy|dandelion|cornflower|azure_bluet|oxeye_daisy|[a-z]+_tulip)$/;
@@ -86,6 +86,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   // onj3Fb: take a one-block step for a pickup when the dry walk works both ways.
   const viable = (tile, cells = area.cells, from = origin) => Math.abs(tile[1] - from[1]) <= 1 && inBounds(tile)
     && direct(cells, from, tile) && (tile[1] === from[1] || direct(cells, tile, from));
+  const pickupNeighbors = ([x, y, z], pos) => [x - 1, x, x + 1].flatMap(px =>
+    [z - 1, z, z + 1].map(pz => [px, y, pz]))
+    .filter(([px, , pz]) => (px !== x || pz !== z) && Math.abs(px + 0.5 - pos[0]) < pickupReach
+      && Math.abs(pz + 0.5 - pos[2]) < pickupReach);
   const drops = gatherSupplies && await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
   const stock = wanted.length ? await action('get_inventory') : null;
@@ -104,10 +108,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const drop = item.pos.map(Math.floor);
     const [x, y, z] = drop;
     // rfrYDZ: A drop across the camp boundary can still be picked up from within it.
-    const nearby = [x - 1, x, x + 1].flatMap(px =>
-      [z - 1, z, z + 1].map(pz => [px, y, pz]))
-      .filter(([px, , pz]) => (px !== x || pz !== z) && Math.abs(px + 0.5 - item.pos[0]) < pickupReach
-        && Math.abs(pz + 0.5 - item.pos[2]) < pickupReach)
+    const nearby = pickupNeighbors(drop, item.pos)
       .sort((a, b) => range(tileCenter(a), item.pos) - range(tileCenter(b), item.pos));
     // y4N8B8: try the same dry turn for every pickup stance, including those beside the drop.
     const stances = [drop, ...nearby];
@@ -161,7 +162,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (y < footY || area.cells.some(cell => cell.x === x && cell.z === z && cell.y >= footY + 2 && cell.y < y)) {
       return false;
     }
-    return (x === startX && z === startZ) || viable([x, footY, z], area.cells.filter(cell => cell !== log));
+    const landing = [x, footY, z];
+    if ((x === startX && z === startZ) || viable(landing, area.cells.filter(cell => cell !== log))) return true;
+    // gCZPSI: a supported drop can be collected beside a trunk even when the next log blocks headroom.
+    return y === footY && area.cells.some(c => c.x === x && c.z === z && c.y === y - 1 && hasDrySupport(c.b))
+      && pickupNeighbors(landing, tileCenter(landing)).some(tile => viable(tile));
   });
   if (tree) {
     const tile = [tree.x, tree.y, tree.z];
