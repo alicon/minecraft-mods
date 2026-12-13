@@ -3,6 +3,20 @@ const test = require('node:test');
 
 const block = ([x, y, z], b = 'minecraft:stone') => ({ x, y, z, b });
 
+test('EGZSTB: walk around a chest to the supported opening in the same survey', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const floor = [[0, 123, 0], [0, 123, 1], [1, 123, 1], [2, 123, 1], [2, 123, 0],
+    [3, 123, 0], [4, 123, 0], [5, 123, 0], [6, 122, 0], [7, 121, 0]].map(pos => block(pos));
+  const cells = [...floor, block([1, 123, 0]), block([1, 124, 0], 'minecraft:chest')];
+  const start = [0, 124, 0];
+  assert.deepEqual(caveSurvey(cells).opening(start), [
+    [0, 124, 1], [1, 124, 1], [2, 124, 1], [2, 124, 0], [3, 124, 0],
+    [4, 124, 0], [5, 124, 0], [6, 123, 0],
+  ]);
+  assert.equal(caveSurvey([...cells, block([1, 124, 2], 'minecraft:lava')]).opening(start), undefined);
+  assert.equal(caveSurvey(cells.filter(cell => cell.x !== 7)).opening(start), undefined);
+});
+
 test('surface scouting follows a supported cave staircase and rejects a large drop or lava', async () => {
   const { caveSurvey } = await import('./expedition-cave-route.mjs');
   const stone = [[0, 9, 0], [1, 9, 0], [2, 8, 0], [3, 7, 0], [2, 12, 0],
