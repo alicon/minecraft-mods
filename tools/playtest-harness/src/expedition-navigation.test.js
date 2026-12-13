@@ -10357,6 +10357,61 @@ test('stone mining keeps the block under an overlapping edge of the player (qLNh
   assert.deepEqual(broken, [exposedStone]);
 });
 
+test('R0y3cw: two cobble pickups down a staircase keep both steps for the climb out', async () => {
+  const { mineVisible, leaveQuarry } = await import('./expedition-home.mjs');
+  const stairs = [[24, 66, 11], [24, 65, 10]];
+  const protectedGround = new Set(['24,65,11', '24,64,10', '24,63,9']);
+  const saved = [];
+  const mined = new Set();
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 7, count: 1, maxDamage: 59 };
+  const cuts = [[24, 63, 8], [24, 62, 7], [24, 62, 8]];
+  let position = { x: 24.7, y: 64, z: 9.3 };
+  let airborne = false;
+  let cobble = 0;
+  const action = async (name, args) => {
+    const stone = cuts[cobble];
+    switch (name) {
+      case 'observe': {
+        const player = { inWorld: true, onGround: !airborne, health: 20,
+          position: airborne ? { ...position, y: position.y + 1.2 } : position,
+          crosshair: { pos: stone, block: 'minecraft:stone' } };
+        airborne = false;
+        return player;
+      }
+      case 'get_blocks': return { cells: [cell(...stone, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { id: 'minecraft:cobblestone', count: cobble }] };
+      case 'look': return {};
+      case 'break_block': assert.deepEqual(args.pos, stone); return { broken: true };
+      case 'get_entities': return { entities: [{ id: 833 + cobble, pos: [24.7, stone[1], stone[2] + 0.3],
+        item: { id: 'minecraft:cobblestone' } }] };
+      case 'go_to':
+        if (args.pos) {
+          const [x, y, z] = args.pos;
+          assert.equal(y, position.y + 1, 'each return jump needs just one block of height');
+          assert.ok(protectedGround.has(String([x, y - 1, z])));
+          position = { x: x + 0.5, y, z: z + 0.5 };
+          return { arrived: true };
+        }
+        position = { x: 24.7, y: stone[1], z: stone[2] + 0.3 };
+        airborne = true;
+        cobble++;
+        return { arrived: true, position: [24.7, stone[1] + 0.92, stone[2] + 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  const mine = () => mineVisible(action, [24, 66, 15], mined, new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), protectedGround, { uncoverShallowStone: true, stairs,
+      saveQuarry: (steps, landing) => saved.push([steps.length, landing]) });
+  assert.equal(await mine(), true);
+  assert.equal(await mine(), true);
+  assert.deepEqual(stairs.slice(2), [[24, 64, 9], [24, 63, 8]]);
+  assert.deepEqual(saved, [[3, [24, 63, 8]], [4, [24, 62, 7]]]);
+  assert.ok(protectedGround.has('24,62,8') && protectedGround.has('24,61,7'));
+  assert.equal(await mine(), false, 'leave the return step intact');
+  await leaveQuarry(action, stairs);
+  assert.equal(position.y, 66);
+});
+
 test('KSrHP6: keep the next stair intact until its stone is within pickup depth', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const position = { x: 85.44418, y: 79, z: 76.47351 };
@@ -10376,7 +10431,7 @@ test('KSrHP6: keep the next stair intact until its stone is within pickup depth'
     }
   };
   const mine = () => mineVisible(action, [93, 80, 65], new Set(), new Set(['minecraft:stone']),
-    new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true, onQuarryStairs: true });
+    new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true, stairs: [[85, 80, 77]] });
   assert.equal(await mine(), false);
   assert.equal(broken, false);
   position.y--;
