@@ -75,7 +75,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (!companion) return;
   }
   const origin = coords(pose).map(Math.floor);
-  const area = await action('get_blocks', { center: origin, size: [9, 7, 9], format: 'json' });
+  // Nb5aEj: keep the footing scan and include three layers of canopy above reachable logs.
+  const [x, y, z] = origin;
+  const area = await action('get_blocks', { center: [x, y + 2, z], size: [9, 11, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks) return;
   const direct = (cells, from, to, maxDrop = 1) => String(dryWaypoint(cells, from, [], undefined, 'surface',
     new Set(), undefined, [to], { searchSteps: 3, maxDrop })) === String(to);
