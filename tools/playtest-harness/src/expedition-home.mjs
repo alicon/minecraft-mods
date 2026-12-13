@@ -1331,6 +1331,21 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = repeatedAt(center);
+  // 8Dpp8z: before repeating a branch walk, open a step into a trunk we can descend.
+  if (onCanopy && leaveCanopy && !avoid && !exactTargets && !stayNear
+      && (!pos || retracing || repeated) && !volume.stats?.unloadedChunks
+      && player.health >= 8 && !player.inWater && !player.onFire) {
+    for (const log of volume.cells) {
+      if (log.y !== y || !log.b.endsWith('_log') || Math.abs(log.x - x) + Math.abs(log.z - z) !== 1) continue;
+      const step = [log.x, y, log.z];
+      if (rejectedSteps.has(dryStepKey(center, step))
+          || volume.cells.some(c => c.x === log.x && c.z === log.z && c.y === y + 1)
+          || canopyLanding(volume.cells, step, player.health)?.[1] !== y - 1) continue;
+      if ((await action('break_block', { pos: step, maxTicks: 100 }))?.broken) {
+        return takeWalkOpening(action, step);
+      }
+    }
+  }
   // When the only walks lead back through searched ground, cut supported steps toward fresh terrain.
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
     { survey: volume, allowHandRock: true, searched: visited })) return true;
