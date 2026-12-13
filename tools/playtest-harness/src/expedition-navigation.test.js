@@ -5879,7 +5879,8 @@ test('fHPYeJ: measure a crossing from the actual takeoff, after walking to the s
     cell(-110, 62, -144), cell(-111, 62, -144)];
   const plan = () => waterExitWaypoint(cells, [-109, 63, -145], 69, {
     fromShore: true, toward: [-110, 71, -220],
-    acceptBank: ([x, y, z]) => Math.hypot(x + 110, y - 71, z + 220) < 77.89,
+    acceptBank: ([x, y, z], departureDistance = Infinity) =>
+      Math.hypot(x + 110, y - 71, z + 220) < Math.min(77.89, departureDistance),
   });
   assert.equal(plan().waypoint, null);
   cells.push(cell(-110, 62, -146), cell(-110, 62, -147));
