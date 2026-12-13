@@ -115,8 +115,10 @@ export function isWaterColumnBlock(id) {
   return /:(?:water|bubble_column|kelp(?:_plant)?|(?:tall_)?seagrass)$/.test(id ?? '');
 }
 
+export const SWIM_WARNING_DISTANCE = 7;
+
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
-  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank, skipEdge } = {}) {
+  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank, skipEdge, hazards = [] } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
@@ -129,6 +131,12 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
 
   const visited = new Set([`${x},${z}`]);
   const queue = [{ tile: [x, z], path: [] }];
+  // iw39gi: don't swim back into reach of a pursuer, even for the nearest bank.
+  const clearance = (x, z) => hazards.length
+    ? Math.min(...hazards.map(([hx, , hz]) => Math.hypot(x + 0.5 - hx, z + 0.5 - hz))) : Infinity;
+  let best = clearance(x, z);
+  const retreat = best <= SWIM_WARNING_DISTANCE;
+  let escape;
   const directedBanks = [];
   let isolatedBank;
   for (const { tile: [px, pz], path } of queue) {
@@ -137,6 +145,8 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
       const tz = pz + dz;
       const key = `${tx},${tz}`;
       if (visited.has(key) || skipEdge?.(px, pz, tx, tz)) continue;
+      const distanceToMob = clearance(tx, tz);
+      if (distanceToMob < SWIM_WARNING_DISTANCE && distanceToMob < clearance(px, pz)) continue;
       visited.add(key);
       const next = [...path, [tx, tz]];
       const support = at(tx, surface, tz);
@@ -148,6 +158,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
         const [wx, wz] = next[Math.min(3, (turn < 0 ? next.length : turn) - 1)];
         const waypoint = [wx, wz];
         const landing = [tx, surface + 1, tz];
+        if (retreat) return { surface, waypoint };
         if (bank) {
           if (String(landing) === String(bank) && dryWaypoint(cells, landing, [], undefined, 'surface')) {
             return { surface, waypoint, bank };
@@ -174,9 +185,16 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
-      if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
+      if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) {
+        queue.push({ tile: [tx, tz], path: next });
+        if (retreat && !path.length && distanceToMob > best) {
+          best = distanceToMob;
+          escape = [tx, tz];
+        }
+      }
     }
   }
+  if (escape) return { surface, waypoint: escape };
   if (toward || bank) {
     const exit = directedBanks.sort((first, second) => first.score - second.score)
       .find(({ landing }) => dryWaypoint(cells, landing, [], undefined, 'surface'));

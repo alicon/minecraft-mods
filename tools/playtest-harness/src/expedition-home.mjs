@@ -12,7 +12,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
-  saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntry, uphillScoutingStep, waterExitWaypoint,
+  saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntry, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -2293,7 +2293,6 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       : playerAction;
     advancedLastStroke = false;
     const center = feet(player);
-    const plan = (cells, options) => waterExitWaypoint(cells, center, center[1] + 6, { ...options, skipEdge });
     const standing = player.onGround && !player.inWater;
     // A boat can support the player without giving them a route back over land.
     const overWater = standing && await standingOverWater(action, center);
@@ -2305,6 +2304,9 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       settlePolls = 0;
       const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
+      const hazards = player.inWater && player.air >= 270 && player.threats?.length
+        ? await scoutHazards(action, { ...player, threats: player.threats.filter(t => t.lineOfSight) }) : [];
+      const plan = (cells, options) => waterExitWaypoint(cells, center, center[1] + 6, { ...options, skipEdge, hazards });
       let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
       if ((fromShore || overWater) && !route?.waypoint) {
@@ -2370,6 +2372,8 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         continue;
       } else if (Number.isFinite(openWaterYaw) && route && player.inWater && player.air >= 270
           && player.position.y >= route.surface - 0.6 && player.health >= 8) {
+        // Don't fall back to a blind crossing when every escape stroke was blocked.
+        if (hazards.some(([x, , z]) => Math.hypot(center[0] + 0.5 - x, center[2] + 0.5 - z) <= SWIM_WARNING_DISTANCE)) return false;
         // Hold a bearing through breathing water until a surveyed bank becomes reachable.
         await action('move', { yaw: openWaterYaw, forward: true, jump: true, ticks: SWIM_STROKE_TICKS });
         const advanced = await action('observe');
