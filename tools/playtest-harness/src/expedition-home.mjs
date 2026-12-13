@@ -2604,7 +2604,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
-  let finishingFlock = false;
+  let finishingFlock;
   const leaveCanopy = async player => {
     if (!await descendFromCanopy(player)) return false;
     detour = undefined;
@@ -2622,6 +2622,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     pursuit = {
       id: target.id,
       footing: remaining < closest ? landing : best,
+      blocksAway: Math.floor(remaining),
       advancing: remaining <= closest - 0.5,
     };
     return remaining < closest;
@@ -3080,11 +3081,16 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       });
     const gainedGround = liveTarget && trackPursuit(liveTarget, here.position, landing);
     if (!liveTarget) pursuit = undefined;
-    // G6DD7W: give a closing approach one bounded chance to finish the flock.
-    if (!finishingFlock && round + 1 === roundLimit && gainedGround && liveTarget === sheep) {
-      finishingFlock = true;
-      roundLimit += WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
-      await reportScouting?.('Getting closer to the sheep. Finishing the approach before ending the search.');
+    // G6DD7W, YGXUiM: finish a closing approach. Only a new closest block to the same sheep earns another step.
+    if (gainedGround && liveTarget === sheep) {
+      if (!finishingFlock && round + 1 === roundLimit) {
+        finishingFlock = { id: sheep.id, closest: pursuit.blocksAway };
+        roundLimit += WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
+        await reportScouting?.('Getting closer to the sheep. Finishing the approach before ending the search.');
+      } else if (finishingFlock && finishingFlock.id === sheep.id && pursuit.blocksAway < finishingFlock.closest) {
+        finishingFlock.closest = pursuit.blocksAway;
+        roundLimit++;
+      }
     }
     // bxXWGo: check a new dry landing before a pending handoff can turn us back down the trail.
     checkingFreshGround = !target && !lastSeen && landing && !nearScoutedGround(landing.map(Math.floor), SCOUT_GROUND_RANGE);
