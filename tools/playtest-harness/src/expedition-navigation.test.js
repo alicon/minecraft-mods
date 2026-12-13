@@ -7666,11 +7666,14 @@ function waitForSafeDugoutExit(ticks, distance, lineOfSight = false) {
     ? [{ type: 'minecraft:skeleton', distance: distance(tick), lineOfSight }] : []);
 }
 
-test('7SeUS0: light the sealed dugout once when the zombie clears, then exit at dawn', async () => {
+test('7SeUS0: light a sealed dugout once, waiting only for an immediate threat to clear', async () => {
   const zombie = { type: 'minecraft:zombie', distance: 12.8, lineOfSight: false };
-  const lights = await verifyDugoutOpening([17_486, 17_536, 17_586, 24_008],
-    tick => tick === 17_486 ? [zombie] : [], undefined, { torches: 32 });
-  assert.deepEqual(lights, [{ tick: 17_536, pos: [53, 66, 1], face: 'up' }]);
+  const ticks = [17_486, 17_536, 17_586, 24_008];
+  for (const [threat, expected] of [[zombie, 17_486], [{ ...zombie, distance: 6.2 }, 17_536],
+    [{ ...zombie, lineOfSight: true }, 17_536]]) {
+    const lights = await verifyDugoutOpening(ticks, tick => tick === ticks[0] ? [threat] : [], undefined, { torches: 32 });
+    assert.deepEqual(lights, [{ tick: expected, pos: [53, 66, 1], face: 'up' }]);
+  }
 });
 
 test('Wi7ss9: use a safe night to get stone from the walls without cutting the exit stair', async () => {
