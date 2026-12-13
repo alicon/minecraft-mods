@@ -595,7 +595,8 @@ test('62lYp2: clear the feeding line before sleep even when adoption needs no su
     if (name === 'observe') return pose(time, { position, timeOfDay: time,
       crosshair: { type: 'block', pos: aim, block: 'minecraft:short_grass' } });
     if (name === 'get_inventory') return { slots };
-    if (name === 'get_entities' && args.type !== 'item') {
+    if (name === 'get_entities' && args.type === 'item') return { entities: [] };
+    if (name === 'get_entities') {
       return { entities: time === 0 ? [{ name: 'Mushroom', uuid: 'pup' }] : [] };
     }
     if (name === 'get_blocks') return { cells: [
