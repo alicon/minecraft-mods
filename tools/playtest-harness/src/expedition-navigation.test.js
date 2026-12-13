@@ -10255,6 +10255,52 @@ test('pickup steps down from a ledge only when the drop still has safe footing',
   }
 });
 
+test('bvJmr6: aim at the soil above shallow stone when snow at the feet blocks the lower sightline', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [-29, 61, 1];
+  const dirt = [-29, 62, 1];
+  const turf = [-29, 63, 1];
+  const snow = [-29, 63, 2];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const cuts = [];
+  const mined = new Set();
+  let dogPresent = true;
+  let aim;
+  const action = async (name, args) => {
+    const face = [turf, dirt, stone][cuts.length];
+    switch (name) {
+      case 'get_blocks': return { cells: [cell(...snow, 'snow'), cell(-29, 62, 2, 'grass_block'),
+        ...[cell(...turf, 'grass_block'), cell(...dirt, 'dirt'), cell(...stone, 'stone')].slice(cuts.length)] };
+      case 'observe': {
+        const clear = String(aim) === String(face);
+        return { inWorld: true, onGround: true, health: 20, position: { x: -28.57, y: 63, z: 2.49 },
+          crosshair: clear ? { pos: face, block: ['minecraft:grass_block', 'minecraft:dirt', 'minecraft:stone'][cuts.length] }
+            : { pos: snow, block: 'minecraft:snow' } };
+      }
+      case 'look': aim = args.at; return {};
+      case 'get_inventory': return { slots: [pick, { id: 'minecraft:cobblestone', count: Number(cuts.length === 3) }] };
+      case 'get_entities': return { entities: dogPresent ? [{ pos: [-28.5, 64, 1.5] }] : [] };
+      case 'select_slot': return { mainHand: pick };
+      case 'break_block':
+        assert.deepEqual(args.pos, face);
+        cuts.push(args.pos);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const quarry = () => mineVisible(action, [-39, 63, 7], mined, new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true });
+  assert.equal(await quarry(), false);
+  assert.deepEqual(cuts, []);
+  dogPresent = false;
+  assert.equal(await quarry(), true);
+  assert.deepEqual(cuts, [turf]);
+  assert.equal(mined.size, 0);
+  assert.equal(await quarry(), true);
+  assert.deepEqual(cuts, [turf, dirt, stone]);
+  assert.deepEqual([...mined], [String(stone)]);
+});
+
 test('the starter quarry removes the observed soil cap over nearby stone', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const home = [71, 71, 57];
