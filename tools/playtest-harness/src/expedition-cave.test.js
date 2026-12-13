@@ -414,3 +414,28 @@ test('nQu3RQ: walk to the safe rim for Stay, then retrace the same dry steps', a
     assert.deepEqual(walked, clear ? [-17, -18, -17, -16] : [-17, -16]);
   }
 });
+
+test('ggbCZF: plug only a confirmed source with available stone from dry footing', async () => {
+  const { plugSideSpring } = await import('./expedition-cave.mjs');
+  const source = [5, -13, 32];
+  const stone = { id: 'minecraft:cobblestone', count: 2, slot: 3 };
+  for (const test of ['flow', 'no stone', 'source', 'blocked']) {
+    const placed = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'scan_blocks':
+          assert.equal(args.waterSourcesOnly, true);
+          return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water',
+            positions: [test === 'flow' ? [4, -13, 32] : source] }] };
+        case 'get_inventory': return { slots: test === 'no stone' ? [] : [stone] };
+        case 'select_slot': return { mainHand: stone };
+        case 'place_block':
+          placed.push(args.pos);
+          return { blockAtPos: test === 'blocked' ? 'minecraft:water' : stone.id };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await plugSideSpring(action, source), test === 'source');
+    assert.deepEqual(placed, test === 'source' || test === 'blocked' ? [source] : []);
+  }
+});

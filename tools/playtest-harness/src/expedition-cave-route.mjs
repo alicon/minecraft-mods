@@ -60,6 +60,20 @@ export function caveSurvey(cells) {
     choices.sort((a, b) => a.floor - b.floor || Number(b.sheltered) - Number(a.sheltered) || a.route.length - b.route.length);
     return choices[0]?.route;
   }
+  function sideSpring(from) {
+    // ggbCZF: a single spring can run sideways onto an otherwise sound stair.
+    // Leave the step itself clear, and leave open floods alone.
+    const wet = tile => at(tile) === 'minecraft:water';
+    for (const [dx, dz] of CARDINAL) {
+      const lip = offset(from, dx, 0, dz);
+      const step = offset(lip, 0, -1, 0);
+      if (!wet(lip) || !wet(step) || !open(at(offset(lip, 0, 1, 0)))
+          || !footing(at(offset(step, 0, -1, 0))) || touchesHazard(step)) continue;
+      const feeds = CARDINAL.map(([x, z]) => offset(lip, x, 0, z)).filter(wet);
+      if (feeds.length === 1 && !sameTile(feeds[0], offset(lip, dx, 0, dz))
+          && footing(at(offset(feeds[0], 0, -1, 0)))) return feeds[0];
+    }
+  }
   function gravelFace(from) {
     for (const [dx, dz] of CARDINAL) {
       const face = offset(from, dx, 0, dz);
@@ -79,7 +93,7 @@ export function caveSurvey(cells) {
     const priorities = [['lava', 'lava nearby'], ['water', 'water nearby'], ['gravel', 'gravel nearby']];
     return priorities.find(([name]) => near.some(({ b }) => b === `minecraft:${name}`))?.[1] ?? '';
   }
-  return { at, roof, nextSteps, returnSteps, opening, gravelFace, hazard };
+  return { at, roof, nextSteps, returnSteps, opening, gravelFace, sideSpring, hazard };
 }
 
 export function rightWallTorch(cells, from, heading) {
