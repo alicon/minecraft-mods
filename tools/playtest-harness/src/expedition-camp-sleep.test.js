@@ -125,3 +125,58 @@ test('5U7NoP: use a long clear morning to cook spare mutton before meeting Mushr
       { prepareStoneKit: false }), error => error === stop);
   }
 });
+
+test('f9WaGq: fetch one nearby log for a full batch and come back to the bed before cooking', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const done = new Error('ready to cook');
+  const log = [35, 90, -108];
+  const walks = [];
+  const slots = ['stone_pickaxe', 'furnace', 'stick', 'dark_oak_planks', 'oak_planks', 'mutton']
+    .map((item, slot) => ({ slot, id: 'minecraft:' + item, count: item === 'mutton' ? 6 : 1 }));
+  let position = player.position;
+  let scans = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, position, raining: false, crosshair: { pos: log, block: 'minecraft:oak_log' } };
+      case 'get_inventory': return { slots };
+      case 'scan_blocks':
+        assert.equal(++scans, 1);
+        return { matches: [{ name: 'minecraft:oak_log', positions: [[68, 90, -108], log] }] };
+      case 'go_to':
+        walks.push(args.pos);
+        position = { x: args.pos[0] - 1, y: 90, z: -107.5 };
+        return { arrived: true };
+      case 'look': assert.deepEqual(args.at, log); return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, log);
+        slots.push({ id: 'minecraft:oak_log', count: 1, slot: 6 });
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, amount) => {
+    assert.deepEqual([item, amount], ['minecraft:oak_planks', 4]);
+    assert.deepEqual(walks, [log, bed]);
+    throw done;
+  };
+  await assert.rejects(adoptAtNight(action, { bed }, craft, { prepareStoneKit: false }), error => error === done);
+});
+
+test('a full batch of fuel or Mushroom’s last portion keeps the cook at camp', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const ready = new Error('stayed at camp');
+  for (const [meat, planks, next] of [[5, 2, 'select_slot'], [2, 1, 'select_slot'], [1, 0, 'look']]) {
+    const slots = [{ id: 'minecraft:stone_pickaxe', count: 1, slot: 0 },
+      { id: 'minecraft:furnace', count: 1, slot: 1 }, { id: 'minecraft:mutton', count: meat, slot: 2 },
+      { id: 'minecraft:oak_planks', count: planks, slot: 3 }];
+    const action = async name => {
+      if (name === 'observe') return { ...player, raining: false };
+      if (name === 'get_inventory') return { slots };
+      if (name === 'get_entities') return { entities: [] };
+      assert.equal(name, next);
+      throw ready;
+    };
+    await assert.rejects(adoptAtNight(action, { bed }, assert.fail, { prepareStoneKit: false }), error => error === ready);
+  }
+});
