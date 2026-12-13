@@ -908,6 +908,67 @@ test('an empty bucket sends an Enderman victim toward shallow water clear of the
   assert.equal(await enterEndermanRefuge(action, player, { camp }), false);
 });
 
+test('lkcyfS: step back into the last pool after knockback and keep the landing bucket', async () => {
+  const { enterEndermanRefuge } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, onGround: true, position: { x: 13.02, y: 61, z: 20.3 }, threats: [] };
+  const cells = [18, 19, 20].flatMap(z => [12, 13].map(x => ({ x, y: 60, z, b: 'minecraft:end_stone' })));
+  cells.push({ x: 12, y: 61, z: 18, b: 'minecraft:water' });
+  const bucket = { id: 'minecraft:water_bucket', slot: 1 };
+  let moved = false, poured = false;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [bucket] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    if (name === 'move') {
+      assert.ok(args.forward && Math.abs(args.yaw) > 150);
+      moved = true;
+      return { completed: true };
+    }
+    if (name === 'select_slot') return { mainHand: bucket };
+    if (name === 'use_item') { poured = true; return { success: true }; }
+    if (name === 'observe') return { ...player, inWater: moved || poured };
+    assert.fail(name);
+  };
+  const options = { returning: true };
+  assert.ok(await enterEndermanRefuge(action, player, options));
+  assert.deepEqual({ moved, poured }, { moved: true, poured: false });
+  for (const [threats, clouds] of [
+    [[{ type: 'minecraft:enderman', distance: 2 }], []],
+    [[], [{ pos: [12.5, 61, 18.5], radius: 1 }]],
+  ]) {
+    moved = poured = false;
+    assert.ok(await enterEndermanRefuge(action, { ...player, threats }, { ...options, clouds }));
+    assert.deepEqual({ moved, poured }, { moved: false, poured: true });
+  }
+});
+
+test('refuge water leaves the spare bucket on the hotbar for a dragon launch', async () => {
+  const { enterEndermanRefuge } = await import('./expedition-end-crystals.mjs');
+  const water = 'minecraft:water_bucket';
+  const items = [{ slot: 1, id: water }, { slot: 12, id: water }];
+  let selectedSlot = 1;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: items, selectedSlot };
+    if (name === 'select_slot') {
+      selectedSlot = args.slot;
+      return { mainHand: items.find(item => item.slot === selectedSlot) };
+    }
+    if (name === 'look') return {};
+    if (name === 'use_item') { items[0].id = 'minecraft:bucket'; return { success: true }; }
+    if (name === 'observe') return { inWorld: true, inWater: true };
+    if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 12, slot: 12, id: water }] };
+    if (name === 'click_slot') {
+      assert.equal(args.action, 'swap');
+      items[1].slot = args.hotbar;
+      return {};
+    }
+    assert.fail(name);
+  };
+  assert.ok(await enterEndermanRefuge(action, { position: { x: 12, y: 61, z: 18 } }));
+  assert.ok(items[1].slot < 9);
+  assert.notEqual(selectedSlot, items[1].slot);
+});
+
 test('a close swooping dragon triggers retreat during crystal work even at full health (#266)', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const retreated = new Error('Retreated from swooping dragon at 20 HP');
