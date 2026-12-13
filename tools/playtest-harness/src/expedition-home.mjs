@@ -17,7 +17,7 @@ import {
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { campCookingFuel, charcoalFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, openFurnace, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
-import { canOpenPassage, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
+import { canOpenPassage, chestDoor, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
 import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalkRecovery } from './walk-progress.mjs';
@@ -3980,7 +3980,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
 }
 
 function forageAttempts() {
-  return { drops: new Set(), plants: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
+  return { drops: new Set(), blocks: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
 }
 
 async function openForageFence(action, player, animal, reason, attempts) {
@@ -4045,49 +4045,63 @@ async function gatherDaylightFood(action, attempted = new Set()) {
     if (item) {
       attempted.add(item.id);
       await collectLivestockDrop(action, item, undefined, 22, nearAndSafe);
-    } else if (!await foragePlants(action, player, [], new Set(), attempted, {
+    } else if (!await forageBlocks(action, player, [], new Set(), attempted, {
       stayNearby: async () => nearAndSafe(await action('observe')), safeToHarvest: nearAndSafe,
     })) break;
   }
   return Boolean(expeditionPlayerMeal(await action('get_inventory')));
 }
 
-async function foragePlants(action, player, visited, rejectedSteps, attempted,
-  { stayNearby, keepCompanion, shelterEntrance, hayForFood, safeToHarvest = safeCompanionWait }) {
+function atShelterEntrance(player, [x, y, z]) {
+  const feetAt = feet(player);
+  return feetAt[0] === x && feetAt[2] === z && Math.abs(player.position.y - y) <= 0.125;
+}
+
+async function forageBlocks(action, player, visited, rejectedSteps, attempted,
+  { stayNearby, keepCompanion, shelterEntrance, hayForFood, safeChest, safeToHarvest = safeCompanionWait }) {
   if (player.dimension !== 'minecraft:overworld' || !safeToHarvest(player)) return false;
   const here = feet(player);
   const width = shelterEntrance ? 2 * SHELTER_PROVISION_RADIUS + 1 : 25;
   const volume = await action('get_blocks', { center: here, size: [width, 11, width], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
-  const plants = volume.cells.filter(({ b, x, y, z }) => b === 'minecraft:sweet_berry_bush'
+  const targets = volume.cells.filter(({ b, x, y, z }) => b === 'minecraft:sweet_berry_bush'
+    || b === 'minecraft:chest' && shelterEntrance && safeChest?.([x, y, z])
     || (b === 'minecraft:melon' || hayForFood && b === HAY_BALE) && (x !== here[0] || z !== here[2] || y !== here[1] - 1))
     .map(({ x, y, z, b }) => ({
-      block: b,
+      cell: { x, y, z, b },
       pos: [x, y, z], distance: Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z),
     }))
     .filter(({ pos, distance }) => !attempted.has(String(pos)) && (shelterEntrance
       ? nearShelter(pos, shelterEntrance)
       : distance <= (stayNearby ? 4 : 12)))
-    .sort((a, b) => a.distance - b.distance);
-  const plant = plants[0];
-  if (!plant) return false;
-  if (plant.distance > 4) {
-    visited.push(here);
-    const stayNear = shelterEntrance && { pos: shelterEntrance, distance: SHELTER_PROVISION_RADIUS };
-    if (await stepOut(action, player, visited, plant.pos, 'surface', rejectedSteps, undefined, undefined,
-      22, { volume, stayNear })) return true;
-    attempted.add(String(plant.pos));
-    return false;
+    .sort((a, b) => Number(a.cell.b === 'minecraft:chest') - Number(b.cell.b === 'minecraft:chest') || a.distance - b.distance);
+  for (const target of targets) {
+    // kX14Hq: check the next house for a meal before wandering away from the village.
+    const chest = target.cell.b === 'minecraft:chest';
+    const site = chest ? chestDoor(volume.cells, target.pos) : undefined;
+    if (chest && (!site || String(site.entrance) === String(shelterEntrance)
+        || ![site.entrance, site.inside].every(pos =>
+      nearShelter(pos, shelterEntrance) && safeChest(pos)))) continue;
+    if (site ? !atShelterEntrance(player, site.entrance) : target.distance > 4) {
+      visited.push(here);
+      const stayNear = shelterEntrance && { pos: shelterEntrance, distance: SHELTER_PROVISION_RADIUS };
+      if (await stepOut(action, player, visited, site?.entrance ?? target.pos, 'surface', rejectedSteps,
+        undefined, undefined, 22, { volume, stayNear })) return true;
+      attempted.add(String(target.pos));
+      return false;
+    }
+    attempted.add(String(target.pos));
+    const canContinue = stayNearby ?? keepCompanion;
+    if (canContinue && !await canContinue()) return false;
+    if (site) return checkShelterChest(action, site, [target.cell]);
+    await action('look', { at: target.pos });
+    const aimed = await action('observe');
+    if (!safeToHarvest(aimed) || String(aimed.crosshair?.pos) !== String(target.pos)
+        || aimed.crosshair.block !== target.cell.b) return false;
+    if (target.cell.b === 'minecraft:sweet_berry_bush') return (await action('interact_block', { pos: target.pos }))?.success === true;
+    return (await action('break_block', { pos: target.pos, maxTicks: 45 }))?.broken === true;
   }
-  attempted.add(String(plant.pos));
-  const canContinue = stayNearby ?? keepCompanion;
-  if (canContinue && !await canContinue()) return false;
-  await action('look', { at: plant.pos });
-  const aimed = await action('observe');
-  if (!safeToHarvest(aimed) || String(aimed.crosshair?.pos) !== String(plant.pos)
-      || aimed.crosshair.block !== plant.block) return false;
-  if (plant.block === 'minecraft:sweet_berry_bush') return (await action('interact_block', { pos: plant.pos }))?.success === true;
-  return (await action('break_block', { pos: plant.pos, maxTicks: 45 }))?.broken === true;
+  return false;
 }
 
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
@@ -4125,8 +4139,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
   let animal = reachableAnimal(nearby?.entities);
   // VHExB2: finish gathering nearby crops when we can turn hay into bread at camp.
-  if (!looseMeal && (hayForFood || !animal) && await foragePlants(action, player, visited, rejectedSteps, attempts.plants,
-    { stayNearby, keepCompanion, shelterEntrance, hayForFood })) return;
+  if (!looseMeal && (hayForFood || !animal) && await forageBlocks(action, player, visited, rejectedSteps, attempts.blocks,
+    { stayNearby, keepCompanion, shelterEntrance, hayForFood, safeChest: animal ? undefined : safeAround })) return;
   if (!stayNearby && !looseMeal && !animal && (sighting || visited.length % 4 === 0)) {
     const scouting = await action('get_entities', { radius: 64, max: 128 });
     hostiles.push(...(scouting?.entities ?? []).filter(entity => entity.hostile));
@@ -4330,8 +4344,12 @@ export async function packCampChestMeals(action, camp, { allowReentry = true } =
   // A post-adoption checkpoint can reopen just outside the furnished house.
   const site = shelteredBed(survey.cells, camp.bed);
   if (!site || String(site.door) !== String(camp.door)
-      || Math.hypot(...here.map((axis, i) => axis - site.entrance[i])) > 2
-      || !await enterShelter(action, site)) return false;
+      || Math.hypot(...here.map((axis, i) => axis - site.entrance[i])) > 2) return false;
+  return checkShelterChest(action, site, chests);
+}
+
+async function checkShelterChest(action, site, chests) {
+  if (!await enterShelter(action, site)) return false;
   try {
     const inside = await action('observe');
     return safeCompanionWait(inside) && await packVisibleCampChest(action, inside, chests);
@@ -4896,9 +4914,8 @@ async function prepareCampWithCover(action, craft, camp,
     const rejected = new Set();
     for (let attempt = 0; attempt < 12; attempt++) {
       const current = await action('observe');
-      const at = feet(current);
-      if (at[0] === entrance[0] && at[2] === entrance[2] && Math.abs(current.position.y - entrance[1]) <= 0.125) break;
-      visited.push(at);
+      if (atShelterEntrance(current, entrance)) break;
+      visited.push(feet(current));
       await stepOut(action, current, visited, entrance, 'surface', rejected);
     }
     assert.ok(await enterShelter(action, { door, inside }), 'Could not return through the shelter door before bedtime');
