@@ -6947,7 +6947,11 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
     // before a pursuer closes the gap, and keep climbing if we're still on the stair.
     const last = landing === plan.exit.at(-1).landing;
     if (!moved?.arrived && (last || moved?.reason === 'backed away from a creeper')) {
-      const reached = await settledDugoutRetreat(action, landing, stepHealth, last);
+      // mbF0Fl: a hit can interrupt the final jump in midair. Check the landing
+      // against the health returned by the walk, still stopping on any further hit.
+      const airborneHealth = last && moved?.player?.onGround === false && moved.player.health;
+      const minimum = airborneHealth >= 8 ? Math.min(stepHealth, airborneHealth) : stepHealth;
+      const reached = await settledDugoutRetreat(action, landing, minimum, last);
       if (reached === 'surface') return true;
       assert.ok(reached, 'Could not climb the emergency exit stair');
     } else {

@@ -8022,7 +8022,13 @@ test('kdIMVE: a retreat from the second stair can reach the surface under a tree
   await assert.rejects(checkSurfaceRetreat(true, 'stone'), /Could not climb the emergency exit stair/);
 });
 
-async function checkSurfaceRetreat(pursued = false, roof) {
+test('mbF0Fl: a hit on the final jump still allows a safe landing, but further damage stops the exit', async () => {
+  await checkSurfaceRetreat(false, undefined, { hit: 16, landed: 16 });
+  await assert.rejects(checkSurfaceRetreat(false, undefined, { hit: 16, landed: 12 }), /Could not climb/);
+  await assert.rejects(checkSurfaceRetreat(false, undefined, { hit: 6, landed: 6 }), /Could not climb/);
+});
+
+async function checkSurfaceRetreat(pursued = false, roof, damage) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [-16, 71, -66];
   const exit = roof ? [-14, 70, -66] : [-13, 71, -66];
@@ -8086,6 +8092,7 @@ async function checkSurfaceRetreat(pursued = false, roof) {
       case 'observe': {
         if (fleeing) {
           const [x, y, z, onGround, moveTicksLeft] = retreat[Math.min(sample++, retreat.length - 1)];
+          if (damage) player.health = onGround ? damage.landed : damage.hit;
           const threats = pursued ? [{ type: 'minecraft:creeper', distance: sample <= 7 ? 7.5 : 5.7 }] : [];
           return { ...player, position: { x, y: roof ? 70 : y, z }, onGround, agent: { moveTicksLeft }, threats };
         }
@@ -8104,6 +8111,8 @@ async function checkSurfaceRetreat(pursued = false, roof) {
         const [x, y, z] = args.pos;
         if (String(args.pos) === String(exit)) {
           fleeing = true;
+          if (damage) return { arrived: false, reason: 'interrupted: took damage from unknown',
+            player: { onGround: false, health: damage.hit } };
           return { arrived: false, reason: 'backed away from a creeper' };
         }
         player.position = { x: x + 0.5, y, z: z + 0.5 };
