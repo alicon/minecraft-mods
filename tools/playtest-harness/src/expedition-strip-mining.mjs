@@ -55,6 +55,22 @@ async function hollowStep(action, from, next, protectedGround, events) {
   return true;
 }
 
+export async function backtrackMine(action, path, home) {
+  const route = [...path.slice(0, -1).reverse(), home];
+  for (let step = 0; step < route.length; step++) {
+    const pos = route[step];
+    if (sameTile(feet(await action('observe')), pos) || await walkFlat(action, pos)) continue;
+    // 8cykZW: a retreat can carry us past the next step and back to the junction.
+    const player = await action('observe');
+    const landing = player?.inWorld && player.onGround && !player.dead && !player.onFire && !player.inWater
+      && player.health >= 12 && feet(player);
+    const reached = landing && route.findIndex((tile, index) => index >= step && sameTile(tile, landing));
+    assert.ok(landing && reached >= step && await settleOnDryStep(action, landing, setTimeout, true, 12, feet,
+      { allowNudge: false }), `Could not backtrack through the mine at ${pos}`);
+    step = reached;
+  }
+}
+
 export async function runStripMining(action, fixture, announce, capture) {
   const { camp, dog, targetY, profile, workbench, obsidian } = fixture;
   const stairs = [];
@@ -88,13 +104,6 @@ export async function runStripMining(action, fixture, announce, capture) {
         throw new Error(`Could not rejoin the mining route at ${pos}`);
       }
       await goal(pos);
-    }
-  }
-  async function backtrack(path, home) {
-    for (const pos of [...path.slice(0, -1).reverse(), home]) {
-      if (!sameTile(feet(await action('observe')), pos)) {
-        assert.ok(await walkFlat(action, pos), `Could not backtrack through the mine at ${pos}`);
-      }
     }
   }
 
@@ -151,16 +160,16 @@ export async function runStripMining(action, fixture, announce, capture) {
           }
           if (branch.length) await capture('strip-mining-branch');
         } finally {
-          if (branch.length) await backtrack(branch, cursor);
+          if (branch.length) await backtrackMine(action, branch, cursor);
         }
       }
       if (main.length) {
-        await backtrack(main, bottom);
+        await backtrackMine(action, main, bottom);
         main.length = 0;
       }
     }
   } finally {
-    if (main.length) await backtrack(main, offset(main[0], -1, 0, 0));
+    if (main.length) await backtrackMine(action, main, offset(main[0], -1, 0, 0));
     if (stairs.length) await leaveQuarry(action, stairs);
   }
   assert.ok(await climbQuarry(action, camp), 'Could not regroup at the entrance camp');
