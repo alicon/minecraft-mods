@@ -4923,7 +4923,9 @@ async function lightFieldBed(action, player, bed) {
       if (y !== bed[1] || Math.abs(x - bed[0]) + Math.abs(z - bed[2]) !== 1) continue;
       if (!(await askReach(act, { pos, operation: 'place' })).ok) continue;
       if (!await hold(act, torch, { allowConsumed: true })) return;
-      await act('place_block', { pos });
+      const placement = await act('place_block', { pos });
+      // lDaJAd: a click can activate the bed and leave air. Try the next reachable side.
+      if (placement?.placed === false && placement.blockAtPos === 'minecraft:air') continue;
       return pos;
     }
   };
