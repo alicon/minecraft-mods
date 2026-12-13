@@ -327,6 +327,10 @@ function durability(stack) {
   return (stack.maxDamage ?? 0) - (stack.damage ?? 0);
 }
 
+function blockCenter([x, y, z]) {
+  return [x + 0.5, y, z + 0.5];
+}
+
 function feet(player) {
   return [player.position.x, player.position.y, player.position.z].map(Math.floor);
 }
@@ -1266,10 +1270,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
         exactTargets, routeFooting);
       // UZLpFJ, sOJj3Q: a sidestep must stay clear of every mob and open more space beyond the first turn.
       if (!pos && (allowRetreatGap || hazards.length > 1) && !exactTargets && !volume.stats?.unloadedChunks) {
-        const middle = ([x, y, z]) => [x + 0.5, y, z + 0.5];
         // zZt6OW: when already trapped, take a clear exit in any direction.
         routeFooting = { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: allowRetreatGap ? 3.5 : 5,
-          acceptEndpoint: step => saferHazardStep(hazards, middle(center), middle(step)) };
+          acceptEndpoint: step => saferHazardStep(hazards, blockCenter(center), blockCenter(step)) };
         pos = dryWaypoint(volume.cells, center, visited, allowRetreatGap ? undefined : destination, preferredGround, rejectedSteps, hazards,
           undefined, routeFooting);
       }
@@ -1623,7 +1626,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     let nativeFlee = false;
     // Take the escape step before regrouping with Mushroom (8gb7Pw).
     // ohSDdb: measure mob clearance at the block centers the player walks to.
-    const moved = await stepOut(evade, player, visited, away, undefined, rejectedSteps, undefined, hazards,
+    // NGKY9G: drop the escape bearing if it would leave us closer to another threat.
+    const bearing = saferHazardStep(hazards, blockCenter(here), blockCenter(away)) ? away : undefined;
+    const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, hazards,
       pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.
         nativeFlee = reason === 'interrupted: fleeing a creeper'
