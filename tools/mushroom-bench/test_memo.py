@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from fixtures import read_json, write_json
 from kb import KNOWLEDGE_DATABASE, writer
-from memo import owner_memo, publish_due_memos
+from memo import knowledge_facts, owner_memo, publish_due_memos
 from plateau import SEGMENTS, check, finish_review, utc
 from thermostat import cycle
 
@@ -98,6 +98,48 @@ class MemoTests(unittest.TestCase):
         self.assertIn('S0 4/9', report)
         self.assertIn('S6 regression guard', report)
         self.assertIn('Active-stage product', report)
+
+    def test_week_counts_live_forward_promotions_once_across_pin_changes(self):
+        candidate, deployed, base = 'b' * 40, 'c' * 40, 'd' * 40
+        target = 'linux-java'
+
+        def record(revision, **changes):
+            work = self.qa / 'releases' / f'{target}-{revision}'
+            gate = dict(candidate=candidate, base='e' * 40, live_base=base, receipt_sha256='1' * 64)
+            write_json(work / 'qualification.json', dict(revision=revision, target=target, forwarded_gate=gate))
+            release = dict(id=work.name, revision=revision, target=target, based_on=base,
+                           status='live', updated_at=AT.isoformat())
+            write_json(work / 'release.json', {**release, **changes})
+
+        with writer(self.database) as db:
+            cycle(db, AT, qa_home=self.qa)
+        record(deployed)
+        record('1' * 40, status='awaiting-native-canary')
+        record('2' * 40, updated_at=(AT - timedelta(days=7)).isoformat())
+        record('3' * 40, based_on='f' * 40)
+        record('4' * 40, target='mac-java')
+        record('5' * 40, updated_at=(AT + timedelta(days=1)).isoformat())
+        record('6' * 40)
+        linked = self.qa / 'releases' / (target + '-' + '6' * 40)
+        linked.rename(self.qa / 'outside')
+        linked.symlink_to(self.qa / 'outside', target_is_directory=True)
+        report, _ = owner_memo(self.qa, at=AT)
+        text = report.read_text()
+        self.assertIn('**Gated promotions this week** 1', text)
+        self.assertIn(f'Linux `{candidate[:12]}` → `{deployed[:12]}`', text)
+        self.assertNotIn('No gated Mac promotion', text)
+        self.assertEqual(text.count('→'), 1)
+
+    def test_promotion_is_counted_once_per_host_and_measured_candidate(self):
+        with writer(self.database) as db:
+            cycle(db, AT, qa_home=self.qa)
+            db.execute("""INSERT INTO candidate_bet
+                (issue, identity, target, mechanism, lens, novelty, success, refuted, state, candidate, lane, updated_at)
+                VALUES (301, 'gate', 'stone', 'route', 'test', 'tweak', 'win', 'loss', 'promoted', ?, 'linux', ?)""",
+                       (PIN, AT.isoformat()))
+        facts = knowledge_facts(self.database, PIN, AT - timedelta(days=1), AT,
+                                confirmed={('linux', PIN), ('mac', PIN)})
+        self.assertEqual(facts['improvement']['weekly_promotions'], 2)
 
     def test_memo_displays_thermostat_focus_with_the_single_drill_id(self):
         with writer(self.database) as db:
