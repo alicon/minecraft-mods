@@ -986,6 +986,23 @@ test('a capped forest scan still finds the adjacent starter trunk (O0TC9x)', { t
   assert.deepEqual(next, { break: [-33, 72, 49] });
 });
 
+test('m4tVnF: take a plank within reach even with a tree high above the tunnel', { timeout: 25_000 }, async t => {
+  const scout = (x, cap = 'terracotta') => firstStarterScoutStep(t, {
+    position: { x: -68.5, y: 77, z: -27.5 }, yaw: 180, food: 20,
+    oak: [-52, 104, -38], recordCut: true,
+    cells: [
+      ...Array.from({ length: 10 }, (_, i) => ({ x: -69, y: 76, z: -28 - i, b: 'minecraft:terracotta' })),
+      ...Array.from({ length: 9 }, (_, i) => ({ x: -70 - i, y: 76, z: -29, b: 'minecraft:terracotta' })),
+      { x, y: 79, z: -29, b: 'minecraft:dark_oak_planks' },
+      { x, y: 80, z: -29, b: 'minecraft:' + cap },
+    ],
+  });
+  assert.deepEqual(await scout(-70), { break: [-70, 79, -29] });
+  const onward = await scout(-70, 'gravel');
+  assert.ok(onward[2] < -29 && onward[0] === -69, 'leave loose stone supported');
+  assert.deepEqual(await scout(-77), onward, 'do not detour from a known tree for a distant plank');
+});
+
 test('the starter scout takes the higher fork toward an oak above the ledge (dCSfaw)', { timeout: 25_000 }, async t => {
   // The two dry routes in the survey centered at [22, 132, 145].
   const ground = [[22, 131, 145],

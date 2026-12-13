@@ -1080,7 +1080,7 @@ export async function cutCobweb(action, pos) {
   return Boolean(result?.broken);
 }
 
-async function salvageNearbyPlanks(action, player, here, volume, visited, rejectedSteps) {
+async function salvageNearbyPlanks(action, player, here, volume, visited, rejectedSteps, allowDetour) {
   if (volume.stats?.unloadedChunks || !safeCompanionWait(player)) return false;
   const planks = volume.cells.filter(({ b }) => b.endsWith('_planks'));
   if (!planks.length) return false;
@@ -1096,7 +1096,9 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
       if (clear(support)) continue;
       if (!hasDrySupport(support)) break;
       const height = floor + 1;
-      const adjacent = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dz]) => [x + dx, height, z + dz]);
+      // m4tVnF: keep the route to a known tree, but take exposed wood along the way.
+      const adjacent = allowDetour
+        ? [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dz]) => [x + dx, height, z + dz]) : [];
       // aPgH8j: Take planks within reach from dry footing before walking down beside them.
       if (canReachStarterWood(player.position, pos)) adjacent.unshift(here);
       for (const stance of adjacent) {
@@ -1223,7 +1225,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const besideCoal = ([x, y, z]) => coal.find(({ ore }) => ore.y === y && Math.abs(ore.x - x) + Math.abs(ore.z - z) === 1);
   const adjacentCoal = besideCoal(center);
   if (adjacentCoal && await takeTorchCoal(action, adjacentCoal)) return true;
-  if (salvagePlanks && await salvageNearbyPlanks(action, player, center, volume, visited, rejectedSteps)) return true;
+  if (salvagePlanks && await salvageNearbyPlanks(action, player, center, volume, visited, rejectedSteps, !destination)) return true;
   const defaultDropCanopy = !leaveCanopy && preferredGround === 'surface' && !avoid && !exactTargets
     ? current => descendExpeditionCanopy(action, current, { maxDrop: 3, visited, toward: destination, rejected: rejectedSteps })
     : undefined;
