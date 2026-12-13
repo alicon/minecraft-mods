@@ -1206,3 +1206,32 @@ test('2zCkPP: continue a productive pickup walk, then stop if stalled', async ()
   await doIdleWork(action, player, options);
   assert.equal(walks.length, 2);
 });
+
+test('ls4shL: gather fallen spruce with a mushroom growing on it before bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(8723, { timeOfDay: 8723, position: { x: -287.483, y: 66, z: -293.467 } });
+  const cells = [];
+  for (let z = -298; z <= -294; z++) {
+    for (let x = -288; x <= -286; x++) cells.push({ x, y: 65, z, b: 'minecraft:dirt' });
+    cells.push({ x: -286, y: 66, z, b: 'minecraft:spruce_log' });
+  }
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [-286, 66, -295]);
+    return { broken: true };
+  };
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-288.5, 66, -294.5],
+    due: 11500, tried: new Set(['look', 'sapling']), leash: 5 });
+  assert.equal(await pulse(), undefined);
+  cells.push({ x: -286, y: 67, z: -297, b: 'minecraft:red_mushroom' });
+  const middle = cells.find(c => c.y === 66 && c.z === -296);
+  middle.b = 'minecraft:dirt';
+  assert.equal(await pulse(), undefined, 'a gap separates the reachable logs from the mushroom');
+  middle.b = 'minecraft:spruce_log';
+  assert.equal((await pulse())?.job, 'gather-wood');
+});

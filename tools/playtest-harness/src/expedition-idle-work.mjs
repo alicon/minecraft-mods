@@ -171,9 +171,19 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   const tree = gatherSupplies && pose.gameTime + 70 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!naturalLog.test(b) || tried.has(String([x, y, z]))
-        || !inReach(x, y, z)
-        || !area.cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
-          && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3)) return false;
+        || !inReach(x, y, z)) return false;
+    // ls4shL: a mushroom on a fallen trunk marks the whole continuous row as natural timber.
+    const natural = area.cells.some(c => {
+      if (c.b.endsWith('_leaves')) return Math.abs(c.x - x) <= 1 && Math.abs(c.z - z) <= 1
+        && c.y > y && c.y <= y + 3;
+      if (c.y !== y + 1 || (c.x !== x && c.z !== z) || !/^minecraft:(red|brown)_mushroom$/.test(c.b)) return false;
+      const dx = Math.sign(c.x - x), dz = Math.sign(c.z - z);
+      for (let i = 1; i <= Math.abs(c.x - x) + Math.abs(c.z - z); i++) {
+        if (!area.cells.some(t => t.b === b && t.y === y && t.x === x + i * dx && t.z === z + i * dz)) return false;
+      }
+      return true;
+    });
+    if (!natural) return false;
 
     // ijfNB1: Only chop during a wait when the drop can land on reachable footing.
     const [startX, footY, startZ] = origin;
