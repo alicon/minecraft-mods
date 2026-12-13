@@ -1180,7 +1180,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
-  const width = preferredGround || chooseRoute ? 23 : 17;
+  // gzfD9I: survey the full ten-block stride before fleeing down an open lane.
+  const width = preferredGround || chooseRoute || allowRetreatGap ? 23 : 17;
   // fkqggT: survey the supports through the valley, not just the first landing.
   const height = checkDropExit && maxDrop === 3 ? 19
     // Q2aNoq: survey the full climb and its headroom when repeated footing calls for stairs.
@@ -1625,7 +1626,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     exposedToRangedThreat = ranged && woundedUnderFire && threat.lineOfSight === true;
     // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
     hazards = nearby.entities.filter(isHazard).map(entity => entity.pos);
-    allowRetreatGap = !nearby.entities.some(entity => entity.type === 'minecraft:creeper');
+    allowRetreatGap = !creeper && !nearby.entities.some(entity => entity.type === 'minecraft:creeper');
     break;
   }
   if (!danger) return false;

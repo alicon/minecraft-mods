@@ -118,6 +118,35 @@ test('TwHOl4: replan a retreat from the lower bank after a hit carries us past t
   assert.deepEqual(escaped, [attacker.pos]);
 });
 
+test('gzfD9I: run the full checked stretch while pursued across open ground', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const enemies = [[-25.52, 84, -29.52], [-25.53, 84, -28.88]].map((pos, i) => ({
+    id: [24, 144][i], type: 'minecraft:pillager', hostile: true, pos, distance: [11.9, 12.6][i], lineOfSight: true,
+  }));
+  const player = { position: { x: -27.5, y: 82, z: -40.60 }, health: 12, timeOfDay: 962, onGround: true,
+    inWorld: true, threats: enemies };
+  // Join the two consecutive terrain surveys at z=-49. The same slope continues beyond it.
+  const floor = [81, 80, 80, 80, 80, 79, 79, 79, 79, 78, 78, 77].map((y, i) => cell(-28, y, -41 - i));
+  async function run(ground) {
+    let walk;
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_entities') return { entities: enemies };
+      if (name === 'set_reflexes') return {};
+      if (name === 'get_blocks') {
+        return { cells: ground.filter(c => Math.abs(c.z - args.center[2]) < args.size[2] / 2) };
+      }
+      assert.equal(name, 'go_to');
+      walk = args.pos;
+      return { arrived: true, position: walk };
+    };
+    assert.ok(await retreatFromNearbyMob(action, player, [], new Set()));
+    return walk;
+  }
+  assert.deepEqual(await run(floor.slice(0, 6)), [-28, 80, -46]);
+  assert.deepEqual(await run(floor), [-28, 79, -51]);
+});
+
 test('i7YnGx: use the open lane between pursuers instead of turning back toward the group', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const flank = [[8.19, 79, 35.98], [26.75, 77, 30.51], [1.5, 81, 32.5], [29.82, 77, 29.17]];
