@@ -62,6 +62,9 @@ export function planEndCamp(cells, dogPosition, player) {
         const placements = [...new Map([...cover, ...roof]
           .filter(pos => !at(pos)).map(pos => [String(pos), pos])).values()];
         const threshold = sill.filter(pos => !blocked.has(String(pos)));
+        // 6JMX5K: put low crossings under cover. Landing water can spill off a roof straight onto a bare sill.
+        const exposed = dryEdge.filter(pos => !blocked.has(String(above(pos, 1)))
+          && !at(above(pos, 1)) && !hasDrySupport(at(above(pos, 2)))).length;
         for (const entrance of outside) {
           if (close(mat, entrance) > 3.5) continue;
           if ([...placements, ...threshold].some(pos => close(pos, entrance) > 4.1)) continue;
@@ -69,12 +72,13 @@ export function planEndCamp(cells, dogPosition, player) {
           const sillOrder = [...threshold].sort((a, b) => close(b, entrance) - close(a, entrance));
           const sideSteps = neighbors(entrance).filter(pos => open(pos)
             && !footprint.has(String(pos)) && !blocked.has(String(pos)));
-          plans.push({ mat, entrance, placements, threshold: sillOrder, sideSteps });
+          plans.push({ mat, entrance, placements, threshold: sillOrder, sideSteps, exposed });
         }
       }
     }
   }
-  return plans.sort((a, b) => a.placements.length + a.threshold.length - b.placements.length - b.threshold.length
+  return plans.sort((a, b) => a.exposed - b.exposed
+    || a.placements.length + a.threshold.length - b.placements.length - b.threshold.length
     || close(a.entrance, player) - close(b.entrance, player))[0] ?? null;
 }
 

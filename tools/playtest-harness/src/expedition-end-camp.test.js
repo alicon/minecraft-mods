@@ -257,6 +257,21 @@ test('the generated dragon arena puts the mat beside Mushroom under the existing
   assert.ok(camp.placements.some(pos => pos[1] === 63));
 });
 
+test('6JMX5K: keep the low entrances beneath the roof when water spills over its edge', async () => {
+  const { planEndCamp } = await import('./expedition-end-camp.mjs');
+  const cells = [];
+  for (let x = 13; x <= 23; x++) for (let z = -4; z <= 6; z++) {
+    cells.push({ x, y: 59, z, b: 'minecraft:end_stone' });
+    if (x >= 19 && x <= 22 && z >= 2 && z <= 5) cells.push({ x, y: 62, z, b: 'minecraft:obsidian' });
+  }
+  const plan = planEndCamp(cells, [20.5, 60, 3.5], [18, 60, 1]);
+  assert.ok(plan.threshold.length, 'Leave Mushroom a way out after the fight');
+  const solid = new Set([...cells.map(c => [c.x, c.y, c.z]), ...plan.placements].map(String));
+  for (const [x, y, z] of plan.threshold) {
+    assert.ok(solid.has(String([x, y + 2, z])), `Water can fall onto the low sill at ${x},${z}`);
+  }
+});
+
 test('Kv0kdv checks the occupied camp below the surface before trying to build another one', async () => {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const saved = { shelter: [57, 52, 7], mat: [58, 52, 7] };
