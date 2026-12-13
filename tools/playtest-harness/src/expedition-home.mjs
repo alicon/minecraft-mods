@@ -1200,7 +1200,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const supportReach = 0.5 + Math.fround(0.6) / 2;
   const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
     && Math.abs(z - tz - 0.5) <= supportReach;
-  // PudjDJ: a shallow ledge under any part of the player's feet supports the crouch back onto it.
+  // PudjDJ, ysGHCm: count the same shallow support when leaving and landing on a step.
   function surveyedFeet(pose, tile = feet(pose)) {
     const height = pose.position.y - tile[1];
     if (pose.onGround && !pose.inWater && height > 0
@@ -1448,7 +1448,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // dsaQnz: a warning about the next drop can arrive after we reach the requested tile.
   if (stoppedAtDrop && result.player?.onGround
       && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis])) {
-    const settled = await settleOnDryStep(action, pos, setTimeout, true, 8, feet,
+    const settled = await settleOnDryStep(action, pos, setTimeout, true, 8, surveyedFeet,
       { allowNudge: false, onLanding: onDryArrival });
     if (!settled) rejectedSteps.add(dryStepKey(center, pos));
     return settled;
@@ -1460,7 +1460,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // GnFOst: downhill momentum can finish a surveyed descent after the guard reports a stop.
   if (stoppedAtDrop && result.player?.onGround && pos[1] < y - 1
       && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis] + (axis === 1 ? 1 : 0))
-      && await settleOnDryStep(action, pos, setTimeout, true, 8, feet, { allowNudge: false })) return true;
+      && await settleOnDryStep(action, pos, setTimeout, true, 8, surveyedFeet, { allowNudge: false })) return true;
   if (stoppedAtDrop && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
     const current = await action('observe');
     if (current?.inWorld && current.onGround && !current.inWater && !current.onFire && !current.dead
@@ -1475,7 +1475,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
         const dx = pos[0] + 0.5 - current.position.x;
         const dz = pos[2] + 0.5 - current.position.z;
         await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, jump: true, ticks: 6 });
-        const settled = await settleOnDryStep(action, pos, setTimeout, true, current.health);
+        const settled = await settleOnDryStep(action, pos, setTimeout, true, current.health, surveyedFeet);
         if (!settled) rejectedSteps.add(dryStepKey(center, pos));
         return settled;
       }
@@ -1484,7 +1484,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // cF0g1k: let a surveyed step finish falling before treating the rim as a blocked landing.
   const needsLanding = result?.reason?.startsWith('landed at y ')
     || (result?.arrived && Math.abs(result.position?.[1] - pos[1]) >= 0.9);
-  if (needsLanding && await settleOnDryStep(action, pos, setTimeout, false, 8, feet,
+  if (needsLanding && await settleOnDryStep(action, pos, setTimeout, false, 8, surveyedFeet,
     { onLanding: onDryArrival })) return true;
   // TwHOl4: momentum or a hit can carry a scout past the planned landing.
   // Replan a retreat from the new footing before resuming the old task.
