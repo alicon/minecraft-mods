@@ -6396,7 +6396,8 @@ async function moveUnderCover(action, player, plan, threats, wait) {
   const [x, y, z] = plan.floor;
   const area = await action('get_blocks', { center: [x, y + 3, z], size: [25, 11, 25], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks) return;
-  const next = planCoveredExit(area.cells, plan.floor, hazards);
+  const dug = plan.passage ?? [];
+  const next = planCoveredExit(area.cells, plan.floor, hazards, dug.length);
   if (!next) return;
   let previous = plan.floor;
   for (const landing of next.passage) {
@@ -6410,7 +6411,7 @@ async function moveUnderCover(action, player, plan, threats, wait) {
       'Could not reach the next step under cover');
     previous = landing;
   }
-  return next;
+  return { ...next, passage: [...dug, ...next.passage] };
 }
 
 async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
@@ -6473,9 +6474,9 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
       lastAdvanceAt = performance.now();
     }
     assert.ok(performance.now() - lastAdvanceAt <= 60_000, 'The Overworld clock stopped in the emergency dugout');
-    // z3Du5E: if the roof stayed guarded through dawn, try one covered route. Recheck
+    // z3Du5E: if the roof stays guarded, look for a way farther under cover. Recheck
     // the new floor and every stair with fresh observations before opening anything.
-    if (daylight && hidden.gameTime >= exitDeadline && !plan.passage && hidden.onGround && !hidden.inWater && !hidden.onFire
+    if (daylight && hidden.gameTime >= exitDeadline && hidden.onGround && !hidden.inWater && !hidden.onFire
         && threats.every(threat => threat.id != null && threat.lineOfSight === false)) {
       const next = await moveUnderCover(action, hidden, plan, threats, wait);
       if (next) {

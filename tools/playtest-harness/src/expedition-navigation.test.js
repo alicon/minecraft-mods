@@ -6642,6 +6642,17 @@ test('kuGRiP: give a newly guarded exit time to clear after reaching it under co
   assert.equal(tunnel.opened.length, 1);
 });
 
+test('1109xJ: a mob following the tunnel can leave a safe exit a few steps farther on', async () => {
+  const tunnel = { start: 24_423, opened: [], walks: [] };
+  const creeper = { id: 76, type: 'minecraft:creeper', lineOfSight: false };
+  const hazard = () => tunnel.walks.length ? 53.4 : 50.4;
+  const threats = () => [{ ...creeper, distance: Math.hypot(53.5 + tunnel.walks.length - hazard(), 3) }];
+  await verifyDugoutOpening([23_569, 24_021, 24_423, 24_824], threats,
+    () => [{ ...creeper, pos: [hazard(), 70, 1.5] }], { tunnel, reflexes: { evadeCreepers: true } });
+  assert.equal(tunnel.walks.length, 7);
+  assert.deepEqual(tunnel.opened, [[60, 69, 1]]);
+});
+
 test('a covered stair cannot stand on the passage the scout just dug', async () => {
   const { planCoveredExit } = await import('./expedition-navigation.mjs');
   const bank = [];
@@ -6666,6 +6677,8 @@ test('the covered exit needs a continuous roof, floor and dry walls, and clear s
   }
   const plan = (cells, ...others) => planCoveredExit(cells, [0, 63, 0], [[0.5, 66, 0.5], ...others]);
   assert.deepEqual(plan(terrain).floor, [8, 63, 0]);
+  assert.equal(planCoveredExit(terrain, [0, 63, 0], [[0.5, 66, 0.5]], 1), null,
+    'A mob following the player does not reset the eight-step limit');
   for (const [x, y, z] of [[2, 65, 0], [4, 62, 0], [6, 64, 1], [5, 63, -1]]) {
     const gap = terrain.filter(c => c.x !== x || c.y !== y || c.z !== z);
     assert.equal(plan(gap), null);
