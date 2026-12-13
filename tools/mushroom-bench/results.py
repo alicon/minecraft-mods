@@ -140,6 +140,10 @@ def deep_dive_failure(report):
     if not score or score.get('passed') is True:
         return None
     if score.get('measurement_valid') is not True:
+        # A completed task requires zero deaths. The native dive can still tell us why it stopped.
+        deaths, depth = score.get('player_deaths'), score.get('player_depth_below_surface')
+        if type(deaths) is int and deaths > 0 and type(depth) in (int, float) and depth > 0:
+            return 'fail-bot', 'Deep dive: the player died during the dive'
         return 'fail-harness', 'Deep dive did not witness a completed underwater task'
     if score.get('dog_drowned') is True and score.get('dog_deaths') == 1:
         return 'fail-mushroom', 'companion-drowning: Mushroom drowned during the deep dive'
