@@ -19611,3 +19611,28 @@ test('a missed landing preserves the approach already walked down the ledge (5vG
     { volume, exactTargets: [landing] }), false);
   assert.equal(rejected.size, 0);
 });
+
+test('NGKY9G: leave the line between pursuers and another bear across open ice', async () => {
+  const { giveBearsSpace } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -104.501, y: 63, z: -313.309 } };
+  const entities = [
+    { id: 834, pos: [-104.3, 63, -302.25], distance: 11.44 },
+    { id: 835, pos: [-101.76, 63, -299.92], distance: 14.03 },
+    { id: 1517, pos: [-103, 63, -326.3], distance: 12.71 },
+  ].map(entity => ({ ...entity, type: 'minecraft:polar_bear' }));
+  const cells = [];
+  for (let x = -113; x <= -105; x++) {
+    for (let z = -322; z <= -314; z++) cells.push(cell(x, 62, z, 'ice'));
+  }
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player;
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    assert.ok(args.pos[0] < -105, `Take the open ice west instead of heading north to ${args.pos}`);
+    return { arrived: true, position: args.pos };
+  };
+  assert.equal(await giveBearsSpace(action, player, [], new Set(), undefined, entities), true);
+});
