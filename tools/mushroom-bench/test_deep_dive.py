@@ -37,3 +37,17 @@ class DeepDiveTest(unittest.TestCase):
             write_json(report / 'deep-dive-native.json', {'measurement_valid': True, 'passed': True,
                        'dog_dived': False, 'dog_drowned': False, 'dog_deaths': 0, 'dog_regrouped': True})
             self.assertIsNone(deep_dive_failure(report))
+
+    def test_a_native_diver_death_explains_an_incomplete_dive(self):
+        with TemporaryDirectory() as directory:
+            report = Path(directory)
+            path = report / 'deep-dive-native.json'
+            score = {'profile': 'currents', 'measurement_valid': False, 'passed': False,
+                     'player_depth_below_surface': 34.0, 'player_deaths': 1, 'player_returned': False}
+            write_json(path, score)
+            self.assertEqual(deep_dive_failure(report), ('fail-bot', 'Deep dive: the player died during the dive'))
+            for missing in ({'player_deaths': 0}, {'player_deaths': True}, {'player_deaths': '1'},
+                            {'player_depth_below_surface': 0}, {'player_depth_below_surface': None}):
+                with self.subTest(missing):
+                    write_json(path, {**score, **missing})
+                    self.assertEqual(deep_dive_failure(report)[0], 'fail-harness')
