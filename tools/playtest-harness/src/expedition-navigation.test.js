@@ -21692,3 +21692,32 @@ test('51qdH2: keep scouting west after climbing out of the bamboo hollow', async
   await gatherWool(action, async () => false, undefined, undefined, undefined, history);
   assert.deepEqual(next, west);
 });
+
+test('1HiiuJ: call a nearby Mushroom with food before walking back to him', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [36.66, 125, -37.34], distance: 6.66, health: 12,
+    sitting: false, sleeping: false };
+  const meat = { id: 'minecraft:mutton', slot: 3, count: 6 };
+  for (const available of [true, false]) {
+    let reunited = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, health: 20, food: 20, dimension: 'minecraft:overworld',
+          position: { x: 33.03, y: 125, z: -31.76 }, onGround: true, threats: [] };
+        case 'get_entities': return { entities: [reunited ? { ...dog, pos: [33.65, 125, -32.65], distance: 1.1 } : dog] };
+        case 'get_inventory': return { slots: available ? [meat] : [], selectedSlot: reunited ? 3 : 0,
+          mainHand: reunited ? meat : undefined };
+        case 'select_slot':
+          assert.equal(args.slot, meat.slot);
+          reunited = true;
+          return { selectedSlot: 3, mainHand: meat };
+        default: assert.fail(name);
+      }
+    };
+    action.followMovingCompanion = async () => {
+      assert.ok(!available, 'walked back before showing the mutton');
+      reunited = true;
+    };
+    assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).distance, 1.1);
+  }
+});
