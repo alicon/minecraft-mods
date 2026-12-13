@@ -38,6 +38,10 @@ final class ExpeditionHazardProbe {
 				var owner = Objects.requireNonNull(mc.getPlayerList().getPlayer(ownerId));
 				return owner.blockPosition().atY(170);
 			});
+			if ("cover".equals(System.getenv("MUSHROOM_EXPEDITION_HAZARD_PROBE"))) {
+				probeCover(context, server, ownerId, origin, status);
+				return;
+			}
 			if ("escape".equals(System.getenv("MUSHROOM_EXPEDITION_HAZARD_PROBE"))) {
 				probeEscape(context, server, ownerId, origin, status);
 				return;
@@ -140,6 +144,52 @@ final class ExpeditionHazardProbe {
 			}
 			return false;
 		});
+	}
+
+	// tz2kvy: the same nearby creeper should trigger flight only after the wall comes down.
+	private static void probeCover(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			BlockPos origin, Path status) throws IOException {
+		var wall = origin.south();
+		int id = server.computeOnServer(mc -> {
+			var owner = Objects.requireNonNull(mc.getPlayerList().getPlayer(ownerId));
+			var level = owner.level();
+			for (int z = -10; z <= 5; z += 5) basin(owner, origin.south(z), Blocks.AIR, 1);
+			level.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+			level.setBlockAndUpdate(wall.above(), Blocks.STONE.defaultBlockState());
+			teleport(owner, origin);
+			var creeper = Objects.requireNonNull(EntityType.CREEPER.create(level, EntitySpawnReason.TRIGGERED));
+			creeper.setNoAi(true);
+			creeper.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 3.5);
+			if (!level.addFreshEntity(creeper)) throw new AssertionError("Missing creeper");
+			return creeper.getId();
+		});
+		context.waitFor(client -> client.player.onGround() && client.level.getEntity(id) != null);
+		Files.writeString(status, "ready");
+		context.waitTicks(30);
+		context.takeScreenshot("expedition-survival-cover");
+		if (!context.computeOnClient(client -> client.player.blockPosition().equals(origin)
+				&& !client.player.hasLineOfSight(client.level.getEntity(id)))) {
+			throw new AssertionError("Fled a silent creeper behind stone");
+		}
+		server.runOnServer(mc -> {
+			var level = mc.getPlayerList().getPlayer(ownerId).level();
+			level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
+			level.setBlockAndUpdate(wall.above(), Blocks.AIR.defaultBlockState());
+		});
+		context.waitTicks(20);
+		context.takeScreenshot("expedition-survival-cover-open");
+		if (!context.computeOnClient(client -> client.player.getZ() < origin.getZ() - 1)) {
+			throw new AssertionError("Did not retreat from the exposed creeper");
+		}
+		Files.writeString(status.resolveSibling("cover-retreat"), "verified");
+		for (int tick = 0; tick < 100; tick++) {
+			if ("finished".equals(Files.readString(status))) {
+				System.out.println("Expedition native cover passed: stayed behind stone and fled after it opened");
+				return;
+			}
+			context.waitTicks(1);
+		}
+		throw new AssertionError("The controller did not see the retreat");
 	}
 
 	// gWWcHi: an unrelated nearby mob must not cancel a committed escape from magic damage.

@@ -19624,6 +19624,32 @@ test('clear a leaf over a checked drop only with a dry way onward (aCSOjN)', asy
   assert.deepEqual(cuts, [[23, 82, 206]]);
 });
 
+test('40vmkl: clear jump headroom before retracing a scouting climb', async () => {
+  const { exitObstruction } = await import('./expedition-navigation.mjs');
+  const here = [73, 69, 116];
+  const step = cell(73, 69, 117, 'grass_block');
+  const above = cell(73, 71, 116, 'spruce_leaves');
+  const ahead = cell(73, 71, 117, 'spruce_leaves');
+  const opening = cells => exitObstruction(cells, here, undefined, { toward: [54, 64, 151] });
+  assert.deepEqual(opening([step, above, ahead]), [73, 71, 116]);
+  assert.deepEqual(opening([step, ahead]), [73, 71, 117]);
+  assert.equal(opening([step, above, cell(73, 71, 117, 'stone')]), null);
+  assert.equal(opening([above, ahead]), null);
+
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, position: { x: 73.61, y: 69, z: 116.5 }, onGround: true, health: 20 };
+  const cells = [step, above, ahead, cell(72, 68, 116, 'grass_block'), cell(73, 68, 116, 'grass_block')];
+  const inputs = [];
+  await stepOut(async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'look') return {};
+    inputs.push([name, args.pos]);
+    return { broken: true, arrived: true };
+  }, player, [[72, 69, 116], here], undefined, 'grass', new Set(), undefined, undefined, 90,
+  { volume: { cells }, preferPasture: true });
+  assert.deepEqual(inputs, [['break_block', [73, 71, 116]]]);
+});
+
 test('UBTLOJ: clear a supported step toward a sighting before retracing the same trail', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const here = [28, 124, 2];
@@ -21693,28 +21719,31 @@ test('51qdH2: keep scouting west after climbing out of the bamboo hollow', async
   assert.deepEqual(next, west);
 });
 
-test('40vmkl: clear jump headroom before retracing a scouting climb', async () => {
-  const { exitObstruction } = await import('./expedition-navigation.mjs');
-  const here = [73, 69, 116];
-  const step = cell(73, 69, 117, 'grass_block');
-  const above = cell(73, 71, 116, 'spruce_leaves');
-  const ahead = cell(73, 71, 117, 'spruce_leaves');
-  const opening = cells => exitObstruction(cells, here, undefined, { toward: [54, 64, 151] });
-  assert.deepEqual(opening([step, above, ahead]), [73, 71, 116]);
-  assert.deepEqual(opening([step, ahead]), [73, 71, 117]);
-  assert.equal(opening([step, above, cell(73, 71, 117, 'stone')]), null);
-  assert.equal(opening([above, ahead]), null);
-
-  const { stepOut } = await import('./expedition-home.mjs');
-  const player = { inWorld: true, position: { x: 73.61, y: 69, z: 116.5 }, onGround: true, health: 20 };
-  const cells = [step, above, ahead, cell(72, 68, 116, 'grass_block'), cell(73, 68, 116, 'grass_block')];
-  const inputs = [];
-  await stepOut(async (name, args) => {
-    if (name === 'observe') return player;
-    if (name === 'look') return {};
-    inputs.push([name, args.pos]);
-    return { broken: true, arrived: true };
-  }, player, [[72, 69, 116], here], undefined, 'grass', new Set(), undefined, undefined, 90,
-  { volume: { cells }, preferPasture: true });
-  assert.deepEqual(inputs, [['break_block', [73, 71, 116]]]);
+test('1HiiuJ: call a nearby Mushroom with food before walking back to him', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [36.66, 125, -37.34], distance: 6.66, health: 12,
+    sitting: false, sleeping: false };
+  const meat = { id: 'minecraft:mutton', slot: 3, count: 6 };
+  for (const available of [true, false]) {
+    let reunited = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, health: 20, food: 20, dimension: 'minecraft:overworld',
+          position: { x: 33.03, y: 125, z: -31.76 }, onGround: true, threats: [] };
+        case 'get_entities': return { entities: [reunited ? { ...dog, pos: [33.65, 125, -32.65], distance: 1.1 } : dog] };
+        case 'get_inventory': return { slots: available ? [meat] : [], selectedSlot: reunited ? 3 : 0,
+          mainHand: reunited ? meat : undefined };
+        case 'select_slot':
+          assert.equal(args.slot, meat.slot);
+          reunited = true;
+          return { selectedSlot: 3, mainHand: meat };
+        default: assert.fail(name);
+      }
+    };
+    action.followMovingCompanion = async () => {
+      assert.ok(!available, 'walked back before showing the mutton');
+      reunited = true;
+    };
+    assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).distance, 1.1);
+  }
 });
