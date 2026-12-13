@@ -1123,6 +1123,22 @@ test('the timber scout follows a dry detour around a ravine to the oak (cDF6XT)'
   assert.deepEqual(next, [32, 81, -42]);
 });
 
+test('S0x2kB: stay outside the cave on the way to the distant oak', { timeout: 25_000 }, async t => {
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -15.5, y: 60, z: -47.5 }, yaw: -180, food: 20,
+    replayedLandings: [[-18, 60, -48], [-18, 60, -51]],
+    cells: [
+      { x: -18, y: 59, z: -51, b: 'minecraft:grass_block' },
+      ...[-19, -20, -21].map(x => ({ x, y: 58, z: -51, b: 'minecraft:stone' })),
+      { x: -22, y: 57, z: -51, b: 'minecraft:stone' },
+      { x: -22, y: 61, z: -51, b: 'minecraft:dirt' },
+      ...[-21, -22].map(x => ({ x, y: 62, z: -51, b: 'minecraft:grass_block' })),
+    ],
+    oak: [-61, 74, -86],
+  });
+  assert.deepEqual(step, [-20, 59, -51]);
+});
+
 test('S0x2kB: stay outside when the direct route to a higher tree enters a cave', { timeout: 25_000 }, async t => {
   const grass = (x, y, z) => ({ x, y, z, b: 'minecraft:grass_block' });
   const trail = Array.from({ length: 9 }, (_, i) => grass(-18 - i, 59 - Math.min(i, 1), -51));
