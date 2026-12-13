@@ -51,12 +51,21 @@ test('ZCCpr1: the strip miner steps into reach for Stay and returns to the entra
   assert.equal(sitting, true);
 });
 
-test('MfU089: call Mushroom into camp before asking him to stay', async () => {
+test('MfU089: call Mushroom into camp before asking him to stay', () =>
+  checkRecall([0, -44, 0], { x: 0.3449164926142532, y: -44, z: 0.5700038488449946 },
+    { pos: [-2.63, -44, 3.56], distance: 4.22 }, [{ pos: [-1.5, -44, 2.5], distance: 2.67 }]));
+
+test('D5499F: keep showing food through a brief crossing of the camp boundary', () => {
+  const outside = { pos: [0.56, 70, -18.98], distance: 4.01 };
+  return checkRecall([0, 72, -16], { x: 0.5, y: 72, z: -15.5 }, outside, [
+    { pos: [0.56, 70.07, -18.98], distance: 3.98 }, outside, { pos: [0.5, 72, -17.5], distance: 2 },
+  ]);
+});
+
+async function checkRecall(camp, position, start, samples) {
   const { runStripMining } = await import('./expedition-strip-mining.mjs');
-  const camp = [0, -44, 0];
-  const position = { x: 0.3449164926142532, y: -44, z: 0.5700038488449946 };
-  const original = { id: 190, uuid: 'original', health: 12, pos: [-2.63, -44, 3.56],
-    distance: 4.22, sleeping: false, recentlyHurt: false, sitting: false };
+  const original = { id: 190, uuid: 'original', health: 12, ...start,
+    sleeping: false, recentlyHurt: false, sitting: false };
   const food = { id: 'minecraft:cooked_beef', slot: 1, count: 36 };
   const readyToMine = new Error('The mine setup continued after Stay');
   let dog = original;
@@ -65,7 +74,7 @@ test('MfU089: call Mushroom into camp before asking him to stay', async () => {
   const action = async (name, args) => {
     switch (name) {
       case 'get_entities':
-        if (selectedSlot === food.slot) dog = { ...dog, pos: [-1.5, -44, 2.5], distance: 2.67 };
+        if (selectedSlot === food.slot) dog = { ...dog, ...samples.shift() };
         return { entities: [dog] };
       case 'get_inventory':
         if (dog.sitting) throw readyToMine;
@@ -79,7 +88,7 @@ test('MfU089: call Mushroom into camp before asking him to stay', async () => {
       case 'get_blocks': return { cells: [] };
       case 'look':
         assert.equal(args.entityId, dog.id);
-        aimed = true;
+        aimed = dog.distance < 3;
         return {};
       case 'interact_entity':
         assert.equal(args.entityId, original.id);
@@ -93,4 +102,4 @@ test('MfU089: call Mushroom into camp before asking him to stay', async () => {
   await assert.rejects(runStripMining(action, { camp, dog: original.uuid, targetY: -48, profile: 'iron-rung' },
     async () => {}, async () => {}), error => error === readyToMine);
   assert.equal(dog.sitting, true);
-});
+}
