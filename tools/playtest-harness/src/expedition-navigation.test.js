@@ -5955,7 +5955,7 @@ test('bR8PmR: a wool scout takes a side route when its dry backtrack starts osci
 
 test('a wool scout leaves a dry walking loop by crossing to surveyed new ground', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
-  const shore = [-4, -3, -2, 29, 30].map(x => cell(x, 62, 0, 'grass_block'));
+  const shore = [-4, -3, -2, 29, 30, 31, 32].map(x => cell(x, 62, 0, 'grass_block'));
   const water = Array.from({ length: 30 }, (_, index) => cell(index - 1, 62, 0, 'water'));
   const terrain = [...shore, ...water];
   const trail = Array.from({ length: 8 }, (_, index) => [-3 - index % 2, 63, 0]);
