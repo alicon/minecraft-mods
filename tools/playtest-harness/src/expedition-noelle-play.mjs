@@ -372,7 +372,14 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
   // zfafzV: finish a run together before Noelle takes off again.
-  const waitAtFinish = seconds => cameAlong(action, uuid, { wait, seconds, near: 4, confirmations: 2 });
+  const waitAtFinish = seconds => cameAlong(action, uuid, {
+    wait, seconds, near: 4, confirmations: 2,
+    // j79KVE: if he stops closing the gap, call him once. Keep waiting even without a treat.
+    onStall: async () => {
+      if (await showCompanionRecallFood(action)) log('Calling Mushroom back to the finish with a treat');
+      return true;
+    },
+  });
   let playTrail;
   const repeatPats = async (target, minimumPause, randomPause) => {
     const retries = 4;

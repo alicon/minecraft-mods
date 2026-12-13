@@ -687,6 +687,35 @@ test('zfafzV: wait for Mushroom to find Noelle before running home from hide and
   assert.deepEqual(state.walks[6], [0, 64, 0]);
 });
 
+test('j79KVE: call Mushroom back with food when he circles away from the finish', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const food = { id: 'minecraft:mutton', count: 6, slot: 3 };
+  const gaps = [11.91, 10.53, 6.33, 10.39, 10.39];
+  let shown = 0;
+  let close = 0;
+  const play = async (name, args) => {
+    if (state.walks.length === 6) {
+      if (name === 'get_entities') {
+        const distance = shown ? 3 : gaps.shift() ?? 10.39;
+        if (shown) close++;
+        return { entities: [{ uuid: UUID, pos: [30 + distance, 64, -7], distance, health: 12 }] };
+      }
+      if (name === 'get_inventory') return { slots: [food], selectedSlot: shown ? food.slot : 0, mainHand: shown ? food : undefined };
+      if (name === 'select_slot') {
+        assert.equal(args.slot, food.slot);
+        assert.equal(gaps.length, 0, 'give Mushroom a chance to come back on his own');
+        shown++;
+        return { mainHand: food, selectedSlot: food.slot, slots: [food] };
+      }
+      if (name === 'go_to') assert.equal(close, 2, 'wait for two close sightings before going home');
+    }
+    return action(name, args);
+  };
+  assert.ok(await playLikeNoelle(play, UUID, [0, 64, 0], 'zigzag-run', helpers));
+  assert.equal(shown, 1);
+});
+
 test('RDu2v1: meet Mushroom at the water’s edge before running all the way home', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
