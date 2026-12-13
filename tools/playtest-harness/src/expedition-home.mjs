@@ -5689,7 +5689,7 @@ async function uncoverObservedStone(action, player, bed, volume, stone, protecte
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false, onQuarryStairs = false, guardExposures = false, chooseMiningTarget, interruptedDigs } = {}) {
+  { uncoverShallowStone = false, stairs, saveQuarry, guardExposures = false, chooseMiningTarget, interruptedDigs } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
@@ -5703,7 +5703,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     const pos = [x, y, z];
     const key = pos.join(',');
     // KSrHP6: Leave deeper stone for the next stair so its drop stays within pickup reach.
-    if (onQuarryStairs && !withinPickupDepth(py, y)) return [];
+    if (stairs?.length && !withinPickupDepth(py, y)) return [];
     if (!wanted.has(b) || alreadyMined.has(key) || protectedGround.has(key)
         || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
           || isWaterColumnBlock(hazard.b) && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
@@ -5765,8 +5765,20 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     alreadyMined.add(String(minedAt));
     const { entities } = await action('get_entities', { type: 'item', radius: 6 });
     const nearbyDrops = entities.filter(entity => drops.has(entity.item?.id));
+    let previous = player;
     for (const item of nearbyDrops) {
       await collectMineDrop(action, item, bed, protectedGround);
+      if (!stairs?.length) continue;
+      // R0y3cw: The item walker can report arrival mid-jump. A step down for a drop is part of the way out.
+      const settled = await settledQuarryPlayer(action, await action('observe'));
+      if (!settled) break;
+      const start = strongholdFeet(previous);
+      const landing = strongholdFeet(settled);
+      if (previous.onGround && !previous.inWater && start[1] === landing[1] + 1) {
+        rememberQuarryStep(stairs, protectedGround, start, landing);
+        await saveQuarry?.(stairs, landing);
+      }
+      previous = settled;
     }
     // Reaching a fresh drop can precede the game's pickup delay.
     const pickupChecks = nearbyDrops.length ? 4 : 1;
@@ -5852,14 +5864,24 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
   return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
 }
 
-export async function descendQuarry(action, player, bed, stairs, protectedGround, route) {
+function rememberQuarryStep(stairs, protectedGround, start, landing) {
+  for (const [x, y, z] of [start, landing]) protectedGround.add([x, y - 1, z].join(','));
+  stairs.push(start);
+}
+
+async function settledQuarryPlayer(action, player) {
   // Collecting a nearby ore drop can leave the native player in a jump.
   // Survey the landing they actually settle on before abandoning the shaft.
   for (let attempt = 0; attempt < 8 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; attempt++) {
     await setTimeout(125);
     player = await action('observe');
   }
-  if (!player?.onGround || player.dead || player.inWater || player.health < 8) return 'unavailable';
+  return player?.inWorld && player.onGround && !player.dead && !player.inWater && player.health >= 8 ? player : null;
+}
+
+export async function descendQuarry(action, player, bed, stairs, protectedGround, route) {
+  player = await settledQuarryPlayer(action, player);
+  if (!player) return 'unavailable';
   // WhdZGU: measure a single stair from the top of the path so the player can climb back out.
   const start = strongholdFeet(player);
   const size = route?.preferIron ? [11, 9, 11] : [7, route?.masonry ? 9 : 7, 7];
@@ -5896,9 +5918,7 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
     opened = true;
   }
   if (!await reachQuarryLanding(action, step.landing, start[1] - ty, route?.masonry)) return 'blocked';
-  const [x, y, z] = start;
-  for (const support of [[x, y - 1, z], [tx, ty - 1, tz]]) protectedGround.add(support.join(','));
-  stairs.push(start);
+  rememberQuarryStep(stairs, protectedGround, start, step.landing);
   return step.landing;
 }
 
@@ -8001,7 +8021,7 @@ async function quarryStoneKit(playerAction, craft, camp,
       await hold(action, miningPick.id);
     }
     if (await mineVisible(action, bed, mined, ore, drops, protectedGround,
-      { uncoverShallowStone: true, onQuarryStairs: stairs.length > 0, chooseMiningTarget })) {
+      { uncoverShallowStone: true, stairs, chooseMiningTarget })) {
       progressing = true;
       missedStone = 0;
       continue;
@@ -8473,7 +8493,11 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
     if (usable) {
       const before = mined.size;
       const collected = await mineVisible(action, bed, mined, wanted, drops, protectedGround,
-        { chooseMiningTarget: policy.chooseMiningTarget });
+        { chooseMiningTarget: policy.chooseMiningTarget, stairs,
+          saveQuarry: async (steps, landing) => {
+            quarryLanding = landing;
+            await policy.saveQuarry?.(steps, landing);
+          } });
       if (collected) lastProgress = attempt + 1;
       if (collected || (stairs.length && mined.size > before)) {
         // A broken ore block can open a route to its drop on the next scan.
