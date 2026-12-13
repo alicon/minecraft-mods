@@ -168,7 +168,9 @@ export async function walkEndCampStep(action, from, waypoint, ahead = []) {
   // we landed. Only finish that step if the surveyed footing still applies.
   if (attacker !== undefined || moved?.reason?.startsWith('interrupted: took damage')) {
     const remaining = [waypoint, ...ahead];
-    let player = await observeAfterLanding(action, first);
+    // 8vH8aS: the hit can arrive one tick before knockback lifts our feet.
+    // Start the landing check with the next observation.
+    let player = await observeAfterLanding(action);
     // rVFtDM, tvWl3A: an Enderman can keep hitting us down the whole flight.
     // Shake the attacker off and recover the water before moving on.
     if (attacker !== undefined && player?.inWorld && player.dimension === END && !player.dead
