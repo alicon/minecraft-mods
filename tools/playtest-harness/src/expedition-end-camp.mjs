@@ -2,6 +2,8 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dismantleCrystalPillar } from './expedition-end-cage.mjs';
+import { endermanThatHit, enterEndermanRefuge } from './expedition-end-crystals.mjs';
+import { refillEndBucket } from './expedition-end-water.mjs';
 import { MAT, markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hold, observeAfterLanding, pillarUp, settleOnDryStep } from './expedition-home.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
@@ -140,24 +142,66 @@ async function occupiedCamp(action, dog, { shelter, mat }) {
     hasDrySupport(at(pos, -1)) && !at(pos, 1) && hasDrySupport(at(pos, 2) ?? at(pos, 3)));
 }
 
-export async function walkEndCampStep(action, from, waypoint) {
+// GEjkHI, QOC7AT: runoff can carry us down the stairs. Our boots
+// can dry out a few ticks before the next landing clears.
+async function waitForDryApproach(action, route) {
+  const steps = new Set(route.map(String));
+  for (let check = 0; check < 24; check++) {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dimension !== END || player.dead || player.onFire || player.health < 12) return;
+    if (!player.inWater && player.onGround) {
+      const { x, y, z } = player.position;
+      const area = await action('get_blocks', { center: tile([x, y, z]), size: [15, 9, 15], format: 'json' });
+      if (!area?.cells || area.stats?.unloadedChunks) return;
+      if (!area.cells.some(({ x, y, z, b }) => b === 'minecraft:water' && steps.has(String([x, y, z])))) return player;
+    }
+    await setTimeout(125);
+  }
+}
+
+export async function walkEndCampStep(action, from, waypoint, ahead = []) {
   const walk = () => action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 40 });
   let moved = await walk();
+  const first = await action('observe');
+  const attacker = endermanThatHit({ events: [moved?.reason, ...(first?.events ?? [])] });
   // xIIO9O, BsaOHK: a hit can cancel a step just as it starts. Check where
   // we landed. Only finish that step if the surveyed footing still applies.
-  if (!moved?.arrived && moved?.reason?.startsWith('interrupted: took damage')) {
-    const player = await observeAfterLanding(action);
+  if (attacker !== undefined || moved?.reason?.startsWith('interrupted: took damage')) {
+    const remaining = [waypoint, ...ahead];
+    let player = await observeAfterLanding(action, first);
+    // rVFtDM, tvWl3A: an Enderman can keep hitting us down the whole flight.
+    // Shake the attacker off and recover the water before moving on.
+    if (attacker !== undefined && player?.inWorld && player.dimension === END && !player.dead
+        && player.onGround && !player.inWater
+        && player.threats?.some(mob => mob.id === attacker && mob.distance < 4 && mob.lineOfSight !== false)
+        && await enterEndermanRefuge(action, player, { pourOnly: true })) {
+      await setTimeout(500);
+      await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
+      player = await waitForDryApproach(action, remaining);
+    }
     assert.ok(player?.inWorld && player.dimension === END && !player.dead && player.onGround
       && !player.inWater && !player.onFire && player.health >= 12, 'The lower End camp approach became unsafe');
     const landed = tile([player.position.x, player.position.y, player.position.z]);
-    if (String(landed) === String(from)) moved = await walk();
-    else moved = { ...moved, position: landed };
+    const reached = remaining.find(step => close(step, landed) === 0);
+    if (reached) {
+      waypoint = reached;
+      moved = { ...moved, arrived: false, position: landed };
+    } else {
+      // m6fIWN: runoff can also leave us beside a later step. Rejoin
+      // with one level step onto known footing, never across a gap.
+      if (close(landed, from) !== 0) {
+        waypoint = remaining.find(step => step[1] === landed[1] && close(step, landed) === 1);
+        assert.ok(waypoint, 'Knockback left the surveyed lower End camp route');
+      }
+      moved = await walk();
+    }
   }
   const stoppedOnTile = Array.isArray(moved?.position) && String(tile(moved.position)) === String(waypoint);
   assert.ok((moved?.arrived || stoppedOnTile) && await settleOnDryStep(action, waypoint, setTimeout, !moved?.arrived, 12),
     `Could not reach the lower End camp step at ${waypoint}: ${moved?.reason ?? 'landing unverified'}`);
   const view = await action('observe');
   assert.ok(view.dimension === END && !view.onFire, 'The player became unsafe on the lower End camp approach');
+  return waypoint;
 }
 
 export async function shelterAtEndArrival(action, uuid, report, saved) {
@@ -252,9 +296,9 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
         inPlace: true, confirmSitChange: true,
       }))) {
         let from = owner;
-        for (const waypoint of route) {
-          await walkEndCampStep(action, from, waypoint);
-          from = waypoint;
+        for (let step = 0; step < route.length; step++) {
+          from = await walkEndCampStep(action, from, route[step], route.slice(step + 1));
+          step = route.indexOf(from, step);
         }
         const destination = route.at(-1);
         let followed;
