@@ -598,7 +598,7 @@ export function scoutingDescent(cells, [x, y, z], toward, rejected = new Set()) 
 }
 
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
-  { allowCeiling = false, allowHandRock = false, canopyStep = false, protectedGround } = {}) {
+  { allowCeiling = false, allowHandRock = false, canopyStep = false, protectedGround, approachSurvey } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   // j8n7rA: solid terracotta can support a scouting stair and be cut for headroom like stone.
@@ -634,6 +634,27 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
     if (exposed(tx, tz, [y, y + 1, y + 2, y + 3])) continue;
     candidates.push({ landing, clear: [...ceiling, ...clear.map(height => [tx, height, tz])] });
+  }
+  // K78JEA: a low overhang can hide the first stair around a corner.
+  if (!candidates.length && approachSurvey && !approachSurvey.stats?.unloadedChunks) {
+    for (const [dx, dz] of CARDINAL) {
+      const tx = x + dx;
+      const tz = z + dz;
+      const landing = [tx, y, tz];
+      if (rejected.has(String(landing)) || !hasDrySupport(at(tx, y - 1, tz)) || !gap(at(tx, y, tz))
+          || !/^minecraft:(?:dirt|grass_block)$/.test(at(tx, y + 1, tz))
+          || !gap(at(tx, y + 2, tz)) || exposed(tx, tz, [y, y + 1, y + 2])) continue;
+      const clear = [[tx, y + 1, tz]];
+      const opened = approachSurvey.cells.filter(b => b.x !== tx || b.y !== y + 1 || b.z !== tz);
+      const stair = uphillScoutingStep(opened, landing, toward, rejected);
+      if (!stair) continue;
+      const cuts = new Set(stair.clear.map(String));
+      const beyond = opened.filter(b => !cuts.has(String([b.x, b.y, b.z])));
+      if (dryWaypoint(beyond, stair.landing, [], toward, 'elevation', new Set(), undefined, undefined, {
+        survey: approachSurvey, minimumRange: 3,
+        acceptEndpoint: tile => tile[1] > y + 1 && distance(tile, toward) < distance(landing, toward),
+      })) return { landing, clear, stair: stair.landing };
+    }
   }
   return candidates.sort((a, b) => distance(a.landing, toward) - distance(b.landing, toward)
     || a.clear.length - b.clear.length)[0] ?? null;

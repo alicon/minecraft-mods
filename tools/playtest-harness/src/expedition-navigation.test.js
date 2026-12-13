@@ -5084,6 +5084,54 @@ test('the wool scout clears one block when a repeated ledge has no other dry exi
     error => error === reachedStep);
 });
 
+test('K78JEA: clear the approach to an uphill step before turning back along a ravine', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [154, 63, 45];
+  const trail = [[144, 63, 45], start];
+  const flock = [141, 69, 60];
+  const cells = [
+    ...Array.from({ length: 11 }, (_, i) => cell(145 + i, 62, 45)),
+    cell(155, 63, 45, 'short_grass'), cell(155, 64, 45), cell(155, 62, 44, 'water'),
+    cell(155, 63, 46, 'dirt'), cell(155, 64, 46, 'dirt'), cell(155, 65, 46),
+    cell(154, 64, 46), cell(153, 64, 46), cell(153, 65, 47), cell(153, 66, 48),
+    cell(153, 67, 49), cell(153, 67, 50),
+  ];
+  const { uphillScoutingStep } = await import('./expedition-navigation.mjs');
+  const plan = terrain => uphillScoutingStep(terrain, start, flock, new Set(), { approachSurvey: { cells: terrain } });
+  assert.equal(plan(cells.filter(b => b.x !== 155 || b.y !== 62 || b.z !== 45)), null, 'missing floor');
+  assert.equal(plan([...cells, cell(155, 64, 44, 'water')]), null, 'water behind the cut');
+  assert.equal(plan(cells.filter(b => b.x !== 153)), null, 'no uphill route beyond the stair');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+    position: { x: 154.7, y: 63, z: 45.5 } };
+  const cuts = [];
+  const walks = [];
+  const at = pos => cells.findIndex(({ x, y, z }) => String([x, y, z]) === String(pos));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: [...cells] };
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return player;
+      case 'look': player.crosshair = { pos: args.at, block: cells[at(args.at)]?.b }; return {};
+      case 'break_block':
+        assert.ok(at(args.pos) >= 0);
+        cells.splice(at(args.pos), 1);
+        cuts.push(args.pos);
+        return { broken: true };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        walks.push(args.pos);
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(player.position), player: { onGround: true } };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await stepOut(action, player, trail, flock, 'elevation', new Set(),
+    undefined, undefined, 90, { rejectedClimbs: new Set() }));
+  assert.deepEqual(walks, [[155, 63, 45], [155, 64, 46]]);
+  assert.deepEqual(cuts, [[155, 64, 45], [155, 64, 46], [155, 65, 46]]);
+});
+
 test('the wool scout cuts a step before retracing a level ledge toward higher sheep (qDPykT)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const trail = [[4, 96, -11], [4, 96, -16]];
