@@ -11,7 +11,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  dugoutStone, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
+  dugoutStone, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -1193,18 +1193,21 @@ async function clearBlockingPlant(action, result, target, view, feetY) {
 }
 
 // eKICcJ: take fuel from an exposed face beside the walk, leaving the floor intact.
-function torchCoalFaces([x, y, z], volume) {
+function torchCoalFaces([x, y, z], volume, steps) {
   if (volume.stats?.unloadedChunks) return [];
   const faces = [];
   for (const ore of volume.cells) {
-    if (Math.abs(ore.y - y) > 1 || Math.abs(ore.x - x) + Math.abs(ore.z - z) > 3
+    if (Math.abs(ore.y - y) > 1 || Math.abs(ore.x - x) + Math.abs(ore.z - z) > steps + 1
         || !/^minecraft:(?:deepslate_)?coal_ore$/.test(ore.b)) continue;
     const pos = [ore.x, ore.y, ore.z];
     const opening = volume.cells.filter(cell => cell !== ore && Math.abs(cell.x - ore.x) <= 1
       && Math.abs(cell.z - ore.z) <= 1 && Math.abs(cell.y - ore.y) <= 1);
     // SARAuu: a solid block over the coal prevents entry, but we can pick it up from beside the wall.
     const ceiling = opening.find(c => c.x === ore.x && c.y === ore.y + 1 && c.z === ore.z && quarryBlock(c.b));
-    if (!quarryLandingIsClear(opening.filter(c => c !== ceiling), pos)
+    // A diagonal gravel bank shares no face with the cut. Keep the full liquid and fire margin.
+    const exposed = opening.filter(c => c !== ceiling && (c.x === ore.x || c.z === ore.z
+      || !/^minecraft:(?:sand|red_sand|gravel)$/.test(c.b)));
+    if (!quarryLandingIsClear(exposed, pos)
         || opening.some(cell => /:(?:fire|soul_fire)$/.test(cell.b))) continue;
     faces.push({ ore, pos, ceiling });
   }
@@ -1262,7 +1265,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
   if (web && await cutCobweb(action, [web.x, web.y, web.z])) return true;
-  const coal = needTorchCoal ? torchCoalFaces(center, volume) : [];
+  // 5oWhEa: if we're scouting freely, spend one ordinary walk on fuel before dark.
+  const coalSteps = destination ? 2 : MAX_WALK_SEGMENT;
+  const coal = needTorchCoal ? torchCoalFaces(center, volume, coalSteps) : [];
   const besideCoal = ([x, y, z]) => coal.find(({ ore }) => ore.y === y && Math.abs(ore.x - x) + Math.abs(ore.z - z) === 1);
   const adjacentCoal = besideCoal(center);
   if (adjacentCoal && await takeTorchCoal(action, adjacentCoal)) return true;
@@ -1349,11 +1354,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
       else routeFooting = footing;
     }
   }
-  // r67aTY: walk up to a safe coal face within two steps. Check the ore again from there.
+  // r67aTY: check the ore again after approaching on dry footing.
   if (!pos && !avoid && !scoutBears.length && !adjacentCoal && coal.length) {
-    const approach = { ...footing, searchSteps: 2, maxDrop: 1, avoidCanopy: true,
-      acceptEndpoint: step => besideCoal(step) && !visited.some(tile => String(tile) === String(step)) };
-    pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, undefined, undefined, approach);
+    const stands = coal.flatMap(({ ore: { x, y, z } }) =>
+      [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]])
+      .filter(step => !visited.some(tile => String(tile) === String(step)));
+    const approach = { ...footing, searchSteps: coalSteps, maxDrop: 1, avoidCanopy: true };
+    pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, undefined, stands, approach);
     if (pos) routeFooting = approach;
   }
   if (!pos && avoidReversal) {
@@ -2442,6 +2449,8 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
       if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)
           || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
             { exactTargets: [tile], longDryRoute: true })) break;
+      // 51qdH2: remember the footing we walked off so scouting won't immediately retrace the climb.
+      searched?.push(expected);
       expected = tile;
     }
     if (canopyRoute && expected === canopyRoute.at(-1)) {
@@ -2875,13 +2884,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
     }
+    const horizontalDistance = ([x, , z]) => Math.hypot(x - player.position.x, z - player.position.z);
     const canPursue = (entity, maxHeightDifference) => {
-      const [x, y, z] = entity.pos;
-      const heightGap = Math.abs(y - player.position.y);
-      const horizontalDistance = Math.hypot(x - player.position.x, z - player.position.z);
+      const heightGap = Math.abs(entity.pos[1] - player.position.y);
       // VFu9Yr: the hill can get steeper as we close in. Let the dry route
       // planner find a climb. Keep the drop limit for animals below a cliff.
-      if (player.position.y - y > Math.max(maxHeightDifference, horizontalDistance)) return false;
+      if (player.position.y - entity.pos[1] > Math.max(maxHeightDifference, horizontalDistance(entity.pos))) return false;
       // OCEhid, 82i1VU: a much closer approach earns a retry, even right after a missed chase.
       const closer = distance => distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, distance / 3);
       const tried = triedAnimals.get(entity.id);
@@ -2956,7 +2964,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (food && (!sheep || food.distance + (urgent ? 0 : 5) < sheep.distance)) target = food;
     }
     if (target?.id !== pursuit?.id) pursuit = undefined;
-    if (target?.distance <= LIVESTOCK_HUNT_RANGE) {
+    // oO7LaK: if the rise exceeds one step per block, keep climbing on surveyed
+    // footing until the flock is within reach instead of walking underneath it.
+    if (target?.distance <= LIVESTOCK_HUNT_RANGE
+        && target.pos[1] - player.position.y <= Math.max(2, horizontalDistance(target.pos))) {
       const attempts = (triedAnimals.get(target.id)?.attempts ?? 0) + 1;
       triedAnimals.set(target.id, { round, distance: target.distance, attempts });
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
@@ -4799,13 +4810,13 @@ export async function companionWaterAtFeet(action, position) {
 }
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
-    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableBank = false, onStall } = {}) {
+    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableArrival = false, onStall } = {}) {
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const { x, y, z } = player.position;
   // A ten-block swim can take nine seconds even with a clear path.
   let lastCheck = waitForBank ? 18 : 6;
-  let drySamples = 0;
+  let arrivalSamples = 0;
   const idleJobs = new Set();
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
@@ -4817,10 +4828,10 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
     if (!original || original.health < 9 || original.distance > 18) return false;
     if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= arrivalHeight
         && (!waitForBank || await companionWaterAtFeet(action, original.pos) === false)) {
-      // A dog can touch the top of a bank for one tick and drift past the edge.
-      if (!stableBank || ++drySamples >= 3) return true;
+      // D5499F: a single tick inside camp or on a bank can be a passing jump.
+      if (!stableArrival || ++arrivalSamples >= 3) return true;
     } else {
-      drySamples = 0;
+      arrivalSamples = 0;
     }
     if (!waitForBank && check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
     if (check < lastCheck) {
@@ -5680,7 +5691,7 @@ async function uncoverObservedStone(action, player, bed, volume, stone, protecte
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false, onQuarryStairs = false, guardExposures = false, chooseMiningTarget, interruptedDigs } = {}) {
+  { uncoverShallowStone = false, stairs, saveQuarry, guardExposures = false, chooseMiningTarget, interruptedDigs } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
@@ -5694,7 +5705,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     const pos = [x, y, z];
     const key = pos.join(',');
     // KSrHP6: Leave deeper stone for the next stair so its drop stays within pickup reach.
-    if (onQuarryStairs && !withinPickupDepth(py, y)) return [];
+    if (stairs?.length && !withinPickupDepth(py, y)) return [];
     if (!wanted.has(b) || alreadyMined.has(key) || protectedGround.has(key)
         || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
           || isWaterColumnBlock(hazard.b) && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
@@ -5756,8 +5767,20 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     alreadyMined.add(String(minedAt));
     const { entities } = await action('get_entities', { type: 'item', radius: 6 });
     const nearbyDrops = entities.filter(entity => drops.has(entity.item?.id));
+    let previous = player;
     for (const item of nearbyDrops) {
       await collectMineDrop(action, item, bed, protectedGround);
+      if (!stairs?.length) continue;
+      // R0y3cw: The item walker can report arrival mid-jump. A step down for a drop is part of the way out.
+      const settled = await settledQuarryPlayer(action, await action('observe'));
+      if (!settled) break;
+      const start = strongholdFeet(previous);
+      const landing = strongholdFeet(settled);
+      if (previous.onGround && !previous.inWater && start[1] === landing[1] + 1) {
+        rememberQuarryStep(stairs, protectedGround, start, landing);
+        await saveQuarry?.(stairs, landing);
+      }
+      previous = settled;
     }
     // Reaching a fresh drop can precede the game's pickup delay.
     const pickupChecks = nearbyDrops.length ? 4 : 1;
@@ -5843,14 +5866,24 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
   return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
 }
 
-export async function descendQuarry(action, player, bed, stairs, protectedGround, route) {
+function rememberQuarryStep(stairs, protectedGround, start, landing) {
+  for (const [x, y, z] of [start, landing]) protectedGround.add([x, y - 1, z].join(','));
+  stairs.push(start);
+}
+
+async function settledQuarryPlayer(action, player) {
   // Collecting a nearby ore drop can leave the native player in a jump.
   // Survey the landing they actually settle on before abandoning the shaft.
   for (let attempt = 0; attempt < 8 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; attempt++) {
     await setTimeout(125);
     player = await action('observe');
   }
-  if (!player?.onGround || player.dead || player.inWater || player.health < 8) return 'unavailable';
+  return player?.inWorld && player.onGround && !player.dead && !player.inWater && player.health >= 8 ? player : null;
+}
+
+export async function descendQuarry(action, player, bed, stairs, protectedGround, route) {
+  player = await settledQuarryPlayer(action, player);
+  if (!player) return 'unavailable';
   // WhdZGU: measure a single stair from the top of the path so the player can climb back out.
   const start = strongholdFeet(player);
   const size = route?.preferIron ? [11, 9, 11] : [7, route?.masonry ? 9 : 7, 7];
@@ -5887,9 +5920,7 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
     opened = true;
   }
   if (!await reachQuarryLanding(action, step.landing, start[1] - ty, route?.masonry)) return 'blocked';
-  const [x, y, z] = start;
-  for (const support of [[x, y - 1, z], [tx, ty - 1, tz]]) protectedGround.add(support.join(','));
-  stairs.push(start);
+  rememberQuarryStep(stairs, protectedGround, start, step.landing);
   return step.landing;
 }
 
@@ -7222,7 +7253,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       if (await recoverWalkRoute(action, standingTile(dog.pos), visited, rejected, 'elevation')) continue;
     }
     if (close && nearbyFooting === false && await closeEnoughToRelease(dog, player) && await waitForForagingCompanion(action, player, dog, 6,
-      { arrivalHeight: 3, waitForBank: true, stableBank: true })) {
+      { arrivalHeight: 3, waitForBank: true, stableArrival: true })) {
       const pose = confirmWalkable ? await action('observe') : player;
       const recovered = await findDog();
       if (recovered && pose?.position && await closeEnoughToRelease(recovered, pose)
@@ -7315,7 +7346,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
             dog: uuid, position: dog.pos, health: dog.health, owner: stance }));
           // Moving along the bank can keep redirecting the swimmer.
           await waitForForagingCompanion(action, player, dog, 6, {
-            arrivalHeight: 3, waitForBank: true, stableBank: waitForBank,
+            arrivalHeight: 3, waitForBank: true, stableArrival: waitForBank,
           });
           continue;
         }
@@ -7992,7 +8023,7 @@ async function quarryStoneKit(playerAction, craft, camp,
       await hold(action, miningPick.id);
     }
     if (await mineVisible(action, bed, mined, ore, drops, protectedGround,
-      { uncoverShallowStone: true, onQuarryStairs: stairs.length > 0, chooseMiningTarget })) {
+      { uncoverShallowStone: true, stairs, chooseMiningTarget })) {
       progressing = true;
       missedStone = 0;
       continue;
@@ -8464,7 +8495,11 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
     if (usable) {
       const before = mined.size;
       const collected = await mineVisible(action, bed, mined, wanted, drops, protectedGround,
-        { chooseMiningTarget: policy.chooseMiningTarget });
+        { chooseMiningTarget: policy.chooseMiningTarget, stairs,
+          saveQuarry: async (steps, landing) => {
+            quarryLanding = landing;
+            await policy.saveQuarry?.(steps, landing);
+          } });
       if (collected) lastProgress = attempt + 1;
       if (collected || (stairs.length && mined.size > before)) {
         // A broken ore block can open a route to its drop on the next scan.

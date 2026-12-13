@@ -334,3 +334,63 @@ test('xIIO9O, BsaOHK: resume only the same supported End step after a hit', asyn
     assert.equal(calls, walks);
   }
 });
+
+test('rVFtDM, tvWl3A, GEjkHI, m6fIWN, QOC7AT: break an Enderman chase with water before continuing down to camp', async () => {
+  const { walkEndCampStep } = await import('./expedition-end-camp.mjs');
+  const from = [63, 63, 6];
+  const next = [64, 62, 6];
+  const lower = [65, 62, 6];
+  for (const hit of ['during', 'after', 'none', 'downstream', 'beside']) {
+    let draining = 0;
+    let wetAhead = false;
+    const inputs = [];
+    let wet = false;
+    let here = from;
+    let selectedSlot = 0;
+    const bucket = () => ({ slot: 8, id: wet ? 'minecraft:bucket' : 'minecraft:water_bucket', count: 1 });
+    const action = async (name, args) => {
+      switch (name) {
+        case 'go_to':
+          assert.equal(wetAhead, false, 'the player is already dry but the next stair is still flooded');
+          inputs.push('walk');
+          if (hit !== 'after' && hit !== 'none' && inputs.length === 1) {
+            return { arrived: false, reason: 'interrupted: took damage from minecraft:enderman #56 (health 18.1)' };
+          }
+          assert.deepEqual(args.pos, hit === 'beside' ? lower : next);
+          here = args.pos;
+          return { arrived: true };
+        case 'observe': return {
+          inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 18.1, inWater: wet || draining-- > 0,
+          events: hit === 'after' && inputs.length === 1 ? ['took 1.9 damage from minecraft:enderman #56'] : [],
+          threats: inputs.length === 1 ? [{ id: 56, type: 'minecraft:enderman', distance: 2 }] : [],
+          position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
+        };
+        case 'get_blocks': {
+          const cells = wetAhead ? [{ x: next[0], y: next[1], z: next[2], b: 'minecraft:water' }] : [];
+          wetAhead = false;
+          return { cells };
+        }
+        case 'get_inventory': return { slots: [bucket()], selectedSlot };
+        case 'select_slot':
+          selectedSlot = args.slot;
+          return { mainHand: selectedSlot === 8 ? bucket() : {} };
+        case 'look': assert.equal(args.pitch, 90); return {};
+        case 'use_item':
+          assert.equal(selectedSlot, 8);
+          inputs.push(wet ? 'refill' : 'pour');
+          if (wet && ['downstream', 'beside'].includes(hit)) {
+            here = hit === 'downstream' ? lower : [66, 62, 6];
+            draining = 2;
+          }
+          if (wet && hit === 'during') wetAhead = true;
+          wet = !wet;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    const landed = await walkEndCampStep(action, from, next, [lower]);
+    if (['downstream', 'beside'].includes(hit)) assert.equal(landed, lower);
+    assert.deepEqual(inputs, hit === 'none' ? ['walk']
+      : ['during', 'beside'].includes(hit) ? ['walk', 'pour', 'refill', 'walk'] : ['walk', 'pour', 'refill']);
+  }
+});

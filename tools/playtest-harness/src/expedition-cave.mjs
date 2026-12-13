@@ -140,7 +140,8 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   const turnAt = (await action('observe')).gameTime + 24_000 / 2;
   await narrate('Objective', 'Scout the surface for a cave entrance or ravine');
   // SZM2Nv: ask Mushroom to stay while he's close, before surveying the descent.
-  const stayed = (await campDog(8))?.sitting || await askCompanionToStay(action, dog);
+  const seen = await campDog(8);
+  const stayed = seen?.sitting || await askCompanionToStay(action, dog, { seen });
   const firstSurvey = await surveyAt(action, camp);
   const opening = firstSurvey?.opening(camp);
   assert.ok(opening?.length, 'No supported cave entrance found from the surface');

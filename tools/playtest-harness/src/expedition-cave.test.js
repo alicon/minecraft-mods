@@ -378,6 +378,43 @@ test('hA1pye: regain a ledge after sliding just past it on the descent', async (
   assert.deepEqual(walked, [1, 2, 3, 3, 4, 3, 2, 1, 0]);
 });
 
+test('nQu3RQ: walk to the safe rim for Stay, then retrace the same dry steps', async () => {
+  const { retryCompanionStay } = await import('./expedition-gear.mjs');
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const camp = [0, 72, -16];
+  const dog = { uuid: 'original', id: 240, health: 12, pos: [0.54, 70, -18.82],
+    sleeping: false, recentlyHurt: false, sitting: false };
+  for (const clear of [true, false]) {
+    const cells = [-16, -17, -18].map(z => ({ x: 0, y: 71, z, b: 'minecraft:grass_block' }));
+    if (!clear) cells.push({ x: 0, y: 72, z: -18, b: 'minecraft:water' });
+    let here = camp;
+    let sitting = false;
+    const walked = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { selectedSlot: 0, slots: [] };
+        case 'get_entities': return { entities: [{ ...dog, sitting, distance: Math.hypot(here[2] + 0.5 - dog.pos[2], 2) }] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+          position: { x: 0.5, y: 72, z: here[2] + 0.5 },
+          crosshair: here[2] === -18 ? { type: 'entity', id: dog.id } : { type: 'block' } };
+        case 'look': return {};
+        case 'interact_entity':
+          assert.equal(args.entityId, dog.id);
+          assert.equal(here[2], -18);
+          sitting = true;
+          return { success: true };
+        case 'go_to':
+          here = args.pos;
+          walked.push(here[2]);
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await retryCompanionStay(action, camp, caveSurvey(cells), dog.uuid), clear);
+    assert.deepEqual(walked, clear ? [-17, -18, -17, -16] : [-17, -16]);
+  }
+});
+
 test('ggbCZF: plug only a confirmed source with available stone from dry footing', async () => {
   const { plugSideSpring } = await import('./expedition-cave.mjs');
   const source = [5, -13, 32];
