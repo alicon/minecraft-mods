@@ -410,26 +410,29 @@ const supportReach = 0.5 + Math.fround(0.6) / 2;
 const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
   && Math.abs(z - tz - 0.5) <= supportReach;
 
-// Wt6S2F: shave a ridge only if taking one layer off its top opens a short walk to the drop.
+// Wt6S2F, 3AuWV7: only trim a ridge or a low branch when it opens a short walk to the drop.
 function pickupRidgeStep(volume, here, targets, rejected, remaining) {
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const wet = b => isWaterColumnBlock(b) || b === 'minecraft:lava';
-  const soil = volume.cells.filter(({ x, y, z, b }) => /^minecraft:(?:grass_block|dirt)$/.test(b)
-    && y > targets[0][1] && (x !== here[0] || z !== here[2])
-    && !blocks.has(String([x, y + 1, z])) && hasDrySupport(blocks.get(String([x, y - 1, z])))
-    && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => wet(blocks.get(String([x + dx, y, z + dz])))));
-  if (!soil.length) return;
-  const caps = new Set(soil);
+  const caps = new Set(volume.cells.filter(({ x, y, z, b }) => {
+    const ridge = /^minecraft:(?:grass_block|dirt)$/.test(b) && y > targets[0][1];
+    const branch = b.endsWith('_leaves') && y === here[1] + 1;
+    return (ridge || branch) && (x !== here[0] || z !== here[2])
+      && !blocks.has(String([x, y + 1, z])) && hasDrySupport(blocks.get(String([x, y - (branch ? 2 : 1), z])))
+      && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => wet(blocks.get(String([x + dx, y, z + dz]))));
+  }));
+  if (!caps.size) return;
   let route;
   dryWaypoint(volume.cells.filter(cell => !caps.has(cell)), here, [], undefined, 'surface', rejected, undefined,
     targets, { survey: volume, plannedRoute: path => { route = path; } });
   if (!route || route.length > remaining) return;
   const [step] = route;
-  const cap = soil.find(({ x, y, z }) => String([x, y, z]) === String(step));
+  const cap = [...caps].find(({ x, y, z, b }) =>
+    x === step[0] && z === step[2] && y === step[1] + (b.endsWith('_leaves') ? 1 : 0));
   return { step, cap };
 }
 
-async function collectLivestockDrop(action, drop, canContinue, maxTicks,
+export async function collectLivestockDrop(action, drop, canContinue, maxTicks,
     { safeToCollect = player => player.health >= 8, solo = false } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -460,10 +463,10 @@ async function collectLivestockDrop(action, drop, canContinue, maxTicks,
       if (solo && safeCompanionWait(player) && !canWalk()) {
         const next = pickupRidgeStep(volume, here, exactTargets, rejectedSteps, remaining);
         if (next?.cap) {
-          const [tx, ty, tz] = next.step;
+          const { x: tx, y: ty, z: tz, b } = next.cap;
           // Don't dig out a neighboring block that's still supporting the edge of our feet.
           if (ty < here[1] && touchesFeet(player.position, tx, tz)) return;
-          if (!(await breakVisible(action, next.step, undefined, { expectedBlock: next.cap.b }))?.broken) return;
+          if (!(await breakVisible(action, [tx, ty, tz], undefined, { expectedBlock: b }))?.broken) return;
           footing = undefined; // Survey the actual landing after the cut.
         }
         if (next) exactTargets = [next.step];

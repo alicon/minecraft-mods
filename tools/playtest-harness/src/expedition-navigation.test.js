@@ -11818,7 +11818,7 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
     trial: 'blocked drop with the nearest dry step out of reach',
     sheep: { id: 4036, type: 'minecraft:sheep', pos: [85.5, 63.1, 140.45] },
     wool: { id: 5184, pos: [85.71, 63, 139.1], item: { id: 'minecraft:brown_wool', count: 1 } },
-    floor: [cell(85, 62, 141), cell(85, 62, 140), cell(85, 62, 139), cell(85, 64, 139, 'oak_leaves')],
+    floor: [cell(85, 62, 141), cell(85, 62, 140), cell(85, 62, 139), cell(85, 64, 139, 'oak_log')],
     start: { x: 85.5, y: 63, z: 141.6 },
   },
   {
@@ -11867,6 +11867,52 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
   };
   assert.ok(await hunt(action, sheep, id => id === wool.item.id));
   assert.deepEqual((await action('get_inventory')).slots, landing ? [wool.item] : []);
+});
+
+test('3AuWV7: reach a wool drop by clearing only the low leaves over a dry path', async () => {
+  const { collectLivestockDrop } = await import('./expedition-home.mjs');
+  const scenarios = [null, 'water', 'gravel', 'gap', 'miss', 'paired'].map(hazard => ({
+    hazard, pos: [-676.49, 69, -488.87], cover: [cell(-678, 67, -489, 'short_grass')],
+    steps: [[-679, 67, -487], [-679, 67, -488], [-679, 67, -489], [-678, 67, -489]],
+  }));
+  // The adjacent tile is out of pickup range. Trim the leaf to reach the drop itself.
+  scenarios.push({ pos: [85.71, 63, 139.1], steps: [[85, 63, 141], [85, 63, 140], [85, 63, 139]] });
+  for (const { pos, steps, hazard, cover = [] } of scenarios) {
+    const wool = { id: 6322, pos, item: { id: 'minecraft:brown_wool', count: 1 } };
+    const leaves = steps.slice(2).map(([x, y, z]) => [x, y + 1, z]);
+    let cells = steps.map(([x, y, z]) => cell(x, y - 1, z, 'grass_block'));
+    if (hazard === 'gap') cells.pop();
+    if (hazard === 'water') cells.push(cell(-680, 68, -489, 'water'));
+    if (hazard === 'gravel') cells.push(cell(-679, 69, -489, 'gravel'));
+    cells.push(...cover, ...leaves.map(pos => cell(...pos, 'oak_leaves')));
+    const cuts = [];
+    let here = steps[0], aim;
+    const action = async (name, args) => {
+      const [x, y, z] = here;
+      switch (name) {
+        case 'observe': return { inWorld: true, health: 20, onGround: true,
+          position: { x: x + 0.5, y, z: z + 0.5 }, crosshair: aim
+            ? { type: 'block', pos: aim, block: hazard === 'miss' ? 'minecraft:chest' : 'minecraft:oak_leaves' }
+            : { type: 'miss' } };
+        case 'look': aim = args.at; return {};
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'get_entities': return { entities: String(here) === String(steps.at(-1)) ? [] : [wool] };
+        case 'break_block':
+          assert.ok(!hazard);
+          cuts.push(args.pos);
+          cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+          return { broken: true };
+        case 'go_to':
+          assert.ok(!cells.some(c => c.b.endsWith('_leaves') && c.x === args.pos[0] && c.z === args.pos[2]));
+          here = args.pos;
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await collectLivestockDrop(action, wool, undefined, 65, { solo: hazard !== 'paired' });
+    assert.deepEqual(cuts, !hazard ? leaves : [], hazard);
+    if (!hazard) assert.deepEqual(here, steps.at(-1));
+  }
 });
 
 for (const hazard of [null, 'gap', 'water', 'gravel', 'threat', 'miss', 'paired', 'edge']) {
