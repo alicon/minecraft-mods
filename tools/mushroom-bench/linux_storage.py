@@ -34,6 +34,7 @@ PRESSURE_RUNTIME_IDLE_SECONDS = 3600
 EMERGENCY_RUNTIME_IDLE_SECONDS = 10 * 60
 MIN_WARM_RUNTIMES = 2
 FIXTURE_SOURCE_IDLE_SECONDS = 4 * 3600
+FIXTURE = re.compile(r'[a-f0-9]{64}-[a-f0-9]{64}')
 FIXTURE_UNIT = re.compile(r'mushroom-qa-[a-z-]+-fixtures-[a-f0-9]{12}')
 DISPOSABLE = ('work', 'fixture-world', 'reports/fixture-world')
 MAPPED_JARS = Path('source/.gradle/loom-cache/minecraftMaven')
@@ -171,17 +172,43 @@ def release_verified(bench, job_id, files, now_seconds=None):
     return released
 
 
-def runtime_job_activity(bench):
-    """Latest use of each runtime. An unscored job keeps its runtime in use."""
+def job_activity(bench, identity):
+    """Latest use of each cached input. An unscored job keeps its inputs in use."""
     latest = {}
     for request in (bench / 'jobs').glob('*/request.json'):
         with suppress(OSError, ValueError):
-            revision = read_json(request).get('revision')
-            if isinstance(revision, str):
+            data = read_json(request)
+            key = identity(data) if isinstance(data, dict) else None
+            if isinstance(key, str):
                 marker = request.parent / 'scored.json'
                 activity = max(request.stat().st_mtime, marker.stat().st_mtime) if marker.is_file() else float('inf')
-                latest[revision] = max(latest.get(revision, 0), activity)
+                latest[key] = max(latest.get(key, 0), activity)
     return latest
+
+
+def prune_fixture_cache(bench):
+    """Drop idle copies uploaded by the Mac, oldest first. Caller holds the storage lock."""
+    cache = bench / 'fixtures'
+    if not cache.is_dir() or cache.is_symlink():
+        return
+    cutoff = time.time() - RUNTIME_IDLE_SECONDS
+    activity = job_activity(bench, lambda row: f"{row.get('fixture_sha256')}-{row.get('restore_sha256')}")
+    for key, last in sorted(activity.items(), key=lambda item: item[1]):
+        if last >= cutoff or volume_has_room(bench, RETENTION_TARGET_PERCENT):
+            break
+        if not FIXTURE.fullmatch(key):
+            continue
+        folder = cache / key
+        with suppress(OSError, ValueError):
+            if folder.is_symlink() or folder.stat().st_mtime >= cutoff:
+                continue
+            entries = list(folder.iterdir())
+            if (any(p.is_symlink() for p in entries) or not (folder / 'world').is_dir()
+                    or {p.name for p in entries} != {'fixture.json', 'restore.json', 'world'}):
+                continue
+            frozen = read_json(folder / 'fixture.json')
+            if isinstance(frozen, dict) and key == f"{frozen.get('sha256_of_tar')}-{frozen.get('restore_sha256')}":
+                discard_tree(bench, cache, key)
 
 
 def prune_runtimes(bench, now_seconds=None, *, idle_seconds=RUNTIME_IDLE_SECONDS,
@@ -189,7 +216,7 @@ def prune_runtimes(bench, now_seconds=None, *, idle_seconds=RUNTIME_IDLE_SECONDS
     """Remove prepared runtimes idle for at least `idle_seconds`. Call with the storage lock held."""
     now_ts = now_seconds if now_seconds is not None else time.time()
     since = now_ts - idle_seconds
-    job_activity = runtime_job_activity(bench)
+    latest = job_activity(bench, lambda row: row.get('revision'))
     candidates = []
     for runtime in sorted((bench / 'runtime').glob('*')):
         if runtime.is_symlink() or not runtime.is_dir() or (runtime / 'runtime.pending.json').exists():
@@ -199,7 +226,7 @@ def prune_runtimes(bench, now_seconds=None, *, idle_seconds=RUNTIME_IDLE_SECONDS
             candidates.append((prepared, runtime))
     candidates.sort()
     protected_newest = {runtime for _, runtime in candidates[-keep_newest:]} if keep_newest else set()
-    oldest_first = sorted((max(prepared, job_activity.get(runtime.name, 0)), runtime)
+    oldest_first = sorted((max(prepared, latest.get(runtime.name, 0)), runtime)
                           for prepared, runtime in candidates)
     removed = 0
     for activity, runtime in oldest_first:
@@ -246,6 +273,8 @@ def reclaim(bench):
             if volume_has_room(bench, RETENTION_TARGET_PERCENT):
                 break
             discard_job_workspace(bench, job)
+        if not volume_has_room(bench, RETENTION_TARGET_PERCENT):
+            prune_fixture_cache(bench)
     if not volume_has_room(bench, RETENTION_TARGET_PERCENT) and not reclaim_fixture_sources(bench):
         prune_runtimes(bench, idle_seconds=PRESSURE_RUNTIME_IDLE_SECONDS,
                        keep_newest=MIN_WARM_RUNTIMES, stop_when_room=True)
