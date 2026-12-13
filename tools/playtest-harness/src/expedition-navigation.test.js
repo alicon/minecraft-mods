@@ -1581,6 +1581,37 @@ test('a known tree guides the dry approach to a crossing (MEvXM6)', async () => 
   assert.equal(await leaveSearchedShore(action, player(), tile => String(tile) === String(bank), tree), true);
 });
 
+for (const distance of [13, 24]) test(`ve9qXp: check a bank ${distance} blocks away below a three-block ledge`, async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const bank = [-64 + distance, 63, 16];
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
+    position: { x: -63.5, y: 66, z: 16.5 } };
+  const terrain = [cell(-64, 65, 16), cell(-65, 66, 16, 'stone'), cell(-64, 66, 17, 'stone'),
+    ...Array.from({ length: distance - 1 }, (_, i) => cell(-63 + i, 62, 16, 'water')),
+    cell(bank[0], 62, 16), cell(bank[0] + 1, 62, 16)];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      const [x, y, z] = args.center;
+      const [w, h, d] = args.size;
+      return { cells: terrain.filter(c => Math.abs(c.x - x) < w / 2 && Math.abs(c.y - y) < h / 2
+        && Math.abs(c.z - z) < d / 2) };
+    }
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'observe') return moves.length === 1
+      ? { ...player, onGround: false, inWater: true, position: { x: -62.5, y: 62.8, z: 16.5 } }
+      : { ...player, position: { x: bank[0] + 0.5, y: 63, z: 16.5 } };
+    assert.fail(name);
+  };
+  const cross = () => leaveSearchedShore(action, player, tile => String(tile) === String(bank));
+  assert.equal(await cross(), false, 'A shallow entry is not enough');
+  assert.equal(moves.length, 0);
+  terrain.push(cell(-63, 61, 16, 'water'));
+  assert.ok(await cross());
+  assert.ok(moves[0].forward && !moves[0].jump && moves[0].yaw === -90);
+  assert.ok(moves[1].forward && moves[1].jump);
+});
+
 test('Tm1415: a stranded scout steps down into surveyed water with a walkable bank', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
