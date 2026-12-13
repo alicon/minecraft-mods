@@ -1088,6 +1088,21 @@ test('the timber scout climbs out toward a distant acacia high above the cave (K
   assert.deepEqual(step, steps[0]);
 });
 
+test('uZYYcM: stay on a descent that is closing on timber across the valley', { timeout: 25_000 }, async t => {
+  const bank = [[-30, 75, 6], [-30, 74, 5], [-30, 72, 4], [-30, 71, 3], [-30, 69, 2],
+    [-29, 76, 6], [-28, 76, 6], [-27, 77, 6], [-26, 78, 6], [-25, 79, 6], [-24, 79, 6],
+    [-23, 79, 6], [-22, 80, 6], [-21, 80, 6], [-20, 81, 6]];
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -15.5, y: 81, z: 16.5 }, yaw: 0, food: 20,
+    replayedLandings: [[-18, 81, 16], [-18, 82, 8], [-20, 81, 8], [-21, 81, 8],
+      [-22, 80, 8], [-25, 80, 8], [-26, 79, 8], [-28, 79, 8], [-29, 78, 8],
+      [-29, 77, 7], [-30, 77, 7], [-30, 75, 6]],
+    cells: bank.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:terracotta' })),
+    oak: [-52, 104, -38],
+  });
+  assert.deepEqual(step, [-30, 74, 5]);
+});
+
 test('the timber scout descends a dry bank toward a distant tree on higher ground (uPafd0)', { timeout: 25_000 }, async t => {
   // Surveyed snow above the ice. The west step leads downhill, the east step climbs away from the spruce.
   const bank = [[-1, 69, 32], [-2, 67, 32], [-2, 67, 33], [-2, 66, 34], [-2, 65, 35],
