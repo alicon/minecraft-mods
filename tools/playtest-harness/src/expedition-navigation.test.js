@@ -5583,6 +5583,31 @@ test('the wool scout steps across a branch to a checked grass landing (dDbZhw)',
   assert.deepEqual(cuts, [[-96, 116, -21], [-96, 115, -21]]);
 });
 
+test('VFu9Yr: follow the climb to the nearby flock even when the hillside gets steep', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 19, threats: [],
+    position: { x: -304.5, y: 63, z: 382.5 } };
+  const flock = [
+    { id: 501, type: 'minecraft:sheep', distance: 19.34, pos: [-310.6, 81, 386.1] },
+    { id: 260, type: 'minecraft:sheep', distance: 80.48, pos: [-274, 80, 455] },
+  ];
+  const cells = [[-305, 63, 382], [-306, 64, 382], [-307, 65, 382], [-307, 66, 383],
+    ...Array.from({ length: 9 }, (_, i) => [-305, 63, 383 + i])].map(([x, y, z]) => cell(x, y - 1, z));
+  const first = new Error('Check the chosen path');
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: args.type === 'sheep' ? flock : [] };
+    if (name === 'get_blocks') return { cells, origin: [-316, 54, 371], size: [23, 19, 23] };
+    if (name === 'go_to') {
+      assert.ok(args.pos[1] > 63, 'Take the supported climb before heading to the far flock');
+      throw first;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === first);
+});
+
 test('GkN4BO: climb the hillside toward high sheep instead of walking under it', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 18, threats: [],
