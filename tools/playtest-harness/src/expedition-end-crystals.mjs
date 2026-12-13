@@ -140,6 +140,35 @@ export async function swimAwayFromHazards(action, player, danger, toward) {
   return Boolean(moved?.completed);
 }
 
+// 4uSMzs: the current can push a sheltered player back within reach of the bank.
+// Use one waiting beat to wade toward the interior of the same safe pool.
+export async function settleInEndWater(action, player, hazards) {
+  if (!player.inWater || !player.onGround) return false;
+  const [x, y, z] = feet(player);
+  const volume = await action('get_blocks', { center: [x, y, z], size: [9, 5, 9], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const blocks = new Map(volume.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  const edge = [];
+  for (let i = x - 4; i <= x + 4; i++) {
+    for (let j = z - 4; j <= z + 4; j++) {
+      if (!isWaterColumnBlock(blocks.get(String([i, y, j])))
+          || !hasDrySupport(blocks.get(String([i, y - 1, j])))
+          || blocks.has(String([i, y + 1, j]))
+          || hazards.some(hazard => withinDragonBreath(hazard, [i + 0.5, y, j + 0.5]))) edge.push([i, j]);
+    }
+  }
+  const clearance = (i, j) => Math.min(3, ...edge.map(([bx, bz]) => Math.hypot(i - bx, j - bz)));
+  const here = clearance(x, z);
+  if (!here || here >= 3) return false;
+  const target = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
+    .filter(([i, j]) => clearance(i, j) > here)
+    .sort((a, b) => clearance(...b) - clearance(...a))[0];
+  if (!target) return false;
+  const yaw = Math.atan2(player.position.x - target[0] - 0.5, target[1] + 0.5 - player.position.z) * 180 / Math.PI;
+  await action('look', { yaw, pitch: 60, fastAim: true });
+  return Boolean((await action('move', { yaw, forward: true, ticks: 8 }))?.completed);
+}
+
 async function moveIntoExistingWater(action, player, camp, clouds) {
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [13, 5, 13], format: 'json' });
@@ -438,7 +467,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       }
     }
     if (sheltered) {
-      await setTimeout(350);
+      if (!await settleInEndWater(action, player, camp ? [...clouds, camp] : clouds)) await setTimeout(350);
       continue;
     }
     if (player.health < 16 && player.food >= 18 && !player.threats?.some(threat => threat.distance <= 5)) {
