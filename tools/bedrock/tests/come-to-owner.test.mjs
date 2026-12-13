@@ -6,7 +6,7 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 const SCRIPTS = "../../../mods/mushroom-the-yorkie/bedrock/behavior_pack/scripts/";
 
 // One owner and one dog whose ground may not be loaded yet.
-async function world({ sitting = false, leashed = false, loaded = true, goal = "idle" } = {}) {
+async function world({ sitting = false, leashed = false, loaded = true, goal = "idle", at = 640.5 } = {}) {
   const messages = [], events = [], areas = [], moves = [];
   const dimension = { id: "minecraft:overworld", getEntities: () => [] };
   const saved = { "mushroom_yorkie:owned_yorkie_id": "dog",
@@ -14,7 +14,7 @@ async function world({ sitting = false, leashed = false, loaded = true, goal = "
   const owner = { id: "owner", isValid: true, dimension, location: { x: 0.5, y: 64, z: 0.5 },
     getDynamicProperty: key => saved[key], setDynamicProperty: (key, value) => { saved[key] = value; },
     onScreenDisplay: { setActionBar: message => messages.push(message.translate) } };
-  const dog = { id: "dog", isValid: true, dimension, location: { x: 640.5, y: 64, z: -40.5 },
+  const dog = { id: "dog", isValid: true, dimension, location: { x: at, y: 64, z: 0.5 },
     getProperty: key => ({ "mushroom_yorkie:ordered_sit": sitting, "mushroom_yorkie:home_goal": goal })[key] ?? false,
     getComponent: key => ({ "minecraft:is_tamed": { tamedToPlayerId: "owner" },
       "minecraft:leashable": { isLeashed: leashed } })[key],
@@ -47,7 +47,7 @@ async function world({ sitting = false, leashed = false, loaded = true, goal = "
   const yorkie = await real("yorkie.js");
   const stubs = {
     "@minecraft/server": synthetic(server),
-    "./home-blocks.js": synthetic({ blockAt: () => ({ isAir: true }), distanceSquared: () => 0,
+    "./home-blocks.js": synthetic({ blockAt: () => ({ isAir: true }), distanceSquared: (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2,
       hasDrySupport: () => true }),
     "./stay-walk.js": synthetic({ updateStayWalk: () => {} }),
     "./yorkie.js": yorkie,
@@ -78,6 +78,13 @@ test("joining leaves a sitting, leashed or camping dog where he is", async () =>
     await game.settle();
     assert.equal(game.moves.length, 0, JSON.stringify(options));
   }
+});
+
+test("joining leaves a dog that is already close to what he is doing", async () => {
+  const game = await world({ at: 9.5 });
+  game.join();
+  await game.settle();
+  assert.equal(game.moves.length, 0);
 });
 
 test("calling brings a sitting dog and stands him up, but not a leashed one", async () => {

@@ -31,6 +31,7 @@ let nextRecallArea = 0;
 const coming = new Set();
 // Chunks are still arriving for a moment after someone joins.
 const JOIN_SETTLE_TICKS = 100;
+const BESIDE_RADIUS_SQUARED = 16 ** 2;
 
 function loadedPetOf(owner) {
   for (const key of DIMENSIONS) {
@@ -151,8 +152,9 @@ export async function comeToOwner(owner, called = false) {
   const id = ownedPetId(owner);
   if (!id) return;
   const bring = (player, pet) => {
-    // Someone who just joined leaves a dog at camp or on the trail to finish.
-    if (!called && waitingForExpeditionSafety(pet)) return;
+    // Joining only fetches a far dog. One already close may be mid-fetch, and camp or trail is deliberate.
+    if (!called && (waitingForExpeditionSafety(pet) || (pet.dimension.id === player.dimension.id
+      && distanceSquared(pet.location, player.location) <= BESIDE_RADIUS_SQUARED))) return;
     if (bringBeside(player, pet, called)) {
       player.onScreenDisplay.setActionBar({ translate: "mushroom.owner.came" });
     }
