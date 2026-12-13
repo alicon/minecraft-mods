@@ -5826,12 +5826,14 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
     visited.push(here);
     // The direct approach can treat a sound stair's support as a wall.
     // Stay with a known dry route so the next direct attempt cannot undo its first step.
-    const blockedStairFace = choice === 'walk_around' && (result?.reason ?? '').includes(' (feet)');
-    if (blockedStairFace && await followDryDetour(player)) {
+    // unzkYP: arriving below a landing also means the direct climb failed.
+    const blockedClimb = choice === 'walk_around' && ((result?.reason ?? '').includes(' (feet)')
+      || (result?.arrived && here[1] < pos[1]));
+    if (blockedClimb && await followDryDetour(player)) {
       followingDryDetour = true;
       continue;
     }
-    followingDryDetour = await stepOut(action, player, visited, pos, false, rejectedSteps) && blockedStairFace;
+    followingDryDetour = await stepOut(action, player, visited, pos, false, rejectedSteps) && blockedClimb;
   }
   return (returnedFromWater || followingDryDetour) && await settleOnDryStep(action, pos);
 }

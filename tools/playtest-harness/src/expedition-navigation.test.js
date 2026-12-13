@@ -19926,3 +19926,28 @@ test('fR2Iq7: follow the long downhill scouting leg before a tied sidestep', asy
     undefined, 'surface', new Set(), undefined, undefined, { preferPasture: true, explorationSector: 1 });
   assert.deepEqual(next, [-7, 77, -22]);
 });
+
+test('quarry exit follows stairs after arriving under the landing (unzkYP)', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const bottom = [103, 82, 85];
+  const exit = [103, 85, 85];
+  const route = [[103, 82, 84], [104, 83, 84], [104, 84, 85], exit];
+  const cells = [bottom, ...route].map(([x, y, z]) => cell(x, y - 1, z, 'stone'));
+  const moves = [];
+  let current = bottom;
+  const action = async (name, args) => {
+    const [x, y, z] = current;
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
+      case 'get_blocks': return { cells };
+      case 'look': return {};
+      case 'go_to':
+        moves.push(args.pos);
+        current = args.pos[1] > y + 1 ? bottom : args.pos;
+        return { arrived: true, position: [current[0] + 0.5, current[1], current[2] + 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await climbQuarry(action, exit));
+  assert.deepEqual(moves, [exit, ...route]);
+});
