@@ -198,6 +198,63 @@ test('a player on fresh bridge footing extends it across the gap before stepping
   assert.equal(stack.count, 0);
 });
 
+test('7qU0oq starts a supported cut when the room is known and no corridor continues', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const cells = [...frame, ...dryFloor, cell(0, 63, 12, 'stone')];
+  for (let z = 8; z < 12; z++) for (let y = 63; y <= 66; y++) cells.push(cell(0, y, z, 'stone'));
+  const started = new Error('started the cut');
+  let rooms = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x: 0.5, y: 64, z: 12.5 }, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100, crosshair: { pos: [0, 65, 11], block: 'minecraft:stone' } };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') {
+      if (args.size[0] === 39) assert.equal(++rooms, 1, 'same dead end surveyed again');
+      return { cells: cells.filter(({ x, y, z }) =>
+        [x, y, z].every((n, i) => Math.abs(n - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    }
+    const pick = { slot: 0, id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 4 };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick };
+    if (name === 'select_slot') return { mainHand: pick };
+    if (name === 'look') return {};
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, [0, 65, 11]);
+      throw started;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), started);
+});
+
+test('7qU0oq skips the level return step when looking for a way down', async t => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  const moved = new Error('downhill');
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x: 16.5, y: 67, z: 0.5 }, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') {
+      if (args.size[0] === 39) {
+        clock += 21_000;
+        return { cells: [...frame, ...dryFloor] };
+      }
+      if (args.size[0] === 1 && args.size[1] === 9) {
+        const [x, , z] = args.center;
+        return { cells: [cell(x, x === 15 ? 66 : 65, z, 'stone')] };
+      }
+      return { cells: [] };
+    }
+    if (name === 'move') {
+      assert.notEqual(args.yaw, 90, 'west just leads back along the same floor');
+      throw moved;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), moved);
+});
+
 test('portal-room search backs off when the progress window expires and recovery cannot move', async t => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   const finished = new Error('captured the next room survey after failed recovery');
