@@ -11493,6 +11493,25 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   assert.deepEqual(swings, [log, leaf, log]);
 });
 
+test('EP1qls: clear the vine across the first mangrove log but leave solid cover in place', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [130, 76, -58], cover = [131, 77, -61];
+  for (const block of ['vine', 'mangrove_roots']) {
+    const swings = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 131.578, y: 75.875, z: -60.517 } };
+      if (name === 'get_blocks') return { cells: [cell(...cover, block)] };
+      assert.equal(name, 'break_block');
+      swings.push(args.pos);
+      return swings.length === 1 ? { status: 'blocked', blockedAt: cover } : { broken: true };
+    };
+    const clear = block === 'vine';
+    assert.equal(await chopStarterTrunk(action, [log], [], new Set()), clear);
+    assert.deepEqual(swings, clear ? [log, cover, log] : [log]);
+  }
+});
+
 test('Ji2wwj: clear a lower leaf in front of the log unless it supports the player', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const log = [63, 73, -2];

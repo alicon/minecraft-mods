@@ -1847,8 +1847,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       const woodenCover = WOOD_TYPES.includes(wood) && safeCompanionWait(player)
         && !at(1) && hasDrySupport(at(-1)) && !overlapsFootprint(player.position, blocker[0], blocker[2]);
       // 54KtTg: bound successive cuts so a blocked log cannot consume the whole scout.
-      // Ji2wwj: a lower leaf outside the player's footprint can still block the swing.
-      const clearable = clearedCover < 4 && (/_leaves$/.test(block) || (!belowFeet && woodenCover));
+      // Ji2wwj, EP1qls: clear soft vegetation in the swing path without cutting our footing.
+      const clearable = clearedCover < 4 && (SOFT_VEGETATION.test(block) || (!belowFeet && woodenCover));
       if (!plannedLog && !clearable) {
         // A buried base can be left in place while we collect the accessible part of the trunk.
         if (belowFeet && pos[1] < Math.floor(y) && safeCompanionWait(player)
