@@ -16,11 +16,13 @@ function towards([x, y, z], player) {
   return { dx, dz, dy: y - player.position.y, yaw: Math.atan2(-dx, dz) * 180 / Math.PI };
 }
 
-async function swimPulse(action, target, player, horizontalOnly = false) {
+export async function swimPulse(action, target, player, horizontalOnly = false) {
   const { dx, dy, dz, yaw } = towards(target, player);
   const horizontal = Math.hypot(dx, dz);
+  // vWELjC: swim up while advancing too, or a one-block ledge stops forward motion.
+  const verticalTolerance = 0.8;
   if (horizontal < 0.55) {
-    if (horizontalOnly || Math.abs(dy) <= 0.8) return;
+    if (horizontalOnly || Math.abs(dy) <= verticalTolerance) return;
     await action('move', { [dy > 0 ? 'jump' : 'sneak']: true, ticks: Math.abs(dy) > 3 ? 16 : 7 });
     return;
   }
@@ -28,7 +30,7 @@ async function swimPulse(action, target, player, horizontalOnly = false) {
     : Math.max(-78, Math.min(78, -Math.atan2(dy, horizontal) * 180 / Math.PI));
   await action('look', { yaw, pitch });
   await action('move', { yaw, forward: true, sprint: player.inWater && horizontal > 1.2,
-    jump: player.inWater && dy > 2 && horizontalOnly === false, ticks: horizontal > 3 ? 18 : 8 });
+    jump: player.inWater && !horizontalOnly && dy > verticalTolerance, ticks: horizontal > 3 ? 18 : 8 });
 }
 
 export async function runDeepDive(action, report, narrate, mark) {
