@@ -606,15 +606,18 @@ export async function takeWalkOpening(action, landing, preferredGround, onDeepDr
   const outcome = walkResult(await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 30 }));
   const footing = masonry ? strongholdFeet : feet;
   if (outcome?.reason?.includes('drop of more than 3 blocks')) {
-    // XBJjiX: the gap may be beyond the block we just crossed. Check our feet
-    // twice without taking another step before abandoning the new bridge.
-    const stopped = outcome.position;
-    if (Math.floor(stopped?.[0]) === x && Math.floor(stopped?.[2]) === z
-        && await settleOnDryStep(action, landing, setTimeout, true, 8, footing, { allowNudge: false })) return true;
+    if (await stoppedOnLanding(action, outcome, landing, footing)) return true;
     onDeepDrop?.();
     return false;
   }
   return Boolean(outcome?.arrived && await settleOnDryStep(action, landing, setTimeout, false, 8, footing));
+}
+
+// XBJjiX, qUcPaG: the drop can be beyond the step. Confirm two grounded samples without moving.
+function stoppedOnLanding(action, outcome, landing, footing = feet) {
+  const stopped = outcome?.position;
+  return Math.floor(stopped?.[0]) === landing[0] && Math.floor(stopped?.[2]) === landing[2]
+    && settleOnDryStep(action, landing, setTimeout, true, 8, footing, { allowNudge: false });
 }
 
 const walkStair = pos => `walk_stair:${pos}`;
@@ -2010,7 +2013,9 @@ async function followPowderSnowExit(action, start, steps, checkSafety = false) {
       broken.add(String(pos));
     }
     const move = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 60 });
-    if (!move?.arrived || !await settleOnDryStep(action, landing)) break;
+    const arrived = move?.arrived ? await settleOnDryStep(action, landing)
+      : move?.reason?.includes('drop of more than 3 blocks') && await stoppedOnLanding(action, move, landing);
+    if (!arrived) break;
     expected = landing;
   }
   return expected !== start;
