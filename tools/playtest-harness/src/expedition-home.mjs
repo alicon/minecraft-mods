@@ -5592,7 +5592,8 @@ async function collectMineDrop(action, item, bed, protectedGround) {
       if (!quarryLandingIsClear(area.cells, below) || !await reachQuarryLanding(action, below)) return;
       continue;
     }
-    const reportedStep = quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
+    // CdAf1J: Compare block positions so an off-center drop cannot steer the cut into a neighboring column.
+    const reportedStep = quarryStep(area.cells, here, bed, [], { level: landing[1] >= here[1], toward: landing });
     const clearsBlocker = reportedStep?.clear.some(pos => String(pos) === block.slice(1).join(','));
     // 7i2yXt: Step into the surveyed drop column when an item walk catches on a nearby corner.
     const pocket = clearsBlocker ? reportedStep : landing[1] === here[1] - 1
