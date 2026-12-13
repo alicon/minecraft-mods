@@ -134,3 +134,42 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
   assert.ok(tick - staged <= 8, "A missing guest must fail within the aim budget");
   assert.equal(uses, 2, "A missing obstruction must fail the setup before use");
 });
+
+test("a missed vest input can reacquire the same Yorkie without replacing or using the item twice", async () => {
+  const dog = { id: "dog", location: { x: 8.5, y: 231, z: 9 }, getProperty: () => "padded",
+    getComponent: () => ({ tamedToPlayerId: "owner" }) };
+  const scute = { typeId: "minecraft:armadillo_scute", amount: 1 };
+  const { use, messages } = await fixtureModule({ afterEvents: { worldLoad: { subscribe() {} } } },
+    { waitTicks() {} });
+  for (const scenario of ["miss", "rejected on target", "accepted", "item gone", "miss twice"]) {
+    let uses = 0;
+    let supplies = 0;
+    let held;
+    let centered;
+    const owner = {
+      name: "VestOwner", id: "owner",
+      stopInteracting() {},
+      getComponent: () => ({ container: {
+        setItem(_, item) { supplies++; held = item; }, getItem() { return held; },
+      } }),
+      teleport(location) { this.location = location; },
+      lookAtLocation() { centered = true; },
+      getEntitiesFromViewDirection() { return centered ? [{ entity: dog }] : []; },
+      interact() {
+        assert.ok(centered);
+        assert.equal(held, scute);
+        uses++;
+        centered = scenario === "rejected on target";
+        if (scenario === "item gone") held = undefined;
+        return scenario === "accepted" || (scenario === "miss" && uses === 2);
+      },
+    };
+    const attempt = use(owner, dog, scute);
+    if (scenario === "miss twice") await assert.rejects(attempt, /missed the dog/);
+    else if (scenario === "item gone") await assert.rejects(attempt, /held item/);
+    else await attempt;
+    assert.equal(supplies, 1, scenario);
+    assert.equal(uses, scenario.startsWith("miss") ? 2 : 1, scenario);
+  }
+  assert.equal(messages.filter(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_REAIM ")).length, 2);
+});

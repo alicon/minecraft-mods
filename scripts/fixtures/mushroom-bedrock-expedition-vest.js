@@ -63,6 +63,11 @@ async function aim(player, dog, item, obstruction) {
       first: first.typeId, held: inventory(player).getItem(0)?.typeId, dog: dog.id,
     }));
   }
+  await acquireDog(player, dog, offset);
+  return offset;
+}
+
+async function acquireDog(player, dog, offset) {
   // Keep the eight-tick aim budget. Sample both sides of the dog on each axis.
   const approaches = [[0, offset], [offset, 0], [0, -offset], [-offset, 0]];
   for (const [dx, dz] of approaches) {
@@ -84,10 +89,23 @@ async function aim(player, dog, item, obstruction) {
 }
 
 async function use(player, dog, item, obstruction) {
-  await aim(player, dog, item, obstruction);
-  const used = player.interact();
-  await system.waitTicks(6);
-  player.stopInteracting();
+  const offset = await aim(player, dog, item, obstruction);
+  const offered = inventory(player).getItem(0);
+  let used;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    used = player.interact();
+    const missed = used === false && !seesDog(player, dog);
+    await system.waitTicks(6);
+    player.stopInteracting();
+    if (!missed) break;
+    // Follow a moving Yorkie once, without restocking the item or repeating an on-target refusal.
+    expect(attempt === 0, "The second vest input missed the dog");
+    const held = inventory(player).getItem(0);
+    expect(player.selectedSlotIndex === 0 && held && held.typeId === offered?.typeId && held.amount === offered.amount,
+      "A missed vest input changed the held item");
+    console.warn("MUSHROOM_EXPEDITION_VEST_REAIM " + held.typeId);
+    await acquireDog(player, dog, offset);
+  }
   console.warn("MUSHROOM_EXPEDITION_VEST_USE " + JSON.stringify({
     used, held: inventory(player).getItem(0)?.typeId, vest: dog.getProperty(KIND),
     owner: dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId, actor: player.id,
