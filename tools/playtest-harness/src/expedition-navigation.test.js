@@ -7305,6 +7305,7 @@ for (const [trial, layers] of [
   ['MVDePC', ['orange_terracotta', 'terracotta', 'red_terracotta', 'terracotta']],
   ['SDGcuZ', ['sandstone', 'sandstone', 'sandstone', 'sandstone']],
   ['red sandstone', Array(4).fill('red_sandstone')],
+  ['jcV6UD', Array(4).fill('stone')],
 ]) test(`a dusk scout mines a reachable ${layers.at(-1)} dugout with the starter pickaxe (${trial})`, async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const cells = layers.flatMap((type, layer) =>
