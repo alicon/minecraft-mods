@@ -860,6 +860,39 @@ test('a blocked portal scout picks the stair that connects the ledge to open gro
   assert.equal(scoutingStairExit([...ground, cell(1, 67, 0, 'lava')], start, new Set(), start), undefined);
 });
 
+test('dgPjnn: clear headroom over a fresh step before walking back downhill', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [7, 89, 68], back = [8, 88, 68];
+  const cells = [cell(8, 87, 68), cell(7, 88, 68, 'stone'), cell(7, 91, 68, 'grass_block'),
+    cell(6, 89, 68, 'stone'), cell(6, 90, 68, 'stone'), cell(6, 91, 68, 'dirt')];
+  const player = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: 7.68, y: 89, z: 68.48 } };
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, damage: 0, maxDamage: 59, count: 1 };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [pick], mainHand: { id: 'minecraft:crafting_table' }, selectedSlot: 0 };
+      case 'select_slot': return { mainHand: pick };
+      case 'look':
+        player.crosshair = { pos: args.at, block: cells.find(({ x, y, z }) => String([x, y, z]) === String(args.at))?.b };
+        return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: args.pos };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await stepOut(action, player, [back, start], [-24.42, 122, 91.13], 'surface', new Set(),
+    undefined, undefined, 90, { volume: { cells }, rejectedClimbs: new Set() });
+  assert.deepEqual(player.position, { x: 6.5, y: 90, z: 68.5 });
+  assert.deepEqual(cuts, [[7, 91, 68], [6, 91, 68], [6, 90, 68]]);
+});
+
 test('n36L2I: use carried dirt to reach a supported shelf before retracing the bank', () =>
   checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24)]));
 
