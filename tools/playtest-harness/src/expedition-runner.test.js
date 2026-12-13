@@ -1117,6 +1117,24 @@ test('the timber scout climbs out toward a distant acacia high above the cave (K
   assert.deepEqual(step, steps[0]);
 });
 
+test('ucfpf0: a distant oak does not keep a trapped scout from opening a stair', { timeout: 25_000 }, async t => {
+  const position = { x: -32.7, y: 67, z: -11.5 };
+  const rock = (z, y) => ({ x: -33, y, z, b: 'minecraft:orange_terracotta' });
+  const scans = [];
+  const step = await firstStarterScoutStep(t, {
+    position, food: 20, yaw: 180, oak: [-52, 94, -38], recordCut: true, scans,
+    cells: [
+      { ...rock(-12, 66), b: 'minecraft:red_sand' },
+      rock(-13, 67), rock(-13, 68), rock(-13, 69),
+      ...[-14, -15, -16, -17, -18, -19].map(z => rock(z, 67)),
+    ],
+  });
+  // A near and far scan on each visit. Cut on the third visit instead of rejecting the oak.
+  assert.ok(scans.length <= 6, `scanned ${scans.length} times without moving`);
+  assert.ok([68, 69].includes(step.break[1]));
+  assert.deepEqual([step.break[0], step.break[2]], [-33, -13]);
+});
+
 test('Q6L94j: leave a repeated riverbank when the crossing approaches another known oak', { timeout: 25_000 }, async t => {
   // The west bank is farther from the northern tree, but leads toward the oak on the west plateau.
   const start = [-24, 63, -15];
