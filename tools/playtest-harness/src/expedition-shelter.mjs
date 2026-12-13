@@ -29,22 +29,37 @@ function outsideLanding(at, [x, y, z], dx, dz) {
   return [porch, [x + dx, y - 1, z + dz]].find(pos => canStand(at, pos));
 }
 
-export function shelteredBed(cells, bed, { allowOpen = false } = {}) {
+function roomBlocks(cells) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
-  const at = ([x, y, z], offset = 0) => blocks.get(`${x},${y + offset},${z}`);
-  const covered = pos => [2, 3, 4, 5].some(height => ROOF.test(at(pos, height) ?? ''));
-  const item = at(bed);
-  if (!BEDS.includes(item) || !hasPlacedBed(cells, bed, item) || !covered(bed) || !hasDrySupport(at(bed, -1))) return;
+  return ([x, y, z], offset = 0) => blocks.get(`${x},${y + offset},${z}`);
+}
+
+function roomDoor(cells, at, target, reachable) {
   for (const { x, y, z, b } of cells) {
     const door = [x, y, z];
     if (!DOOR.test(b) || at(door, 1) !== b || !hasDrySupport(at(door, -1))) continue;
     for (const [dx, dz] of CARDINAL) {
       const inside = [x + dx, y, z + dz];
-      if (!canStand(at, inside) || !covered(inside) || distance(inside, bed) > 3) continue;
+      if (!canStand(at, inside) || !reachable(inside)) continue;
       const entrance = outsideLanding(at, door, -dx, -dz);
-      if (entrance && distance(entrance, bed) > distance(inside, bed)) return { bed, door, entrance, inside };
+      if (entrance && distance(entrance, target) > distance(inside, target)) return { door, entrance, inside };
     }
   }
+}
+
+export function chestDoor(cells, chest) {
+  const at = roomBlocks(cells);
+  if (at(chest) !== 'minecraft:chest' || !hasDrySupport(at(chest, -1))) return;
+  return roomDoor(cells, at, chest, inside => distance(inside, chest) < 3.8);
+}
+
+export function shelteredBed(cells, bed, { allowOpen = false } = {}) {
+  const at = roomBlocks(cells);
+  const covered = pos => [2, 3, 4, 5].some(height => ROOF.test(at(pos, height) ?? ''));
+  const item = at(bed);
+  if (!BEDS.includes(item) || !hasPlacedBed(cells, bed, item) || !covered(bed) || !hasDrySupport(at(bed, -1))) return;
+  const site = roomDoor(cells, at, bed, inside => covered(inside) && distance(inside, bed) <= 3);
+  if (site) return { bed, ...site };
   // n5d9iR: a furnished shelter can have a walk-in entrance or a lip of soft snow instead of a door.
   if (!allowOpen) return;
   const table = cells.find(c => c.b === 'minecraft:crafting_table' && distance([c.x, c.y, c.z], bed) <= 5);

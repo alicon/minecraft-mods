@@ -5,7 +5,7 @@ import { eatExpeditionMeal, hold, stepOut, visible } from './expedition-home.mjs
 import { bowAim } from './expedition-ballistics.mjs';
 import { askReach, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { catchEndFall, openCrystalCage } from './expedition-end-cage.mjs';
-import { swimOutOfEndRunoff } from './expedition-end-water.mjs';
+import { keepLandingBucketOnHotbar, swimOutOfEndRunoff } from './expedition-end-water.mjs';
 import { hasDrySupport, hazardClearance, isWaterColumnBlock, saferHazardStep } from './expedition-navigation.mjs';
 
 const CRYSTAL = 'minecraft:end_crystal';
@@ -177,19 +177,24 @@ async function moveIntoExistingWater(action, player, camp, clouds) {
   return true;
 }
 
-export async function enterEndermanRefuge(action, player, { camp, clouds = [], pourOnly = false } = {}) {
+export async function enterEndermanRefuge(action, player, { camp, clouds = [], pourOnly = false, returning = false } = {}) {
   const insideCamp = view => {
     if (!camp) return false;
     const { x, y, z } = view.position;
     return hazardClearance(camp, [x, y, z]) < 0;
   };
   if (player.inWater) return !insideCamp(player);
-  if (!insideCamp(player) && (await action('get_inventory')).slots.some(stack => stack.id === WATER_BUCKET)) {
+  const buckets = insideCamp(player) ? 0
+    : (await action('get_inventory')).slots.filter(stack => stack.id === WATER_BUCKET).length;
+  // lkcyfS: a hit can knock us just outside the pool. Step back before spending another landing bucket.
+  const canReturn = returning && !player.threats?.some(threat => threat.distance < 3 && threat.lineOfSight !== false);
+  const walked = !pourOnly && (!buckets || canReturn) && await moveIntoExistingWater(action, player, camp, clouds);
+  if (!walked) {
+    if (!buckets) return false;
     await hold(action, WATER_BUCKET);
     await action('look', { pitch: 90 });
     if (!(await action('use_item'))?.success) return false;
-  } else if (pourOnly || !await moveIntoExistingWater(action, player, camp, clouds)) {
-    return false;
+    if (buckets > 1 && !pourOnly) await keepLandingBucketOnHotbar(action, await action('get_inventory'));
   }
   for (let check = 0; check < 6; check++) {
     const inside = await action('observe');
@@ -381,7 +386,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       });
       continue;
     }
-    const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player, { camp, clouds });
+    const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player, { camp, clouds, returning: usedRefuge });
     if (!sheltered && await moveAwayFromEndCamp(action, player, campShelter, clouds)) continue;
     if (sheltered) usedRefuge = true;
     if (usedRefuge && player.gameTime >= refugeUntil) {

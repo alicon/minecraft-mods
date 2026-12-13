@@ -492,7 +492,7 @@ export async function fightEndDragon(action, report, progress = {},
     if (player.inWater && approachClouds.some(cloud => withinDragonBreath(cloud, [x, y, z]))
         && await retreatFromDragonThreat(action, player, approachClouds)) continue;
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player,
-      { camp: camp?.[0], clouds: approachClouds });
+      { camp: camp?.[0], clouds: approachClouds, returning: usedRefuge });
     if (sheltered) {
       if (!player.inWater || !usedRefuge) {
         await report('enderman_refuge', { attacker: endermanAttacker, health: player.health });

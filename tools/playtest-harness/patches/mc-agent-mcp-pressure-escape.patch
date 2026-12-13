@@ -1,0 +1,6 @@
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -306 +306,2 @@
+-		if (nearest == null || nearest.distanceToSqr(p) > PRESSURE_RANGE * PRESSURE_RANGE) {
++		// A committed escape must survive the pressure response to the same damage.
++		if (!settings.interruptOnDamage || nearest == null || nearest.distanceToSqr(p) > PRESSURE_RANGE * PRESSURE_RANGE) {
