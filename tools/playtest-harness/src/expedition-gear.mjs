@@ -414,7 +414,7 @@ async function selectEmptyHand(action, { optional = false } = {}) {
     slot = stock.selectedSlot;
     await action('click_slot', { slot: free, action: 'swap', hotbar: slot });
   }
-  await action('select_slot', { slot });
+  if (slot !== stock.selectedSlot) await action('select_slot', { slot });
   const empty = !(await action('get_inventory')).mainHand?.count;
   if (!optional) assert.ok(empty, 'Camp marking requires the empty main hand');
   return empty;
@@ -720,10 +720,12 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
   return true;
 }
 
-export async function askCompanionToStay(action, uuid, { mat } = {}) {
+export async function askCompanionToStay(action, uuid, { mat, seen } = {}) {
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 8 }))?.entities
     .find(dog => dog.uuid === uuid && dog.health >= 9);
-  const dog = await findDog();
+  // zJ6X6a: use the entrance sighting while clearing the hand. Check
+  // Mushroom's current pose and the crosshair again at the actual cue.
+  const dog = seen?.uuid === uuid && seen.health >= 9 ? seen : await findDog();
   if (dog?.sitting !== false || dog.sleeping !== false || dog.recentlyHurt) return false;
   const onMat = (dog, radius = 0.9) => dog && Math.hypot(dog.pos[0] - mat[0] - 0.5,
     dog.pos[1] - mat[1], dog.pos[2] - mat[2] - 0.5) <= radius;
@@ -750,13 +752,13 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
   // The guide sends Mushroom to the mat. The first empty-hand use may clear
   // that camp order before a second use can put him into a durable sit.
   for (let press = 0; press < (mat ? 2 : 1); press++) {
-    const ready = await findDog();
-    if (ready?.sleeping !== false || ready.recentlyHurt || (mat && !onMat(ready))) return false;
+    // D5499F: use the pose we just aimed at. Rechecking the hand and finding
+    // Mushroom again can leave him out of sight below the lip of the ravine.
+    const ready = mat ? await findDog() : (await aimAtDogInPlace(action, uuid))?.dog;
+    if (ready?.sleeping !== false || ready.health < 9 || ready.recentlyHurt || (mat && !onMat(ready))) return false;
     if (awakeAndSeated(ready)) return true;
-    const used = mat
-      ? ready.distance <= 3.3 && (await action('interact_entity', { entityId: ready.id }))?.success
-      : await useEmptyHandOnCompanion(action, uuid, { inPlace: true });
-    if (!used) return false;
+    if (mat && !(ready.distance <= 3.3)) return false;
+    if (!(await action('interact_entity', { entityId: ready.id }))?.success) return false;
     for (let check = 0; check < (mat ? 1 : 5); check++) {
       await setTimeout(100);
       const stayed = await findDog();
@@ -792,19 +794,30 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
         || !await waitForForagingCompanion(action, player, companion, recallRange, { stableArrival: true })) return false;
     companion = await findDog();
     if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
-    if (!companion.sitting && await askCompanionToStay(action, uuid)) return true;
+    if (!companion.sitting && await askCompanionToStay(action, uuid, { seen: companion })) return true;
   }
   if (companion.sitting) return true;
-  const nearer = survey.nextSteps(camp).filter(tile => tile[1] === camp[1]
-    && fromCompanion(tile) < companion.distance && survey.nextSteps(tile).some(back => sameTile(back, camp)))
-    .sort((a, b) => fromCompanion(a) - fromCompanion(b))[0];
-  if (!nearer || !await walkFlat(action, nearer)) return false;
+  // nQu3RQ: a single step can leave the rim between us and Mushroom.
+  // Approach on reversible level ground, then follow those same steps back.
+  const path = [camp];
   try {
-    const ready = await findDog();
-    return ready?.pos && distance(camp, ready.pos) <= CAMP_STAY_RADIUS
-      && (ready.sitting || await askCompanionToStay(action, uuid));
+    while (path.length <= CAMP_STAY_RADIUS) {
+      const here = path.at(-1);
+      const nearer = survey.nextSteps(here).filter(tile => tile[1] === camp[1]
+        && fromCompanion(tile) < fromCompanion(here) && !path.some(step => sameTile(step, tile))
+        && survey.nextSteps(tile).some(back => sameTile(back, here)))
+        .sort((a, b) => fromCompanion(a) - fromCompanion(b))[0];
+      if (!nearer || !await walkFlat(action, nearer)) return false;
+      path.push(nearer);
+      companion = await findDog();
+      if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
+      if (companion.sitting || await askCompanionToStay(action, uuid, { seen: companion })) return true;
+    }
+    return false;
   } finally {
-    assert.ok(await walkFlat(action, camp), 'Could not return to the surveyed entrance');
+    for (const step of path.slice(0, -1).reverse()) {
+      assert.ok(await walkFlat(action, step), 'Could not return to the surveyed entrance');
+    }
   }
 }
 

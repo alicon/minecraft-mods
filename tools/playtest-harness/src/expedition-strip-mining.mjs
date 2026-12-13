@@ -100,7 +100,8 @@ export async function runStripMining(action, fixture, announce, capture) {
 
   await goal(camp, 'Preparing strip mine');
   const entities = await action('get_entities', { type: DOG, radius: 8 });
-  if (!entities?.entities.some(entity => entity.uuid === dog && entity.sitting) && !await askCompanionToStay(action, dog)) {
+  const seen = entities?.entities.find(entity => entity.uuid === dog);
+  if (!seen?.sitting && !await askCompanionToStay(action, dog, { seen })) {
     const volume = await action('get_blocks', { center: camp, size: [5, 7, 5], format: 'json' });
     assert.ok(volume?.cells && !volume.stats?.unloadedChunks && await retryCompanionStay(action, camp, caveSurvey(volume.cells), dog),
       'Mushroom did not stay at the mine entrance');
