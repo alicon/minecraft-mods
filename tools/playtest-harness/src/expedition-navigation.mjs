@@ -118,10 +118,11 @@ export function isWaterColumnBlock(id) {
 export const SWIM_WARNING_DISTANCE = 7;
 
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
-  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank, skipEdge, hazards = [] } = {}) {
+  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank, skipEdge, hazards = [], wetFooting } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
+  surface ??= wetFooting;
   if (surface === undefined) return null;
   while (surface < ceiling && isWaterColumnBlock(at(x, surface + 1, z))) surface++;
   const departure = at(x, surface + 1, z);

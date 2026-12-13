@@ -2404,7 +2404,12 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
       const hazards = player.inWater && player.air >= 270 && player.threats?.length
         ? await scoutHazards(action, { ...player, threats: player.threats.filter(t => t.lineOfSight) }) : [];
-      const plan = (cells, options) => waterExitWaypoint(cells, center, center[1] + 6, { ...options, skipEdge, hazards });
+      // 8W2NDa: a player's feet can still touch water when their weight is on the bank.
+      const wetFooting = player.inWater && player.onGround && cells
+        ? cells.find(({ x, y, z, b }) => x === center[0] && z === center[2] && hasDrySupport(b)
+          && y + (FRACTIONAL_ROUTE_SUPPORT.get(b) ?? 1) === player.position.y)?.y : undefined;
+      const plan = (cells, options) => waterExitWaypoint(cells, center, center[1] + 6,
+        { ...options, skipEdge, hazards, wetFooting });
       let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
       if ((fromShore || overWater) && !route?.waypoint) {
@@ -2444,14 +2449,18 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
         const distanceToWaypoint = Math.hypot(dx, dz);
         let ticks = SWIM_STROKE_TICKS;
+        let jump = player.inWater;
         if (distanceToWaypoint * SWIM_TICKS_PER_BLOCK < SWIM_STROKE_TICKS) {
           const target = cells?.find(({ x, y, z }) => x === waypoint[0] && y === route.surface && z === waypoint[1]);
           // 7ZYvLv: when already standing at the bank's edge, walk just to the nearby dry block.
-          if (overWater && hasDrySupport(target?.b)) ticks = Math.ceil(distanceToWaypoint * WALK_TICKS_PER_BLOCK);
+          if ((overWater || wetFooting === route.surface) && hasDrySupport(target?.b)) {
+            ticks = Math.ceil(distanceToWaypoint * WALK_TICKS_PER_BLOCK);
+            jump = false;
+          }
           // pHWCkK: shorten strokes in water so the next stroke can turn from the right column.
           if (player.inWater && isWaterColumnBlock(target?.b)) ticks = Math.ceil(distanceToWaypoint * SWIM_TICKS_PER_BLOCK);
         }
-        await action('move', { yaw, forward: true, jump: player.inWater, ticks });
+        await action('move', { yaw, forward: true, jump, ticks });
         const advanced = await action('observe');
         if (!advanced?.position) return false;
         // bKLgX1: bobbing at the same bank lip is not a successful stroke.

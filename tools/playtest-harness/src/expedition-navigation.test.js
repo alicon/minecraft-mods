@@ -1958,6 +1958,35 @@ test('bKLgX1: a swimmer goes around a bank lip when repeated strokes only bob in
   assert.deepEqual(moves.map(({ yaw }) => Math.round(yaw)), [90, 90, -169, 90]);
 });
 
+test('8W2NDa: walk off the wet lip of a bank instead of bouncing up the vines', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const terrain = [
+    cell(133, 62, -25, 'mud'), cell(133, 63, -25, 'vine'), cell(133, 64, -25, 'vine'),
+    cell(134, 62, -25, 'water'), cell(133, 62, -24, 'water'),
+    cell(133, 62, -26, 'sand'), cell(133, 62, -27, 'sand'),
+  ];
+  const player = { inWorld: true, onGround: true, inWater: true, health: 20, air: 300,
+    position: { x: 133.75, y: 62.875, z: -24.3 } };
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'move') {
+      assert.equal(args.forward, true);
+      assert.equal(args.jump, false);
+      assert.ok(args.yaw > 160 && args.yaw < 180);
+      assert.equal(args.ticks, 7);
+      return {};
+    }
+    if (name === 'observe') return { ...player, inWater: false, position: { x: 133.5, y: 63, z: -25.5 } };
+    assert.fail(name);
+  };
+  assert.ok(await swimToDryGround(action, player));
+  assert.equal(waterExitWaypoint(terrain, [133, 62, -25], 68), null);
+  const lowRoof = [...terrain, cell(133, 64, -26, 'mangrove_roots')];
+  assert.deepEqual(waterExitWaypoint(lowRoof, [133, 62, -25], 68, { wetFooting: 62 }),
+    { surface: 62, waypoint: null });
+});
+
 test('8o7oXw: a wool scout walks through hanging vines over dry mud instead of turning back', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: -20.5, y: 65.875, z: -33.5 } };
