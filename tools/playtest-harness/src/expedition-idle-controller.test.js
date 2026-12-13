@@ -831,3 +831,32 @@ test('9Ls1tv: pack the portable quarry kit inside shelter before waiting for bed
   await assert.rejects(adoptAtNight(action, camp, craft), done);
   assert.deepEqual(crafts, [['minecraft:jungle_planks', 4], ['minecraft:crafting_table', 1], ['minecraft:stick', 4]]);
 });
+
+test('AnBKg4: replant spare oaks on separate clear sites before bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6959, { position: { x: 76.625, y: 64, z: 167.5 } });
+  const cells = [166, 167].map(z => ({ x: 74, y: 64, z, b: 'minecraft:white_bed' }));
+  for (const [x, z] of [[77, 164], [78, 164], [76, 170]]) cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+  const sapling = { slot: 0, id: 'minecraft:oak_sapling', count: 2 };
+  const planted = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: sapling.count ? [sapling] : [], selectedSlot: 0 };
+      case 'select_slot': return { mainHand: sapling };
+      case 'place_block': {
+        const [x, y, z] = args.pos;
+        cells.push({ x, y, z, b: sapling.id });
+        planted.push(args.pos);
+        sapling.count--;
+        return { blockAtPos: sapling.id };
+      }
+      default: assert.fail(name);
+    }
+  };
+  const tried = new Set(['look']);
+  for (let i = 0; i < 3; i++) await doIdleWork(action, player, { activity: 'before-bed',
+    anchor: [74.5, 64, 167.5], leash: 5, due: 11500, gatherSupplies: false, tried });
+  assert.deepEqual(planted, [[77, 64, 164], [76, 64, 170]]);
+});
