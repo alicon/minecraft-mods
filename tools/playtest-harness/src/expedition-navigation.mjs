@@ -607,13 +607,16 @@ export function scoutingDescent(cells, [x, y, z], toward, rejected = new Set()) 
   }
 }
 
+const LOOSE_GROUND = /^minecraft:(?:sand|red_sand|gravel)$/;
+
+function solidBase(at, x, y, z) {
+  while (LOOSE_GROUND.test(at(x, y, z))) y--;
+  return hasDrySupport(at(x, y, z));
+}
+
 // Sand and gravel beside an ascent stay put if we leave their supporting column intact.
 function supportedLooseBlock(at, x, y, z) {
-  const falling = /^minecraft:(?:sand|red_sand|gravel)$/;
-  if (!falling.test(at(x, y, z))) return false;
-  let base = y - 1;
-  while (falling.test(at(x, base, z))) base--;
-  return hasDrySupport(at(x, base, z));
+  return LOOSE_GROUND.test(at(x, y, z)) && solidBase(at, x, y - 1, z);
 }
 
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
@@ -681,13 +684,15 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
 }
 
 // tosm09: save the long bare-handed stone cuts if the dirt in hand reaches a way out.
-export function scoutingPillarExit(survey, [x, y, z], dirt) {
+export function scoutingPillarExit(survey, [x, y, z], dirt, loose = 0) {
   if (!survey?.cells || survey.stats?.unloadedChunks || !survey.origin || !survey.size) return;
   const { cells } = survey;
   const ceiling = survey.origin[1] + survey.size[1] - 1;
   const at = (a, b, c) => cells.find(cell => cell.x === a && cell.y === b && cell.z === c)?.b;
+  // mEXjGQ: only count loose blocks when their support is visible all the way to solid ground.
+  const blocks = dirt + (loose && solidBase(at, x, y - 1, z) ? loose : 0);
   const heights = cells.filter(c => Math.abs(c.x - x) + Math.abs(c.z - z) === 1
-    && c.y > y && c.y <= y + dirt && c.y + 2 <= ceiling && hasDrySupport(c.b))
+    && c.y > y && c.y <= y + blocks && c.y + 2 <= ceiling && hasDrySupport(c.b))
     .map(c => c.y);
   let softExit;
   for (const top of [...new Set(heights)].sort((a, b) => a - b)) {
