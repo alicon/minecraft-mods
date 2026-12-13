@@ -1164,8 +1164,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           return align * 2.2 + jitter - failedZonePenalty(step);
         })() : 0;
         const climbHeight = ridge > start[1] ? Math.max(ridge, ty) : ty;
+        // BJXoTM: when climbing toward a target, losing a block of horizontal
+        // ground costs as much as gaining a block of height is worth.
+        const range = destination ? distance(destination, step) : 0;
+        const retreat = preferredGround === 'elevation' && destination
+          ? Math.max(0, range - distance(destination, start)) : 0;
         const score = (destination
-          ? -2 * distance(destination, step)
+          ? -2 * range - 3 * retreat
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
               * Math.abs(destination[1] - climbHeight))
             - route.length * 0.25 + fresh * 0.1

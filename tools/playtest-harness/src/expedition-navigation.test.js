@@ -3374,6 +3374,20 @@ test('a wool scout leaves familiar pasture for fresh ground', async () => {
   assert.deepEqual(next, [119, 110, -14]);
 });
 
+test('BJXoTM: follow the bank toward the oak over a climb in the opposite direction', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // The two dry stretches after the river crossing, including their original heights.
+  const start = [-49, 64, -12];
+  const east = [64, 65, 65, 66, 67, 68, 68, 69, 69, 70];
+  const west = [64, 63, 63, 63, 64, 64, 64, 64, 63];
+  const cells = [cell(-49, 63, -12, 'terracotta'),
+    ...east.map((y, i) => cell(-48 + i, y - 1, -12, 'terracotta')),
+    ...west.map((y, i) => cell(-50 - i, y - 1, -12, 'terracotta'))];
+  const trail = [[-48, 63, -11], [-49, 63, -11], start];
+  const step = dryWaypoint(cells, start, trail, [-77, 71, -42], 'elevation');
+  assert.ok(step[0] < start[0], 'Take the west bank toward the oak');
+});
+
 test('lhl5ln: follow the valley toward the oak instead of climbing back onto the same shelf', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Terracotta under the two routes at survey 81. The previous high point was at Y82.
