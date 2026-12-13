@@ -1134,3 +1134,33 @@ test('D5499F: give Stay while the original dog is still in sight at the ravine e
     assert.equal(dog.sitting, !hurt);
   }
 });
+
+test('zJ6X6a: use the current sighting and empty the selected slot before the dog runs over the edge', async () => {
+  const { askCompanionToStay } = await import('./expedition-gear.mjs');
+  const original = { id: 236, uuid: 'original', health: 12, sleeping: false, sitting: false, distance: 1.01 };
+  const slots = Array.from({ length: 9 }, (_, slot) => ({ id: 'minecraft:stone', count: 1, slot }));
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    switch (name) {
+      case 'get_entities': return { entities: [original] };
+      case 'get_inventory': return { selectedSlot: 0, mainHand: slots.find(s => s.slot === 0), slots };
+      case 'click_slot':
+        assert.equal(args.hotbar, 0);
+        slots[0].slot = args.slot;
+        return {};
+      case 'select_slot': return {};
+      case 'look': return { pitch: 28 };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+        crosshair: calls.length <= 6 ? { type: 'entity', id: original.id } : { type: 'miss' } };
+      case 'interact_entity':
+        assert.equal(args.entityId, original.id);
+        original.sitting = true;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await askCompanionToStay(action, original.uuid, { seen: original }));
+  assert.deepEqual(calls.slice(0, 7), ['get_inventory', 'click_slot', 'get_inventory', 'get_entities',
+    'look', 'observe', 'interact_entity']);
+});

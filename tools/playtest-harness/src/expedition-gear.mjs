@@ -414,7 +414,7 @@ async function selectEmptyHand(action, { optional = false } = {}) {
     slot = stock.selectedSlot;
     await action('click_slot', { slot: free, action: 'swap', hotbar: slot });
   }
-  await action('select_slot', { slot });
+  if (slot !== stock.selectedSlot) await action('select_slot', { slot });
   const empty = !(await action('get_inventory')).mainHand?.count;
   if (!optional) assert.ok(empty, 'Camp marking requires the empty main hand');
   return empty;
@@ -720,10 +720,12 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
   return true;
 }
 
-export async function askCompanionToStay(action, uuid, { mat } = {}) {
+export async function askCompanionToStay(action, uuid, { mat, seen } = {}) {
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 8 }))?.entities
     .find(dog => dog.uuid === uuid && dog.health >= 9);
-  const dog = await findDog();
+  // zJ6X6a: use the entrance sighting while clearing the hand. Check
+  // Mushroom's current pose and the crosshair again at the actual cue.
+  const dog = seen?.uuid === uuid && seen.health >= 9 ? seen : await findDog();
   if (dog?.sitting !== false || dog.sleeping !== false || dog.recentlyHurt) return false;
   const onMat = (dog, radius = 0.9) => dog && Math.hypot(dog.pos[0] - mat[0] - 0.5,
     dog.pos[1] - mat[1], dog.pos[2] - mat[2] - 0.5) <= radius;
@@ -792,7 +794,7 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
         || !await waitForForagingCompanion(action, player, companion, recallRange)) return false;
     companion = await findDog();
     if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
-    if (!companion.sitting && await askCompanionToStay(action, uuid)) return true;
+    if (!companion.sitting && await askCompanionToStay(action, uuid, { seen: companion })) return true;
   }
   if (companion.sitting) return true;
   // nQu3RQ: a single step can leave the rim between us and Mushroom.
@@ -809,7 +811,7 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
       path.push(nearer);
       companion = await findDog();
       if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
-      if (companion.sitting || await askCompanionToStay(action, uuid)) return true;
+      if (companion.sitting || await askCompanionToStay(action, uuid, { seen: companion })) return true;
     }
     return false;
   } finally {
