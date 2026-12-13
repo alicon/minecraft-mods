@@ -3584,6 +3584,38 @@ test('gjUrAO: the wool scout heads toward food on the surface instead of a chick
   await assert.rejects(gatherWool(action, async () => false), error => error === walked);
 });
 
+test('5oWhEa: scout to the closest dry pickup stance by exposed coal before a dark night', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+    position: { x: -107.5, y: 71, z: -545.64 }, timeOfDay: 2714, dimension: 'minecraft:overworld' };
+  const steps = [[-107, 72, -546], [-106, 72, -546], [-105, 72, -546], [-104, 72, -546],
+    [-104, 73, -547], [-104, 73, -548], [-104, 72, -549], [-105, 71, -549], [-105, 71, -550]];
+  const spur = steps.map(([x, y, z]) => cell(x, y - 1, z, 'stone'));
+  const onward = Array.from({ length: 11 }, (_, i) => cell(-108 - i, 70, -546));
+  for (const [bank, roof, goal, takeCoal] of [
+    ['gravel', 'stone', undefined, true],
+    ['water', 'stone', undefined, false],
+    ['gravel', 'gravel', undefined, false],
+    ['gravel', 'stone', [-150, 71, -546], false],
+  ]) {
+    const cells = [...onward, ...spur, cell(-105, 70, -551, 'stone'), cell(-105, 71, -551, 'coal_ore'),
+      cell(-105, 72, -551, roof), cell(-104, 71, -550, bank)];
+    const walks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'look') return {};
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true };
+    };
+    await stepOut(action, player, [], goal, 'grass', new Set(), undefined, undefined, 90,
+      { volume: { cells }, needTorchCoal: true, preferPasture: true });
+    assert.equal(walks.length, 1);
+    if (takeCoal) assert.deepEqual(walks[0], [-104, 72, -546]);
+    else assert.ok(walks[0][0] < -108, 'Keep scouting to the west');
+  }
+});
+
 test('r67aTY: step up to exposed torch coal on a short dry path and skip an unsafe face', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 3442,

@@ -11,7 +11,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  dugoutStone, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
+  dugoutStone, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -1193,18 +1193,21 @@ async function clearBlockingPlant(action, result, target, view, feetY) {
 }
 
 // eKICcJ: take fuel from an exposed face beside the walk, leaving the floor intact.
-function torchCoalFaces([x, y, z], volume) {
+function torchCoalFaces([x, y, z], volume, steps) {
   if (volume.stats?.unloadedChunks) return [];
   const faces = [];
   for (const ore of volume.cells) {
-    if (Math.abs(ore.y - y) > 1 || Math.abs(ore.x - x) + Math.abs(ore.z - z) > 3
+    if (Math.abs(ore.y - y) > 1 || Math.abs(ore.x - x) + Math.abs(ore.z - z) > steps + 1
         || !/^minecraft:(?:deepslate_)?coal_ore$/.test(ore.b)) continue;
     const pos = [ore.x, ore.y, ore.z];
     const opening = volume.cells.filter(cell => cell !== ore && Math.abs(cell.x - ore.x) <= 1
       && Math.abs(cell.z - ore.z) <= 1 && Math.abs(cell.y - ore.y) <= 1);
     // SARAuu: a solid block over the coal prevents entry, but we can pick it up from beside the wall.
     const ceiling = opening.find(c => c.x === ore.x && c.y === ore.y + 1 && c.z === ore.z && quarryBlock(c.b));
-    if (!quarryLandingIsClear(opening.filter(c => c !== ceiling), pos)
+    // A diagonal gravel bank shares no face with the cut. Keep the full liquid and fire margin.
+    const exposed = opening.filter(c => c !== ceiling && (c.x === ore.x || c.z === ore.z
+      || !/^minecraft:(?:sand|red_sand|gravel)$/.test(c.b)));
+    if (!quarryLandingIsClear(exposed, pos)
         || opening.some(cell => /:(?:fire|soul_fire)$/.test(cell.b))) continue;
     faces.push({ ore, pos, ceiling });
   }
@@ -1262,7 +1265,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
   if (web && await cutCobweb(action, [web.x, web.y, web.z])) return true;
-  const coal = needTorchCoal ? torchCoalFaces(center, volume) : [];
+  // 5oWhEa: if we're scouting freely, spend one ordinary walk on fuel before dark.
+  const coalSteps = destination ? 2 : MAX_WALK_SEGMENT;
+  const coal = needTorchCoal ? torchCoalFaces(center, volume, coalSteps) : [];
   const besideCoal = ([x, y, z]) => coal.find(({ ore }) => ore.y === y && Math.abs(ore.x - x) + Math.abs(ore.z - z) === 1);
   const adjacentCoal = besideCoal(center);
   if (adjacentCoal && await takeTorchCoal(action, adjacentCoal)) return true;
@@ -1349,11 +1354,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
       else routeFooting = footing;
     }
   }
-  // r67aTY: walk up to a safe coal face within two steps. Check the ore again from there.
+  // r67aTY: check the ore again after approaching on dry footing.
   if (!pos && !avoid && !scoutBears.length && !adjacentCoal && coal.length) {
-    const approach = { ...footing, searchSteps: 2, maxDrop: 1, avoidCanopy: true,
-      acceptEndpoint: step => besideCoal(step) && !visited.some(tile => String(tile) === String(step)) };
-    pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, undefined, undefined, approach);
+    const stands = coal.flatMap(({ ore: { x, y, z } }) =>
+      [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]])
+      .filter(step => !visited.some(tile => String(tile) === String(step)));
+    const approach = { ...footing, searchSteps: coalSteps, maxDrop: 1, avoidCanopy: true };
+    pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, undefined, stands, approach);
     if (pos) routeFooting = approach;
   }
   if (!pos && avoidReversal) {
