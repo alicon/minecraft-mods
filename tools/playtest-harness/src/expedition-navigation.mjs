@@ -1176,6 +1176,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return dropExits.get(key);
   };
   const solidFooting = avoidCanopy || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround);
+  // l99GP1: when already on a branch, cross it to reach solid ground on the way back uphill.
+  const crossCanopy = preferredGround === 'surface' && !avoidCanopy && !targets && !escapeHazards
+    && destination?.[1] >= start[1];
   search: for (const { pos, path, repeatCost, shoreCost, zoneCost, routeCost } of queue) {
     if (routeCost > bestRouteCosts.get(String(pos))) continue;
     if (path.length >= (targets ? (longDryRoute ? 96 : 48) : searchSteps)) continue;
@@ -1192,6 +1195,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const feet = block(tx, ty, tz);
         // Slabs and stairs are footing wherever they are, not only in strongholds.
         const supported = hasStrongholdSupport(support);
+        const branch = solidFooting && /_(?:leaves|log)$/.test(support);
         if (seen.has(key) || hazardMargins.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
             || (knownAir && (!knownAir.has(key) || !knownAir.has(String([tx, ty + 1, tz]))
               || ty > y && !knownAir.has(String([x, ty + 1, z]))
@@ -1201,7 +1205,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
               || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
             || (stayNear?.avoidWaterShortcut && surfaceWater.size > 0 && crossesWater(step))
             || (preferredGround === 'uphill' && ty < y)
-            || (solidFooting && /_(?:leaves|log)$/.test(support))
+            || (branch && (!crossCanopy || !LEAVES.test(block(x, y - 1, z))))
             || (hazards.length && !safeHazardStep(pos, step))
             || (!gap(feet) && feet !== 'minecraft:snow') || !gap(block(tx, ty + 1, tz))
             || (ty > y && !gap(block(x, ty + 1, z)))
@@ -1253,7 +1257,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           }
           continue;
         }
-        if (covered || escapeHazards || (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange)) continue;
+        if (branch || covered || escapeHazards || (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange)) continue;
         if (acceptEndpoint && !acceptEndpoint(step)) continue;
         // ofBqWW: Take the shortest dry approach to an exposed stone face before scouting more ground.
         if (preferredGround === 'stone' && !destination && !survey?.stats?.unloadedChunks
