@@ -68,29 +68,40 @@ test('a blocked rescue pour moves closer after the autonomous watch, then regrou
   assert.deepEqual(markers, ['forest-fire-rescue', 'forest-fire-rescue-water', 'forest-fire-regroup']);
 });
 
-test('a bucket stays full when the containment wall blocks the intended floor', async t => {
+for (const clear of [true, false]) test(clear
+  ? 'q8n1Rx aims over the near lip and pours on the basin floor without leaving the lookout'
+  : 'a bucket stays full when the containment wall still blocks the intended floor', async t => {
   const { runForestFire } = await import('./expedition-forest-fire.mjs');
   const report = await mkdtemp(join(tmpdir(), 'forest-fire-'));
   t.after(() => rm(report, { recursive: true, force: true }));
   const item = 'minecraft:lava_bucket';
   await writeFile(join(report, 'forest-fire-fixture.json'), JSON.stringify({
-    pattern: 'creep', ignitions: [{ item, target: [3, 71, -2] }],
+    pattern: 'creep', ignitions: [{ item, target: [3, 72, -2] }],
   }));
+  let poured = false;
+  const looks = [];
+  const ready = new Error('watch begins');
   const action = async (name, args) => {
     switch (name) {
-      case 'get_blocks': return { cells: [] };
+      case 'get_blocks': return { cells: poured ? [{ b: 'minecraft:lava' }] : [] };
       case 'get_inventory': return { slots: [{ id: item, slot: 1 }] };
       case 'select_slot': return { mainHand: { id: item } };
-      case 'look':
-        assert.deepEqual(args.at, [3, 70, -2]);
-        return {};
-      case 'observe': return { crosshair: { pos: [2, 71, -2], face: 'west' } };
-      case 'use_item': assert.fail('The wall face would spill lava onto the approach');
+      case 'look': looks.push(args.at); return {};
+      case 'observe': return { crosshair: clear && looks.length === 2
+        ? { pos: [3, 71, -2], face: 'up' }
+        : { pos: [3, 72, -1], face: 'up' } };
+      case 'use_item':
+        assert.ok(clear && !poured && looks.length === 2);
+        poured = true;
+        return { success: true };
+      case 'stop': throw ready;
       default: assert.fail(`Unexpected action ${name}`);
     }
   };
   await assert.rejects(runForestFire(action, report, () => {}, () => {}),
-    /Could not aim the .* bucket at the floor/);
+    clear ? error => error === ready : /Could not aim the .* bucket at the floor/);
+  assert.deepEqual(looks, [[3, 71, -2], [3, 72, -2]]);
+  assert.equal(poured, clear);
 });
 
 for (const interrupted of [false, true]) test(interrupted

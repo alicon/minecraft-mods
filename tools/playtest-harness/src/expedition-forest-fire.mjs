@@ -17,8 +17,12 @@ async function useOnFloor(action, item, target, { approach = false } = {}) {
   // A bucket uses the live hit face. Aiming at the floor can hit the near wall.
   if (item.endsWith('_bucket')) {
     const aimedAtFloor = async () => {
-      const hit = await aimAtBlock(action, { at: support });
-      return String(hit?.pos) === String(support) && hit.face === 'up';
+      // q8n1Rx: aim through the open space above the floor to clear a near lip.
+      for (const at of [support, target]) {
+        const hit = await aimAtBlock(action, { at });
+        if (String(hit?.pos) === String(support) && hit.face === 'up') return true;
+      }
+      return false;
     };
     if (!await aimedAtFloor()) {
       assert.ok(approach, `Could not aim the ${item} bucket at the floor below ${target}`);
