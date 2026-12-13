@@ -21,7 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
-  adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
+  adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
@@ -3334,6 +3334,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   let horizonTimber;
   let horizonTrees = [];
   let timberApproach;
+  let finishingTree;
   const lookouts = [];
   let ascent;
   let descendingRidge = false;
@@ -3378,14 +3379,20 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     if (wood >= planksNeeded) return;
     woodCounts.push(wood);
     if (step === maxScoutSteps) {
-      if (step > searchLength || companion || !canContinueTimberScout(positionAtStart, visited, widerRadius, woodCounts)) {
+      const closer = !companion && finishTimberApproach(positionAtStart, timberApproach, widerRadius, finishingTree);
+      if (step === searchLength && !companion && canContinueTimberScout(positionAtStart, visited, widerRadius, woodCounts)) {
+        maxScoutSteps += searchLength;
+        await narrate('Decision', 'Still making progress in daylight. Keep looking for wood.');
+      } else if (closer) {
+        if (!finishingTree) await narrate('Decision', 'Getting closer to the tree. Finish the walk to the trunk.');
+        finishingTree = closer;
+        maxScoutSteps++;
+      } else {
         // OEDdUo: the last walk can land at the tree. Finish the safe harvest without another search.
         if (await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs, inventory)
             && carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
         break;
       }
-      maxScoutSteps += searchLength;
-      await narrate('Decision', 'Still making progress in daylight. Keep looking for wood.');
     }
     if (await escapePowderSnow(action, positionAtStart)) {
       positionAtStart = await action('observe');
@@ -3558,7 +3565,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       }
       // ymPM3j: only walks toward this trunk can show its approach has stalled.
       const column = target && trunkColumn(target);
-      if (column !== timberApproach?.column) timberApproach = target ? { column, trail: [] } : undefined;
+      if (column !== timberApproach?.column) timberApproach = target ? { column, target, trail: [] } : undefined;
       if (target && !ascent) timberApproach.trail.push(here);
       if (target && !ascent && scoutApproachStalled(timberApproach.trail.slice(-8), target, positionAtStart.position)) {
         // bKsrh9: a tree just above a steep bank is worth cutting a safe stair toward.
