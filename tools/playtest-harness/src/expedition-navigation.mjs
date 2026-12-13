@@ -1088,9 +1088,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     const key = String(step);
     if (!dropExits.has(key)) {
       // VLJ50Q: a supported landing can still strand the scout beneath a ridge.
+      let first;
       const onward = dryWaypoint(cells, step, [], undefined, 'surface', rejectedSteps, avoid, undefined,
-        { survey, maxDrop: maxDrop === 3 ? 3 : 1, minimumRange: 3, searchSteps: 6, explorationSector: 0 });
-      dropExits.set(key, Boolean(onward));
+        { survey, maxDrop: maxDrop === 3 ? 3 : 1, minimumRange: 3, searchSteps: 6, explorationSector: 0,
+          plannedRoute: route => { first = route[0]; } });
+      // jrQ5yO: if the first step out is another drop, check it as we will on arrival.
+      // Each such step is at least two blocks lower, so the survey bounds the chain.
+      dropExits.set(key, Boolean(onward) && (first[1] >= step[1] - 1 || hasDropExit(first)));
     }
     return dropExits.get(key);
   };

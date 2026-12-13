@@ -18508,6 +18508,22 @@ test('a resource scout holds its bearing across new ground and turns after a loo
   assert.equal(scout.sector, 1);
 });
 
+test('jrQ5yO: a second unchecked drop is not a way off a mesa shelf', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Red sand at survey 1014. The shelf at Y67 can only descend to Y65 and two more steps.
+  const start = [-34, 69, -12];
+  const trail = [[-36, 71, -12], [-35, 70, -12], start];
+  const cells = [69, 68, 66, 64, 63, 62].map((y, i) => cell(-35 + i, y, -12, 'red_sand'));
+  const step = from => dryWaypoint(cells, from, trail, [-10, 63, -12], 'surface',
+    new Set(), undefined, undefined, { checkDropExit: true, maxDrop: 3 });
+  assert.equal(step([-33, 67, -12]), null);
+  assert.deepEqual(step(start), [-35, 70, -12]);
+  // Extend the lower path until the second drop has its own walkable exit.
+  cells.push(cell(-29, 62, -12, 'red_sand'));
+  assert.deepEqual(step([-33, 67, -12]), [-32, 65, -12]);
+  assert.deepEqual(step(start), [-33, 67, -12]);
+});
+
 test('a timber scout takes a two-block drop only with a surveyed way onward (VLJ50Q)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 97, 1];
