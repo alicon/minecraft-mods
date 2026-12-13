@@ -19485,6 +19485,60 @@ for (const { title, beforeNight } of [
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 
+test('bvJmr6: keep following a long route that is closing on the quarry workbench', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [0, 63, 0];
+  const player = { inWorld: true, onGround: true, health: 20, food: 16, timeOfDay: 2843,
+    position: { x: 29.5, y: 63, z: 0.5 } };
+  const crafts = [];
+  let steps = 0;
+  const action = async (name, args) => {
+    const x = Math.floor(player.position.x);
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory':
+        return { slots: [{ id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 5 }] };
+      case 'get_blocks': return { cells: [cell(x, 62, 0), cell(x - 1, 62, 0)] };
+      case 'go_to':
+        if (crafts.length) return { arrived: true };
+        assert.deepEqual(args.pos, [x - 1, 63, 0]);
+        player.position.x--;
+        steps++;
+        return { arrived: true, position: Object.values(player.position) };
+      case 'look': player.crosshair = { pos: args.at, block: 'minecraft:crafting_table' }; return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        assert.ok(x <= 3);
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, async item => crafts.push(item), { table, bed: [0, 63, 1] }, { beforeNight: true });
+  assert.equal(steps, 26);
+  assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+});
+
+test('small movements on the same ledge cannot extend a stalled workbench return', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  let surveys = 0;
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 5 },
+    ] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 16, timeOfDay: 2843,
+      position: { x: 6.95 - surveys * 0.01, y: 63, z: 0.5 } };
+    if (name === 'get_blocks') {
+      assert.ok(++surveys <= 24);
+      return undefined;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(earnStoneKit(action, assert.fail, { table: [0, 63, 0], bed: [0, 63, 1] },
+    { beforeNight: true }), /Could not walk back to the crafting table/);
+  assert.equal(surveys, 24);
+});
+
 test('the workbench return cuts a stair out of a repeating quarry walk (xR5LDh)', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const table = [23, 69, 74];

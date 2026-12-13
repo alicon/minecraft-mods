@@ -6049,10 +6049,13 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
 async function openCampTable(action, table, visited, { allowMissing = false } = {}) {
   const rejectedSteps = new Set();
   const rejectedClimbs = new Set();
-  for (let attempt = 0; attempt < 24; attempt++) {
+  let closest = Infinity;
+  let detours = 0;
+  while (true) {
     const player = await action('observe');
-    if (Math.hypot(player.position.x - table[0] - 0.5, player.position.y - table[1],
-      player.position.z - table[2] - 0.5) < 3.6) {
+    const distance = Math.hypot(player.position.x - table[0] - 0.5, player.position.y - table[1],
+      player.position.z - table[2] - 0.5);
+    if (distance < 3.6) {
       if (await openWorkbench(action, table)) return true;
       if (allowMissing) {
         const view = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
@@ -6061,6 +6064,10 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
         }
       }
     }
+    // bvJmr6: only charge a detour if we did not reach a new block closer to the table.
+    const remaining = Math.floor(distance);
+    if (remaining < closest) closest = remaining;
+    else if (++detours >= 24) break;
     visited.push(feet(player));
     // xR5LDh: When the walk back to the workbench repeats, cut a surveyed stair out.
     await stepOut(action, player, visited, table, false, rejectedSteps, undefined, undefined, 90, { rejectedClimbs });
