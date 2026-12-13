@@ -51,6 +51,37 @@ test('ZCCpr1: the strip miner steps into reach for Stay and returns to the entra
   assert.equal(sitting, true);
 });
 
+test('8cykZW: resume from a later dry step when a retreat carries the miner toward home', async () => {
+  const { backtrackMine } = await import('./expedition-strip-mining.mjs');
+  const branch = [-47, -46, -45].map(z => [-6, -48, z]);
+  const junction = [-6, -48, -48];
+  const home = [-6, -48, -49];
+  for (const unsafe of [undefined, { inWater: true }, { onFire: true }, { health: 4 },
+    { onGround: false }, { position: { x: -4.5, y: -48, z: -47.31 } }]) {
+    const walks = [];
+    let pos = branch.at(-1);
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        const [x, y, z] = pos;
+        return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.69 },
+          ...(pos === junction && unsafe) };
+      }
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      if (String(args.pos) === String(branch[0])) {
+        pos = junction;
+        return { arrived: false, reason: 'backed away from a creeper' };
+      }
+      pos = args.pos;
+      return { arrived: true };
+    };
+    const trip = backtrackMine(action, [junction, ...branch], home);
+    if (unsafe) await assert.rejects(trip, /Could not backtrack/);
+    else await trip;
+    assert.deepEqual(walks, unsafe ? [branch[1], branch[0]] : [branch[1], branch[0], home]);
+  }
+});
+
 test('fxzuG7: light the turn even when water cuts the branch short', async () => {
   const { runStripMining } = await import('./expedition-strip-mining.mjs');
   const camp = [0, -48, 0];
