@@ -106,6 +106,7 @@ from replay_receipts import REVISION, completed_time, discover_replays
 REPO = Path(os.environ.get('TIGHT_LOOP_REPO', HOME / 'Documents/Codex/tight-loop/repo'))
 WORKTREES = Path(os.environ.get('TIGHT_LOOP_WORKTREES', HOME / 'Documents/Codex/tight-loop/workers'))
 CODEX = os.environ.get('TIGHT_LOOP_CODEX', '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
+CLAUDE = os.environ.get('TIGHT_LOOP_CLAUDE', str(HOME / '.local/bin/claude'))
 GH_DIR = HOME / 'Documents/Codex/2026-11-24/yo/work/github-cli/gh_2.105.0_macOS_arm64/bin'
 GH = os.environ.get('TIGHT_LOOP_GH', str(GH_DIR / 'gh'))
 PROJECT = 'alicon/minecraft-mods'
@@ -216,6 +217,27 @@ def worker_harness(path=STRATEGY_FILE):
     return agy_harness.selected_harness(
         QA, env_var='TIGHT_LOOP_HARNESS', config=read_strategy_config(path), config_key='harness', default='codex',
     )
+
+
+def run_claude(prompt, tree, out, *, read_only, schema=None, images=(), dirs=(), **run):
+    """One headless Claude worker. Writes its answer (schema JSON when asked) to out."""
+    args = [CLAUDE, '-p', '--model', os.environ.get('TIGHT_LOOP_CLAUDE_MODEL', 'sonnet'), '--output-format', 'json']
+    args += ['--tools', 'Read,Grep,Glob', '--allowedTools', 'Read,Grep,Glob'] if read_only else ['--permission-mode', 'auto']
+    if schema:
+        args += ['--json-schema', Path(schema).read_text()]
+    for folder in [*dirs, *{Path(image).parent for image in images}]:
+        args += ['--add-dir', str(folder)]
+    if images:
+        prompt += '\nBefore answering, open these images with the Read tool, in order:\n' + '\n'.join(map(str, images))
+    done = subprocess.run(args, input=prompt, text=True, cwd=tree, capture_output=True, **run)
+    sys.stderr.write(done.stderr)
+    reply = json.loads(done.stdout or '{}')
+    if done.returncode or reply.get('is_error'):
+        raise RuntimeError(f"Claude failed ({done.returncode}): {str(reply.get('result'))[:300]}")
+    text = json.dumps(reply['structured_output']) if schema else str(reply.get('result', ''))
+    if not text.strip():
+        raise ValueError('Claude returned an empty review')
+    out.write_text(text)
 
 
 def trial_outcome(trial, status):
@@ -373,7 +395,7 @@ to the chief with the missing evidence. Never close an issue based on PR status 
 
 
 def bedrock_worker_prompt(item, worktree: Path, harness='codex'):
-    identity = 'Antigravity (agy)' if harness == 'agy' else 'Codex'
+    identity = {'agy': 'Antigravity (agy)', 'claude': 'Claude'}.get(harness, 'Codex')
     platform = item.get('platform', 'bedrock')
     files = ', '.join(Path(p).name for p in item.get('evidence_files', [])[:12]) or 'inspect directory'
     if platform == 'linux-bedrock':
@@ -421,7 +443,7 @@ def worker_prompt(item, worktree: Path, harness='codex'):
                 + f"\nOne issue only. Next check: {scope}. Target build: {item.get('replay_build') or 'check current pin'}. "
                 + f"Budget {budget} seconds. Stop after one hypothesis and its test, or sooner on a duplicate or blocker. "
                 + "Return hypothesis, change, tests, artifact references and remaining uncertainty. Leave closure to QA.")
-    identity = 'Antigravity (agy)' if harness == 'agy' else 'Codex'
+    identity = {'agy': 'Antigravity (agy)', 'claude': 'Claude'}.get(harness, 'Codex')
     if item.get('why') == 'jittery':
         deep_hint = ('\nThis trial is JITTERY: the camera swung 120+ degrees within 1.5 s many times (review line jit = '
                      'snaps per 10 min). Find in actions.jsonl which actions flip yaw back and forth and make the '
@@ -1143,7 +1165,7 @@ def worker(job, folder, lock_fd):
     tree = worker_checkout(job)
     branch = 'tl/' + job['claim']
     harness = worker_harness()
-    harness_label = 'Antigravity (agy)' if harness == 'agy' else 'Codex'
+    harness_label = {'agy': 'Antigravity (agy)', 'claude': 'Claude'}.get(harness, 'Codex')
     if not answer.exists() or not answer.read_text().strip():
         reference_action, reference_frames = '', ()
         if target and job.get('reference_trial'):
@@ -1263,6 +1285,9 @@ def worker(job, folder, lock_fd):
                 if error or not (text or '').strip():
                     raise RuntimeError(f'Antigravity (agy) returned {error or "an empty review"}')
                 tmp.write_text(text)
+            elif harness == 'claude':
+                run_claude(prompt, tree, tmp, read_only=job['public_only'], schema=schema_path,
+                           images=attached_images, dirs=[trial], env=env, pass_fds=(lock_fd,), timeout=timeout_s)
             else:
                 if live_telemetry is not None:
                     with live_telemetry.active_call(

@@ -1,6 +1,7 @@
 import time
 from datetime import datetime, timezone
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -567,6 +568,24 @@ class BedrockTightLoopTest(unittest.TestCase):
                 self.assertIn('<!-- mushroom-rung-fix:bedrock:linux-bedrock:owner-walk -->', prompt)
                 outside = dict(bedrock_jobs[0], trial='/tmp')
                 self.assertFalse(tl.trial_allowed(outside))
+
+
+class ClaudeWorker(unittest.TestCase):
+    def test_structured_answer_is_saved_and_errors_raise(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            fake = folder / 'claude'
+            fake.write_text('#!/bin/sh\ncat >/dev/null\necho "$REPLY_JSON"\n')
+            fake.chmod(0o755)
+            schema, out = folder / 'schema.json', folder / 'out'
+            schema.write_text('{"type":"object"}')
+            with patch.object(tl, 'CLAUDE', str(fake)):
+                env = dict(os.environ, REPLY_JSON='{"structured_output":{"a":1}}')
+                tl.run_claude('p', folder, out, read_only=True, schema=schema, env=env)
+                self.assertEqual(json.loads(out.read_text()), {'a': 1})
+                env['REPLY_JSON'] = '{"is_error":true,"result":"usage limit"}'
+                with self.assertRaisesRegex(RuntimeError, 'usage limit'):
+                    tl.run_claude('p', folder, out, read_only=False, env=env)
 
 
 if __name__ == '__main__':
