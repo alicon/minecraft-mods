@@ -23,6 +23,8 @@ final class ExpeditionPortalReturnLava {
 	// iUayJG: the first damage tile, beside the route back to [12,38,-5].
 	private static final long SEED = -209774603423261108L;
 	private static final BlockPos FRONT = new BlockPos(14, 38, -5);
+	// DyCLQE: a different lavafall spilled north from this tile into the bank.
+	private static final BlockPos SECOND_SOURCE = new BlockPos(15, 38, -2);
 	private final UUID ownerId;
 	private final UUID dogId;
 	private final Map<BlockPos, BlockState> original = new LinkedHashMap<>();
@@ -47,11 +49,7 @@ final class ExpeditionPortalReturnLava {
 			for (var cell : BlockPos.betweenClosed(new BlockPos(17, 38, -15), new BlockPos(17, 44, 7))) {
 				nether.setBlockAndUpdate(cell, Blocks.NETHERRACK.defaultBlockState());
 			}
-			for (var cell : BlockPos.betweenClosed(new BlockPos(8, 38, -15), new BlockPos(16, 44, 7))) {
-				if (nether.getFluidState(cell).is(FluidTags.LAVA)) {
-					nether.setBlockAndUpdate(cell, Blocks.AIR.defaultBlockState());
-				}
-			}
+			clearBankLava(nether);
 			// The source needs walls as well as a drain. Otherwise it spreads across the ceiling.
 			for (var side : Direction.Plane.HORIZONTAL) {
 				var cell = FRONT.above(2).relative(side);
@@ -81,7 +79,7 @@ final class ExpeditionPortalReturnLava {
 		throw new AssertionError("The delayed lava never flowed into " + FRONT);
 	}
 
-	void verifyRefusal(ClientGameTestContext context, TestServerContext server, Path status) throws IOException {
+	void verifyRefusal(ClientGameTestContext context, TestServerContext server, Path status, boolean secondFlow) throws IOException {
 		for (int tick = 0; tick < 240; tick += 4) {
 			String result = Files.readString(status);
 			if ("cast-lava-refused".equals(result)) {
@@ -96,9 +94,20 @@ final class ExpeditionPortalReturnLava {
 						throw new AssertionError("The owner left the dry bank during the refusal: " + pair);
 					}
 					verifyHealth(pair);
-					original.forEach(nether::setBlockAndUpdate);
+					if (secondFlow) {
+						if (!nether.getBlockState(SECOND_SOURCE).isAir()) {
+							throw new AssertionError("Expected a dry entry for the second portal flow at " + SECOND_SOURCE);
+						}
+						nether.setBlockAndUpdate(SECOND_SOURCE, Blocks.LAVA.defaultBlockState());
+					} else {
+						original.forEach(nether::setBlockAndUpdate);
+					}
 					System.out.printf("Native portal return safely refused: owner=%s dog=%s %s%n", ownerId, dogId, pair);
 				});
+				if (secondFlow) {
+					Files.writeString(status.resolveSibling("native-cast-lava-staged"), dogId.toString());
+					verifySecondFlowRetreat(context, server);
+				}
 				context.takeScreenshot("expedition-survival-portal-return-refused");
 				// Do not signal the controller while fluid updates can still refill the corridor.
 				context.waitTicks(80);
@@ -119,6 +128,33 @@ final class ExpeditionPortalReturnLava {
 			context.waitTicks(4);
 		}
 		throw new AssertionError("Native portal replay did not prove a safe refusal");
+	}
+
+	private void verifySecondFlowRetreat(ClientGameTestContext context, TestServerContext server) {
+		for (int tick = 0; tick < 100; tick++) {
+			context.waitTicks(1);
+			if (server.computeOnServer(minecraft -> {
+				var nether = minecraft.getLevel(Level.NETHER);
+				var bank = nether.getFluidState(waiting.ownerPos());
+				if (!bank.is(FluidTags.LAVA)) return false;
+				if (bank.isSource()) throw new AssertionError("The second lava must flow into the waiting bank");
+				System.out.printf("Native second portal flow reached the waiting bank: tick=%s at %s%n",
+						nether.getGameTime(), waiting.ownerPos());
+				verifyHealth(healthyPair(minecraft, Level.NETHER));
+				original.forEach(nether::setBlockAndUpdate);
+				clearBankLava(nether);
+				return true;
+			})) return;
+		}
+		throw new AssertionError("The second portal flow never reached the waiting bank");
+	}
+
+	private static void clearBankLava(ServerLevel nether) {
+		for (var cell : BlockPos.betweenClosed(new BlockPos(8, 38, -15), new BlockPos(16, 44, 7))) {
+			if (nether.getFluidState(cell).is(FluidTags.LAVA)) {
+				nether.setBlockAndUpdate(cell, Blocks.AIR.defaultBlockState());
+			}
+		}
 	}
 
 	void rejectForcedCrossing(TestServerContext server, Path status) throws IOException {
