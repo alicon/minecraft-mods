@@ -2554,6 +2554,25 @@ test('a one-way scouting ledge can be cut into a dry one-block step', async () =
     new Set(), { allowCeiling: true }), null);
 });
 
+test('lzFZZl: clear the leaves over the jump to a supported step toward the flock', async () => {
+  const { uphillScoutingStep } = await import('./expedition-navigation.mjs');
+  const start = [123, 65, 82];
+  const target = [119.83, 67, 87.54];
+  const step = cell(123, 65, 83, 'podzol');
+  const branch = cell(123, 67, 82, 'oak_leaves');
+  const overStep = cell(123, 67, 83, 'oak_leaves');
+  const plan = (cells, options) => uphillScoutingStep(cells, start, target, new Set(), options);
+  assert.deepEqual(plan([step, branch, overStep]), {
+    landing: [123, 66, 83], clear: [[123, 67, 82], [123, 67, 83]],
+  });
+  assert.deepEqual(plan([step, branch]), { landing: [123, 66, 83], clear: [[123, 67, 82]] });
+  assert.equal(plan([step]), null, 'an open jump needs no cut');
+  assert.equal(plan([branch, overStep]), null, 'no support');
+  assert.equal(plan([step, branch, cell(123, 68, 82, 'sand')]), null);
+  assert.equal(plan([step, branch, overStep], { protectedGround: new Set(['123,67,82']) }), null);
+  assert.equal(plan([step, cell(123, 67, 82, 'stone'), overStep]), null);
+});
+
 test('climbing out of a scouting ledge keeps the reached elevation', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [cell(0, 63, 0), cell(-1, 63, 0), cell(1, 62, 0), cell(2, 62, 0), cell(3, 62, 0)];
