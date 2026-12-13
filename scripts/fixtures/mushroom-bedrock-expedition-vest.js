@@ -112,6 +112,18 @@ async function use(player, dog, item, obstruction) {
   }));
 }
 
+function buildVestFloor(dimension, from, to) {
+  dimension.fillBlocks(new BlockVolume(from, { ...to, y: from.y }), "minecraft:stone");
+  // The dog can wander between impacts. Falling off this platform also spends vest wear.
+  const y = from.y + 1;
+  for (const x of [from.x, to.x]) {
+    dimension.fillBlocks(new BlockVolume({ x, y, z: from.z }, { x, y, z: to.z }), "minecraft:oak_fence");
+  }
+  for (const z of [from.z, to.z]) {
+    dimension.fillBlocks(new BlockVolume({ x: from.x, y, z }, { x: to.x, y, z }), "minecraft:oak_fence");
+  }
+}
+
 async function damage(dog, amount, cause, expected) {
   const health = dog.getComponent("minecraft:health");
   health.setCurrentValue(health.effectiveMax);
@@ -166,7 +178,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     if (world.getDynamicProperty(SAVED_DOG)) return await reopen();
     world.gameRules.doMobSpawning = false;
     world.setTimeOfDay(1000);
-    dimension.fillBlocks(new BlockVolume(from, { ...to, y: from.y }), "minecraft:stone");
+    buildVestFloor(dimension, from, to);
     const owner = spawnSimulatedPlayer({ dimension, x: 8.5, y: 231, z: 7.5 }, "VestOwner", GameMode.Survival);
     const guest = spawnSimulatedPlayer({ dimension, x: 8.5, y: 231, z: 10.5 }, "VestGuest", GameMode.Survival);
     const dog = dimension.spawnEntity(YORKIE, { x: 8.5, y: 231, z: 9.0 });
@@ -233,7 +245,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const corner = { x: 20, y: 230, z: 20 };
     const far = { x: 28, y: 236, z: 28 };
     await world.tickingAreaManager.createTickingArea("mushroom_vest_save", { dimension, from: corner, to: far });
-    dimension.fillBlocks(new BlockVolume(corner, { ...far, y: corner.y }), "minecraft:stone");
+    buildVestFloor(dimension, corner, far);
     owner.teleport({ ...landing, z: landing.z - 2 });
     dog.teleport(landing);
     await system.waitTicks(3);

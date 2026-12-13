@@ -28,7 +28,42 @@ test("reopen loads the saved Yorkie's chunk before looking up its original ID", 
   assert.match(messages[0], /reached original ID lookup/);
 });
 
-async function fixtureModule(world, system = {}) {
+// Run 49068423481 saved the same dog at (13.37, 231, 2.16) and later (14.93, 66.17, -0.66).
+test("the vest damage course keeps a wandering Yorkie on the test floor", async () => {
+  let load;
+  const blocks = new Map();
+  const dimension = {
+    fillBlocks({ from, to }, block) {
+      for (let x = from.x; x <= to.x; x++) {
+        for (let z = from.z; z <= to.z; z++) {
+          for (let y = from.y; y <= to.y; y++) blocks.set(String([x, y, z]), block);
+        }
+      }
+    },
+  };
+  const world = {
+    afterEvents: { worldLoad: { subscribe(fn) { load = fn; } } },
+    tickingAreaManager: { async createTickingArea() {} },
+    getDimension: () => dimension, getDynamicProperty: () => undefined,
+    gameRules: {}, setTimeOfDay() {},
+  };
+  const { messages } = await fixtureModule(world, {}, {
+    BlockVolume: class { constructor(from, to) { Object.assign(this, { from, to }); } },
+    spawnSimulatedPlayer() { throw new Error("floor ready"); },
+  });
+  await load();
+  assert.match(messages[0], /floor ready/);
+  for (let n = 1; n <= 15; n++) {
+    for (const edge of [1, 15]) {
+      assert.equal(blocks.get(String([n, 231, edge])), "minecraft:oak_fence");
+      assert.equal(blocks.get(String([edge, 231, n])), "minecraft:oak_fence");
+    }
+  }
+  assert.equal(blocks.get("8,230,9"), "minecraft:stone");
+  assert.equal(blocks.has("8,231,9"), false);
+});
+
+async function fixtureModule(world, system = {}, api = {}) {
   const messages = [];
   const context = createContext({ console: { warn: line => messages.push(line) } });
   const code = await readFile(new URL("../../../scripts/fixtures/mushroom-bedrock-expedition-vest.js", import.meta.url), "utf8");
@@ -37,7 +72,7 @@ async function fixtureModule(world, system = {}) {
     const exports = name === "@minecraft/server-gametest" ? ["spawnSimulatedPlayer"]
       : ["BlockVolume", "EntityDamageCause", "GameMode", "ItemStack", "system", "world"];
     return new SyntheticModule(exports, function () {
-      for (const key of exports) this.setExport(key, ({ world, system })[key] ?? {});
+      for (const key of exports) this.setExport(key, ({ world, system, ...api })[key] ?? {});
     }, { context });
   });
   await fixture.evaluate();
