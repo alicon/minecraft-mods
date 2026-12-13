@@ -11849,6 +11849,47 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
   assert.deepEqual((await action('get_inventory')).slots, landing ? [wool.item] : []);
 });
 
+test('3AuWV7: reach a wool drop by clearing only the low leaves over a dry path', async () => {
+  const { collectLivestockDrop } = await import('./expedition-home.mjs');
+  const wool = { id: 6322, pos: [-676.49, 69, -488.87], item: { id: 'minecraft:brown_wool', count: 1 } };
+  const steps = [[-679, 67, -487], [-679, 67, -488], [-679, 67, -489], [-678, 67, -489]];
+  const leaves = steps.slice(2).map(([x, y, z]) => [x, y + 1, z]);
+  for (const hazard of [null, 'water', 'gravel', 'gap', 'miss', 'paired']) {
+    let cells = steps.map(([x, y, z]) => cell(x, y - 1, z, 'grass_block'));
+    if (hazard === 'gap') cells.pop();
+    if (hazard === 'water') cells.push(cell(-680, 68, -489, 'water'));
+    if (hazard === 'gravel') cells.push(cell(-679, 69, -489, 'gravel'));
+    cells.push(...leaves.map(pos => cell(...pos, 'oak_leaves')), cell(-678, 67, -489, 'short_grass'));
+    const cuts = [];
+    let here = steps[0], aim;
+    const action = async (name, args) => {
+      const [x, y, z] = here;
+      switch (name) {
+        case 'observe': return { inWorld: true, health: 20, onGround: true,
+          position: { x: x + 0.5, y, z: z + 0.5 }, crosshair: aim
+            ? { type: 'block', pos: aim, block: hazard === 'miss' ? 'minecraft:chest' : 'minecraft:oak_leaves' }
+            : { type: 'miss' } };
+        case 'look': aim = args.at; return {};
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'get_entities': return { entities: String(here) === String(steps.at(-1)) ? [] : [wool] };
+        case 'break_block':
+          assert.equal(hazard, null);
+          cuts.push(args.pos);
+          cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+          return { broken: true };
+        case 'go_to':
+          assert.ok(!cells.some(c => c.b.endsWith('_leaves') && c.x === args.pos[0] && c.z === args.pos[2]));
+          here = args.pos;
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await collectLivestockDrop(action, wool, undefined, 65, { solo: hazard !== 'paired' });
+    assert.deepEqual(cuts, hazard ? [] : leaves, hazard);
+    if (!hazard) assert.deepEqual(here, steps.at(-1));
+  }
+});
+
 for (const hazard of [null, 'gap', 'water', 'gravel', 'threat', 'miss', 'paired', 'edge']) {
   test(`Wt6S2F: walk over the ridge to dropped wool (${hazard ?? 'dry grass steps'})`, async () => {
     const { hunt } = await import('./expedition-home.mjs');
