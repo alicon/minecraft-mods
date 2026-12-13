@@ -1341,6 +1341,17 @@ test('OEDdUo: harvest the oak in reach on the last scouting step', { timeout: 25
   assert.deepEqual(cut, { break: [-52, 105, -38] });
 });
 
+test('kuBWio: keep closing on the tree in sight at the end of a search', { timeout: 25_000 }, async t => {
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -168.5, y: 72, z: -20.5 }, yaw: -90, food: 6, timeOfDay: 9646,
+    replayedLandings: Array.from({ length: 110 }, (_, i) => [-168 + i, 72, -21]),
+    timber: [{ name: 'minecraft:acacia_log', positions: [[-43, 72, -21], [-43, 73, -21]] }],
+    cells: [-59, -58].map(x => ({ x, y: 71, z: -21, b: 'minecraft:terracotta' })),
+    expectedDecision: /Getting closer to the tree/,
+  });
+  assert.deepEqual(next, [-58, 72, -21]);
+});
+
 test('T3lv18: keep going after picking up a plank on the last scouting step', { timeout: 25_000 }, async t => {
   const next = await firstStarterScoutStep(t, {
     position: { x: -168.5, y: 72, z: -20.5 }, yaw: -90, food: 20, timeOfDay: 3350,

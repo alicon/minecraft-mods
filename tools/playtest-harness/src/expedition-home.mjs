@@ -6540,6 +6540,18 @@ async function waitAtShelterForDaylight(action, bed, report, {
   }
 }
 
+// kuBWio: earn one more step only by setting a new closest distance to the same tree.
+export function finishTimberApproach(player, approach, radius, previous) {
+  if (!approach?.trail.length || (previous && previous.approach !== approach)
+      || !safeCompanionWait(player) || !player.position || !(player.food > 0)
+      || player.dimension !== 'minecraft:overworld' || !(player.timeOfDay < FIELD_CAMP_WORK_END)) return;
+  const [tx, ty, tz] = approach.target;
+  const range = ([x, y, z]) => Math.floor(Math.hypot(tx - x, ty - y, tz - z));
+  const remaining = range(feet(player));
+  const best = previous?.remaining ?? Math.min(...approach.trail.map(range));
+  if (remaining <= radius && remaining < best) return { approach, remaining };
+}
+
 export function canContinueTimberScout(player, trail, radius, woodCounts = []) {
   // T3lv18, liMcEl: a real pickup also counts as progress on familiar ground.
   const stretch = 24;

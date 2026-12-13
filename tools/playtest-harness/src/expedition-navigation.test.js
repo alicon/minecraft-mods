@@ -20632,6 +20632,25 @@ test('VOjK6p: only dig out the floor over Mushroom when the next step can hold t
   }
 });
 
+test('kuBWio: closing on timber stops for a repeated distance, a new tree, darkness or danger', async () => {
+  const { finishTimberApproach } = await import('./expedition-home.mjs');
+  const scout = { inWorld: true, onGround: true, health: 20, food: 6, dimension: 'minecraft:overworld',
+    timeOfDay: 9646, position: { x: -162.3, y: 69, z: -275.5 } };
+  const tree = { target: [-167, 72, -292], trail: [[-146, 72, -276], [-153, 72, -276]] };
+  const progress = finishTimberApproach(scout, tree, 32);
+  assert.equal(progress.remaining, 16);
+  const next = { ...scout, position: { x: -162.3, y: 69, z: -276.5 } };
+  assert.equal(finishTimberApproach(next, tree, 32, progress).remaining, 15);
+  assert.equal(finishTimberApproach(next, { ...tree }, 32, progress), undefined);
+  assert.equal(finishTimberApproach(scout, tree, 32, progress), undefined);
+  assert.equal(finishTimberApproach(scout, { ...tree, trail: [[-167, 72, -280]] }, 32), undefined);
+  assert.equal(finishTimberApproach(scout, tree, 12), undefined);
+  for (const change of [{ food: 0 }, { onGround: false }, { health: 11 }, { inWater: true }, { onFire: true },
+    { timeOfDay: 12_000 }, { threats: [{ distance: 8 }] }]) {
+    assert.equal(finishTimberApproach({ ...scout, ...change }, tree, 32), undefined);
+  }
+});
+
 test('a healthy daylight scout continues on new ground or after gathering wood (liMcEl, T3lv18)', async () => {
   const { canContinueTimberScout } = await import('./expedition-home.mjs');
   const scout = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 4020,
