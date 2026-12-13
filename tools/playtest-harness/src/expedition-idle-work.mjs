@@ -44,11 +44,14 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   lookOnly = false, surveyFirst = false, gatherSupplies = true }) {
   if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
   const lookAround = async () => {
-    if (tried.has('look')) return;
+    // drMdJj: a clear view from the previous stance doesn't help when we stop facing a wall.
+    const stance = `look:${coords(pose).map(Math.floor)}`;
+    const obstructed = blocksView(pose.crosshair);
+    if (tried.has('look') && (!obstructed || tried.has(stance))) return;
+    tried.add(stance);
     tried.add('look');
     const yaw = pose.yaw ?? 0;
     // aKFdfA: survey a blocked view at scouting pitch so every turn doesn't stare at the ground.
-    const obstructed = blocksView(pose.crosshair);
     const pitch = obstructed ? 4 : pose.pitch;
     // 8hlcjM: when waiting against an obstruction, look for a clear view from the same spot.
     for (let turn = 1; turn <= 6; turn++) {
@@ -65,7 +68,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return { job: 'survey' };
   };
   if (lookOnly) return lookAround();
-  if (!gatherSupplies && tried.has('area-clear')) return;
+  if (!gatherSupplies && tried.has('area-clear')) return lookAround();
   const dog = action.idleCompanion?.();
   let companion;
   if (dog) {

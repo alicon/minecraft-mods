@@ -911,3 +911,25 @@ test('0bstBl: a blocked planting site leaves other soil available next pulse', a
   }
   assert.deepEqual(planted, [[41, 64, -154], [43, 64, -154]]);
 });
+
+test('drMdJj: a clear view before walking back to bed does not cover the new stance', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const options = { activity: 'before-bed', anchor: [183.5, 76, 313.5], due: 11500,
+    leash: 4, tried: new Set(), gatherSupplies: false };
+  const trunk = { type: 'block', block: 'minecraft:spruce_log', pos: [182, 77, 312] };
+  const turns = [];
+  const wait = (tick, z, crosshair) => {
+    const player = pose(tick, { timeOfDay: tick, position: { x: 181.54, y: 76, z },
+      yaw: -88.71, pitch: 4, crosshair });
+    return doIdleWork(async (name, args) => {
+      if (name === 'get_blocks') return { cells: [] };
+      if (name === 'observe') return { ...player, crosshair: { type: 'miss' } };
+      assert.equal(name, 'look');
+      turns.push(args.yaw);
+    }, player, options);
+  };
+  await wait(10206, 311.5, { type: 'miss' });
+  assert.deepEqual(await wait(11334, 312.44, trunk), { job: 'survey' });
+  assert.equal(await wait(11426, 312.44, trunk), undefined);
+  assert.equal(turns.length, 2);
+});
