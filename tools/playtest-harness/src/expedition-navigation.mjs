@@ -363,12 +363,14 @@ export function buildingSpotsWithGroundCover(cells, player, bed, allowAdjacent =
   });
 }
 
-export function exitObstruction(cells, [x, y, z], destination) {
+export function exitObstruction(cells, [x, y, z], destination, { toward, rejectedSteps } = {}) {
   const block = new Map(cells.map(cell => [`${cell.x},${cell.y},${cell.z}`, cell.b]));
   const removable = id => LEAVES.test(id) || id === 'minecraft:bamboo' || destination && id === 'minecraft:crafting_table';
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
     const tz = z + dz;
+    if (toward && (distance(toward, [tx, y, tz]) >= distance(toward, [x, y, z])
+        || rejectedSteps?.has(dryStepKey([x, y, z], [tx, y, tz])))) continue;
     for (const ty of [y, y + 1, y - 1]) {
       if (!hasDrySupport(block.get(`${tx},${ty - 1},${tz}`))) continue;
       const slots = Array.from({ length: Math.max(y, ty) + 2 - ty }, (_, i) => [tx, ty + i, tz]);

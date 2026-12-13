@@ -19561,6 +19561,34 @@ test('clear a leaf over a checked drop only with a dry way onward (aCSOjN)', asy
   assert.deepEqual(cuts, [[23, 82, 206]]);
 });
 
+test('UBTLOJ: clear a supported step toward a sighting before retracing the same trail', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [28, 124, 2];
+  const history = [[26, 124, 2], [27, 124, 2], here];
+  const player = { inWorld: true, position: { x: 28.5, y: 124, z: 2.5 }, onGround: true, health: 20 };
+  const stalk = [125, 126, 127].map(y => cell(29, y, 2, 'bamboo'));
+  const floor = [26, 27, 28].map(x => cell(x, 123, 2, 'podzol'));
+  for (const [goal, support, cut, rejected = new Set()] of [
+    [[58.86, 121, 15.4], 'podzol', true],
+    [[6, 121, 15.4], 'podzol', false],
+    [[58.86, 121, 15.4], 'podzol', false, new Set(['28,124,2>29,2'])],
+    [[58.86, 121, 15.4], 'lava', false],
+  ]) {
+    const cells = [...floor, ...stalk, cell(29, 124, 2, support)];
+    const inputs = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'look') return {};
+      inputs.push([name, args.pos]);
+      return name === 'break_block' ? { broken: true } : { arrived: false };
+    };
+    await stepOut(action, player, history, goal, undefined, rejected, undefined, undefined, 90,
+      { volume: { cells }, maxDrop: 3, checkDropExit: true });
+    if (cut) assert.deepEqual(inputs, [['break_block', [29, 125, 2]]]);
+    else assert.equal(inputs.some(([name]) => name === 'break_block'), false);
+  }
+});
+
 test('a scout cuts a bamboo stalk instead of shuttling between the same dry tiles (7Om4gl)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const { exitObstruction } = await import('./expedition-navigation.mjs');
