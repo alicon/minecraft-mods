@@ -3254,9 +3254,11 @@ export async function clearPickupLeaves(action, result, triedLeaves, drop) {
     const player = await action('observe');
     if (safeCompanionWait(player)) {
       const [x, y, z] = feet(player);
-      if (Math.floor(drop.pos[1]) === y - 1 && Math.abs(drop.pos[0] - x - 0.5) <= 1.3
+      // DQItq6: take a safe drop toward the item, never past its level.
+      const maxDrop = y - Math.floor(drop.pos[1]);
+      if (maxDrop >= 1 && maxDrop <= 3 && Math.abs(drop.pos[0] - x - 0.5) <= 1.3
           && Math.abs(drop.pos[2] - z - 0.5) <= 1.3
-          && await descendExpeditionCanopy(action, player, { maxDrop: 1 })) return true;
+          && await descendExpeditionCanopy(action, player, { maxDrop })) return true;
     }
   }
   const obstruction = result?.reason?.match(/^blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);

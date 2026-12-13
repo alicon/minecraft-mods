@@ -199,3 +199,25 @@ test('xxyQ5B: step down through a leaf to the dropped bench only with a checked 
     assert.deepEqual(cuts, dry ? [pos, [-5, 64, 90]] : [pos]);
   }
 });
+
+test('DQItq6: collect the bench two blocks below without cutting past its level', async () => {
+  const { clearPickupLeaves } = await import('./expedition-home.mjs');
+  const drop = { id: 391, pos: [-0.49, 77, 4.91] };
+  const stopped = { position: [-0.66, 79, 4.36], reason: 'drop of more than 3 blocks ahead, stopped' };
+  for (const floor of [76, 75]) {
+    const cuts = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+          position: { x: -0.66, y: cuts.length ? floor + 1 : 79, z: 4.36 } };
+        case 'get_blocks': return { cells: [78, floor].map(y => ({ x: -1, y, z: 4, b: 'minecraft:spruce_leaves' })) };
+        case 'break_block':
+          cuts.push(args.pos);
+          return { broken: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await clearPickupLeaves(action, stopped, new Set(), drop), floor === 76);
+    assert.deepEqual(cuts, floor === 76 ? [[-1, 78, 4]] : []);
+  }
+});
