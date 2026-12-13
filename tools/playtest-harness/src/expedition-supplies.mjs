@@ -1336,7 +1336,7 @@ try {
     const campShelter = progress.shelter ?? archive?.shelter ?? camp;
     if (duel) {
       const reflexes = await action('set_reflexes', { autoDefend: false, waterLanding: true });
-      const fallOnly = !archive && ['1', 'ledge'].includes(process.env.MUSHROOM_EXPEDITION_FALL_ONLY);
+      const fallOnly = !archive && ['1', 'ledge', 'spike'].includes(process.env.MUSHROOM_EXPEDITION_FALL_ONLY);
       const refugeOnly = !archive && !fallOnly && process.env.MUSHROOM_EXPEDITION_REFUGE_ONLY === '1';
       await narrate('Objective', archive
         ? 'Defeat the original dragon with the gear carried from the crystal fight, then bring Mushroom home.'
