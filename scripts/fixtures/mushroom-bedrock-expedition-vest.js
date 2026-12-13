@@ -42,11 +42,14 @@ async function aim(player, dog, item, obstruction) {
     // #1707: the first ray can still be empty after both players reach their marks.
     let first;
     for (let tick = 0; tick < 8 && first?.id !== obstruction.id; tick++) {
-      // A moving dog can leave the guest beside the ray. Restore the obstruction before retrying.
-      if (tick > 0) {
-        const from = player.location;
-        const to = dog.location;
-        obstruction.teleport({ x: (from.x + to.x) / 2, y: from.y, z: (from.z + to.z) / 2 });
+      // Correct drift, but let a guest already in the repair line settle while the ray updates.
+      const from = player.location;
+      const to = dog.location;
+      const guest = obstruction.location;
+      const x = (from.x + to.x) / 2;
+      const z = (from.z + to.z) / 2;
+      if (Math.hypot(guest.x - x, guest.y - from.y, guest.z - z) > 0.25) {
+        obstruction.teleport({ x, y: from.y, z });
       }
       lookAtDog(player, dog);
       await system.waitTicks(1);
