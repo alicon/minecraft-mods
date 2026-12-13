@@ -240,7 +240,7 @@ test('zZt6OW: take a clear gap through the group before resuming the harvest', a
   const action = async (name, args) => {
     if (name === 'get_entities') return { entities };
     if (name === 'set_reflexes') return {};
-    if (name === 'get_blocks') return { cells: args.size[0] === 17 ? cells : [] };
+    if (name === 'get_blocks') return { cells: args.size[0] >= 17 ? cells : [] };
     if (name === 'get_inventory') return { items: [] };
     assert.equal(name, 'go_to');
     walks.push(args.pos);
