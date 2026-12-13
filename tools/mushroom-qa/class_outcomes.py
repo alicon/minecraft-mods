@@ -254,14 +254,16 @@ def collect_after(home, path, case, pin, previous_finish, now):
 
 
 def request_replay(case, side, revision, since, trials, now):
-    """Ask native replay to fill the missing fresh starts. Only cohort() accepts evidence."""
+    """Ask native replay to fill missing public starts. Only cohort() accepts evidence."""
     anchor = case['anchor']
-    if anchor['context']['mode'] != 'fresh':
-        return
     used = {row['seed'] for row in trials}
     if side == 'after':
         # Match the frozen baseline in preference to generating any new worlds.
         seeds = [row['seed'] for row in case['baseline'] if row['seed'] not in used]
+    elif anchor['context']['mode'] == 'restore':
+        # The native worker selects distinct saved worlds from public practice.
+        # A generated seed alone cannot reproduce a prepared checkpoint.
+        seeds = []
     else:
         seeds = []
         for index in range(1, SAMPLE + 1):
