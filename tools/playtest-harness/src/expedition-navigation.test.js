@@ -586,6 +586,19 @@ test('a walk past lava stops at the first height change for a fresh survey (EmdT
   assert.deepEqual(next, [7, 89, -12]);
 });
 
+test('buGo61: repeating a walk back and forth stalls the approach before eight observations', async () => {
+  const { scoutApproachStalled } = await import('./expedition-home.mjs');
+  const tree = [-20, 103, -33];
+  const west = [-20, 63, -4];
+  const east = [-19, 63, -4];
+  const player = { x: -19.5, y: 63, z: -3.5 };
+  const stalled = trail => scoutApproachStalled(trail, tree, player);
+  assert.equal(stalled([east, west, east]), false, 'one reversal can open a detour');
+  assert.equal(stalled([east, west, east, west]), true, 'same step for a second time');
+  assert.equal(stalled([east, west, east, [-20, 64, -4]]), false, 'a step up reaches new ground');
+  assert.equal(stalled([west, west, west, west]), false, 'waiting in place is not a walk');
+});
+
 test('a timber scout keeps a visible trunk while its short bank steps get closer', async () => {
   const { scoutApproachStalled } = await import('./expedition-home.mjs');
   const trunk = [79, 64, -83];

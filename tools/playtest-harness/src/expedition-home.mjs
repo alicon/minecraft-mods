@@ -2122,7 +2122,12 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
 }
 
 export function scoutApproachStalled(recent, target, { x, y, z }) {
-  if (recent.length !== 8) return false;
+  // buGo61: a second level walk between the same blocks repeats the route.
+  // Give a climb time to reach the upper step where the scout can cut a stair.
+  const [from, to, back, again] = recent.slice(-4);
+  const repeated = again && from[1] === to[1] && String(from) !== String(to)
+    && String(from) === String(back) && String(to) === String(again);
+  if (recent.length !== 8 && !repeated) return false;
   const [targetX, targetY, targetZ] = target;
   const [startX, , startZ] = recent[0];
   const range = (px, pz) => Math.hypot(targetX - px, targetZ - pz);
