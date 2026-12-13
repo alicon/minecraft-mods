@@ -5679,7 +5679,7 @@ async function uncoverObservedStone(action, player, bed, volume, stone, protecte
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false, onQuarryStairs = false, guardExposures = false, chooseMiningTarget } = {}) {
+  { uncoverShallowStone = false, onQuarryStairs = false, guardExposures = false, chooseMiningTarget, interruptedDigs } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
@@ -5745,6 +5745,10 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     }
     if (/took damage from (?:lava|.*fire)/i.test(result?.reason ?? '')) {
       await moveAwayFromFire(action, fire);
+      return false;
+    }
+    if (interruptedDigs && result?.reason?.startsWith('interrupted:')) {
+      interruptedDigs.add(String(minedAt));
       return false;
     }
     if (!result?.broken) continue;
