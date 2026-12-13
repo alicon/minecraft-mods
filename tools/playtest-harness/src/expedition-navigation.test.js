@@ -45,6 +45,43 @@ test('U8zUT9: step into a neighboring trunk with a checked descent instead of ci
   assert.deepEqual((await run([ground], { ...player, threats: [{ distance: 6 }] })).cuts, [], 'Nearby danger');
 });
 
+test('OXWvEg: clear leaves beside a stranded scout only for a short dry descent with a way out', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [123, 90, -65];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 2150,
+    position: { x: 123.5, y: 90, z: -64.5 } };
+  const run = async (floor, path, obstacle = 'mangrove_leaves') => {
+    const cuts = [], walks = [];
+    let current = player;
+    let cells = [cell(123, 89, -65, 'mangrove_leaves'), cell(124, 89, -65, 'mangrove_leaves'),
+      cell(123, 90, -64, obstacle), ...floor, ...path];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return current;
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+        return { broken: true };
+      }
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      current = { ...player, position: { x: x + 0.5, y: y + 0.0625, z: z + 0.5 } };
+      return { arrived: true, position: Object.values(current.position) };
+    };
+    await stepOut(action, player, [start, start, start], undefined, 'grass', new Set(),
+      undefined, undefined, 90, { leaveCanopy: async () => false, rejectedClimbs: new Set() });
+    return { cuts, walks };
+  };
+  const roots = [cell(123, 86, -64, 'mangrove_roots'), cell(123, 87, -64, 'moss_carpet')];
+  const path = Array.from({ length: 6 }, (_, i) => cell(123 - i, 83, -63, 'mud'));
+  assert.deepEqual(await run(roots, path), { cuts: [[123, 90, -64]], walks: [[123, 87, -64]] });
+  assert.deepEqual((await run(roots, [])).cuts, [], 'no way onward');
+  assert.deepEqual((await run([cell(123, 85, -64)], path)).cuts, [], 'too far below');
+  assert.deepEqual((await run([...roots, cell(124, 90, -64, 'water')], path)).cuts, [], 'fluid beside the cut');
+  assert.deepEqual((await run(roots, path, 'stone')).cuts, [], 'solid wall');
+});
+
 test('0ef55E: start equal routes with a full stride toward distant timber', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 79, 0];
