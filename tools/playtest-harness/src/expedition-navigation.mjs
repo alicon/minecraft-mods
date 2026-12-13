@@ -952,8 +952,16 @@ export function hazardClearance(hazard, point) {
 }
 
 export function saferHazardStep(hazards, from, to) {
-  const previous = hazards.map(hazard => hazardClearance(hazard, from));
-  const next = hazards.map(hazard => hazardClearance(hazard, to));
+  // c2jDcV: a mob on another floor can look closer than the one chasing us.
+  // Count only the vertical gap beyond a standing player's two blocks of space.
+  const separation = point => hazards.map(hazard => {
+    const clearance = hazardClearance(hazard, point);
+    if (!Array.isArray(hazard)) return clearance;
+    const gap = Math.abs(hazard[1] - point[1]) - 2;
+    return gap > 0 ? Math.hypot(clearance, gap) : clearance;
+  });
+  const previous = separation(from);
+  const next = separation(to);
   return Math.min(...next) > Math.min(...previous)
     && next.every((clearance, index) => clearance >= 0 || previous[index] < 0);
 }
