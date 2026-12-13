@@ -9974,6 +9974,32 @@ test('stone mining keeps the block under an overlapping edge of the player (qLNh
   assert.deepEqual(broken, [exposedStone]);
 });
 
+test('KSrHP6: keep the next stair intact until its stone is within pickup depth', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const position = { x: 85.44418, y: 79, z: 76.47351 };
+  const stone = [84, 77, 76];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 7, count: 1, maxDamage: 59 };
+  let broken = false;
+  const action = async name => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+        crosshair: { pos: stone, block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(...stone, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { id: 'minecraft:cobblestone', count: Number(broken) }] };
+      case 'look': return {};
+      case 'break_block': broken = true; return { broken };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  const mine = () => mineVisible(action, [93, 80, 65], new Set(), new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true, onQuarryStairs: true });
+  assert.equal(await mine(), false);
+  assert.equal(broken, false);
+  position.y--;
+  assert.equal(await mine(), true);
+});
+
 test('stone mining leaves the wall holding back water and takes the dry face (BkjUbo)', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const position = { x: 207.7, y: 58, z: -817.65779 };

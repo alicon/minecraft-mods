@@ -5457,10 +5457,12 @@ async function moveAwayFromFire(action, hazards) {
   }
 }
 
+const withinPickupDepth = (feetY, dropY) => Math.floor(dropY) >= feetY - 1;
+
 async function collectMineDrop(action, item, bed, protectedGround) {
   const approachStart = await action('observe');
   // g6sLnw: A loose pickup is only worth a descent the player can jump back up in one step.
-  if (!approachStart?.position || !item.pos || Math.floor(item.pos[1]) < feet(approachStart)[1] - 1) return;
+  if (!approachStart?.position || !item.pos || !withinPickupDepth(feet(approachStart)[1], item.pos[1])) return;
   const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
   const approach = () => action('go_to', walk).catch(error => {
     const missing = error.message?.match(/\bno entity with id (\d+)\b/i);
@@ -5581,7 +5583,7 @@ async function uncoverObservedStone(action, player, bed, volume, stone, protecte
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false, guardExposures = false, chooseMiningTarget } = {}) {
+  { uncoverShallowStone = false, onQuarryStairs = false, guardExposures = false, chooseMiningTarget } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
@@ -5594,6 +5596,8 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   const targets = volume.cells.flatMap(({ x, y, z, b }) => {
     const pos = [x, y, z];
     const key = pos.join(',');
+    // KSrHP6: Leave deeper stone for the next stair so its drop stays within pickup reach.
+    if (onQuarryStairs && !withinPickupDepth(py, y)) return [];
     if (!wanted.has(b) || alreadyMined.has(key) || protectedGround.has(key)
         || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
           || isWaterColumnBlock(hazard.b) && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
@@ -7825,7 +7829,8 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (inventory.mainHand?.id !== miningPick.id || durability(inventory.mainHand) <= (miningPick.id === PICKAXE ? 5 : 8)) {
       await hold(action, miningPick.id);
     }
-    if (await mineVisible(action, bed, mined, ore, drops, protectedGround, { uncoverShallowStone: true, chooseMiningTarget })) {
+    if (await mineVisible(action, bed, mined, ore, drops, protectedGround,
+      { uncoverShallowStone: true, onQuarryStairs: stairs.length > 0, chooseMiningTarget })) {
       progressing = true;
       missedStone = 0;
       continue;
