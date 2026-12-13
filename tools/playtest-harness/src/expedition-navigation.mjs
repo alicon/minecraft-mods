@@ -651,7 +651,7 @@ function supportedLooseBlock(at, x, y, z) {
 }
 
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
-  { allowCeiling = false, allowHandRock = false, canopyStep = false, protectedGround, approachSurvey } = {}) {
+  { allowCeiling = false, allowHandRock = false, canopyStep = false, protectedGround, approachSurvey, levelApproach = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   // j8n7rA: solid terracotta can support a scouting stair and be cut for headroom like stone.
@@ -690,15 +690,23 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     candidates.push({ landing, clear: [...ceiling, ...clear.map(height => [tx, height, tz])] });
   }
   // K78JEA: a low overhang can hide the first stair around a corner.
-  if (!candidates.length && approachSurvey && !approachSurvey.stats?.unloadedChunks) {
+  if (!candidates.length && (levelApproach || approachSurvey && !approachSurvey.stats?.unloadedChunks)) {
     for (const [dx, dz] of CARDINAL) {
       const tx = x + dx;
       const tz = z + dz;
       const landing = [tx, y, tz];
+      const snow = levelApproach && at(tx, y + 2, tz) === 'minecraft:snow';
       if (rejected.has(String(landing)) || !hasDrySupport(at(tx, y - 1, tz)) || !gap(at(tx, y, tz))
           || !/^minecraft:(?:dirt|grass_block)$/.test(at(tx, y + 1, tz))
-          || !gap(at(tx, y + 2, tz)) || exposed(tx, tz, [y, y + 1, y + 2])) continue;
+          || (!snow && !gap(at(tx, y + 2, tz)))
+          || exposed(tx, tz, [y, y + 1, y + 2])) continue;
       const clear = [[tx, y + 1, tz]];
+      if (snow) clear.unshift([tx, y + 2, tz]);
+      // esdiWH: a verified escape can start with a level cut under a dirt lip before climbing.
+      if (levelApproach) {
+        if (!clear.some(pos => protectedGround?.has(String(pos)))) candidates.push({ landing, clear });
+        continue;
+      }
       const opened = approachSurvey.cells.filter(b => b.x !== tx || b.y !== y + 1 || b.z !== tz);
       const stair = uphillScoutingStep(opened, landing, toward, rejected);
       if (!stair) continue;
@@ -792,7 +800,7 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
     const excluded = new Set(rejected);
     for (let option = 0; option < 4; option++) {
       const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded,
-        { allowCeiling: true, protectedGround, allowHandRock, canopyStep: Boolean(onCanopyExit) });
+        { allowCeiling: true, levelApproach: true, protectedGround, allowHandRock, canopyStep: Boolean(onCanopyExit) });
       if (!step) break;
       excluded.add(String(step.landing));
       if (dogTile && step.clear.some(([x, y, z]) =>

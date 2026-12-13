@@ -21148,3 +21148,18 @@ test('vefYQ0: search the fresh pasture for food before walking out onto empty ic
   assert.equal(moves.length, 1);
   assert.ok(moves[0][2] >= 5, `scouted ${moves[0]}`);
 });
+
+test('esdiWH: open a level approach beneath a grass lip only with a dry escape beyond it', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const start = [-111, 68, -10];
+  const shelf = [cell(-111, 67, -10), cell(-111, 68, -10, 'snow'), cell(-110, 67, -10, 'dirt'),
+    cell(-110, 69, -10), cell(-110, 70, -10, 'snow'), cell(-109, 68, -10, 'dirt'), cell(-109, 69, -10)];
+  const bank = Array.from({ length: 5 }, (_, i) => cell(-108 + i, 69, -10));
+  const plan = cells => scoutingStairExit(cells, start, new Set(), undefined, { onlyIfTrapped: true });
+  assert.equal(plan(shelf), undefined);
+  assert.equal(plan([...shelf, ...bank, cell(-110, 69, -9, 'water')]), undefined);
+  assert.deepEqual(plan([...shelf, ...bank]), [
+    { landing: [-110, 68, -10], clear: [[-110, 70, -10], [-110, 69, -10]] },
+    { landing: [-109, 69, -10], clear: [[-109, 69, -10]] },
+  ]);
+});
