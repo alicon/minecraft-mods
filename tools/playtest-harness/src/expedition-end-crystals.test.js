@@ -241,6 +241,38 @@ test('a fighter in dragon breath swims toward observed support when the dry rout
   assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
 });
 
+test('1JmR6p: swim back into a waterfall at the island edge and keep climbing until a bank is visible', async () => {
+  const { swimOutOfEndRunoff } = await import('./expedition-end-water.mjs');
+  const player = { inWorld: true, onGround: false, inWater: true, position: { x: 78.21, y: 56.32, z: -67.77 } };
+  const cells = Array.from({ length: 7 }, (_, n) => ({ x: 77, y: 53 + n, z: -68, b: 'minecraft:water' }));
+  const moves = [];
+  let interruptOnDamage = true;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes') {
+      if (args) interruptOnDamage = args.interruptOnDamage;
+      return { interruptOnDamage };
+    }
+    if (name === 'move') {
+      assert.equal(interruptOnDamage, false);
+      moves.push(args);
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  const cloud = { pos: [75.3, 56, -67.5], radius: 1.3 };
+  assert.equal(await swimOutOfEndRunoff(action, player, [cloud]), false);
+  assert.equal(await swimOutOfEndRunoff(action, player, []), true);
+  assert.ok(moves[0].forward && moves[0].jump && moves[0].yaw > 60 && moves[0].yaw < 90);
+  player.position = { x: 77.5, y: 56.6, z: -67.5 };
+  assert.equal(await swimOutOfEndRunoff(action, player, []), true);
+  assert.ok(moves[1].jump && !moves[1].forward, 'Stay inside the narrow water column');
+  assert.equal(interruptOnDamage, true);
+  player.position.x = 79.9;
+  assert.equal(await swimOutOfEndRunoff(action, player, []), false);
+  assert.equal(moves.length, 2);
+});
+
 test('clearing crystals swims out of unsupported runoff before stopping to eat', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   // The player in 4EGbnb drifted south from this spot into the void.
