@@ -1155,3 +1155,26 @@ test('qcLmKM: survey the open side of camp instead of the first gap in the leave
   assert.equal(await doIdleWork(action, await action('observe'), wait), undefined);
   assert.equal(turns.length, 1);
 });
+
+test('qY1OyJ: pack a field table before bed even with a stone pickaxe', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [356, 63, -698], table: [354, 63, -700] };
+  const slots = Object.entries({ wooden_pickaxe: 1, stone_pickaxe: 1, furnace: 1, birch_log: 14,
+    birch_planks: 1, stick: 2, mutton: 1, cooked_mutton: 2 }).map(([item, count]) => ({ id: 'minecraft:' + item, count }));
+  const crafts = [];
+  const action = async name => {
+    if (name === 'observe') return pose(5875, { timeOfDay: 5875, food: 20, position: { x: 355.5, y: 63, z: -698.63 } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [{ x: 356, y: 63, z: -699, b: 'minecraft:torch' }] };
+    if (name === 'look') return {};
+    assert.fail(name);
+  };
+  const done = new Error('Waiting for bedtime');
+  action.idlePulse = async () => { throw done; };
+  await assert.rejects(adoptAtNight(action, camp, async (id, count) => {
+    crafts.push([id, count]);
+    slots.push({ id, count });
+  }), done);
+  assert.deepEqual(crafts, [['minecraft:birch_planks', 4], ['minecraft:crafting_table', 1]]);
+});
