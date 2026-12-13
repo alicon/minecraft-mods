@@ -152,7 +152,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const after = await action('get_inventory');
     const count = stock => stock?.slots?.filter(stack => stack.id === item.item.id)
       .reduce((total, stack) => total + stack.count, 0) ?? 0;
-    return { job: 'gather', arrived: moved?.arrived === true, item: item.item.id, gathered: Math.max(0, count(after) - count(before)) };
+    const gathered = Math.max(0, count(after) - count(before));
+    // 2zCkPP: allow one fresh approach if the unfinished walk gained a block toward the drop.
+    const retry = `retry:${item.id}`;
+    if (!gathered && moved?.arrived === false && Array.isArray(moved.position) && !tried.has(retry)
+        && range(moved.position, item.pos) + 1 <= range(coords(fresh), item.pos)) {
+      tried.add(retry);
+      tried.delete(item.id);
+    }
+    return { job: 'gather', arrived: moved?.arrived === true, item: item.item.id, gathered };
   }
   // 9JGbCu: a watcher can ask us to look first. Resume unfinished work after that look.
   if (surveyFirst && !tried.has('look')) return lookAround(area.cells);
