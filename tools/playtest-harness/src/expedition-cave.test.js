@@ -282,7 +282,9 @@ test('stop engaging a mob that stepped behind cover while switching tools', asyn
   assert.equal(await defendCavePassage(action, { health: 20, threats: [zombie] }), '');
 });
 
-test('bckupJ: after mining coal above a gravel plug, look for the newly exposed way down', async () => {
+for (const interrupted of [false, true]) test(interrupted
+  ? 'fLVooe: recheck the opening when defense interrupts an ore break'
+  : 'bckupJ: after mining coal above a gravel plug, look for the newly exposed way down', async () => {
   const { runCaveExpedition } = await import('./expedition-cave.mjs');
   const camp = [0, 22, 0];
   const floor = [21, 20, 19, 19, 18].map((y, x) => ({ x, y, z: 0, b: 'minecraft:stone' }));
@@ -302,7 +304,7 @@ test('bckupJ: after mining coal above a gravel plug, look for the newly exposed 
         if (coal) cells.push({ x: 3, y: 21, z: 0, b: here[0] >= 2 ? 'minecraft:coal_ore' : 'minecraft:stone' });
         return { cells };
       }
-      case 'get_inventory': return { slots: coal ? [tool] : [tool, { id: 'minecraft:coal', count: 1, slot: 2 }] };
+      case 'get_inventory': return { slots: coal || interrupted ? [tool] : [tool, { id: 'minecraft:coal', count: 1, slot: 2 }] };
       case 'select_slot': return { mainHand: tool };
       case 'observe': return {
         inWorld: true, onGround: true, health: 20, food: 20, threats: [], gameTime: 100,
@@ -314,6 +316,7 @@ test('bckupJ: after mining coal above a gravel plug, look for the newly exposed 
         assert.deepEqual(args.pos, face);
         if (!coal) assert.ok(surveyed, 'the gravel needs a fresh check for footing and hazards');
         dug.push(face);
+        if (coal && interrupted) return { broken: false, reason: 'interrupted: defending against minecraft:zombie' };
         return { broken: true };
       case 'go_to':
         here = args.pos;
