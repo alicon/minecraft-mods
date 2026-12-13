@@ -2449,6 +2449,8 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
       if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)
           || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
             { exactTargets: [tile], longDryRoute: true })) break;
+      // 51qdH2: remember the footing we walked off so scouting won't immediately retrace the climb.
+      searched?.push(expected);
       expected = tile;
     }
     if (canopyRoute && expected === canopyRoute.at(-1)) {

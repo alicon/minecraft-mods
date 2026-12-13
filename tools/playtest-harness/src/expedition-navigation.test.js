@@ -21498,3 +21498,31 @@ test('rVFtDM: in the End, look down before waiting to see an angry Enderman', as
     { dimension: 'minecraft:the_end', threats: [], pitch: 0 });
   assert.deepEqual(calls, [['look', { pitch: 26 }]]);
 });
+
+test('51qdH2: keep scouting west after climbing out of the bamboo hollow', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const climb = [[84, 106, -31], [84, 107, -32], [83, 106, -32], [83, 107, -33],
+    [82, 106, -33], [81, 106, -33], [80, 106, -33], [80, 107, -34], [80, 107, -35], [80, 108, -36]];
+  const west = [79, 107, -36];
+  const cells = [...climb, west].map(([x, y, z]) => cell(x, y - 1, z, y === 108 ? 'grass_block' : 'podzol'));
+  const history = [1, 2, 3, 2, 1, 0, 1].map(i => climb[i]);
+  let here = climb[0];
+  let next;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: next ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 16, gameTime: 1000,
+        position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+      case 'look': return {};
+      case 'go_to':
+        if (String(here) === String(climb.at(-1))) next = args.pos;
+        here = args.pos;
+        return { arrived: true, position: here };
+      default: assert.fail(name);
+    }
+  };
+  await gatherWool(action, async () => false, undefined, undefined, undefined, history);
+  assert.deepEqual(next, west);
+});
