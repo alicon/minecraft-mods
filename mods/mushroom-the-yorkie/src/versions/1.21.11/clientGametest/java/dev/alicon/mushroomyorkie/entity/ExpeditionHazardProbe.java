@@ -22,7 +22,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
-/** Disposable basins for verifying tick-driven reflexes with no controller sending moves. */
+/** Disposable basins for verifying tick-driven reflexes. */
 final class ExpeditionHazardProbe {
 	private ExpeditionHazardProbe() {}
 
@@ -38,6 +38,10 @@ final class ExpeditionHazardProbe {
 				var owner = Objects.requireNonNull(mc.getPlayerList().getPlayer(ownerId));
 				return owner.blockPosition().atY(170);
 			});
+			if ("escape".equals(System.getenv("MUSHROOM_EXPEDITION_HAZARD_PROBE"))) {
+				probeEscape(context, server, ownerId, origin, status);
+				return;
+			}
 			server.runOnServer(mc -> {
 				var owner = Objects.requireNonNull(mc.getPlayerList().getPlayer(ownerId));
 				basin(owner, origin, Blocks.WATER, 6);
@@ -136,6 +140,33 @@ final class ExpeditionHazardProbe {
 			}
 			return false;
 		});
+	}
+
+	// gWWcHi: an unrelated nearby mob must not cancel a committed escape from magic damage.
+	private static void probeEscape(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			BlockPos origin, Path status) throws IOException {
+		server.runOnServer(mc -> basin(mc.getPlayerList().getPlayer(ownerId), origin.south(5), Blocks.AIR, 1));
+		int threat = prepareThreat(server, ownerId, origin, 2);
+		context.waitFor(client -> client.player.onGround() && client.level.getEntity(threat) != null);
+		Files.writeString(status, "ready");
+		context.waitFor(client -> client.player.getZ() > origin.getZ() + 1.5);
+		server.runOnServer(mc -> {
+			var owner = mc.getPlayerList().getPlayer(ownerId);
+			if (!owner.hurtServer(owner.level(), owner.level().damageSources().magic(), 4)) {
+				throw new AssertionError("No magic damage during the escape");
+			}
+		});
+		for (int tick = 0; tick < 100; tick++) {
+			if ("finished".equals(Files.readString(status))) {
+				var finish = server.computeOnServer(mc -> mc.getPlayerList().getPlayer(ownerId).position());
+				if (finish.z < origin.getZ() + 5) throw new AssertionError("Escape stopped at " + finish);
+				context.takeScreenshot("expedition-survival-pressure-escape");
+				System.out.println("Expedition native pressure passed: finished the escape at " + finish);
+				return;
+			}
+			context.waitTicks(1);
+		}
+		throw new AssertionError("The controller could not finish escaping");
 	}
 
 	private static void probePressure(ClientGameTestContext context, TestServerContext server, UUID ownerId,
