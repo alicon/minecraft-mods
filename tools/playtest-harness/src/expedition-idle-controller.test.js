@@ -1047,3 +1047,24 @@ test('Nb5aEj: see the canopy above the last reachable log before bed', async () 
   });
   assert.equal(job?.job, 'gather-wood');
 });
+
+test('lGvuCu: craft spare sticks at the shelter even when adoption skips gathering', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [-6, 68, 48], door: [-7, 68, 45] };
+  const slots = [{ id: 'minecraft:crafting_table', count: 1 }, { id: 'minecraft:bread', count: 9 },
+    { id: 'minecraft:wooden_sword', count: 1 }, { id: 'minecraft:wooden_pickaxe', count: 1 },
+    { id: 'minecraft:stick', count: 1 }, { id: 'minecraft:spruce_planks', count: 5 }];
+  const crafts = [];
+  const action = async name => {
+    if (name === 'observe') return pose(1752, { timeOfDay: 1752, food: 20, position: { x: -6.492, y: 68, z: 46.636 } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'look') return {};
+    assert.fail(name);
+  };
+  const done = new Error('Waiting for bedtime');
+  action.idlePulse = async () => { throw done; };
+  const craft = async (id, count) => { crafts.push([id, count]); };
+  await assert.rejects(adoptAtNight(action, camp, craft, { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, [['minecraft:stick', 4]]);
+});

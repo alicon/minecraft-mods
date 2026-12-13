@@ -5231,8 +5231,8 @@ export async function adoptAtNight(action, camp, craft,
             console.warn('Skipped a camp torch:', error.message);
           }
         }
-        // 9Ls1tv: pack tomorrow's portable quarry kit from carried wood while waiting safely at the bed.
-        if (prepareStoneKit && !fallen && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('quarry-kit')) {
+        // 9Ls1tv, lGvuCu: pack tomorrow's kit from carried wood even when gathering is off.
+        if (craft && !fallen && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('quarry-kit')) {
           idleJobs.add('quarry-kit');
           const stock = await action('get_inventory');
           if (count(stock, PICKAXE) && !count(stock, STONE_PICKAXE) && quarryCraftingSupplies(stock).planksNeeded
