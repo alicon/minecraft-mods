@@ -340,7 +340,8 @@ test('rVFtDM, tvWl3A, GEjkHI, m6fIWN, QOC7AT: break an Enderman chase with water
   const from = [63, 63, 6];
   const next = [64, 62, 6];
   const lower = [65, 62, 6];
-  for (const hit of ['during', 'after', 'none', 'downstream', 'beside']) {
+  for (const hit of ['during', 'after', 'none', 'downstream', 'beside', 'late-launch']) {
+    let samples = 0;
     let draining = 0;
     let wetAhead = false;
     const inputs = [];
@@ -353,18 +354,26 @@ test('rVFtDM, tvWl3A, GEjkHI, m6fIWN, QOC7AT: break an Enderman chase with water
         case 'go_to':
           assert.equal(wetAhead, false, 'the player is already dry but the next stair is still flooded');
           inputs.push('walk');
-          if (hit !== 'after' && hit !== 'none' && inputs.length === 1) {
+          if (!['after', 'none', 'late-launch'].includes(hit) && inputs.length === 1) {
             return { arrived: false, reason: 'interrupted: took damage from minecraft:enderman #56 (health 18.1)' };
           }
           assert.deepEqual(args.pos, hit === 'beside' ? lower : next);
           here = args.pos;
           return { arrived: true };
-        case 'observe': return {
-          inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 18.1, inWater: wet || draining-- > 0,
-          events: hit === 'after' && inputs.length === 1 ? ['took 1.9 damage from minecraft:enderman #56'] : [],
-          threats: inputs.length === 1 ? [{ id: 56, type: 'minecraft:enderman', distance: 2 }] : [],
-          position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
-        };
+        case 'observe': {
+          // 8vH8aS: the hit was reported one tick before the player left the ground.
+          const launching = hit === 'late-launch';
+          const airborne = launching && ++samples === 2;
+          if (launching && samples >= 3) here = lower;
+          return {
+            inWorld: true, dimension: 'minecraft:the_end', onGround: !airborne, health: 18.1, inWater: wet || draining-- > 0,
+            events: (hit === 'after' || launching && samples === 1) && inputs.length === 1
+              ? ['took 1.9 damage from minecraft:enderman #56'] : [],
+            threats: inputs.length === 1 ? [{ id: 56, type: 'minecraft:enderman', distance: 2,
+              lineOfSight: !launching || samples > 1 }] : [],
+            position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
+          };
+        }
         case 'get_blocks': {
           const cells = wetAhead ? [{ x: next[0], y: next[1], z: next[2], b: 'minecraft:water' }] : [];
           wetAhead = false;
@@ -389,7 +398,7 @@ test('rVFtDM, tvWl3A, GEjkHI, m6fIWN, QOC7AT: break an Enderman chase with water
       }
     };
     const landed = await walkEndCampStep(action, from, next, [lower]);
-    if (['downstream', 'beside'].includes(hit)) assert.equal(landed, lower);
+    if (['downstream', 'beside', 'late-launch'].includes(hit)) assert.equal(landed, lower);
     assert.deepEqual(inputs, hit === 'none' ? ['walk']
       : ['during', 'beside'].includes(hit) ? ['walk', 'pour', 'refill', 'walk'] : ['walk', 'pour', 'refill']);
   }
