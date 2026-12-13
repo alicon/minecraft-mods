@@ -119,6 +119,7 @@ const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
+const PREPARED_FOOD = [...COOKED_FOOD, BREAD];
 const PLAYER_FOOD = [
   MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT,
   BREAD, SWEET_BERRIES, MELON_SLICE,
@@ -199,7 +200,7 @@ export function companionRecallFood(inventory) {
 
 export function spareExpeditionMeal(inventory) {
   if (dogMealCount(inventory) <= 1) return;
-  return [...COOKED_FOOD, BREAD, ...BACKUP_FOOD, MUTTON, GOLDEN_CARROT].find(item => count(inventory, item));
+  return [...PREPARED_FOOD, ...BACKUP_FOOD, MUTTON, GOLDEN_CARROT].find(item => count(inventory, item));
 }
 
 export async function packRecoveryMeal(action) {
@@ -2618,7 +2619,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const emergencyFood = 'minecraft:rotten_flesh';
     // ewQ7hf: use the emergency ration when its four food points let a wounded scout regenerate.
     const canStartHealing = player.health <= 14 && player.food >= 14 && player.food < 18;
-    const meal = [...COOKED_FOOD, BREAD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
+    const meal = [...PREPARED_FOOD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
       ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
       ?? ((player.food <= 8 || canStartHealing) && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
     if ((player.food <= 16 || canStartHealing) && meal && safeToEat && await eatExpeditionMeal(action, player, meal)) {
@@ -5021,12 +5022,12 @@ export async function adoptAtNight(action, camp, craft,
             continue;
           }
         }
-        // 3K7scS, 9Sy2NK: eat a spare cooked meal below the regeneration threshold, keeping Mushroom's portion.
+        // 3K7scS, 9Sy2NK, ZWYyz8: eat a prepared meal below the regeneration threshold, keeping Mushroom's portion.
         if (player.food < 18 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
             && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE)) {
           idleJobs.add('meal');
           const meal = spareExpeditionMeal(await action('get_inventory'));
-          if (COOKED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
+          if (PREPARED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
         }
         // 3hE218: use a spare torch to light an unlit field camp while daylight is safe.
         if (!door && daylight < FIELD_CAMP_WORK_END && safeToLightShelter(player) && !idleJobs.has('camp-light')) {
