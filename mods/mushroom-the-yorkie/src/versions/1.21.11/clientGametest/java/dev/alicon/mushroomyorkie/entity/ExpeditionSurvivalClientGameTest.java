@@ -50,7 +50,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		}
 		Path status = Path.of(statusPath);
 		ExpeditionClientLifecycle.configureClient(context, status.getParent());
-		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_HAZARD_PROBE"))) {
+		String hazardProbe = System.getenv("MUSHROOM_EXPEDITION_HAZARD_PROBE");
+		if ("1".equals(hazardProbe) || "escape".equals(hazardProbe)) {
 			ExpeditionHazardProbe.run(context, status);
 			return;
 		}
