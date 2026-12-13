@@ -3217,6 +3217,27 @@ test('gravel placement requires a server block before the miner reuses the mater
   }
 });
 
+test('l99GP1: cross the last spruce branch to walk back uphill to camp', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-44, 67, 73];
+  const bed = [-38, 69, 76];
+  const cells = [
+    cell(-44, 66, 73, 'spruce_leaves'), cell(-44, 69, 73, 'spruce_leaves'),
+    cell(-43, 66, 73, 'spruce_leaves'), cell(-42, 66, 73), cell(-42, 67, 73, 'snow'),
+    cell(-42, 66, 74), cell(-41, 67, 74), cell(-40, 68, 74),
+  ];
+  const walk = (terrain, target = bed, options = {}) => dryWaypoint(terrain, start, [start], target,
+    'surface', new Set(), undefined, undefined, options);
+  let route;
+  assert.deepEqual(walk(cells, bed, { plannedRoute: path => { route = path; } }), [-42, 67, 73]);
+  assert.deepEqual(route.at(-1), [-40, 69, 74]);
+  assert.equal(walk(cells.slice(0, 3)), null);
+  assert.equal(walk([cell(-44, 66, 73), ...cells.slice(1)]), null);
+  assert.equal(walk(cells, [-38, 64, 76]), null);
+  assert.equal(walk(cells, bed, { avoidCanopy: true }), null);
+  assert.equal(walk([...cells, cell(-43, 68, 73, 'spruce_leaves')]), null);
+});
+
 test('PCUAli: keep the branch underfoot while walking toward a flock at our height or above', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   for (const [height, branch] of [[68, true], [66, true], [59, true], [68, false]]) {
