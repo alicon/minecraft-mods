@@ -1720,11 +1720,12 @@ test('a scout skips a swim back to the bank it can walk along (utLUeg)', async (
   const entry = [134, 63, 16];
   const nearBank = [132, 63, 16];
   const farBank = [130, 63, 30];
-  // Keep the two-step dry walk and both landings from survey 724.
+  // Keep the two-step dry walk and both landings from survey 724, with space to walk inland from either bank.
   const dryLink = cell(133, 62, 16, 'red_sand');
   const shore = [
     cell(134, 62, 16, 'red_sand'), dryLink, cell(132, 62, 16, 'red_sand'),
-    cell(131, 62, 16, 'red_sand'), cell(130, 62, 30, 'red_sand'), cell(129, 62, 30, 'red_sand'),
+    ...[131, 130, 129].map(x => cell(x, 62, 16, 'red_sand')),
+    ...[130, 129, 128, 127].map(x => cell(x, 62, 30, 'red_sand')),
     cell(133, 62, 17, 'water'), cell(132, 62, 17, 'water'),
     ...Array.from({ length: 14 }, (_, i) => cell(134, 62, 17 + i, 'water')),
     ...[131, 132, 133].map(x => cell(x, 62, 30, 'water')),
@@ -1972,7 +1973,7 @@ test('r9B6pR: a surveyed swim checks the stroke before yielding to a shore searc
     cell(91, 62, 20), cell(91, 62, 19, 'water'), cell(91, 61, 18, 'water'),
     ...Array.from({ length: 9 }, (_, i) => cell(91 + i, 62, 18, 'water')),
     ...Array.from({ length: 15 }, (_, i) => cell(99, 62, 19 + i, 'water')),
-    cell(99, 62, 34), cell(100, 62, 34),
+    ...[99, 100, 101, 102].map(x => cell(x, 62, 34)),
   ];
   let position = { x: 91.5, y: 63, z: 20.27 };
   let strokes = 0;
@@ -2043,6 +2044,20 @@ test('pHWCkK: a wool scout turns toward the bank before swimming past the waypoi
     acceptBank: candidate => String(candidate) === String(bank),
   }), true);
   assert.equal(strokes, 2);
+});
+
+test('Wi7ss9: swim to new walking ground instead of a tiny island when exploring', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const island = [0, 9, 10].map(x => cell(x, 62, 0, 'stone'));
+  const channel = Array.from({ length: 8 }, (_, i) => cell(i + 1, 62, 0, 'water'));
+  const beyond = Array.from({ length: 12 }, (_, i) => cell(6, 62, i + 1, i < 8 ? 'water' : 'grass_block'));
+  const start = [0, 63, 0];
+  const survey = [...island, ...channel];
+  const options = { fromShore: true, acceptBank: ([x, , z]) => Math.hypot(x, z) >= 8 };
+  assert.deepEqual(waterExitWaypoint([...survey, ...beyond], start, 69, options).bank, [6, 63, 9]);
+  assert.equal(waterExitWaypoint(survey, start, 69, options).waypoint, null);
+  assert.deepEqual(waterExitWaypoint(survey, [8, 62, 0], 68).waypoint, [9, 0], 'still escape to the islet from water');
+  assert.deepEqual(waterExitWaypoint(survey, start, 69, { ...options, toward: [10, 63, 0] }).bank, [9, 63, 0]);
 });
 
 test('bKLgX1: a swimmer goes around a bank lip when repeated strokes only bob in place', async () => {
@@ -5940,7 +5955,7 @@ test('bR8PmR: a wool scout takes a side route when its dry backtrack starts osci
 
 test('a wool scout leaves a dry walking loop by crossing to surveyed new ground', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
-  const shore = [-4, -3, -2, 29, 30].map(x => cell(x, 62, 0, 'grass_block'));
+  const shore = [-4, -3, -2, 29, 30, 31, 32].map(x => cell(x, 62, 0, 'grass_block'));
   const water = Array.from({ length: 30 }, (_, index) => cell(index - 1, 62, 0, 'water'));
   const terrain = [...shore, ...water];
   const trail = Array.from({ length: 8 }, (_, index) => [-3 - index % 2, 63, 0]);
@@ -5982,8 +5997,8 @@ test('a4DwBy: a wool scout takes a fresh bank when the dry backtrack leads into 
     [-54, 63, 146], [-59, 63, 141], [-62, 63, 141], [-62, 63, 140],
     [-63, 63, 140], [-63, 63, 136], [-60, 63, 136], [-61, 63, 136],
   ];
-  const terrain = Array.from({ length: 27 }, (_, index) => {
-    const z = 120 + index;
+  const terrain = Array.from({ length: 29 }, (_, index) => {
+    const z = 118 + index;
     return cell(-61, 62, z, z > 121 && z < 134 ? 'water' : 'grass_block');
   });
   const resumed = new Error('The scout checked for sheep from the new bank');
