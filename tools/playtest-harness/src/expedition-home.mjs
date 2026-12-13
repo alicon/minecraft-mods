@@ -11,7 +11,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  dugoutStone, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
+  dugoutStone, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -36,7 +36,7 @@ const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
 const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|iron_door|iron_bars|spawner|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/;
-const requiresPickaxe = block => MINEABLE.test(block) || TERRACOTTA.test(block);
+const requiresPickaxe = block => MINEABLE.test(block) || TERRACOTTA_OR_SANDSTONE.test(block);
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const SOFT_VEGETATION = /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/;
 const FRACTIONAL_ROUTE_SUPPORT = new Map([['minecraft:dirt_path', 0.9], ['minecraft:mud', 0.875]]);
@@ -410,26 +410,29 @@ const supportReach = 0.5 + Math.fround(0.6) / 2;
 const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
   && Math.abs(z - tz - 0.5) <= supportReach;
 
-// Wt6S2F: shave a ridge only if taking one layer off its top opens a short walk to the drop.
+// Wt6S2F, 3AuWV7: only trim a ridge or a low branch when it opens a short walk to the drop.
 function pickupRidgeStep(volume, here, targets, rejected, remaining) {
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const wet = b => isWaterColumnBlock(b) || b === 'minecraft:lava';
-  const soil = volume.cells.filter(({ x, y, z, b }) => /^minecraft:(?:grass_block|dirt)$/.test(b)
-    && y > targets[0][1] && (x !== here[0] || z !== here[2])
-    && !blocks.has(String([x, y + 1, z])) && hasDrySupport(blocks.get(String([x, y - 1, z])))
-    && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => wet(blocks.get(String([x + dx, y, z + dz])))));
-  if (!soil.length) return;
-  const caps = new Set(soil);
+  const caps = new Set(volume.cells.filter(({ x, y, z, b }) => {
+    const ridge = /^minecraft:(?:grass_block|dirt)$/.test(b) && y > targets[0][1];
+    const branch = b.endsWith('_leaves') && y === here[1] + 1;
+    return (ridge || branch) && (x !== here[0] || z !== here[2])
+      && !blocks.has(String([x, y + 1, z])) && hasDrySupport(blocks.get(String([x, y - (branch ? 2 : 1), z])))
+      && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => wet(blocks.get(String([x + dx, y, z + dz]))));
+  }));
+  if (!caps.size) return;
   let route;
   dryWaypoint(volume.cells.filter(cell => !caps.has(cell)), here, [], undefined, 'surface', rejected, undefined,
     targets, { survey: volume, plannedRoute: path => { route = path; } });
   if (!route || route.length > remaining) return;
   const [step] = route;
-  const cap = soil.find(({ x, y, z }) => String([x, y, z]) === String(step));
+  const cap = [...caps].find(({ x, y, z, b }) =>
+    x === step[0] && z === step[2] && y === step[1] + (b.endsWith('_leaves') ? 1 : 0));
   return { step, cap };
 }
 
-async function collectLivestockDrop(action, drop, canContinue, maxTicks,
+export async function collectLivestockDrop(action, drop, canContinue, maxTicks,
     { safeToCollect = player => player.health >= 8, solo = false } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -460,10 +463,10 @@ async function collectLivestockDrop(action, drop, canContinue, maxTicks,
       if (solo && safeCompanionWait(player) && !canWalk()) {
         const next = pickupRidgeStep(volume, here, exactTargets, rejectedSteps, remaining);
         if (next?.cap) {
-          const [tx, ty, tz] = next.step;
+          const { x: tx, y: ty, z: tz, b } = next.cap;
           // Don't dig out a neighboring block that's still supporting the edge of our feet.
           if (ty < here[1] && touchesFeet(player.position, tx, tz)) return;
-          if (!(await breakVisible(action, next.step, undefined, { expectedBlock: next.cap.b }))?.broken) return;
+          if (!(await breakVisible(action, [tx, ty, tz], undefined, { expectedBlock: b }))?.broken) return;
           footing = undefined; // Survey the actual landing after the cut.
         }
         if (next) exactTargets = [next.step];
@@ -1438,8 +1441,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
     { survey: volume, allowHandRock: true, searched: visited })) return true;
   // 9TUUOL: clear a supported exit before walking back into the same dead end.
   const repeatsDeadEnd = avoidReversal && pos && dryStepKey(center, pos) === dryStepKey(center, avoidReversal);
-  if (!exactTargets && (!pos || repeated || repeatsDeadEnd)) {
-    let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined);
+  // UBTLOJ: before walking back away from a sighting, clear a supported step toward it.
+  const openToward = retracing && checkDropExit && destination && !avoid && !scoutBears.length
+    && player.onGround && !player.inWater && !player.onFire && !volume.stats?.unloadedChunks;
+  if (!exactTargets && (!pos || repeated || repeatsDeadEnd || openToward)) {
+    let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined,
+      openToward ? { toward: destination, rejectedSteps } : undefined);
     // aCSOjN: clear foliage over a drop only if the walk planner verifies the landing and a way onward.
     if (!pos && !obstruction && checkDropExit && !volume.stats?.unloadedChunks) {
       for (const plant of volume.cells) {
@@ -2433,7 +2440,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     const current = await action('observe');
     if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)) break;
     if (allowHandRock && clear.some(([x, y, z]) => survey.cells.some(c =>
-      c.x === x && c.y === y && c.z === z && (SCOUTING_ROCK.test(c.b) || TERRACOTTA.test(c.b))))
+      c.x === x && c.y === y && c.z === z && (SCOUTING_ROCK.test(c.b) || TERRACOTTA_OR_SANDSTONE.test(c.b))))
         && await climbWithEarth(action, current)) return true;
     const currentDogs = bed ? await nearbyDog() : [];
     if (!currentDogs || !await cutScoutingFoothold(action, current, {
@@ -5117,14 +5124,19 @@ async function lightFieldBed(action, player, bed) {
   const smelt = FIELD_CAMP_WORK_END - player.timeOfDay >= FURNACE_COOK_TICKS + CAMP_FURNACE_HANDLING_TICKS
     && Boolean(usableQuarryPickaxe(stock));
   const placeTorch = async (act, _here, cells) => {
-    if (!cells.some(cell => VANILLA_BED.test(cell.b) && hasPlacedBed(cells, bed, cell.b))) return;
+    // B3gdHm: if the saved half has no usable torch site, try the other half.
+    const anchor = cells.find(({ x, y, z, b }) => x === bed[0] && y === bed[1] && z === bed[2] && VANILLA_BED.test(b));
+    const other = anchor && cells.find(({ x, y, z, b }) => b === anchor.b && y === anchor.y
+      && Math.abs(x - anchor.x) + Math.abs(z - anchor.z) === 1);
+    if (!other) return;
     const current = await act('observe');
     if (!safeToLightShelter(current)) return;
     // M7fs63: light the bed from here rather than stepping onto a blocked torch target.
     // VD7Bht: include adjacent torch sites that clear the player and pass native reach.
-    for (const pos of nearbyBuildingSpots(cells, current.position, false, true)) {
+    const spots = nearbyBuildingSpots(cells, current.position, false, true);
+    for (const half of [anchor, other]) for (const pos of spots) {
       const [x, y, z] = pos;
-      if (y !== bed[1] || Math.abs(x - bed[0]) + Math.abs(z - bed[2]) !== 1) continue;
+      if (y !== half.y || Math.abs(x - half.x) + Math.abs(z - half.z) !== 1) continue;
       if (!(await askReach(act, { pos, operation: 'place' })).ok) continue;
       if (!await hold(act, torch, { allowConsumed: true })) return;
       const placement = await act('place_block', { pos });
@@ -5395,7 +5407,7 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
   }
   if (hit?.pos?.join(',') !== pos.join(',') || (expectedBlock && hit.block !== expectedBlock)) return null;
   const hasTool = await selectBreakingTool(action, hit.block, requirePickaxe);
-  const canBreakByHand = allowHandRock && (SCOUTING_ROCK.test(hit.block) || TERRACOTTA.test(hit.block));
+  const canBreakByHand = allowHandRock && (SCOUTING_ROCK.test(hit.block) || TERRACOTTA_OR_SANDSTONE.test(hit.block));
   if (!hasTool && !canBreakByHand) return null;
   const maxTicks = !hasTool || hit.block === 'minecraft:obsidian' ? 240 : 115;
   const result = await action('break_block', { pos, maxTicks });
@@ -6686,7 +6698,7 @@ export async function shelterUnderRangedFire(action, player, {
   const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)
     ?? stock.slots.find(stack => /^minecraft:\w+_planks$/.test(stack.id) && stack.count > 0)?.id;
 
-  // MVDePC: verify that the pickaxe can finish the exit before opening a terracotta shaft.
+  // Check that the pickaxe can finish the exit before opening a shaft in hard ground.
   const cuts = new Set([...plan.dig, ...plan.exit.flatMap(({ clear }) => clear)].map(String));
   const cutBlocks = volume.cells.filter(({ x, y, z }) => cuts.has(String([x, y, z]))).map(({ b }) => b);
   if (!material) {
@@ -6695,7 +6707,7 @@ export async function shelterUnderRangedFire(action, player, {
     if (!waitThroughNight || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
         || cutBlocks.some(requiresPickaxe)) return false;
   }
-  if (cutBlocks.some(block => TERRACOTTA.test(block))) {
+  if (cutBlocks.some(block => TERRACOTTA_OR_SANDSTONE.test(block))) {
     const pickaxeUses = [material, ...cutBlocks].filter(requiresPickaxe).length;
     const remaining = stock.slots.filter(({ id }) => TOOL_TIERS.some(tier => id === `minecraft:${tier}_pickaxe`))
       .reduce((total, stack) => total + durability(stack), 0);
@@ -7035,11 +7047,13 @@ async function settledDugoutRetreat(action, landing, health, last) {
       const actual = feet(player);
       if (!last && String(actual) === String(landing)) return 'stair';
       const [bx, by, bz] = actual;
-      const survey = await action('get_blocks', { center: [bx, by + 1, bz], size: [1, 5, 1], format: 'json' });
+      const survey = await action('get_blocks', { center: [bx, by + 1, bz], size: [3, 5, 3], format: 'json' });
       if (!survey?.cells || survey.stats?.unloadedChunks) return false;
       // Branches above standing height still leave room to walk on the bank.
-      const column = survey.cells.filter(c => c.y < by + 2 || !/_(?:leaves|log)$/.test(c.b));
-      return quarrySurfaceLandings(column, by, by + 3).some(pos => String(pos) === String(actual)) && 'surface';
+      const bank = survey.cells.filter(c => c.y < by + 2 || !/_(?:leaves|log)$/.test(c.b));
+      // BaeqCs: a retreat can stop with the player's center over air and heels on the bank.
+      return quarrySurfaceLandings(bank, by, by + 3)
+        .some(([sx, , sz]) => overlapsFootprint(player.position, sx, sz)) && 'surface';
     }
     previous = settled ? player.position : undefined;
     await setTimeout(125);

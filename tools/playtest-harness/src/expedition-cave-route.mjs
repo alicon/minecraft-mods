@@ -32,6 +32,11 @@ export function caveSurvey(cells) {
     const via = steps.find(step => nextSteps(step).some(tile => sameTile(tile, mark)));
     if (via) return [via, mark];
   }
+  // hMaOy8: prefer the deepest continuous safe descent visible from camp.
+  function descentFloor(tile) {
+    const lower = nextSteps(tile).filter(next => next[1] < tile[1]);
+    return Math.min(tile[1], ...lower.map(descentFloor));
+  }
   function opening(from) {
     const queue = [[from]];
     const visited = new Set([String(from)]);
@@ -44,14 +49,15 @@ export function caveSurvey(cells) {
         if (visited.has(key) || next[1] > from[1]) continue;
         visited.add(key);
         const path = [...route, next];
-        if (next[1] < from[1] && nextSteps(next).some(deeper => deeper[1] < next[1])) {
-          choices.push({ route: path.slice(1), sheltered: roof(next) });
+        const floor = next[1] < from[1] ? descentFloor(next) : next[1];
+        if (floor < next[1]) {
+          choices.push({ floor, route: path.slice(1), sheltered: roof(next) });
         }
         // EGZSTB: search the connected surface in view, including detours around obstacles.
         if (next[1] === from[1]) queue.push(path);
       }
     }
-    choices.sort((a, b) => Number(b.sheltered) - Number(a.sheltered) || a.route.length - b.route.length);
+    choices.sort((a, b) => a.floor - b.floor || Number(b.sheltered) - Number(a.sheltered) || a.route.length - b.route.length);
     return choices[0]?.route;
   }
   function sideSpring(from) {

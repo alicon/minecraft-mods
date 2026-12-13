@@ -2470,6 +2470,17 @@ test('a stone kit quarry takes the stair that cuts recipe stone', async () => {
     [457, 58, 667]);
 });
 
+test('KnN2xq: leave the wall beside seagrass intact and turn onto the dry stair', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const stairs = [[-58, 64, -189], [-58, 63, -190], [-59, 62, -190]];
+  const bank = [59, 60, 61, 62].flatMap(y => [cell(-59, y, -188, 'dirt'), cell(-60, y, -189, 'dirt')]);
+  const step = block => quarryStep([...bank, cell(-58, 62, -188, block)], [-59, 61, -189], [-60, 64, -230], stairs);
+  assert.deepEqual(step('dirt').landing, [-59, 60, -188]);
+  for (const block of ['water', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'bubble_column']) {
+    assert.deepEqual(step(block).landing, [-60, 60, -189], block);
+  }
+});
+
 test('a dry level turn at the quarry waterline preserves the stairs and opens another descent', async () => {
   const { quarryStep } = await import('./expedition-navigation.mjs');
   const here = [-218, 56, -84];
@@ -2488,6 +2499,8 @@ test('a dry level turn at the quarry waterline preserves the stairs and opens an
   }
   assert.equal(quarryStep(cells, here, bed, walked), null);
   const turn = quarryStep(cells, here, bed, walked, { waterBypass: true });
+  const kelp = cells.map(c => c.b === 'minecraft:water' ? { ...c, b: 'minecraft:kelp_plant' } : c);
+  assert.deepEqual(quarryStep(kelp, here, bed, walked, { waterBypass: true }), turn);
   assert.deepEqual(turn, { landing: [-218, 56, -83], clear: [[-218, 57, -83], [-218, 56, -83]] });
   const opened = cells.filter(({ x, y, z }) => !turn.clear.some(pos => String(pos) === `${x},${y},${z}`));
   assert.equal(quarryStep(opened, turn.landing, bed, [...walked, here])?.landing[1], 55);
@@ -7232,14 +7245,31 @@ test('an emergency dugout can use solid snow but rejects a powder snow wall', as
   assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
 });
 
-test('a dusk scout mines a reachable terracotta dugout with the starter pickaxe (MVDePC)', async () => {
+test('SDGcuZ: a sandstone step can support the shaft, loose sand and water cannot', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const site = [545, 64, -21];
+  const block = (x, y, z) => cell(x, y, z, 'sandstone');
+  const floor = [60, 61, 62, 63].flatMap(y => [-22, -21, -20].flatMap(z =>
+    [544, 545, 546, 547, 548].map(x => block(x, y, z))));
+  assert.deepEqual(planEmergencyDugout(floor, site)?.floor, [545, 61, -21]);
+  for (const hazard of ['sand', 'red_sand', 'gravel', 'water']) {
+    const loose = floor.map(c => c.x === 545 && c.y === 63 && c.z === -21 ? { ...c, b: 'minecraft:' + hazard } : c);
+    assert.equal(planEmergencyDugout(loose, site), null);
+  }
+});
+
+for (const [trial, layers] of [
+  ['MVDePC', ['orange_terracotta', 'terracotta', 'red_terracotta', 'terracotta']],
+  ['SDGcuZ', ['sandstone', 'sandstone', 'sandstone', 'sandstone']],
+  ['red sandstone', Array(4).fill('red_sandstone')],
+]) test(`a dusk scout mines a reachable ${layers.at(-1)} dugout with the starter pickaxe (${trial})`, async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
-  const cells = ['orange_terracotta', 'terracotta', 'red_terracotta', 'terracotta'].flatMap((type, layer) =>
+  const cells = layers.flatMap((type, layer) =>
     [64, 65, 66].flatMap(z => [493, 494, 495, 496, 497].map(x => cell(x, 92 + layer, z, type))));
   const player = { inWorld: true, onGround: true, health: 20, food: 6, timeOfDay: 10_507, threats: [],
     position: { x: 494.64, y: 96, z: 64.5 } };
   const options = { waitThroughNight: true, allowNearbySite: true };
-  const checkedCut = new Error('Started mining the red terracotta layer');
+  const checkedCut = new Error('Started mining the second layer');
   for (const damage of [58, 0]) {
     const slots = [{ id: 'minecraft:crafting_table', slot: 0, count: 1 },
       { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage, maxDamage: 59 },
@@ -8126,7 +8156,12 @@ test('mbF0Fl: a hit on the final jump still allows a safe landing, but further d
   await assert.rejects(checkSurfaceRetreat(false, undefined, { hit: 6, landed: 6 }), /Could not climb/);
 });
 
-async function checkSurfaceRetreat(pursued = false, roof, damage) {
+test('BaeqCs: a retreat onto the edge of a dry bank counts only while the feet overlap it', async () => {
+  await checkSurfaceRetreat(true, undefined, undefined, 0.172);
+  await assert.rejects(checkSurfaceRetreat(true, undefined, undefined, 0.35), /Could not climb/);
+});
+
+async function checkSurfaceRetreat(pursued = false, roof, damage, overhang) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [-16, 71, -66];
   const exit = roof ? [-14, 70, -66] : [-13, 71, -66];
@@ -8148,6 +8183,7 @@ async function checkSurfaceRetreat(pursued = false, roof, damage) {
     }
   }
   terrain.set(String(surface), cell(...surface, 'snow'));
+  if (overhang) terrain.delete('-10,71,-67');
   const plank = { id: 'minecraft:spruce_planks', count: 5, slot: 8 };
   const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 412,
     position: { x: -15.5, y: 71, z: -65.5 } };
@@ -8192,7 +8228,8 @@ async function checkSurfaceRetreat(pursued = false, roof, damage) {
           const [x, y, z, onGround, moveTicksLeft] = retreat[Math.min(sample++, retreat.length - 1)];
           if (damage) player.health = onGround ? damage.landed : damage.hit;
           const threats = pursued ? [{ type: 'minecraft:creeper', distance: sample <= 7 ? 7.5 : 5.7 }] : [];
-          return { ...player, position: { x, y: roof ? 70 : y, z }, onGround, agent: { moveTicksLeft }, threats };
+          const position = overhang ? { x: -9.435, y, z: -66 - overhang } : { x, y: roof ? 70 : y, z };
+          return { ...player, position, onGround, agent: { moveTicksLeft }, threats };
         }
         const block = terrain.get(String(aim));
         return { ...player, crosshair: block ? { pos: aim, block: block.b } : { type: 'miss' } };
@@ -11798,7 +11835,7 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
     trial: 'blocked drop with the nearest dry step out of reach',
     sheep: { id: 4036, type: 'minecraft:sheep', pos: [85.5, 63.1, 140.45] },
     wool: { id: 5184, pos: [85.71, 63, 139.1], item: { id: 'minecraft:brown_wool', count: 1 } },
-    floor: [cell(85, 62, 141), cell(85, 62, 140), cell(85, 62, 139), cell(85, 64, 139, 'oak_leaves')],
+    floor: [cell(85, 62, 141), cell(85, 62, 140), cell(85, 62, 139), cell(85, 64, 139, 'oak_log')],
     start: { x: 85.5, y: 63, z: 141.6 },
   },
   {
@@ -11847,6 +11884,52 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
   };
   assert.ok(await hunt(action, sheep, id => id === wool.item.id));
   assert.deepEqual((await action('get_inventory')).slots, landing ? [wool.item] : []);
+});
+
+test('3AuWV7: reach a wool drop by clearing only the low leaves over a dry path', async () => {
+  const { collectLivestockDrop } = await import('./expedition-home.mjs');
+  const scenarios = [null, 'water', 'gravel', 'gap', 'miss', 'paired'].map(hazard => ({
+    hazard, pos: [-676.49, 69, -488.87], cover: [cell(-678, 67, -489, 'short_grass')],
+    steps: [[-679, 67, -487], [-679, 67, -488], [-679, 67, -489], [-678, 67, -489]],
+  }));
+  // The adjacent tile is out of pickup range. Trim the leaf to reach the drop itself.
+  scenarios.push({ pos: [85.71, 63, 139.1], steps: [[85, 63, 141], [85, 63, 140], [85, 63, 139]] });
+  for (const { pos, steps, hazard, cover = [] } of scenarios) {
+    const wool = { id: 6322, pos, item: { id: 'minecraft:brown_wool', count: 1 } };
+    const leaves = steps.slice(2).map(([x, y, z]) => [x, y + 1, z]);
+    let cells = steps.map(([x, y, z]) => cell(x, y - 1, z, 'grass_block'));
+    if (hazard === 'gap') cells.pop();
+    if (hazard === 'water') cells.push(cell(-680, 68, -489, 'water'));
+    if (hazard === 'gravel') cells.push(cell(-679, 69, -489, 'gravel'));
+    cells.push(...cover, ...leaves.map(pos => cell(...pos, 'oak_leaves')));
+    const cuts = [];
+    let here = steps[0], aim;
+    const action = async (name, args) => {
+      const [x, y, z] = here;
+      switch (name) {
+        case 'observe': return { inWorld: true, health: 20, onGround: true,
+          position: { x: x + 0.5, y, z: z + 0.5 }, crosshair: aim
+            ? { type: 'block', pos: aim, block: hazard === 'miss' ? 'minecraft:chest' : 'minecraft:oak_leaves' }
+            : { type: 'miss' } };
+        case 'look': aim = args.at; return {};
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'get_entities': return { entities: String(here) === String(steps.at(-1)) ? [] : [wool] };
+        case 'break_block':
+          assert.ok(!hazard);
+          cuts.push(args.pos);
+          cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+          return { broken: true };
+        case 'go_to':
+          assert.ok(!cells.some(c => c.b.endsWith('_leaves') && c.x === args.pos[0] && c.z === args.pos[2]));
+          here = args.pos;
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await collectLivestockDrop(action, wool, undefined, 65, { solo: hazard !== 'paired' });
+    assert.deepEqual(cuts, !hazard ? leaves : [], hazard);
+    if (!hazard) assert.deepEqual(here, steps.at(-1));
+  }
 });
 
 for (const hazard of [null, 'gap', 'water', 'gravel', 'threat', 'miss', 'paired', 'edge']) {
@@ -19539,6 +19622,34 @@ test('clear a leaf over a checked drop only with a dry way onward (aCSOjN)', asy
   cells.push(cell(23, 79, 205), cell(24, 78, 205), cell(24, 79, 204), cell(25, 77, 204), cell(25, 78, 203));
   assert.ok(await scout());
   assert.deepEqual(cuts, [[23, 82, 206]]);
+});
+
+test('UBTLOJ: clear a supported step toward a sighting before retracing the same trail', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [28, 124, 2];
+  const history = [[26, 124, 2], [27, 124, 2], here];
+  const player = { inWorld: true, position: { x: 28.5, y: 124, z: 2.5 }, onGround: true, health: 20 };
+  const stalk = [125, 126, 127].map(y => cell(29, y, 2, 'bamboo'));
+  const floor = [26, 27, 28].map(x => cell(x, 123, 2, 'podzol'));
+  for (const [goal, support, cut, rejected = new Set()] of [
+    [[58.86, 121, 15.4], 'podzol', true],
+    [[6, 121, 15.4], 'podzol', false],
+    [[58.86, 121, 15.4], 'podzol', false, new Set(['28,124,2>29,2'])],
+    [[58.86, 121, 15.4], 'lava', false],
+  ]) {
+    const cells = [...floor, ...stalk, cell(29, 124, 2, support)];
+    const inputs = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'look') return {};
+      inputs.push([name, args.pos]);
+      return name === 'break_block' ? { broken: true } : { arrived: false };
+    };
+    await stepOut(action, player, history, goal, undefined, rejected, undefined, undefined, 90,
+      { volume: { cells }, maxDrop: 3, checkDropExit: true });
+    if (cut) assert.deepEqual(inputs, [['break_block', [29, 125, 2]]]);
+    else assert.equal(inputs.some(([name]) => name === 'break_block'), false);
+  }
 });
 
 test('a scout cuts a bamboo stalk instead of shuttling between the same dry tiles (7Om4gl)', async () => {
