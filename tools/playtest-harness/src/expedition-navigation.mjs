@@ -456,6 +456,27 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
   return coveredExit ?? null;
 }
 
+// Wi7ss9: a one-block recess is safe if every face except the one we see stays solid.
+export function dugoutStone(cells, { floor: [x, y, z], exit }) {
+  const blocks = new Map(cells.map(c => [String([c.x, c.y, c.z]), c.b]));
+  const targets = [];
+  for (const [dx, dz] of CARDINAL) {
+    const tx = x + dx, tz = z + dz;
+    if (exit.some(({ landing }) => landing[0] === tx && landing[2] === tz)) continue;
+    for (const h of [y, y + 1]) {
+      const pos = [tx, h, tz];
+      if (blocks.get(String(pos)) !== 'minecraft:stone') continue;
+      const shell = [[tx, h - 1, tz], [tx, h + 1, tz], [tx + dx, h, tz + dz],
+        [tx + dz, h, tz - dx], [tx - dz, h, tz + dx]];
+      if (shell.every(tile => SHELTER_BLOCK.test(blocks.get(String(tile))))) {
+        targets.push(pos);
+        break;
+      }
+    }
+  }
+  return targets;
+}
+
 // z3Du5E: a guarded lid stays shut. Only tunnel through solid ground to another verified stair.
 export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));

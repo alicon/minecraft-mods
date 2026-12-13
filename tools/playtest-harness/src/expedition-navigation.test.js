@@ -7416,6 +7416,21 @@ test('7SeUS0: light the sealed dugout once when the zombie clears, then exit at 
   assert.deepEqual(lights, [{ tick: 17_536, pos: [53, 66, 1], face: 'up' }]);
 });
 
+test('Wi7ss9: use a safe night to get stone from the walls without cutting the exit stair', async () => {
+  const quarry = { mined: [] };
+  await verifyDugoutOpening([17_486, 17_536, 17_586, 24_008], tick =>
+    tick === 17_486 ? [{ type: 'minecraft:zombie', distance: 9 }] : [], undefined, { quarry, collectDirt: true });
+  assert.deepEqual(quarry.mined.map(pos => pos.join(',')).sort(), ['52,67,1', '53,67,0', '53,67,2']);
+});
+
+test('leave the wall sealed against gaps, liquids and falling blocks, and save the last pick for the stairs', async () => {
+  for (const option of [{ unsafe: true }, { damage: 51 }, { cobble: 11 }, { late: true }]) {
+    const quarry = { ...option, mined: [] };
+    await verifyDugoutOpening([option.late ? 23_995 : 17_486, 24_008], () => [], undefined, { quarry, collectDirt: true });
+    assert.deepEqual(quarry.mined, []);
+  }
+});
+
 test('a sealed scout makes a torch from pocket supplies without spending the bed planks', async () => {
   const night = [17_486, 17_536, 17_586, 24_008];
   const safe = () => [];
@@ -7582,7 +7597,7 @@ test('the covered exit needs a continuous roof, floor and dry walls, and clear s
 });
 
 async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
-    collectDirt = false, torches = 0, fuel, sticks = 0, planks = 5, reflexes = {}, tunnel, ...finalObservation
+    collectDirt = false, torches = 0, fuel, sticks = 0, planks = 5, reflexes = {}, tunnel, quarry, ...finalObservation
   } = {}) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
@@ -7603,6 +7618,16 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
   const cap = '53,69,1';
   const plank = { id: 'minecraft:oak_planks', count: planks, slot: 8 };
   const slots = [plank];
+  if (quarry) {
+    slots.push({ id: 'minecraft:wooden_pickaxe', count: 1, slot: 5, maxDamage: 59, damage: quarry.damage ?? 0 });
+    slots.push({ id: 'minecraft:cobblestone', count: quarry.cobble ?? 0, slot: 6 });
+    for (const [x, z] of [[53, 0], [53, 2], [52, 1], [54, 1]]) terrain.set(String([x, 67, z]), cell(x, 67, z, 'stone'));
+    if (quarry.unsafe) {
+      terrain.delete('53,67,-1');
+      terrain.set('53,67,3', cell(53, 67, 3, 'water'));
+      terrain.set('52,68,1', cell(52, 68, 1, 'gravel'));
+    }
+  }
   if (fuel) slots.push({ id: 'minecraft:' + fuel, count: 1, slot: 1 });
   if (sticks) slots.push({ id: 'minecraft:stick', count: sticks, slot: 2 });
   if (torches) slots.push({ id: 'minecraft:torch', count: torches, slot: 4 });
@@ -7645,6 +7670,14 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
       case 'break_block':
         assert.ok(terrain.delete(String(args.pos)));
         if (sealed) {
+          if (quarry && String(args.pos) !== cap) {
+            quarry.mined.push(args.pos);
+            assert.equal(ticks[poll], 17_536);
+            assert.ok(terrain.has(cap));
+            assert.equal(mainHand.id, 'minecraft:wooden_pickaxe');
+            slots.find(item => item.slot === 6).count++;
+            return { broken: true };
+          }
           if (tunnel) {
             assert.ok(terrain.has(cap), 'Keep the old roof closed');
             if (!tunnel.walks.length) assert.equal(ticks[poll], tunnel.start ?? ticks.at(-1), 'Wait before tunneling');
