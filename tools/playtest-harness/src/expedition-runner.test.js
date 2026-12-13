@@ -2475,3 +2475,69 @@ test('a ledge reached while fleeing a quarry threat can reconnect to a different
   assert.ok(walked[0][0] > 7);
   assert.equal(released, 1);
 });
+
+// i95i1h: with Mushroom's three bread packed at 08:20, the S0 player waited ten game hours behind a village door.
+test('i95i1h: the adoption player heads out to work before waiting indoors for bedtime', { timeout: 25_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-adoption-daylight-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const status = join(root, 'status');
+  const camp = { bed: [34, 64, 24], door: [38, 64, 24], entrance: [40, 63, 24], table: [41, 63, 26] };
+  const player = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
+    health: 20, food: 20, gameTime: 1577, timeOfDay: 2333, threats: [],
+    position: { x: 36.33, y: 64, z: 24.5 } };
+  const slots = [['bread', 3], ['wooden_sword', 1], ['wooden_pickaxe', 1], ['stick', 1], ['oak_planks', 5]]
+    .map(([item, count], slot) => ({ id: `minecraft:${item}`, count, slot }));
+  let wentOutside = false;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const { name, arguments: args } = params;
+    const reply = { jsonrpc: '2.0', id };
+    let result = {};
+    switch (name) {
+      case 'observe': result = player; break;
+      case 'get_inventory': result = { slots }; break;
+      case 'get_entities': result = { entities: [] }; break;
+      case 'scan_blocks': result = { matches: [] }; break;
+      case 'get_blocks': result = { cells: [] }; break;
+      case 'interact_block': result = { success: true }; break;
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        wentOutside ||= String(args.pos) === String(camp.entrance);
+        result = { arrived: true };
+        break;
+      }
+    }
+    if (name === 'get_entities' && /yorkie/.test(args.type ?? '') || wentOutside && name === 'get_inventory') {
+      reply.error = { code: -32603, message: 'End of daylight replay' };
+    } else reply.result = method === 'initialize' ? {} : { structuredContent: result };
+    res.end(JSON.stringify(reply));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await writeFile(status, 'held');
+  await writeFile(join(root, 'controller-checkpoint.json'), JSON.stringify({
+    owner: player.name, gameTime: player.gameTime, stage: 'adoption', phase: 'camp', camp,
+    bridgeFingerprint: createHash('sha256').update('loopback-test').digest('hex'),
+  }));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '1',
+      MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => {
+    assert.ok(wentOutside, error.stderr || error.message);
+    return true;
+  });
+});

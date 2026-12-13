@@ -5250,7 +5250,7 @@ export async function adoptAtNight(action, camp, craft,
       shelterWorkInterrupted ||= shelterWorkThreatened(player);
       if (shelterWorkInterrupted && safeWait) {
         idleJobs.add('shelter-work');
-        await prepareShelteredCamp(action, craft, camp, { ...shelterPolicy, prepareStoneKit });
+        await prepareShelteredCamp(action, craft, camp, shelterPolicy);
         continue;
       }
     }
