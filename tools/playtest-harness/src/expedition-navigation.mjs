@@ -915,14 +915,19 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
   const previous = !destination && !exactTargets && visited.findLast(([x, , z]) => x !== start[0] || z !== start[2]);
+  // fR2Iq7: only the first straight leg is walked. On tied scouting paths keep the current heading.
+  const forward = ([dx, dz]) => Math.max(0, dx * (start[0] - previous[0]) + dz * (start[2] - previous[2]));
+  const scoutingOrder = previous && preferPasture && !hazards.length
+    ? [...CARDINAL].sort((a, b) => forward(b) - forward(a)) : undefined;
   const walkDirections = pos => {
     const [x, y, z] = pos;
     // OIeBPs: on equally short scouting routes, turn onto new ground before retracing the last walk.
     if (pos === start && previous && !hazards.length) {
       const back = dryStepKey(start, previous);
       const retraces = ([dx, dz]) => dryStepKey(start, [x + dx, y, z + dz]) === back;
-      return [...CARDINAL].sort((a, b) => Number(retraces(a)) - Number(retraces(b)));
+      return [...(scoutingOrder ?? CARDINAL)].sort((a, b) => Number(retraces(a)) - Number(retraces(b)));
     }
+    if (scoutingOrder) return scoutingOrder;
     if (!hazards.length || stayOutsideHazards || escapeHazards) return CARDINAL;
     // 2HXOT5: equal-length routes share a destination, but we walk only the first straight leg.
     // Explore the direction that opens the most space from the nearest threat first.

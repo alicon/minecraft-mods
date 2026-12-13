@@ -19782,3 +19782,17 @@ test('8Dpp8z: step into a solid trunk before retracing a canopy branch', async (
   await scout();
   assert.ok(!actions.some(([name]) => name === 'break_block'));
 });
+
+test('fR2Iq7: follow the long downhill scouting leg before a tied sidestep', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-7, 80, -12];
+  const cells = [
+    [79, 79, 79, 79, 79, 79, 78, 78, 77, 77, 77, 76, 76],
+    [79, 79, 79, 79, 78, 78, 78, 78, 77, 77, 76, 76, 76],
+    [79, 79, 78, 78, 78, 78, 78, 77, 77, 77, 76, 76, 75],
+    [78, 78, 78, 78, 78, 78, 77, 77, 77, 76, 76, 76, 75],
+  ].flatMap((row, i) => row.map((y, j) => cell(i - 9, y, -11 - j)));
+  const next = dryWaypoint(cells, start, [[-15, 86, -11], [-7, 80, -11], start],
+    undefined, 'surface', new Set(), undefined, undefined, { preferPasture: true, explorationSector: 1 });
+  assert.deepEqual(next, [-7, 77, -22]);
+});
