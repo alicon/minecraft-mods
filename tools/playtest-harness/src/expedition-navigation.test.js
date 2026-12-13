@@ -5,6 +5,14 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('e20hIA: reaching for a branch still protects the edge of the stance and respects arm length', async () => {
+  const { canReachStarterWood } = await import('./expedition-home.mjs');
+  const edge = { x: 128.2, y: 96, z: -63.5 };
+  assert.equal(canReachStarterWood(edge, [127, 95, -64]), false);
+  assert.equal(canReachStarterWood(edge, [126, 94, -64]), true);
+  assert.equal(canReachStarterWood(edge, [122, 96, -60]), false);
+});
+
 test('U8zUT9: step into a neighboring trunk with a checked descent instead of circling the canopy', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [62, 71, -2];

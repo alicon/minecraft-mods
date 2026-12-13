@@ -22,7 +22,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -789,10 +789,10 @@ function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, producti
       if (interruptedLog && distance <= 6 && reach.some(log => String(log) === String(interruptedLog))) {
         return { name, logs: [interruptedLog], distance };
       }
-      // A partially harvested tree can have fewer than three logs left in reach.
-      if (reach.length >= 3 || (reach.length && distance <= 6 && location === productiveColumn)) {
-        trunks.push({ name, logs: reach.slice(0, 3), base: column.slice(0, 3), distance });
-      }
+      // e20hIA: a short branch is worth taking when we can reach it without a detour.
+      const logs = reach.length >= 3 || (distance <= 6 && location === productiveColumn)
+        ? reach.slice(0, 3) : reach.filter(pos => canReachStarterWood(position, pos));
+      if (logs.length) trunks.push({ name, logs, base: column.slice(0, 3), distance });
     }
   }
   return trunks.sort((a, b) => a.distance - b.distance)[0];
