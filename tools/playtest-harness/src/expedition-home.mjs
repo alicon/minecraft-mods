@@ -5069,7 +5069,8 @@ async function lightFieldBed(action, player, bed) {
     const current = await act('observe');
     if (!safeToLightShelter(current)) return;
     // M7fs63: light the bed from here rather than stepping onto a blocked torch target.
-    for (const pos of nearbyBuildingSpots(cells, current.position, false)) {
+    // VD7Bht: include adjacent torch sites that clear the player and pass native reach.
+    for (const pos of nearbyBuildingSpots(cells, current.position, false, true)) {
       const [x, y, z] = pos;
       if (y !== bed[1] || Math.abs(x - bed[0]) + Math.abs(z - bed[2]) !== 1) continue;
       if (!(await askReach(act, { pos, operation: 'place' })).ok) continue;
