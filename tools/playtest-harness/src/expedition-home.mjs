@@ -108,7 +108,7 @@ const HAY_BALE = 'minecraft:hay_block';
 // vs4zYS: follow surveyed food up to 24 blocks from the door, but scout blindly only within 16.
 const SHELTER_SCOUT_RADIUS = 16;
 const SHELTER_PROVISION_RADIUS = 24;
-const SHELTER_DEPARTURE_CUTOFF = 9_000;
+const CAMP_DEPARTURE_CUTOFF = 9_000;
 const shelterWorkThreatened = player => player.threats?.some(threat => threat.distance <= 8);
 const nearShelter = (pos, entrance) =>
   Math.hypot(...pos.map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
@@ -3744,8 +3744,8 @@ async function cookAtCamp(action, craft, morningBed) {
   if (batch < 1 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
   const fuel = campCookingFuel(supplies.slots, batch);
   const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
-  // f9WaGq: short on fuel on a clear morning, take one nearby log before setting out the furnace.
-  if (morningBed && !log && (fuel?.meals ?? 0) < batch && player.timeOfDay < 6_000
+  // f9WaGq: short on fuel with daylight to spare, take one nearby log before setting out the furnace.
+  if (morningBed && !log && (fuel?.meals ?? 0) < batch && player.timeOfDay < CAMP_DEPARTURE_CUTOFF
       && !player.raining && safeCompanionWait(player) && withinBedReach(player, morningBed)) {
     await harvestReachableLog(action, morningBed, undefined, { attempts: 1, detours: 0 });
     const here = await observeAfterLanding(action);
@@ -3809,11 +3809,11 @@ async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, ho
     const inventory = await action('get_inventory');
     if (count(inventory, FIELD_GUIDE)) return;
     const rawMeals = count(inventory, MUTTON);
-    // iuftYb, 5U7NoP: with a morning to spare, use the tools at camp to cook
+    // GqAzXB: use the same daylight departure cutoff for cooking as for other camp errands
     // before adoption. Keep Mushroom's first portion and stay close to the bed.
     if (!prepareStoneKit && dogMealCount(inventory) >= 2) {
       if (rawMeals > 1 && !count(inventory, 'minecraft:cooked_mutton') && safeCompanionWait(player)
-          && !player.raining && player.timeOfDay < 6_000) {
+          && !player.raining && player.timeOfDay < CAMP_DEPARTURE_CUTOFF) {
         if (table && canMakeCampKitchen(inventory)) await earnStoneKit(action, craft, camp, { beforeNight: true });
         await cookAtCamp(action, craft, bed);
       }
@@ -4955,7 +4955,7 @@ async function prepareCampWithCover(action, craft, camp,
   { reportScouting, chooseCampSupplies, chooseMiningTarget, prepareStoneKit = true } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14
-      || player.timeOfDay >= SHELTER_DEPARTURE_CUTOFF || shelterWorkThreatened(player)) return;
+      || player.timeOfDay >= CAMP_DEPARTURE_CUTOFF || shelterWorkThreatened(player)) return;
   let stock = await action('get_inventory');
   // 7a7A5Q: check the shelter's reachable chest for the first meal before foraging outdoors.
   if (dogMealCount(stock) < 2 && await packCampChestMeals(action, camp, { allowReentry: false })) {
@@ -5220,7 +5220,7 @@ export async function adoptAtNight(action, camp, craft,
     if (daylight === undefined || daylight <= (lastDaylight ?? -1)) attemptsRemaining--;
     lastDaylight = daylight;
     // NzYf5U: after taking cover, give unfinished camp work one more trip when the danger clears.
-    if (door && !expected && !pup && inReach && player.timeOfDay < SHELTER_DEPARTURE_CUTOFF
+    if (door && !expected && !pup && inReach && player.timeOfDay < CAMP_DEPARTURE_CUTOFF
         && !idleJobs.has('shelter-work')) {
       shelterWorkInterrupted ||= shelterWorkThreatened(player);
       if (shelterWorkInterrupted && safeWait) {
