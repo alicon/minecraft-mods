@@ -5283,7 +5283,12 @@ export async function adoptAtNight(action, camp, craft,
         if (player.food < 18 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
             && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE)) {
           idleJobs.add('meal');
-          const meal = spareExpeditionMeal(await action('get_inventory'));
+          let meal = spareExpeditionMeal(await action('get_inventory'));
+          // qFgEbl: cook a spare raw meal with carried supplies before waiting hungry at the bed.
+          if (meal === MUTTON && craft && !fallen) {
+            await cookAtCamp(action, craft);
+            meal = spareExpeditionMeal(await action('get_inventory'));
+          }
           if (PREPARED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
         }
         // 3hE218: use a spare torch to light an unlit field camp while daylight is safe.
