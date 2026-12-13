@@ -1487,6 +1487,23 @@ test('D4s8ns: a post across the ravine is out of reach even at the same height',
   assert.equal(columns.length, 2);
 });
 
+test('jc8jUy: an open mineshaft is wood when no tree is in the survey', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const player = { x: 163.5, y: 100, z: -654.5 };
+  const post = [247, 91, -645];
+  const buried = [276, 88, -610];
+  const tree = [300, 99, -645];
+  const action = async (name, { center: [cx, , cz] }) => ({ stats: { unloadedChunks: 0 }, cells: cx === post[0] ? [
+    ...[91, 92, 93].map(height => cell(cx, height, cz, 'dark_oak_log')),
+    cell(cx, 94, cz, 'dark_oak_planks'), cell(cx, 95, cz, 'cave_air'),
+  ] : cx === buried[0] ? [
+    cell(cx, 88, cz, 'dark_oak_log'), cell(cx, 89, cz, 'dark_oak_planks'), cell(cx, 95, cz, 'brown_terracotta'),
+  ] : [cell(cx, 99, cz, 'oak_log'), cell(cx, 100, cz, 'oak_leaves')] });
+  assert.deepEqual(await chooseDistantStarterLog(action, [buried, post], player, new Map()), post);
+  assert.deepEqual(await chooseDistantStarterLog(action, [post, tree], player, new Map()), tree);
+  assert.equal(await chooseDistantStarterLog(action, [buried], player, new Map()), undefined);
+});
+
 test('starter scouting skips a mineshaft support and keeps the lower hillside tree', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const player = { x: -469, y: 67, z: -114 };
@@ -1499,7 +1516,9 @@ test('starter scouting skips a mineshaft support and keeps the lower hillside tr
     surveys.push(center);
     const base = center[0] === post[0] ? post : tree;
     const cap = [base[0], base[1] + 1, base[2]];
-    return { cells: [cell(...base, 'oak_log'), cell(...cap, base === post ? 'oak_planks' : 'oak_leaves')],
+    // zbwjjU's post was underground, so the ground closes over its mineshaft.
+    const roof = base === post ? [cell(base[0], base[1] + 7, base[2], 'stone')] : [];
+    return { cells: [cell(...base, 'oak_log'), cell(...cap, base === post ? 'oak_planks' : 'oak_leaves'), ...roof],
       stats: { unloadedChunks: 0 } };
   };
   const surveyedCaps = new Map();
