@@ -179,7 +179,9 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
                 searchSteps: MAX_WALK_SEGMENT,
                 acceptEndpoint: ([ax, ay, az]) => ax === tx && ay === surface + 1 && az === tz,
               })) continue;
-          if (dryWaypoint(cells, landing, [], undefined, 'surface')) {
+          // Wi7ss9: before leaving shore to explore, check for a walk inland. A tiny island can still rescue a swimmer.
+          if (dryWaypoint(cells, landing, [], undefined, 'surface', undefined, undefined, undefined,
+            { minimumRange: fromShore ? 3 : 0 })) {
             return { surface, waypoint, bank: landing };
           }
         } else {
