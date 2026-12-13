@@ -593,7 +593,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         || Number(second.margin) - Number(first.margin))
       .map(({ target }) => target);
   };
-  const walkStance = async (target, seatedPosition) => {
+  const walkStance = async (target, seatedPosition, canWalk = safeFooting) => {
     const walked = [];
     const rejected = new Set();
     const volume = seatedPosition ? walkingArea(seatedPosition) : area;
@@ -605,7 +605,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         await setTimeout(125);
         current = await action('observe');
       }
-      if (!safeFooting(current)) return false;
+      if (!canWalk(current)) return false;
       const at = feet(current);
       if (String(at) === String(target)) return true;
       if (attempt === 4) return false;
@@ -661,7 +661,9 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         const seated = await findDog();
         const canReleaseHere = seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
           && await visible(action, seated.id);
-        assert.ok(canReleaseHere || await walkStance(here, seated?.pos), 'Could not find a safe stance to release Mushroom from stay');
+        // B8PVT0: a threat can interrupt practice while it is still safe to walk back for Mushroom.
+        assert.ok(canReleaseHere || await walkStance(here, seated?.pos, safeInteractionFooting),
+          'Could not find a safe stance to release Mushroom from stay');
       }
       await useEmptyHandOnCompanion(action, uuid);
     }
