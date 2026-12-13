@@ -103,11 +103,12 @@ from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_
                            public_trial, recent_classes, validate, validate_measurement)
 from replay_receipts import REVISION, completed_time, discover_replays
 
-REPO = Path(os.environ.get('TIGHT_LOOP_REPO', HOME / 'Documents/Codex/tight-loop/repo'))
-WORKTREES = Path(os.environ.get('TIGHT_LOOP_WORKTREES', HOME / 'Documents/Codex/tight-loop/workers'))
+REPO = Path(os.environ.get('TIGHT_LOOP_REPO', HOME / '.mushroom/tight-loop/repo'))
+WORKTREES = Path(os.environ.get('TIGHT_LOOP_WORKTREES', HOME / '.mushroom/tight-loop/workers'))
 CODEX = os.environ.get('TIGHT_LOOP_CODEX', '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
 CLAUDE = os.environ.get('TIGHT_LOOP_CLAUDE', str(HOME / '.local/bin/claude'))
-GH_DIR = HOME / 'Documents/Codex/2026-11-24/yo/work/github-cli/gh_2.105.0_macOS_arm64/bin'
+# Not under ~/Documents: macOS blocks a launchd job's claude there, and it hangs in getcwd.
+GH_DIR = HOME / '.mushroom/bin'
 GH = os.environ.get('TIGHT_LOOP_GH', str(GH_DIR / 'gh'))
 PROJECT = 'alicon/minecraft-mods'
 NODE_DIR = QA / 'mac-runtime/bin'
