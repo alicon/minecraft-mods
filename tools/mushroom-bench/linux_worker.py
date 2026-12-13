@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 import time
 
-from fixtures import read_json, write_json
+from fixtures import compact_collected_world, read_json, write_json
 from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from linux_job import fixture_key
@@ -173,6 +173,7 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     if (result['outcome'] != 'fail-harness'
             and not clean_source_build(local, request['revision'], request.get('baritone_sha256'))):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
+    compact_collected_world(local)
     record_collected(live_root.parent, job_id, root)
     try:  # free Linux copies the Mac already holds; never let this fail the trial
         release_due(worker, live_root.parent)

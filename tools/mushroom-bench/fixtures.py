@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 
 K = 10
+LARGE_REGION_BYTES = 128 * 1024
 ASSISTED_CAMPAIGN_STARTS = {
     'S4-blaze': ('nether-entry', 'nether'),
     'S5-eyes': ('post-blaze', 'gather-eyes'),
@@ -121,7 +122,7 @@ def tar_digest(world):
 def copy_generated_file(source, target):
     # Each fresh comparison keeps its public start for both players and future replays.
     # Compress large region files during the initial copy, before the archive becomes read-only.
-    if Path(source).suffix == '.mca' and os.stat(source).st_size >= 128 * 1024:
+    if Path(source).suffix == '.mca' and os.stat(source).st_size >= LARGE_REGION_BYTES:
         try:
             subprocess.run(['/usr/bin/ditto', '--noclone', '--hfsCompression', source, target],
                            check=True, timeout=15)
@@ -129,6 +130,31 @@ def copy_generated_file(source, target):
         except (OSError, subprocess.SubprocessError):
             Path(target).unlink(missing_ok=True)
     return shutil.copy2(source, target)
+
+
+def compact_collected_world(report):
+    """Keep native Linux saves directly playable on the Mac without storing their padding."""
+    world = report / 'saved-world'
+    if platform != 'darwin' or world.is_symlink() or not world.is_dir():
+        return
+    for region in world.rglob('*.mca'):
+        # Collecting the original is mandatory. Saving space on the local copy is optional.
+        try:
+            original = region.lstat()
+            if (not stat.S_ISREG(original.st_mode) or original.st_nlink != 1
+                    or original.st_size < LARGE_REGION_BYTES):
+                continue
+            with tempfile.TemporaryDirectory(dir=report.parent) as staging:
+                copy = Path(staging) / region.name
+                copy_generated_file(region, copy)
+                candidate = copy.stat()
+                if (candidate.st_blocks < original.st_blocks and candidate.st_size == original.st_size
+                        and sha256(copy) == sha256(region) and region.lstat().st_ctime_ns == original.st_ctime_ns):
+                    os.chmod(copy, stat.S_IMODE(original.st_mode))
+                    os.utime(copy, ns=(original.st_atime_ns, original.st_mtime_ns))
+                    copy.replace(region)
+        except OSError:
+            continue
 
 
 def copy_fixture(source, fixture, data, origin, evidence, *, world=None):
