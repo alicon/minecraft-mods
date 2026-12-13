@@ -2167,7 +2167,9 @@ async function playExpedition(start, stage, continued, takeover, kit) {
           await narrate('Decision', 'Sleeping through the storm before heading out for supplies.');
         } else if (checkpoint.camp.door) {
           // O8qNI9: use the daylight before sleep to find Mushroom's first meal.
-          await prepareShelteredCamp(action, craft, checkpoint.camp, { ...policy, prepareStoneKit: stage !== 'adoption' });
+          // i95i1h: bedtime comes no sooner for skipping work, and there's none to do behind the door.
+          // Every stage gets the stone kit too once the meal is covered.
+          await prepareShelteredCamp(action, craft, checkpoint.camp, policy);
         } else if (stage !== 'adoption') {
           await narrate('Objective', 'Use the daylight before bedtime to make stone tools.');
           await earnStoneKit(action, craft, checkpoint.camp, { ...policy, beforeNight: true, timberSite: checkpoint.timberSite });
