@@ -2199,8 +2199,15 @@ async function climbWithDirt(action, player, safeToCut) {
   if (unsafe(here) || Math.floor(here.position.y) !== y) return true;
   const raised = await pillarUp(action, here, top, unsafe);
   if (unsafe(raised) || Math.floor(raised.position.y) !== top) return raised !== here;
-  await stepOut(action, raised, [], undefined, undefined, new Set(), undefined, undefined, 45,
+  const landed = await stepOut(action, raised, [], undefined, undefined, new Set(), undefined, undefined, 45,
     { exactTargets: [landing] });
+  if (landed && plan.step) {
+    const current = await action('observe');
+    if (safeToCut(current) && String(feet(current)) === String(landing)) {
+      await cutScoutingFoothold(action, current, { anchor: plan.step, landing: plan.step,
+        expectedBlock: plan.cut.b, rejectedClimbs: new Set() });
+    }
+  }
   return true;
 }
 
