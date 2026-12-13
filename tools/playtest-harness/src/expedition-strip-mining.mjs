@@ -134,9 +134,11 @@ export async function runStripMining(action, fixture, announce, capture) {
         cursor = next;
         main.push(cursor);
         await goal(cursor);
-        await light(cursor);
+        // A branch can end early at water. Light the turn while the way back is clear.
+        const junction = step % 3 === 0;
+        await light(cursor, junction);
         await ores(cursor, 3);
-        if (step % 3 !== 0) continue;
+        if (!junction) continue;
         const branch = [];
         const side = step % 2 === 0 ? 1 : -1;
         try {

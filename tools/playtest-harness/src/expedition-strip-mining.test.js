@@ -51,6 +51,40 @@ test('ZCCpr1: the strip miner steps into reach for Stay and returns to the entra
   assert.equal(sitting, true);
 });
 
+test('fxzuG7: light the turn even when water cuts the branch short', async () => {
+  const { runStripMining } = await import('./expedition-strip-mining.mjs');
+  const camp = [0, -48, 0];
+  const cells = [-2, -1, 0, 1, 2, 3].map(x => ({ x, y: -49, z: 0, b: 'minecraft:stone' }));
+  cells.push({ x: 3, y: -49, z: -1, b: 'minecraft:stone' }, { x: 3, y: -48, z: -2, b: 'minecraft:water' });
+  const stack = { slot: 0, id: 'minecraft:torch', count: 16 };
+  let here = camp;
+  const litFrom = [];
+  const action = async (name, args) => {
+    const [x, y, z] = here;
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+        dimension: 'minecraft:overworld', position: { x: x + 0.5, y, z: z + 0.5 } };
+      case 'get_entities': return { entities: [{ uuid: 'original', sitting: true, health: 12 }] };
+      case 'get_inventory':
+      case 'select_slot': return { selectedSlot: 0, mainHand: stack, slots: [stack,
+        { id: 'minecraft:cobblestone', count: 5 }, { id: 'minecraft:raw_iron', count: 3 }] };
+      case 'get_blocks': return { cells };
+      case 'place_block': {
+        const [tx, ty, tz] = args.pos;
+        litFrom.push(here);
+        cells.push({ x: tx, y: ty, z: tz, b: 'minecraft:torch' });
+        return { placed: true, blockAtPos: 'minecraft:torch' };
+      }
+      case 'go_to': here = args.pos; return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await runStripMining(action, { camp, dog: 'original', targetY: -48, profile: 'iron-rung' },
+    async () => {}, async () => {});
+  assert.deepEqual(litFrom, [camp, [3, -48, 0]]);
+  assert.deepEqual(here, camp);
+});
+
 test('MfU089: call Mushroom into camp before asking him to stay', () =>
   checkRecall([0, -44, 0], { x: 0.3449164926142532, y: -44, z: 0.5700038488449946 },
     { pos: [-2.63, -44, 3.56], distance: 4.22 }, [{ pos: [-1.5, -44, 2.5], distance: 2.67 }]));
