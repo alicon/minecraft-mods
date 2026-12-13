@@ -843,3 +843,24 @@ test('zA2tAS: leave the crowded edge to Mushroom and bridge it once he moves bac
   assert.ok(await cross());
   assert.deepEqual(placements, [[824, -1, 1303]]);
 });
+
+test('YKQXdg checks the wall ahead before walking one block back down a blind tunnel', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { position: { x: -1209.556, y: 38, z: 1419.5 }, onGround: true, inWorld: true, health: 20 };
+  const here = [-1210, 38, 1419];
+  const goal = [-1224, 38, 1432];
+  const cells = [-1211, -1210, -1209, -1208].map(x => ({ x, y: 37, z: 1419, b: 'minecraft:andesite' }));
+  for (const y of [38, 39]) cells.push({ x: -1211, y, z: 1419, b: 'minecraft:andesite' });
+  const aimed = new Error('aimed at the next cut');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') {
+      assert.deepEqual(args.at, [-1211, 39, 1419]);
+      throw aimed;
+    }
+    assert.fail(`${name} ${JSON.stringify(args)}`);
+  };
+  await assert.rejects(stepOut(action, player, [[-1207, 38, 1419], here], goal, 'stronghold',
+    new Set(), undefined, undefined, 45, { volume: { cells }, guardProgress: true, finalGoal: [goal] }), aimed);
+});
