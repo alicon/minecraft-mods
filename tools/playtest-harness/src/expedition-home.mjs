@@ -1086,7 +1086,6 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const clear = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
-  const { x: px, y: py, z: pz } = player.position;
   const stances = [];
   for (const { x, y, z, b } of planks) {
     if (/:(?:sand|red_sand|gravel|water|lava|powder_snow)$/.test(at(x, y + 1, z))) continue;
@@ -1098,10 +1097,7 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
       const height = floor + 1;
       const adjacent = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dz]) => [x + dx, height, z + dz]);
       // aPgH8j: Take planks within reach from dry footing before walking down beside them.
-      if (!isBelowFootprint(player.position, ...pos)
-          && Math.hypot(x + 0.5 - px, y + 0.5 - (py + 1.62), z + 0.5 - pz) <= STARTER_LOG_REACH) {
-        adjacent.unshift(here);
-      }
+      if (canReachStarterWood(player.position, pos)) adjacent.unshift(here);
       for (const stance of adjacent) {
         const [sx, sy, sz] = stance;
         const attempt = `salvage-plank:${stance}>${pos}`;
@@ -1747,14 +1743,17 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
   return undefined;
 }
 
+export function canReachStarterWood(position, [x, y, z]) {
+  return !isBelowFootprint(position, x, y, z)
+    && Math.hypot(x + 0.5 - position.x, y + 0.5 - (position.y + 1.62), z + 0.5 - position.z) <= STARTER_LOG_REACH;
+}
+
 export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, { nearby = false, canCross } = {}) {
   const [first, approach = first] = logs;
   const [x, y, z] = feet(player);
-  const inReachFrom = (px, py, pz) => logs.every(([tx, ty, tz]) =>
-    Math.hypot(tx + 0.5 - px, ty + 0.5 - (py + 1.62), tz + 0.5 - pz) <= STARTER_LOG_REACH);
+  const inReachFrom = position => logs.every(pos => canReachStarterWood(position, pos));
   // O0TC9x: stay put when we can chop the trunk from our footing, including on the canopy.
-  if (player.onGround && !player.inWater && inReachFrom(player.position.x, player.position.y, player.position.z)
-      && !logs.some(pos => isBelowFootprint(player.position, ...pos))) return 'in-reach';
+  if (player.onGround && !player.inWater && inReachFrom(player.position)) return 'in-reach';
   // cDF6XT, hDpIHZ: even a nearby tree may be across a drop. Route to chopping ground.
   const volume = await action('get_blocks', nearby
     ? { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' }
@@ -1763,7 +1762,7 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
 
   // Look for solid footing from which the player can chop all the requested logs.
   const targets = volume.cells.filter(({ x, y, z, b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b)
-    && inReachFrom(x + 0.5, y + 1, z + 0.5))
+    && inReachFrom({ x: x + 0.5, y: y + 1, z: z + 0.5 }))
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (!targets.length) return 'unreachable';
   if (await stepOut(action, player, visited, approach, 'surface', rejectedSteps, undefined, undefined, 90,
@@ -1813,13 +1812,11 @@ export async function harvestAimedStarterLog(action, player, visited, rejectedSt
       || isBelowFootprint(player.position, ...hit.pos)) return;
   const [x, y, z] = hit.pos;
   const logs = [hit.pos];
-  const { x: px, y: py, z: pz } = player.position;
   // f0pQAw: Check both directions along the trunk before pickup changes the player's aim.
   const survey = await action('get_blocks', { center: hit.pos, size: [1, 3, 1], format: 'json' });
   if (survey?.cells && !survey.stats?.unloadedChunks) {
     for (const height of [y - 1, y + 1]) {
-      if (height < Math.floor(py)
-          || Math.hypot(x + 0.5 - px, height + 0.5 - (py + 1.62), z + 0.5 - pz) > STARTER_LOG_REACH) continue;
+      if (height < Math.floor(player.position.y) || !canReachStarterWood(player.position, [x, height, z])) continue;
       if (survey.cells.some(cell => cell.x === x && cell.y === height && cell.z === z && cell.b === hit.block)) {
         logs.push([x, height, z]);
       }

@@ -949,6 +949,19 @@ test('the timber scout keeps the hill between it and a pursuing pillager (wxxGwN
   assert.ok(next[0] < -39, `keep heading west instead of walking uphill into the pursuer, got ${next}`);
 });
 
+test('e20hIA: take a log within reach before scouting for a taller trunk', { timeout: 25_000 }, async t => {
+  const positions = [[126, 94, -64], [122, 94, -60], [122, 95, -60], [122, 96, -60]];
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 128.5, y: 96, z: -63.5 }, yaw: 90, food: 20, stage: 'stone', recordCut: true,
+    timber: [{ name: 'minecraft:mangrove_log', positions }],
+    cells: [
+      ...positions.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:mangrove_log' })),
+      ...Array.from({ length: 7 }, (_, i) => ({ x: 128 - i, y: 95, z: -64, b: 'minecraft:mangrove_leaves' })),
+    ],
+  });
+  assert.deepEqual(next, { break: [126, 94, -64] });
+});
+
 test('a capped forest scan still finds the adjacent starter trunk (O0TC9x)', { timeout: 25_000 }, async t => {
   // The first 48 jungle logs in scan 7, followed by the adjacent column from survey 18.
   const positions = [
