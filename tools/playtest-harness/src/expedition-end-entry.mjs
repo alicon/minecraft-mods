@@ -581,7 +581,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       await setTimeout(400);
       continue;
     }
-    if (goals && (needsRecovery || recovering)) {
+    // 7qU0oq: at a dead end, check for a safe cut now instead of waiting for the walk clock.
+    const deadEnd = !segment && !passage && !alignedStair && !continuingRoute;
+    if (goals && (needsRecovery || recovering || deadEnd)) {
       // Continue a verified recovery while each cut or passage still advances it.
       recovering = await recoverWalkRoute(action, goals, visited, rejected, 'stronghold');
       if (recovering && !stuckHere) continue;
@@ -638,7 +640,8 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         let floor = here[1] - 1;
         while (floor >= here[1] - 4 && open(floor)) floor--;
         const land = at(floor);
-        if (floor < here[1] - 4 || /lava|water|magma|fire|cactus|powder_snow/.test(land)) continue;
+        // Only a lower landing takes us down toward the portal.
+        if (floor === here[1] - 1 || floor < here[1] - 4 || /lava|water|magma|fire|cactus|powder_snow/.test(land)) continue;
         await action('move', { yaw: Math.atan2(-sx, sz) * 180 / Math.PI, forward: true, ticks: 8 });
         await setTimeout(800);
         resetWalkProgress(rejected, { terrainChanged: true });
