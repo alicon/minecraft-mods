@@ -2643,11 +2643,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const horizontalDistance = Math.hypot(x - player.position.x, z - player.position.z);
       // bvL9ud: a distant sighting across a slope can guide scouting. The dry
       // route planner still checks each step, including the approach to a cliff.
-      if ((triedAnimals.get(entity.id) ?? -10) >= round - 3
-          || heightGap > Math.max(maxHeightDifference, horizontalDistance)) return false;
+      if (heightGap > Math.max(maxHeightDifference, horizontalDistance)) return false;
+      // OCEhid, 82i1VU: a much closer approach earns a retry, even right after a missed chase.
+      const closer = distance => distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, distance / 3);
+      const tried = triedAnimals.get(entity.id);
+      if (tried && tried.round >= round - 3 && !closer(tried.distance)) return false;
       const deferred = deferredAnimals.get(entity.id);
-      // 82i1VU: a much closer approach earns a retry even when the whole original gap was under twelve blocks.
-      return !deferred || deferred.distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, deferred.distance / 3)
+      return !deferred || closer(deferred.distance)
         // pp95NN: coming closer from beyond the old survey gives us a different approach around the obstacle.
         || (deferred.from && entity.distance < deferred.distance
           && Math.hypot(player.position.x - deferred.from.x, player.position.z - deferred.from.z) >= LIVESTOCK_REAPPROACH_GAIN)
@@ -2717,7 +2719,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     if (target?.id !== pursuit?.id) pursuit = undefined;
     if (target?.distance <= LIVESTOCK_HUNT_RANGE) {
-      triedAnimals.set(target.id, round);
+      triedAnimals.set(target.id, { round, distance: target.distance });
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
       const earned = await hunt(action, target, earns);
       pursuit = undefined;
@@ -2744,7 +2746,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         ?.entities.find(entity => entity.distance <= LIVESTOCK_HUNT_RANGE && !triedAnimals.has(entity.id)
           && Math.abs(entity.pos[1] - player.position.y) <= 2);
       if (squid) {
-        triedAnimals.set(squid.id, round);
+        triedAnimals.set(squid.id, { round, distance: squid.distance });
         pursuit = undefined;
         const safeToHunt = async () => {
           const owner = await action('observe');
