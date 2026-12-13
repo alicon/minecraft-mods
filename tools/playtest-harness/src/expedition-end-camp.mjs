@@ -222,6 +222,37 @@ export async function walkEndCampStep(action, from, waypoint, ahead = []) {
   return waypoint;
 }
 
+async function walkCampRoute(action, from, route) {
+  for (let step = 0; step < route.length; step++) {
+    from = await walkEndCampStep(action, from, route[step], route.slice(step + 1));
+    step = route.indexOf(from, step);
+  }
+}
+
+export async function reachEndCampEntrance(action, entrance, dogPosition) {
+  const { x, y, z } = (await action('observe')).position;
+  if (String(tile([x, y, z])) === String(entrance)) return false;
+  const reached = await action('go_to', { pos: entrance, stopDistance: 0.3, maxTicks: 36 });
+  if (reached?.arrived) return true;
+
+  // b5Z5nt: a wall we just built can cut off the direct walk back.
+  const player = await action('observe');
+  const failure = 'Could not reach the supported End camp entrance';
+  assert.ok(reached?.reason?.startsWith('blocked by ') && player?.inWorld && player.dimension === END
+    && player.onGround && !player.dead && !player.inWater && !player.onFire && player.health >= 12, failure);
+  const here = tile([player.position.x, player.position.y, player.position.z]);
+  const area = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
+  assert.ok(area?.cells && !area.stats?.unloadedChunks, failure);
+  let route;
+  dryWaypoint(area.cells, here, [], entrance, 'surface', undefined, dogPosition, [entrance], {
+    survey: area, stayOutsideHazards: true, hazardsUseBlockCenters: true, minimumHazardClearance: 1,
+    plannedRoute: steps => { route = steps; },
+  });
+  assert.ok(route?.length && String(route.at(-1)) === String(entrance), failure);
+  await walkCampRoute(action, here, route);
+  return true;
+}
+
 export async function shelterAtEndArrival(action, uuid, report, saved) {
   await withCompanion(action, END, uuid);
   await action('set_reflexes', { autoDefend: false, waterLanding: true });
@@ -316,11 +347,7 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
       if (route.length && (!dog.sitting || await useEmptyHandOnCompanion(action, uuid, {
         inPlace: true, confirmSitChange: true,
       }))) {
-        let from = owner;
-        for (let step = 0; step < route.length; step++) {
-          from = await walkEndCampStep(action, from, route[step], route.slice(step + 1));
-          step = route.indexOf(from, step);
-        }
+        await walkCampRoute(action, owner, route);
         const destination = route.at(-1);
         let followed;
         for (let check = 0; check < 12; check++) {
@@ -352,15 +379,7 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
       }
       continue;
     }
-    const reachEntrance = async () => {
-      const { x, y, z } = (await action('observe')).position;
-      if (String(tile([x, y, z])) !== String(plan.entrance)) {
-        const reached = await action('go_to', { pos: plan.entrance, stopDistance: 0.3, maxTicks: 36 });
-        assert.ok(reached?.arrived, 'Could not reach the supported End camp entrance');
-        return true;
-      }
-      return false;
-    };
+    const reachEntrance = () => reachEndCampEntrance(action, plan.entrance, dog.pos);
     await reachEntrance();
     await buildCover(plan.placements, reachEntrance, plan);
     // Step out from under the new roof before laying the mat under it.

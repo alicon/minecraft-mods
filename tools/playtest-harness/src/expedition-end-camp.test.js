@@ -222,6 +222,45 @@ test('GQPl28: come back to the entrance when the far wall is out of reach after 
   assert.deepEqual(positions, [57.35, 55.5]);
 });
 
+test('b5Z5nt: go around the new wall to return to the entrance', async () => {
+  const { reachEndCampEntrance } = await import('./expedition-end-camp.mjs');
+  const entrance = [69, 57, 15];
+  const dog = [67.93, 57, 14.09];
+  const ledge = Array.from({ length: 5 }, (_, i) => [65 + i, 57, 16]);
+  const floor = [...ledge, entrance].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:end_stone' }));
+  floor.push({ x: 65, y: 57, z: 15, b: 'minecraft:end_stone' },
+    ...[57, 58, 59].map(y => ({ x: 66, y, z: 15, b: 'minecraft:cobblestone' })));
+  const walks = [];
+  let pos;
+  let area;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return area;
+      case 'observe': return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20,
+        position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 } };
+      case 'go_to':
+        walks.push(args.pos);
+        if (walks.length === 1) return { arrived: false, reason: 'blocked by minecraft:cobblestone at 66,58,15 (feet)' };
+        pos = args.pos;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  for (area of [{ cells: floor, stats: { unloadedChunks: 1 } },
+    { cells: floor.filter(cell => cell.x !== 67) },
+    { cells: [...floor, { x: 67, y: 57, z: 16, b: 'minecraft:water' }] }]) {
+    pos = [65, 58, 15];
+    walks.length = 0;
+    await assert.rejects(reachEndCampEntrance(action, entrance, dog), /supported End camp entrance/);
+    assert.deepEqual(walks, [entrance]);
+  }
+  area = { cells: floor };
+  walks.length = 0;
+  assert.equal(await reachEndCampEntrance(action, entrance, dog), true);
+  assert.deepEqual(walks, [entrance, ...ledge, entrance]);
+  assert.equal(await reachEndCampEntrance(action, entrance, dog), false);
+});
+
 test('a blocked lower terrace roof can be built from the supported side of the entrance', async () => {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   // sueXrq: the two wall tops hid [48,56,2] after the bridge moved to the south side.
