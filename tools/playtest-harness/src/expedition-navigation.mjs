@@ -624,7 +624,8 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const removable = block => LEAVES.test(block) || block === 'minecraft:dirt_path' || block === 'minecraft:snow'
     || foothold(block) && (!allowHandRock || !block.endsWith('_ore'));
   // ksZ1it: sand beside a cut stays put when we can see the base of the entire column.
-  const exposed = (cx, cz, heights) => [[0, 0], ...CARDINAL].some(([dx, dz]) => heights.some(height => {
+  const exposed = (cx, cz, heights, removedTop) => [[0, 0], ...CARDINAL].some(([dx, dz]) => heights.some(height => {
+    if (!dx && !dz && height === removedTop) return false;
     const block = at(cx + dx, height, cz + dz);
     if (!QUARRY_HAZARD.test(block)) return false;
     return (!dx && !dz) || !supportedLooseBlock(at, cx + dx, height, cz + dz);
@@ -643,9 +644,12 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     const support = at(tx, y, tz);
     if (rejected.has(String(landing)) || !(foothold(support) || canopyStep && LEAVES.test(support))) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
-    if (!clear.length || !clear.every(height => removable(at(tx, height, tz)))) continue;
+    // nyYWdZ: cut a single exposed sand or gravel cap, leaving the solid step under it.
+    const skim = clear.length === 1 && clear[0] === y + 1 && foothold(support)
+      && supportedLooseBlock(at, tx, y + 1, tz);
+    if (!clear.length || (!skim && !clear.every(height => removable(at(tx, height, tz))))) continue;
     if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
-    if (exposed(tx, tz, [y, y + 1, y + 2, y + 3])) continue;
+    if (exposed(tx, tz, [y, y + 1, y + 2, y + 3], skim ? y + 1 : undefined)) continue;
     candidates.push({ landing, clear: [...ceiling, ...clear.map(height => [tx, height, tz])] });
   }
   // K78JEA: a low overhang can hide the first stair around a corner.
