@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, breakVisible, PREPARED_PLAYER_FOOD, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
 import { hasDrySupport, hazardClearance } from './expedition-navigation.mjs';
-import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, swimAwayFromHazards, withinDragonBreath } from './expedition-end-crystals.mjs';
+import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, settleInEndWater, swimAwayFromHazards, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { endWaterInReach, keepLandingBucketOnHotbar, refillEndBucket, swimOutOfEndRunoff, swimToEndBank } from './expedition-end-water.mjs';
 import { releaseSeatedCompanion } from './expedition-gear.mjs';
@@ -556,7 +556,7 @@ export async function fightEndDragon(action, report, progress = {},
         continue;
       }
       if (sheltered) {
-        await setTimeout(300);
+        if (!await settleInEndWater(action, player, routeHazards)) await setTimeout(300);
         continue;
       }
     }

@@ -821,6 +821,7 @@ test('clearing crystals keeps refuge water until the Enderman that hit has broke
             ...(step === 4 ? [{ id: 12, type: 'minecraft:enderman', distance: 4 }] : []),
             { id: 99, type: 'minecraft:enderman', distance: 3 },
           ] };
+      case 'get_blocks': return { cells: [{ x: 0, y: 61, z: 0, b: 'minecraft:water' }] };
       case 'get_inventory': return { selectedSlot, slots };
       case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
       case 'look': return {};
@@ -850,6 +851,7 @@ test('a pursuer behind the pillar cannot renew the water refuge (0ckNal)', async
   const reclaim = new Error('Checking for a bucket after the last visible pursuit');
   const action = async (name, args) => {
     if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells: [{ x: 0, y: 61, z: 0, b: 'minecraft:water' }] };
     if (name === 'get_entities') return { entities: ({
       'mushroom_yorkie:mushroom_yorkie': [{ uuid: 'original', health: 12, pos: [60.5, 61, 8.5] }],
       'minecraft:end_crystal': [{ uuid: 'spike', pos: [42.5, 101, 0.5] }],
@@ -1170,4 +1172,37 @@ test('kuC1Ms: wade east away from both overlapping breath clouds', async () => {
     return { completed: true };
   };
   assert.equal(await retreatFromDragonThreat(action, player, clouds), true);
+});
+
+test('4uSMzs: wade back inside the pool instead of waiting by the dry edge', async () => {
+  const { settleInEndWater } = await import('./expedition-end-crystals.mjs');
+  const player = { position: { x: 0.7, y: 61, z: 0.5 }, inWater: true, onGround: true };
+  const volume = { cells: [] };
+  for (let x = 0; x < 6; x++) {
+    for (let z = -3; z <= 3; z++) {
+      volume.cells.push({ x, y: 60, z, b: 'minecraft:end_stone' }, { x, y: 61, z, b: 'minecraft:water' });
+    }
+  }
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return volume;
+    steps.push([name, args]);
+    return { completed: true };
+  };
+  assert.equal(await settleInEndWater(action, player, []), true);
+  assert.deepEqual(steps.map(([name]) => name), ['look', 'move']);
+  assert.ok(steps[0][1].pitch >= 45);
+  assert.equal(steps[1][1].yaw, -90);
+  assert.ok(steps[1][1].forward && !steps[1][1].jump && steps[1][1].ticks <= 10);
+  steps.length = 0;
+  assert.equal(await settleInEndWater(action, { ...player, position: { x: 2.5, y: 61, z: 0.5 } }, []), false);
+  assert.equal(await settleInEndWater(action, player, [{ pos: [4, 61, 0.5], radius: 1.5 }]), false);
+  assert.equal(await settleInEndWater(action, { ...player, onGround: false }, []), false);
+  assert.equal(await settleInEndWater(action, { ...player, inWater: false }, []), false);
+  volume.stats = { unloadedChunks: 1 };
+  assert.equal(await settleInEndWater(action, player, []), false);
+  volume.stats = {};
+  volume.cells = volume.cells.filter(({ x, y }) => x !== 1 || y !== 60);
+  assert.equal(await settleInEndWater(action, player, []), false);
+  assert.deepEqual(steps, []);
 });
