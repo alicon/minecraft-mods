@@ -3668,7 +3668,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             maxDrop: downhillTimber ? 3 : undefined,
             avoidOverheadCover: !target, preferPasture: !target, explorationSector: bearing.sector,
             // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
-            salvagePlanks: !target,
+            salvagePlanks: true,
             // ucfpf0: a tree in sight doesn't make a repeated ledge any easier to leave.
             rejectedClimbs: companion ? undefined : rejectedClimbs });
         if (!moved && !companion) {
