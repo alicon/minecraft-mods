@@ -5496,20 +5496,26 @@ export async function recycleGravelForFlint(action, stock, avoidColumns) {
   return count(after, flint) > count(stock, flint) || count(after, gravel) >= count(stock, gravel);
 }
 
-async function uncoverObservedStone(action, player, bed, volume, stone, hit, protectedGround) {
-  if (!safeCompanionWait(player) || volume.stats?.unloadedChunks || !hit?.pos
-      || !/^minecraft:(?:dirt|grass_block|dirt_path|coarse_dirt|podzol)$/.test(hit.block ?? '')) return false;
-  const [x, y, z] = hit.pos;
+async function uncoverObservedStone(action, player, bed, volume, stone, protectedGround) {
+  if (!safeCompanionWait(player) || volume.stats?.unloadedChunks) return false;
+  // bvJmr6: the line to buried stone can clip snow at our feet. Aim directly at the surveyed soil cap.
+  const [x, sy, z] = stone;
+  const soil = volume.cells.filter(cell => cell.x === x && cell.z === z && cell.y > sy && cell.y <= sy + 2
+    && /^minecraft:(?:dirt|grass_block|dirt_path|coarse_dirt|podzol)$/.test(cell.b));
+  if (!soil.some(cell => cell.y === sy + 1)) return false;
+  const cover = soil.find(cell => cell.y === sy + 2) ?? soil[0];
+  const { y } = cover;
+  const pos = [x, y, z];
   const [px, py, pz] = feet(player);
-  if (x !== stone[0] || z !== stone[2] || y <= stone[1] || y > stone[1] + 2 || y < py - 1
-      || (x === px && z === pz) || isBelowFootprint(player.position, x, y, z) || protectedGround.has(String(hit.pos))
+  if (y < py - 1
+      || (x === px && z === pz) || isBelowFootprint(player.position, x, y, z) || protectedGround.has(String(pos))
       || (y <= bed[1] && Math.max(Math.abs(x - bed[0]), Math.abs(z - bed[2])) <= 2)) return false;
   if (volume.cells.some(cell => Math.abs(cell.y - y) <= 2 && Math.max(Math.abs(cell.x - x), Math.abs(cell.z - z)) <= 1
       && /^minecraft:(?:water|lava|powder_snow|sand|red_sand|gravel)$/.test(cell.b))) return false;
   const nearby = await action('get_entities', { type: DOG, radius: 6 });
   if (!nearby?.entities || nearby.entities.some(dog => Math.floor(dog.pos[0]) === x && Math.floor(dog.pos[2]) === z
       && Math.abs(Math.floor(dog.pos[1]) - y) <= 2)) return false;
-  return (await breakVisible(action, hit.pos))?.broken === true;
+  return (await breakVisible(action, pos, { at: pos }, { expectedBlock: cover.b }))?.broken === true;
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
@@ -5570,10 +5576,10 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
       }
     }
     if (!result && uncoverShallowStone && block === 'minecraft:stone'
-        && await uncoverObservedStone(action, player, bed, volume, pos, hit, protectedGround)) {
+        && await uncoverObservedStone(action, player, bed, volume, pos, protectedGround)) {
       minedAt = pos;
       result = await breakVisible(action, pos);
-      if (!result) return false; // Re-survey before cutting a second cover block.
+      if (!result) return true; // Clearing soil is progress. Re-survey here before cutting another layer.
     }
     if (/took damage from (?:lava|.*fire)/i.test(result?.reason ?? '')) {
       await moveAwayFromFire(action, fire);
