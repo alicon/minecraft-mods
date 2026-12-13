@@ -1149,3 +1149,23 @@ test('nIt7id: repel a melee pursuer with water and keep escaping the breath clou
     assert.deepEqual(steps, mode === 'hit' ? ['pour', 'wade'] : ['walk'], mode);
   }
 });
+
+test('kuC1Ms: wade east away from both overlapping breath clouds', async () => {
+  const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
+  const player = { inWater: true, onGround: true, health: 13.22,
+    position: { x: 26.477565, y: 64, z: 1.196252 } };
+  const clouds = [{ pos: [26.48, 64, 1.21], radius: 3 }, { pos: [23.37, 65, 4.36], radius: 4.1866655 }];
+  const cells = [];
+  for (const [x, z] of [[26, 1], [26, 0], [26, 2], [27, 1], [25, 1]]) {
+    cells.push({ x, y: 63, z, b: 'minecraft:end_stone' },
+      { x, y: 64, z, b: x === 25 ? 'minecraft:end_stone' : 'minecraft:water' });
+  }
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'move');
+    assert.ok(args.forward && args.yaw > -135 && args.yaw < -45, 'Escape east instead of closing on the older cloud');
+    return { completed: true };
+  };
+  assert.equal(await retreatFromDragonThreat(action, player, clouds), true);
+});

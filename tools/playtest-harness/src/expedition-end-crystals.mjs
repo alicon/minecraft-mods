@@ -104,6 +104,8 @@ async function swimAwayFromHazards(action, player, danger) {
   const [x, y, z] = here;
   const canWade = player.inWater && hasDrySupport(at(x, y - 1, z));
   const current = [player.position.x, player.position.y, player.position.z];
+  // kuC1Ms: prefer a stroke away from every overlapping hazard, but keep a way out if boxed in.
+  const overlapping = danger.filter(hazard => hazardClearance(hazard, current) < 0);
   const exits = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
     .filter(([tx, tz]) => [y, y + 1].some(height => {
       const footing = at(tx, height - 1, tz);
@@ -115,10 +117,12 @@ async function swimAwayFromHazards(action, player, danger) {
     }))
     .map(([tx, tz]) => ({
       x: tx + 0.5, z: tz + 0.5, clearance: clearance(tx + 0.5, tz + 0.5),
+      gainsOnAll: overlapping.every(hazard =>
+        hazardClearance(hazard, [tx + 0.5, player.position.y, tz + 0.5]) > hazardClearance(hazard, current)),
       jump: !canWade || !isWaterColumnBlock(at(tx, y, tz)) || !hasDrySupport(at(tx, y - 1, tz)),
     }))
     .filter(exit => saferHazardStep(danger, current, [exit.x, player.position.y, exit.z]))
-    .sort((a, b) => b.clearance - a.clearance);
+    .sort((a, b) => b.gainsOnAll - a.gainsOnAll || b.clearance - a.clearance);
   const exit = exits[0];
   if (!exit) return false;
   const yaw = Math.atan2(player.position.x - exit.x, exit.z - player.position.z) * 180 / Math.PI;
