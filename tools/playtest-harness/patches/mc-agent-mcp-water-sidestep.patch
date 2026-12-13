@@ -1,0 +1,41 @@
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -210,2 +210,2 @@
+-		Vec3 landing = landingPoint(p);
+-		if (landing == null) return false;
++		Vec3 landing = landingPoint(p, p.blockInteractionRange());
++		if (landing == null) return driftPastLedge(mc, p);
+@@ -233,0 +234,27 @@
++	// LcJcj5: at high speed a lip can catch a foot between two chances to reach it.
++	// Nudge toward the floor already below our eyes, only if it can take water.
++	private boolean driftPastLedge(Minecraft mc, LocalPlayer p) {
++		double speed = -p.getDeltaMovement().y;
++		if (speed <= p.blockInteractionRange() - p.getEyeHeight()
++				|| p.getDeltaMovement().horizontalDistance() >= 0.025
++				|| !allowed("move", ToolCategory.MOVEMENT)) return false;
++		double ahead = 12 * speed;
++		Vec3 lip = landingPoint(p, ahead);
++		if (lip == null) return false;
++		BlockPos edge = BlockPos.containing(lip);
++		int dx = p.getBlockX() - edge.getX(), dz = p.getBlockZ() - edge.getZ();
++		if (dx == 0 && dz == 0) return false;
++		Vec3 eye = p.getEyePosition();
++		var ground = p.level().clip(new ClipContext(eye, eye.add(0, -2 * ahead, 0),
++				ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, p));
++		BlockPos floor = ground.getBlockPos();
++		if (ground.getType() != HitResult.Type.BLOCK || ground.getDirection() != Direction.UP
++				|| ground.getLocation().y >= lip.y || !p.level().hasChunkAt(floor)
++				|| !p.level().getFluidState(floor).isEmpty() || !p.level().getFluidState(floor.above()).isEmpty()
++				|| !p.level().getBlockState(floor).isFaceSturdy(p.level(), floor, Direction.UP)) return false;
++		Direction away = dx != 0 ? (dx < 0 ? Direction.WEST : Direction.EAST)
++				: (dz < 0 ? Direction.NORTH : Direction.SOUTH);
++		control.setHazardInput(mc, stepInput(p, away, false), "drifting clear of a ledge");
++		return true;
++	}
++
+@@ -235 +262 @@
+-	private static Vec3 landingPoint(LocalPlayer p) {
++	private static Vec3 landingPoint(LocalPlayer p, double depth) {
+@@ -241 +268 @@
+-			var hit = p.level().clip(new ClipContext(from, from.add(0, -p.blockInteractionRange(), 0),
++			var hit = p.level().clip(new ClipContext(from, from.add(0, -depth, 0),

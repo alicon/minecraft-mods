@@ -18,7 +18,7 @@ final class ExpeditionWaterLanding {
 	}
 
 	static void verify(ClientGameTestContext context, TestServerContext server, UUID ownerId,
-			Path status, GeneratedCamp camp, boolean liveView, boolean ledge) throws IOException {
+			Path status, GeneratedCamp camp, boolean liveView, String fall) throws IOException {
 		for (int tick = 0; tick < 200 && !"fall-ready".equals(Files.readString(status)); tick += 5) {
 			if ("failed".equals(Files.readString(status))) break;
 			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
@@ -36,7 +36,7 @@ final class ExpeditionWaterLanding {
 			return dragon.getUUID();
 		});
 		try {
-			drop(context, server, ownerId, status, camp, liveView, ledge);
+			drop(context, server, ownerId, status, camp, liveView, fall);
 		} finally {
 			server.runOnServer(minecraft -> {
 				if (minecraft.getLevel(Level.END).getEntity(dragonId) instanceof EnderDragon dragon) dragon.setNoAi(false);
@@ -45,12 +45,18 @@ final class ExpeditionWaterLanding {
 	}
 
 	private static void drop(ClientGameTestContext context, TestServerContext server, UUID ownerId,
-			Path status, GeneratedCamp camp, boolean liveView, boolean ledge) throws IOException {
+			Path status, GeneratedCamp camp, boolean liveView, String fall) throws IOException {
 		int bucketsBefore = server.computeOnServer(minecraft -> {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var end = minecraft.getLevel(Level.END);
 			var start = camp.start();
-			if (ledge) {
+			if ("spike".equals(fall)) {
+				// LcJcj5: a foot overlaps a 33-block spike. A vertical fall skips its entire reach window.
+				for (int y = 0; y < 33; y++) {
+					end.setBlockAndUpdate(start.east().above(y), Blocks.OBSIDIAN.defaultBlockState());
+				}
+				owner.teleportTo(end, start.getX() + 0.813, start.getY() + 275.464, start.getZ() + 0.263, Set.of(), 0, 0, false);
+			} else if ("ledge".equals(fall)) {
 				// 1GFPhj: the center is over lower ground, but the west edge of the player lands on the lip.
 				end.setBlockAndUpdate(start.east().below(), Blocks.AIR.defaultBlockState());
 				end.setBlockAndUpdate(start.east().below(2), Blocks.END_STONE.defaultBlockState());
@@ -68,7 +74,7 @@ final class ExpeditionWaterLanding {
 		server.runOnServer(minecraft -> {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var end = minecraft.getLevel(Level.END);
-			if (bucketsBefore < 1 || !owner.isAlive() || owner.getHealth() < (ledge ? owner.getMaxHealth() : 15)
+			if (bucketsBefore < 1 || !owner.isAlive() || owner.getHealth() < ("1".equals(fall) ? 15 : owner.getMaxHealth())
 					|| owner.getInventory().countItem(Items.WATER_BUCKET) != bucketsBefore - 1
 					|| !end.getBlockState(camp.start()).is(Blocks.WATER) || !end.getFluidState(camp.start()).isSource()
 					|| !(end.getEntity(camp.dogId()) instanceof MushroomYorkieEntity dog) || !dog.isAlive()

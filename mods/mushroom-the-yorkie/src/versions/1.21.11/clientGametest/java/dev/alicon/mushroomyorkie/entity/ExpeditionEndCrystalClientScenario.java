@@ -290,8 +290,8 @@ final class ExpeditionEndCrystalClientScenario {
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		String fall = System.getenv("MUSHROOM_EXPEDITION_FALL_ONLY");
-		if (duelOnly && ("1".equals(fall) || "ledge".equals(fall))) {
-			ExpeditionWaterLanding.verify(context, server, ownerId, status, camp, liveView, "ledge".equals(fall));
+		if (duelOnly && ("1".equals(fall) || "ledge".equals(fall) || "spike".equals(fall))) {
+			ExpeditionWaterLanding.verify(context, server, ownerId, status, camp, liveView, fall);
 			return;
 		}
 		if (duelOnly && "1".equals(System.getenv("MUSHROOM_EXPEDITION_REFUGE_ONLY"))) {
