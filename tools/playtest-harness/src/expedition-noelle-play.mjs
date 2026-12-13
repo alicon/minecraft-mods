@@ -120,12 +120,15 @@ async function dangerAhead(action, next) {
   if (!visible?.length) return false;
   const { entities } = await action('get_entities', { radius: 24, max: 128 });
   const nearby = entities.filter(entity => entity.pos && visible.some(t => t.id === entity.id));
+  // lULsPY: use the same vertical reach for turning back as for planning the detour.
+  const halfHeight = 5;
   const closing = nearby.some(entity => {
+    if (Math.abs(entity.pos[1] - next[1]) >= halfHeight) return false;
     const seen = visible.find(t => t.id === entity.id);
     const gap = Math.hypot(...entity.pos.map((v, i) => v - next[i] - (i === 1 ? 0 : 0.5)));
     return gap < seen.distance && gap <= 12;
   });
-  return closing && nearby.map(({ pos }) => ({ pos, radius: 8, halfHeight: 5 }));
+  return closing && nearby.map(({ pos }) => ({ pos, radius: 8, halfHeight }));
 }
 
 async function wanderAndReturn(action, wait, avoid) {

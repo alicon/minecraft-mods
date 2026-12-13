@@ -1026,6 +1026,26 @@ test('circle points loop back to where they started', async () => {
   assert.deepEqual(points[0], points.at(-1));
 });
 
+test('lULsPY: keep the dry trail when the visible mob is eight blocks below it', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  const home = [-240, 71, 207];
+  state.player = home;
+  state.dog = [-238, 71, 207];
+  const scout = async (name, args) => {
+    const answer = await action(name, args);
+    if (name === 'observe' && state.player[0] === -216 && state.sitting) {
+      return { ...answer, threats: [{ id: 398, lineOfSight: true, distance: 11.36 }] };
+    }
+    if (name === 'get_entities' && !args.type) {
+      return { entities: [{ id: 398, pos: [-207.5, 63, 208.5] }] };
+    }
+    return answer;
+  };
+  await playLikeNoelle(scout, UUID, home, 'stay-wander', helpers);
+  assert.ok(state.walks.some(([x]) => x === -200), 'abandoned the dry east trail');
+});
+
 test('VKzIBm: when the next leg leads straight at a visible hostile, backtrack and take a different dry trail', async () => {
   const { playLikeNoelle } = await load();
   const { state, action, helpers } = world();
