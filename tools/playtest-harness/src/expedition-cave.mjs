@@ -62,6 +62,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   const surveyedPath = [camp];
   const visited = new Set([String(camp)]);
   const mined = new Set();
+  const interruptedDigs = new Set();
   const protectedGround = new Set([String(offset(camp, 0, -1, 0))]);
   let lastGoal;
   let lastTorchAt = -12;
@@ -201,7 +202,14 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       let next = options[0];
       if (!next) {
         const blockage = survey.gravelFace(current);
-        if (blockage && (await breakVisible(action, blockage))?.broken) {
+        const result = blockage && await breakVisible(action, blockage);
+        // N27aMI: an interruption tells us nothing about the passage. Reassess
+        // footing, threats and the face from the mark once before turning back.
+        if (result?.reason?.startsWith('interrupted:') && !interruptedDigs.has(String(blockage))) {
+          interruptedDigs.add(String(blockage));
+          continue;
+        }
+        if (result?.broken) {
           await setTimeout(300);
           const refreshed = await surveyAt(action, current);
           next = refreshed?.nextSteps(current).find(tile => sameTile(tile, blockage));
