@@ -1178,3 +1178,31 @@ test('qY1OyJ: pack a field table before bed even with a stone pickaxe', async ()
   }), done);
   assert.deepEqual(crafts, [['minecraft:birch_planks', 4], ['minecraft:crafting_table', 1]]);
 });
+
+test('2zCkPP: continue a productive pickup walk, then stop if stalled', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const options = { anchor: [149.5, 64, -136.5], leash: 5, due: 11500, tried: new Set(['look']) };
+  const log = { id: 2070, pos: [147.85, 65, -131.43], item: { id: 'minecraft:oak_log', count: 1 } };
+  const cells = [-136, -135, -134, -133, -132].map(z => ({ x: 148, y: 64, z, b: 'minecraft:grass_block' }));
+  let player = pose(6678, { position: { x: 148.81, y: 65, z: -135.12 } });
+  const walks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [log] };
+      case 'get_inventory': return { slots: [] };
+      case 'go_to':
+        walks.push(args.pos);
+        return { arrived: false, position: [148.51, 65, -134.11] };
+      default: assert.fail(name);
+    }
+  };
+  await doIdleWork(action, player, options);
+  assert.deepEqual(walks, [[148, 65, -133]]);
+  player = pose(6797, { position: { x: 148.51, y: 65, z: -134.11 } });
+  await doIdleWork(action, player, options);
+  assert.equal(walks.length, 2);
+  await doIdleWork(action, player, options);
+  assert.equal(walks.length, 2);
+});
