@@ -18731,6 +18731,9 @@ test('a timber scout leaves the low shore for an unexplored rise', async () => {
     new Set(), undefined, undefined, options);
   assert.deepEqual(route('downhill'), [10, 63, 0]);
   assert.deepEqual(route('timber'), [0, 68, 5]);
+  // SiTyjx: the next spur of the same ridge offers no new view. A distant ridge still does.
+  assert.deepEqual(route('timber', [[-4, 68, 0], start]), [10, 63, 0]);
+  assert.deepEqual(route('timber', [[-24, 68, 0], start]), [0, 68, 5]);
   assert.deepEqual(route('timber', [start, ...rise.map(({ x, y, z }) => [x, y + 1, z])]), [10, 63, 0]);
 });
 

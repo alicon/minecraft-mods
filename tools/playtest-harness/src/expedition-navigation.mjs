@@ -1066,6 +1066,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     ? cells.filter(cell => IRON_ORE.test(cell.b)).map(({ x, y, z }) => [x, y, z]) : [];
   const visits = new Map();
   let lowestScoutedY = start[1];
+  let highestScoutedY = start[1];
   // lhl5ln: after descending a ridge, only a new high point earns the climb bonus.
   const ridge = preferredGround === 'elevation' && destination?.[1] > start[1]
     ? Math.min(destination[1], Math.max(...visited.slice(-8).map(([, y]) => y))) : start[1];
@@ -1074,8 +1075,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const visit = key => visits.set(key, (visits.get(key) ?? 0) + 1);
   for (const [i, [x, y, z]] of visited.entries()) {
     visit(`${x},${z}`);
-    if (preferredGround === 'downhill' && Math.hypot(x - start[0], z - start[2]) <= searchSteps) {
+    if ((preferredGround === 'downhill' || preferredGround === 'timber')
+        && Math.hypot(x - start[0], z - start[2]) <= searchSteps) {
       lowestScoutedY = Math.min(lowestScoutedY, y);
+      highestScoutedY = Math.max(highestScoutedY, y);
     }
     if (!i || !previous) continue;
     const [px, , pz] = visited[i - 1];
@@ -1271,7 +1274,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             // vkKJV5, rO2mL4: favor the new ground a descent reaches. Extra depth can lead straight into a ravine.
             + (preferredGround === 'downhill' && ty < lowestScoutedY ? fresh : 0)
-            + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
+            // SiTyjx: a second climb to the same lookout offers no better view of the woods.
+            + (preferredGround === 'timber' && ty > highestScoutedY ? 2 * Math.min(4, ty - start[1]) : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
             + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
           + (strongholdFrontier ? frontierScore(step) : 0);
