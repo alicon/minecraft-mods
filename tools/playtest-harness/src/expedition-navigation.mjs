@@ -77,8 +77,8 @@ export const GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fer
 export const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
-const WALKABLE_PLANTS = /:(?:vine|bush|short_dry_grass|tall_dry_grass|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
-const SUPPORT = /:(?:grass_block|dirt|dirt_path|mud|coarse_dirt|rooted_dirt|podzol|mycelium|clay|pumpkin|melon|hay_block|stone|granite|andesite|diorite|deepslate|tuff|dripstone_block|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|(?:mossy_)?cobblestone|cobbled_deepslate|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|(?:(?:chiseled_)?polished_|gilded_)?blackstone|(?:cracked_)?polished_blackstone_bricks|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|(?:[a-z_]+_)?terracotta|(?:red_)?sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_(?:leaves|log|wood|planks|wool))$/;
+const WALKABLE_PLANTS = /:(?:moss_carpet|vine|bush|short_dry_grass|tall_dry_grass|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
+const SUPPORT = /:(?:grass_block|dirt|dirt_path|mud|(?:muddy_)?mangrove_roots|coarse_dirt|rooted_dirt|podzol|mycelium|clay|pumpkin|melon|hay_block|stone|granite|andesite|diorite|deepslate|tuff|dripstone_block|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|(?:mossy_)?cobblestone|cobbled_deepslate|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|(?:(?:chiseled_)?polished_|gilded_)?blackstone|(?:cracked_)?polished_blackstone_bricks|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|(?:[a-z_]+_)?terracotta|(?:red_)?sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_(?:leaves|log|wood|planks|wool))$/;
 const LEAVES = /_leaves$/;
 const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_leaves)$/;
 const QUARRY_BLOCK = /^minecraft:(?:grass_block|dirt|coarse_dirt|podzol|stone|andesite|diorite|granite|deepslate|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore)$/;
@@ -224,23 +224,33 @@ export function shoreDropEntries(cells, [x, y, z]) {
 }
 
 // U8zUT9: a continuous trunk gives a stranded scout one solid step at a time down to the ground.
-export function adjacentTrunkExit(cells, [x, y, z], rejected) {
+export function adjacentCanopyExit(cells, [x, y, z], rejected) {
   const at = (tx, ty, tz) => cells.find(c => c.x === tx && c.y === ty && c.z === tz)?.b;
   const branch = id => /_(?:log|leaves)$/.test(id ?? '');
   if (!branch(at(x, y - 1, z))) return;
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
     const tz = z + dz;
+    const clear = [y + 1, y].filter(h => !gap(at(tx, h, tz)));
     const landing = [tx, y, tz];
-    if (rejected.has(String(landing))) continue;
     let base = y - 1;
-    while (/_log$/.test(at(tx, base, tz) ?? '')) base--;
+    if (/_log$/.test(at(tx, base, tz) ?? '')) {
+      while (/_log$/.test(at(tx, base, tz) ?? '')) base--;
+      if (!clear.every(h => branch(at(tx, h, tz)))) continue;
+    } else {
+      // OXWvEg: look through the leaves for a short drop with a dry path onward.
+      if (!clear.length || !clear.every(h => LEAVES.test(at(tx, h, tz)))) continue;
+      while (base >= y - 3 && gap(at(tx, base, tz))) base--;
+      if (base === y - 1) continue;
+      landing[1] = base + 1;
+    }
     const floor = at(tx, base, tz);
-    if (base === y - 1 || !hasDrySupport(floor) || branch(floor)) continue;
+    if (rejected.has(String(landing)) || !hasDrySupport(floor) || branch(floor)) continue;
     if (cells.some(c => c.y > base && c.y <= y + 2 && Math.abs(c.x - tx) + Math.abs(c.z - tz) <= 1
         && (QUARRY_HAZARD.test(c.b) || isWaterColumnBlock(c.b)))) continue;
-    const clear = [y + 1, y].filter(h => !gap(at(tx, h, tz)));
-    if (clear.every(h => branch(at(tx, h, tz)))) return { landing, clear: clear.map(h => [tx, h, tz]) };
+    if (landing[1] < y && !dryWaypoint(cells, landing, [], undefined, 'surface', rejected, undefined, undefined,
+      { maxDrop: 3, minimumRange: 3, searchSteps: 6, explorationSector: 0 })) continue;
+    return { landing, clear: clear.map(h => [tx, h, tz]) };
   }
 }
 
