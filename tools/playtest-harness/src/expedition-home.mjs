@@ -1714,9 +1714,10 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
   const distance = ([logX, , logZ]) => Math.hypot(logX - x, logZ - z);
   for (const pos of positions.sort((a, b) => distance(a) - distance(b))) {
     const [logX, logY, logZ] = pos;
-    if (y - logY <= STARTER_LOG_REACH) return pos;
+    // D4s8ns: a distant mineshaft post can be level with the scout across a ridge.
+    if (canReachStarterWood({ x, y, z }, pos)) return pos;
 
-    // A post supporting manufactured planks below reach is not a tree worth scouting toward.
+    // Take reachable wood, but don't scout toward a post holding up planks.
     const key = String(pos);
     let supportsPlanks = surveyedCaps.get(key);
     if (supportsPlanks === undefined) {
