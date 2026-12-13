@@ -166,8 +166,9 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           }
         } else if (toward) {
           const remaining = distance(toward, landing);
+          const departureDistance = distance(toward, [x, y, z]);
           // rh786f: rank the scout's eligible banks toward its target instead of taking the first exit.
-          if (acceptBank ? acceptBank(landing) : distance(toward, [x, y, z]) - remaining >= 3) {
+          if (acceptBank ? acceptBank(landing, fromShore ? departureDistance : undefined) : departureDistance - remaining >= 3) {
             directedBanks.push({ landing, waypoint, score: remaining + next.length * 0.4 });
           }
         } else if (acceptBank) {

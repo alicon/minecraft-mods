@@ -2961,9 +2961,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
             // FNj3F8: when following sheep, even a narrow stream can lead to new ground.
             // Require a wider gap from the trail only when exploring without a target.
             const clearance = flock ? 1 : 8;
-            if (await crossScoutingShore(here, flock?.pos, ([x, y, z]) =>
+            // fHPYeJ: the walk to the water may already have beaten the proposed landing.
+            if (await crossScoutingShore(here, flock?.pos, ([x, y, z], departureDistance = Infinity) =>
               (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
-                < flock.distance)
+                < Math.min(flock.distance, departureDistance))
               && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= clearance))) {
               // hsxCok: a dry landing closer to the flock counts as progress through a crossing.
               const landed = flock && await action('observe');
