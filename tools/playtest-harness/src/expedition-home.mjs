@@ -7035,11 +7035,13 @@ async function settledDugoutRetreat(action, landing, health, last) {
       const actual = feet(player);
       if (!last && String(actual) === String(landing)) return 'stair';
       const [bx, by, bz] = actual;
-      const survey = await action('get_blocks', { center: [bx, by + 1, bz], size: [1, 5, 1], format: 'json' });
+      const survey = await action('get_blocks', { center: [bx, by + 1, bz], size: [3, 5, 3], format: 'json' });
       if (!survey?.cells || survey.stats?.unloadedChunks) return false;
       // Branches above standing height still leave room to walk on the bank.
-      const column = survey.cells.filter(c => c.y < by + 2 || !/_(?:leaves|log)$/.test(c.b));
-      return quarrySurfaceLandings(column, by, by + 3).some(pos => String(pos) === String(actual)) && 'surface';
+      const bank = survey.cells.filter(c => c.y < by + 2 || !/_(?:leaves|log)$/.test(c.b));
+      // BaeqCs: a retreat can stop with the player's center over air and heels on the bank.
+      return quarrySurfaceLandings(bank, by, by + 3)
+        .some(([sx, , sz]) => overlapsFootprint(player.position, sx, sz)) && 'surface';
     }
     previous = settled ? player.position : undefined;
     await setTimeout(125);
