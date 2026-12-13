@@ -1625,6 +1625,35 @@ test('Tm1415: a stranded scout steps down into surveyed water with a walkable ba
   assert.deepEqual(moves, []);
 });
 
+test('ve9qXp: check water depth and the far bank before leaving a stranded ledge', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
+    position: { x: -63.5, y: 66, z: 16.5 } };
+  const edge = [cell(-64, 65, 16), cell(-64, 67, 17, 'stone'), cell(-65, 67, 16, 'stone')];
+  const water = Array.from({ length: 29 }, (_, i) => cell(-63 + i, 62, 16, 'water'));
+  const bank = [cell(-34, 62, 16), cell(-33, 62, 16)];
+  const depth = cell(-63, 61, 16, 'water');
+  for (const kind of ['clear', 'shallow', 'blocked', 'unloaded', 'no exit']) {
+    const seen = [];
+    const cells = [...edge, ...water];
+    if (kind !== 'no exit') cells.push(...bank);
+    if (kind !== 'shallow') cells.push(depth);
+    if (kind === 'blocked') cells.push(cell(-63, 64, 16, 'stone'));
+    const action = async (name, args) => {
+      if (name === 'get_blocks') {
+        const [width, height] = args.size;
+        return { cells: cells.filter(c => Math.abs(c.x + 64) < width / 2 && Math.abs(c.y - 66) < height / 2),
+          stats: { unloadedChunks: Number(kind === 'unloaded' && width > 23) } };
+      }
+      if (name === 'move') { seen.push(args); return {}; }
+      if (name === 'observe') return { ...player, position: { x: -33.5, y: 63, z: 16.5 } };
+      assert.fail(name);
+    };
+    assert.equal(await leaveSearchedShore(action, player, ([x]) => x === -34), kind === 'clear', kind);
+    assert.deepEqual(seen.map(m => m.yaw), kind === 'clear' ? [-90] : [], kind);
+  }
+});
+
 test('a wool scout can leave a lily pad for a bank with a dry route onward (yM1T6w)', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');

@@ -210,7 +210,7 @@ export function shoreDropEntry(cells, [x, y, z], acceptBank) {
     const tz = z + dz;
     const at = height => blocks.get(String([tx, height, tz]));
     if (!gap(at(y + 1)) || !gap(at(y)) || !gap(at(y - 1))) continue;
-    for (let surface = y - 2; surface >= y - 3; surface--) {
+    for (let surface = y - 2; surface >= y - 4; surface--) {
       if (gap(at(surface))) continue;
       if (isWaterColumnBlock(at(surface)) && isWaterColumnBlock(at(surface - 1))
           && waterExitWaypoint(cells, [tx, surface, tz], y + 4, { acceptBank, requireContinuation: true })?.waypoint) {

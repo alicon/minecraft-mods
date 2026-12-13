@@ -2498,7 +2498,13 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
       if (survey) return false;
       // Tm1415: if no shore walk reaches water level, step down only when the water leads to a walkable bank.
       if (!player.onGround || player.inWater || player.air < 270 || player.health < 12) return false;
-      const entry = shoreDropEntry(terrain.cells, start, acceptBank);
+      let entry = shoreDropEntry(terrain.cells, start, acceptBank);
+      // ve9qXp: water at the edge of the local view can hide both its depth and the way out.
+      const [x, y, z] = start;
+      if (!entry && [1, 2, 3].some(drop => facesWater([x, y - drop, z]))) {
+        const wider = await action('get_blocks', { center: start, size: [63, 13, 63], format: 'json' });
+        if (wider?.cells && !wider.stats?.unloadedChunks) entry = shoreDropEntry(wider.cells, start, acceptBank);
+      }
       if (!entry) return false;
       const dx = entry[0] + 0.5 - player.position.x;
       const dz = entry[1] + 0.5 - player.position.z;
