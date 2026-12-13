@@ -151,6 +151,74 @@ class VisualReplay(unittest.TestCase):
             self.assertEqual(read_json(self.path), self.case)
             self.assertEqual(self.pause.read_text(), 'ordinary dispatch off')
 
+    def restored(self, rev, seed, archive):
+        path = self.reference if (rev, seed) == (BASE, 1) else self.natural(rev, seed)
+        root = self.runs / rev / 'clear-end-crystals' / archive / 'stamp'
+        root.mkdir(parents=True, exist_ok=True)
+        trial = root / path.name
+        path.rename(trial)
+        (trial / 'campaign-launch').write_text('mode=restore\nstage=prepared-end-arena\nwalk_driver=baritone\n')
+        (trial / 'playtest.log').write_text('Started the Survival controller. Stage prepared-end-arena, policy hybrid.')
+        return trial
+
+    def test_replay_missing_prepared_world_from_public_practice_then_match_exact_archive(self):
+        def start(seed, suffix):
+            key = f'seed-{seed}-' + suffix * 16
+            path = self.home / 'bench/ladders/mac/v3/practice/clear-end-crystals' / key
+            (path / 'world').mkdir(parents=True)
+            write_json(path / 'fixture.json', dict(origin='assisted', seed=seed, practice=dict(kind='generated')))
+            return key, seed, path
+
+        first, other, chosen = start(1, 'a'), start(1, 'b'), start(-3, 'c')
+        anchor = opportunity(self.runs, self.restored(BASE, 1, first[0]))
+        self.case.update(anchor=anchor)
+        self.request.update(seeds=[])
+        write_json(self.path, self.case)
+        segment = dict(id='clear-end-crystals', stage='prepared-end-arena', start=dict(kind='restore'))
+        bench, fixtures, ladders, worker, variety = (Mock() for _ in range(5))
+        bench.installed_walk_profile.return_value = dict(baritone_sha256='a' * 64, bridge_sha256='a' * 64)
+        fixtures.sha256.return_value = 'a' * 64
+        fixtures.read_json.return_value = []
+        fixtures.practice_cases.return_value = [first, other, chosen]
+        catalog = ladders.load_practice_catalog.return_value
+        catalog.root = chosen[2].parents[2]
+        catalog.definitions = {'clear-end-crystals': segment}
+        worker.snapshot.return_value = ('source.zip', 'checksum')
+        worker.launch_trial.side_effect = lambda *args: dict(report=str(self.restored(BASE, -3, chosen[0])))
+        modules = dict(bench=bench, worker=worker, fixtures=fixtures, world_variety=variety, ladders=ladders)
+        with patch.dict(sys.modules, modules), patch.object(replay.time, 'time', return_value=NOW), \
+                patch.object(replay.subprocess, 'run'), \
+                patch.object(replay.tempfile, 'TemporaryDirectory', return_value=nullcontext(str(self.home))):
+            flag = chosen[2] / '.mushroom-private-benchmark'
+            flag.touch()
+            self.assertIsNone(replay.missing(self.home, self.path, NOW))
+            flag.unlink()
+            job = replay.missing(self.home, self.path, NOW)
+            self.assertEqual((job['seed'], job['archive']), ('-3', chosen[0]))
+            receipt = self.records / self.path.name
+            self.records.mkdir(parents=True)
+            row = replay.run(self.home, job, 1, None, replay.Event(), receipt, {})
+            launch = worker.launch_trial.call_args.args
+            self.assertEqual(launch[6], chosen)
+            self.assertEqual(launch[5]['environment']['MUSHROOM_EXPEDITION_POLICY'], 'hybrid')
+            self.assertEqual(row['context'], anchor['context'])
+            variety.seed_case.assert_not_called()
+            fixtures.verify_prepared_manifest.assert_called_with(chosen[2] / 'restore.json', segment, -3)
+            self.request.update(side='after', revision=LIVE, seeds=['1'])
+            self.case.update(baseline=[anchor, row], verified_pin=dict(fix=FIX),
+                             collecting={'current': dict(pin=dict(revision=LIVE, fix=FIX))})
+            write_json(self.path, self.case)
+            self.assertEqual(replay.missing(self.home, self.path, NOW)['archive'], first[0])
+            fixtures.practice_cases.return_value = [other, chosen]
+            self.assertIsNone(replay.missing(self.home, self.path, NOW))
+            fixtures.practice_cases.side_effect = ValueError('bad archive')
+            other_path = self.path.with_name('forage.json')
+            fresh = self.natural(BASE, 4)
+            write_json(other_path, dict(slug=other_path.stem, anchor=opportunity(self.runs, fresh),
+                                        replay=dict(self.request, side='before', revision=BASE)))
+            self.assertEqual(replay.next_job(self.home, self.records, NOW)[0], other_path)
+            self.assertEqual(read_json(receipt)['error'], 'bad archive')
+
     def test_fresh_replay_uses_exact_source_and_records_the_failed_trial_without_a_judgment(self):
         bench, worker, fixtures, variety = Mock(), Mock(), Mock(), Mock()
         bench.installed_walk_profile.return_value = dict(baritone_sha256='a' * 64, bridge_sha256='a' * 64)

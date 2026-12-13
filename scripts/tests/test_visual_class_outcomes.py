@@ -179,7 +179,8 @@ class OutcomesTest(unittest.TestCase):
         anchor = self.trial(BASE, 1, 120)
         other = [self.trial(NEWER, n, 100 + n) for n in (2, 3)]
         self.pin()
-        self.assertNotIn('replay', self.check(500, self.incident([*other, anchor])))
+        pending = self.check(500, self.incident([*other, anchor]))['replay']
+        self.assertEqual((pending['side'], pending['revision'], pending['seeds']), ('before', BASE, []))
 
     def test_files_three_public_proofs_once_and_recovers_after_local_acknowledgment_loss(self):
         trials = [self.trial(BASE, n, 100 + n) for n in range(4)]
@@ -255,6 +256,8 @@ class OutcomesTest(unittest.TestCase):
         case = self.check(500)
         self.assertEqual([row['trial'] for row in case['baseline']], list(map(str, (baseline, second, first))))
         self.assertEqual(case['baseline_after_merge'], 2)
+        self.assertEqual((case['replay']['side'], case['replay']['revision']), ('after', LIVE))
+        self.assertEqual(set(case['replay']['seeds']), {'1', '5'})
 
     def test_exact_after_replays_can_finish_after_the_live_pin_advances(self):
         before = [self.trial(BASE, n, 100 + n) for n in range(3)]

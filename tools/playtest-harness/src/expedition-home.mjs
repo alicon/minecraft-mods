@@ -11,7 +11,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  dugoutStone, missingQuarryExitSupport, nearestCover, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
+  dugoutStone, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA,
   saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -451,8 +451,10 @@ async function collectLivestockDrop(action, drop, canContinue, maxTicks,
     let footing = volume;
     // CbrZOk: when we can't stand on a drop, a dry step beside it can still bring it within pickup range.
     if (!canWalk()) {
-      for (const [tx, tz] of [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]) {
-        if (Math.hypot(tx + 0.5 - item.pos[0], tz + 0.5 - item.pos[2]) <= 1) exactTargets.push([tx, y, tz]);
+      // NPk9sr: check the whole pickup box, including a diagonal step below a ledge.
+      // A standing player's 1.8-block height gets another half block of vertical reach.
+      for (let feetY = y; item.pos[1] - feetY < 1.8 + 0.5; feetY--) {
+        exactTargets.push(...pickupNeighbors([x, feetY, z], item.pos));
       }
       if (solo && safeCompanionWait(player) && !canWalk()) {
         const next = pickupRidgeStep(volume, here, exactTargets, rejectedSteps, remaining);

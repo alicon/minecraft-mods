@@ -11371,6 +11371,29 @@ test('a sheep hunt collects drops by the supported approach around a cliff', asy
 
 for (const { trial, sheep, wool, landing, floor, start, settled } of [
   {
+    trial: 'NPk9sr on the higher corner',
+    sheep: { id: 32, type: 'minecraft:sheep', pos: [210.2, 70, -23.8] },
+    wool: { id: 7455, pos: [211.72, 74, -25.17], item: { id: 'minecraft:black_wool', count: 1 } },
+    landing: [211, 72, -25],
+    floor: [cell(210, 69, -24), cell(211, 70, -24), cell(211, 71, -25), cell(212, 72, -25), cell(211, 73, -26)],
+    start: { x: 210.14, y: 70, z: -23.57 },
+  },
+  {
+    trial: 'NPk9sr diagonal pickup below a corner',
+    sheep: { id: 32, type: 'minecraft:sheep', pos: [213.2, 72, -24.8] },
+    wool: { id: 7455, pos: [211.72, 74, -25.17], item: { id: 'minecraft:black_wool', count: 1 } },
+    landing: [212, 73, -25],
+    floor: [cell(213, 71, -25), cell(212, 72, -25), cell(211, 73, -26), cell(211, 75, -26, 'oak_leaves')],
+    start: { x: 213.5, y: 72, z: -24.5 },
+  },
+  {
+    trial: 'NPk9sr beyond vertical reach',
+    sheep: { id: 32, type: 'minecraft:sheep', pos: [210.2, 70, -23.8] },
+    wool: { id: 7455, pos: [211.72, 75.5, -25.17], item: { id: 'minecraft:black_wool', count: 1 } },
+    floor: [cell(210, 69, -24), cell(211, 70, -24), cell(211, 71, -25), cell(212, 72, -25), cell(211, 74, -26)],
+    start: { x: 210.14, y: 70, z: -23.57 },
+  },
+  {
     trial: 'CbrZOk',
     sheep: { id: 4036, type: 'minecraft:sheep', pos: [85.5, 63.1, 140.45] },
     wool: { id: 5184, pos: [85.71, 63, 139.63], item: { id: 'minecraft:brown_wool', count: 1 } },

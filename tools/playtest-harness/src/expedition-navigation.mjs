@@ -103,6 +103,15 @@ function gap(id) {
   return id === undefined || HEADROOM.test(id) || WALKABLE_PLANTS.test(id);
 }
 
+// KlNBjC: Java expands the player box one block on each horizontal axis.
+// Include both half-widths and leave room to stop short of the tile center.
+export function pickupNeighbors([x, y, z], pos, stopDistance = 0.3) {
+  const reach = 1 + 0.3 + 0.125 - stopDistance;
+  return [x - 1, x, x + 1].flatMap(px => [z - 1, z, z + 1].map(pz => [px, y, pz]))
+    .filter(([px, , pz]) => (px !== x || pz !== z) && Math.abs(px + 0.5 - pos[0]) < reach
+      && Math.abs(pz + 0.5 - pos[2]) < reach);
+}
+
 export function hasDrySupport(id) {
   return SUPPORT.test(id ?? '') || CHAMBER_MASONRY.test(id ?? '');
 }
