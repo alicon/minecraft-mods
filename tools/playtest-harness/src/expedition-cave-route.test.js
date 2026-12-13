@@ -48,3 +48,16 @@ test('a shrieker warning takes priority over the water and lava shown on the HUD
   assert.equal(caveSurvey([...hazards, block([0, 1, 2], 'minecraft:sculk_shrieker')])
     .hazard([0, 0, 0]), 'sculk shrieker nearby');
 });
+
+test('75mJhy retraces the skipped cave stair only while both climbs are safe', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const here = [100, 61, -64];
+  const stair = [99, 62, -64];
+  const mark = [98, 63, -64];
+  const cells = [[100, 60, -64], [99, 61, -64], [98, 62, -64],
+    [100, 64, -64], [99, 65, -64], [98, 66, -64]].map(pos => block(pos));
+  assert.deepEqual(caveSurvey(cells).returnSteps(here, mark), [stair, mark]);
+  assert.deepEqual(caveSurvey(cells).returnSteps(stair, mark), [mark]);
+  assert.equal(caveSurvey([...cells, block(stair, 'minecraft:lava')]).returnSteps(here, mark), undefined);
+  assert.equal(caveSurvey([...cells, block([99, 64, -64])]).returnSteps(here, mark), undefined);
+});

@@ -210,11 +210,15 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
     for (const tile of [...surveyedPath].reverse()) {
       const player = await action('observe');
       if (player.inWater) await swimToDryGround(action, player, false, tile);
-      const here = feet(await action('observe'));
+      let here = feet(await action('observe'));
       if (!sameTile(here, tile)) {
         const surveyed = await surveyAt(action, here);
-        assert.ok(surveyed?.nextSteps(here).some(next => sameTile(next, tile))
-          && await traverse(action, here, tile), `Could not retrace the cave footing at ${tile}`);
+        const steps = surveyed?.returnSteps(here, tile);
+        assert.ok(steps, `Could not retrace the cave footing at ${tile}`);
+        for (const step of steps) {
+          assert.ok(await traverse(action, here, step), `Could not retrace the cave footing at ${step}`);
+          here = step;
+        }
       }
     }
   }

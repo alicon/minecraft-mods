@@ -1,5 +1,5 @@
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { GRAVITY_BLOCK, offset, OPEN_PASSAGE, UNSAFE_PASSAGE } from './expedition-mine-route.mjs';
+import { GRAVITY_BLOCK, offset, OPEN_PASSAGE, sameTile, UNSAFE_PASSAGE } from './expedition-mine-route.mjs';
 
 const CARDINAL = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const open = block => !block || OPEN_PASSAGE.test(block);
@@ -24,6 +24,13 @@ export function caveSurvey(cells) {
           && (dy >= 0 || open(at(offset(tile, 0, 2, 0))))
           && !GRAVITY_BLOCK.test(at(offset(tile, 0, 2, 0)) ?? '') && !touchesHazard(tile);
       });
+  }
+  function returnSteps(from, mark) {
+    const steps = nextSteps(from);
+    if (steps.some(tile => sameTile(tile, mark))) return [mark];
+    // 75mJhy: after drifting off route, use a safe step that connects back to the mark.
+    const via = steps.find(step => nextSteps(step).some(tile => sameTile(tile, mark)));
+    if (via) return [via, mark];
   }
   function opening(from) {
     const queue = [[from]];
@@ -65,7 +72,7 @@ export function caveSurvey(cells) {
     const priorities = [['lava', 'lava nearby'], ['water', 'water nearby'], ['gravel', 'gravel nearby']];
     return priorities.find(([name]) => near.some(({ b }) => b === `minecraft:${name}`))?.[1] ?? '';
   }
-  return { at, roof, nextSteps, opening, gravelFace, hazard };
+  return { at, roof, nextSteps, returnSteps, opening, gravelFace, hazard };
 }
 
 export function rightWallTorch(cells, from, heading) {
