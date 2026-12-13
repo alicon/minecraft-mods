@@ -2869,9 +2869,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const [x, y, z] = entity.pos;
       const heightGap = Math.abs(y - player.position.y);
       const horizontalDistance = Math.hypot(x - player.position.x, z - player.position.z);
-      // bvL9ud: a distant sighting across a slope can guide scouting. The dry
-      // route planner still checks each step, including the approach to a cliff.
-      if (heightGap > Math.max(maxHeightDifference, horizontalDistance)) return false;
+      // VFu9Yr: the hill can get steeper as we close in. Let the dry route
+      // planner find a climb. Keep the drop limit for animals below a cliff.
+      if (player.position.y - y > Math.max(maxHeightDifference, horizontalDistance)) return false;
       // OCEhid, 82i1VU: a much closer approach earns a retry, even right after a missed chase.
       const closer = distance => distance - entity.distance >= Math.min(LIVESTOCK_REAPPROACH_GAIN, distance / 3);
       const tried = triedAnimals.get(entity.id);
