@@ -289,8 +289,9 @@ final class ExpeditionEndCrystalClientScenario {
 		Files.writeString(status.resolveSibling("end-crystal-companion"), camp.dogId().toString());
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
-		if (duelOnly && "1".equals(System.getenv("MUSHROOM_EXPEDITION_FALL_ONLY"))) {
-			verifyWaterLanding(context, server, ownerId, status, camp, liveView);
+		String fall = System.getenv("MUSHROOM_EXPEDITION_FALL_ONLY");
+		if (duelOnly && ("1".equals(fall) || "ledge".equals(fall))) {
+			verifyWaterLanding(context, server, ownerId, status, camp, liveView, "ledge".equals(fall));
 			return;
 		}
 		if (duelOnly && "1".equals(System.getenv("MUSHROOM_EXPEDITION_REFUGE_ONLY"))) {
@@ -434,7 +435,7 @@ final class ExpeditionEndCrystalClientScenario {
 	}
 
 	private static void verifyWaterLanding(ClientGameTestContext context, TestServerContext server, UUID ownerId,
-			Path status, GeneratedCamp camp, boolean liveView) throws IOException {
+			Path status, GeneratedCamp camp, boolean liveView, boolean ledge) throws IOException {
 		for (int tick = 0; tick < 200 && !"fall-ready".equals(Files.readString(status)); tick += 5) {
 			if ("failed".equals(Files.readString(status))) break;
 			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
@@ -445,8 +446,14 @@ final class ExpeditionEndCrystalClientScenario {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var end = minecraft.getLevel(Level.END);
 			var start = camp.start();
-			// Reproduce the landing window from the recorded dragon launch with vanilla gravity.
-			owner.teleportTo(end, start.getX() + 0.5, start.getY() + 110, start.getZ() + 0.5, Set.of(), 0, 0, false);
+			if (ledge) {
+				// 1GFPhj: the center is over lower ground, but the west edge of the player lands on the lip.
+				end.setBlockAndUpdate(start.east().below(), Blocks.AIR.defaultBlockState());
+				end.setBlockAndUpdate(start.east().below(2), Blocks.END_STONE.defaultBlockState());
+				owner.teleportTo(end, start.getX() + 1.162, start.getY() + 38.838, start.getZ() + 0.353, Set.of(), 0, 0, false);
+			} else {
+				owner.teleportTo(end, start.getX() + 0.5, start.getY() + 110, start.getZ() + 0.5, Set.of(), 0, 0, false);
+			}
 			return owner.getInventory().countItem(Items.WATER_BUCKET);
 		});
 		for (int tick = 0; tick < 300 && !"finished".equals(Files.readString(status)); tick += 5) {

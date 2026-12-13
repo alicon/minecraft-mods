@@ -777,6 +777,7 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-air-ascent.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-target-reach.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-ranged-commitment.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-water-landing.patch"
 ```
 
 The combat-response patch advances camera turns on the client tick. An assisted
@@ -1329,7 +1330,9 @@ knockback sends it high into the air, it tries to land in water using a
 carried bucket. The patched bridge can place the water on the first
 game tick when the ground is in range. Set
 `MUSHROOM_EXPEDITION_FALL_ONLY=1` with the duel flag to reproduce the
-landing from a staged 110-block fall. The server checks the actual water
+landing from a staged 110-block fall. Set it to `ledge` to drop the player
+across a step. Their feet touch the high block while the center hangs over
+the lower one. In both cases the server checks the actual water
 source, the spent bucket, and the health of the player and original dog.
 The updated bridge also scans that pool in the client and verifies the bucket
 source remains in the results after flowing water is filtered out.

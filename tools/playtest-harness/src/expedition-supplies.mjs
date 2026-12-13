@@ -1320,7 +1320,7 @@ try {
     const campShelter = progress.shelter ?? archive?.shelter ?? camp;
     if (duel) {
       const reflexes = await action('set_reflexes', { autoDefend: false, waterLanding: true });
-      const fallOnly = !archive && process.env.MUSHROOM_EXPEDITION_FALL_ONLY === '1';
+      const fallOnly = !archive && ['1', 'ledge'].includes(process.env.MUSHROOM_EXPEDITION_FALL_ONLY);
       const refugeOnly = !archive && !fallOnly && process.env.MUSHROOM_EXPEDITION_REFUGE_ONLY === '1';
       await narrate('Objective', archive
         ? 'Defeat the original dragon with the gear carried from the crystal fight, then bring Mushroom home.'
@@ -3202,10 +3202,11 @@ async function replayBucketLanding(reflexes, start, report) {
   const center = [start.position.x, start.position.y, start.position.z].map(Math.floor);
   const waterScan = { blocks: ['water'], center, radius: 3, max: 64 };
   const waterBlocks = scan => scan?.matches.find(group => group.name === 'minecraft:water')?.positions ?? [];
+  const launchHeight = process.env.MUSHROOM_EXPEDITION_FALL_ONLY === 'ledge' ? 35 : 45;
   let fromY;
   for (let attempt = 0; attempt < 240; attempt++) {
     const player = await action('observe');
-    if (player?.inWorld && player.position.y >= start.position.y + 45) {
+    if (player?.inWorld && player.position.y >= start.position.y + launchHeight) {
       fromY = Math.max(fromY ?? player.position.y, player.position.y);
     }
     if (fromY && player?.inWater && player.health >= 15) {
