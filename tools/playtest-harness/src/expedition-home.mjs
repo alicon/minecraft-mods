@@ -1343,7 +1343,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
       return false;
     }
   }
-  if (rejectedClimbs && (retracing || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1) {
+  // J8zW0P: stepping back up to the ledge that just led us here repeats the same loop.
+  const repeatingStep = pos && String(pos) === String(visited.at(-2)) && String(center) === String(visited.at(-3));
+  if (rejectedClimbs && (retracing || repeatingStep || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1) {
     if (await cutScoutingFoothold(action, player, {
       anchor: destination, rejectedClimbs, approachSurvey: volume,
       maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
