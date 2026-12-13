@@ -55,6 +55,11 @@ test('MfU089: call Mushroom into camp before asking him to stay', () =>
   checkRecall([0, -44, 0], { x: 0.3449164926142532, y: -44, z: 0.5700038488449946 },
     { pos: [-2.63, -44, 3.56], distance: 4.22 }, [{ pos: [-1.5, -44, 2.5], distance: 2.67 }]));
 
+test('GpRGXe: keep showing food at the entrance when a distant mob is behind rock', () =>
+  checkRecall([-16, -44, -48], { x: -15.5, y: -44, z: -47.5 },
+    { pos: [-18.64, -43.8, -44.43], distance: 4.4 }, [{ pos: [-17.5, -44, -46.5], distance: 2.24 }],
+    [{ type: 'minecraft:skeleton', distance: 11.9, lineOfSight: false }]));
+
 test('D5499F: keep showing food through a brief crossing of the camp boundary', () => {
   const outside = { pos: [0.56, 70, -18.98], distance: 4.01 };
   return checkRecall([0, 72, -16], { x: 0.5, y: 72, z: -15.5 }, outside, [
@@ -62,7 +67,7 @@ test('D5499F: keep showing food through a brief crossing of the camp boundary', 
   ]);
 });
 
-async function checkRecall(camp, position, start, samples) {
+async function checkRecall(camp, position, start, samples, threats = []) {
   const { runStripMining } = await import('./expedition-strip-mining.mjs');
   const original = { id: 190, uuid: 'original', health: 12, ...start,
     sleeping: false, recentlyHurt: false, sitting: false };
@@ -83,7 +88,7 @@ async function checkRecall(camp, position, start, samples) {
         selectedSlot = args.slot;
         return { selectedSlot, mainHand: selectedSlot === food.slot ? food : undefined };
       case 'observe':
-        return { inWorld: true, onGround: true, health: 20, position,
+        return { inWorld: true, onGround: true, health: 20, position, threats,
           crosshair: aimed ? { id: dog.id } : { type: 'miss' } };
       case 'get_blocks': return { cells: [] };
       case 'look':

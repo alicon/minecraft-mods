@@ -16449,6 +16449,10 @@ test('bWb2oA: a nudge across a tile seam is still the same place to wait for Mus
   const nudged = { x: 278.925, y: 64, z: 144.378 };
   for (const [change, safe] of [
     [{}, true],
+    [{ threats: [{ distance: 11.9, lineOfSight: false }] }, true],
+    [{ threats: [{ distance: 11.9, lineOfSight: true }] }, false],
+    [{ threats: [{ distance: 11.9 }] }, false],
+    [{ threats: [{ distance: 7, lineOfSight: false }] }, false],
     [{ position: { ...nudged, x: 279.85 } }, false],
     [{ position: { ...nudged, y: 63 } }, false],
     [{ threats: [{ distance: 6 }] }, false],
