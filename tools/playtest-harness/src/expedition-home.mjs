@@ -1355,8 +1355,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
         destination[1] - player.position.y, destination[2] - player.position.z),
     })) return true;
     // n36L2I: if the wall resists the cut, build up before retracing the bank.
-    if (!avoid && !exactTargets && !stayNear && safeCompanionWait(player)
-        && await climbWithEarth(action, player)) return true;
+    if (!avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
   }
   if (!pos && requireStoneFace) return false;
   // dDbZhw: when the canopy has no safe drop here, walk across it to a checked landing.
@@ -2284,7 +2283,8 @@ export async function pillarUp(action, player, top, dangerous) {
   return player;
 }
 
-async function climbWithEarth(action, player) {
+export async function climbWithEarth(action, player) {
+  if (!safeCompanionWait(player)) return false;
   const stock = await action('get_inventory');
   const dirt = count(stock, 'minecraft:dirt');
   const loose = ['minecraft:red_sand', 'minecraft:sand', 'minecraft:gravel'];

@@ -1156,6 +1156,18 @@ test('S0x2kB: stay outside when the direct route to a higher tree enters a cave'
   assert.deepEqual(underHill, [-26, 59, -51]);
 });
 
+test('cs4xNN: build up to the next shelf when an uphill scout cannot cut the wall', { timeout: 25_000 }, async t => {
+  const rock = (x, y) => ({ x, y, z: 0, b: 'minecraft:light_gray_terracotta' });
+  const step = await firstStarterScoutStep(t, {
+    position: { x: 0.5, y: 75, z: 0.5 }, yaw: -90, food: 20, oak: [26, 96, 0],
+    replayedLandings: Array.from({ length: 7 }, (_, i) => [i + 1, 75, 0]),
+    cells: [rock(7, 74), rock(8, 75), rock(8, 76), rock(9, 76), rock(10, 76)],
+    slots: [{ id: 'minecraft:dirt', slot: 0, count: 1 }], recordCut: true,
+    expectedDecision: /The trees are above this shelf/,
+  });
+  assert.deepEqual(step, { place: [7, 75, 0] });
+});
+
 test('the timber scout climbs out toward a distant acacia high above the cave (Kg9M3b)', { timeout: 25_000 }, async t => {
   const steps = [[15, 55, 0], [14, 56, 0], [14, 57, 1], [13, 57, 1], [12, 58, 1], [11, 59, 1]];
   const ledge = Array.from({ length: 12 }, (_, i) => [15 + i, i < 2 ? 54 : 53, -1]);
@@ -1332,7 +1344,7 @@ test('OEDdUo: harvest the oak in reach on the last scouting step', { timeout: 25
 async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
   expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans,
-  healthAfterLanding = 20, finalCrosshair }) {
+  healthAfterLanding = 20, finalCrosshair, slots = [] }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1359,13 +1371,18 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
       if (!player.onGround) airborneSamples--;
       result = player;
     }
-    if (name === 'get_inventory') result = { slots: [] };
+    if (name === 'get_inventory') result = { slots: landings.length ? [] : slots };
+    if (name === 'select_slot') result = { mainHand: slots.find(item => item.slot === args.slot) };
     if (name === 'get_blocks') {
       const { x, y, z } = player.position;
       const floor = [Math.floor(x), Math.floor(x) + 1].map(x => ({
         x, y: y - 1, z: Math.floor(z), b: 'minecraft:terracotta',
       }));
       result = { cells: landings.length && !player.threats.length ? floor : cells };
+      if (slots.length) {
+        result.size = args.size;
+        result.origin = args.center.map((v, i) => v - Math.floor(args.size[i] / 2));
+      }
     }
     if (name === 'get_entities') result = { entities: [...player.threats, ...wildlife] };
     if (name === 'scan_blocks') {
@@ -1388,8 +1405,9 @@ async function firstStarterScoutStep(t, { position, yaw, food, cells, oak,
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,
         position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };
-    } else if (name === 'go_to' || (name === 'move' && args.forward) || (recordCut && name === 'break_block')) {
-      firstStep = name === 'break_block' ? { break: args.pos } : args.pos ?? args;
+    } else if (name === 'go_to' || (name === 'move' && args.forward) || (recordCut && ['break_block', 'place_block'].includes(name))) {
+      firstStep = name === 'break_block' ? { break: args.pos }
+        : name === 'place_block' ? { place: args.pos } : args.pos ?? args;
       delete reply.result;
       reply.error = { code: -32603, message: 'Recorded the first timber scouting step' };
     }
