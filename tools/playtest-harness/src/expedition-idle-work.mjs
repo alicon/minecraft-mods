@@ -194,10 +194,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   const inReach = (x, y, z) => eyeDistance({ x, y, z }) <= 4.5;
   // 7u0h2l: four minutes at the bed beside a seven-log birch whose leaves start four blocks above its foot.
   // A tall trunk is still a tree: look for the canopy above the top of the trunk, however tall it is.
-  const standingTree = ({ x, y, z, b }, cells = area.cells) => {
+  // yAPKYO: four minutes beside an eleven-log jungle trunk whose leaves start above the top of the survey.
+  // A trunk that climbs out of view is a tree too: nobody's wall is that tall.
+  const standingTree = ({ x, y, z, b }, cells = area.cells, ceiling = origin[1] + 7) => {
     if (!naturalLog.test(b) || tried.has(String([x, y, z]))) return false;
     let top = y;
     while (cells.some(log => log.b === b && log.x === x && log.z === z && log.y === top + 1)) top++;
+    if (top >= ceiling && top - y >= 5) return true;
     return cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
       && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= top + 3);
   };
@@ -303,7 +306,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const clearBelow = ({ x, y, z }) => Array.from({ length: y - origin[1] }, (_, i) => blocks.get(String([x, origin[1] + i, z])))
       .every(b => !b || b.endsWith('_leaves'));
     const visits = view.cells.filter(log => log.y >= origin[1] && log.y - origin[1] <= groundReach
-        && standingTree(log, view.cells) && clearBelow(log)
+        && standingTree(log, view.cells, origin[1] + 8) && clearBelow(log)
         && hasDrySupport(blocks.get(String([log.x, origin[1] - 1, log.z])) ?? ''))
       .flatMap(log => [[1, 0], [-1, 0], [0, 1], [0, -1]]
         .map(([dx, dz]) => ({ log, stance: [log.x + dx, origin[1], log.z + dz] })))

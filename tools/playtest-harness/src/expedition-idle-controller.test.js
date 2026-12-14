@@ -1480,3 +1480,41 @@ test('7u0h2l: fell the tall birch beside the bed, whose leaves start four blocks
   assert.ok(broken.includes('95,80,-263'), 'starts at the foot of the trunk');
   assert.ok(job.logs >= 5);
 });
+
+test('yAPKYO: a trunk that climbs out of view is a tree, though its leaves are out of sight', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  // The jungle trunk two blocks from the bed, as surveyed: logs to the top of the view, no leaves below that.
+  const work = async top => {
+    let player = pose(10_575, { timeOfDay: 10_575, position: { x: -64.72, y: 68, z: 54.3 } });
+    const cells = [{ x: -64, y: 68, z: 54, b: 'minecraft:brown_bed' }];
+    for (let x = -70; x <= -58; x++) {
+      for (let z = 48; z <= 60; z++) cells.push({ x, y: 67, z, b: 'minecraft:grass_block' });
+    }
+    for (let y = 68; y <= top; y++) cells.push({ x: -62, y, z: 54, b: 'minecraft:jungle_log' });
+    let aimed;
+    const broken = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+      if (name === 'look') return void (aimed = args.at);
+      if (name === 'go_to') {
+        const [x, y, z] = args.pos;
+        player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+        return { arrived: true };
+      }
+      assert.equal(name, 'break_block');
+      broken.push(String(args.pos));
+      return { broken: true };
+    };
+    const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-63.5, 68, 54.5],
+      due: 12_542, tried: new Set(['look', 'sapling']), leash: 5 });
+    return { job, broken };
+  };
+  const tall = await work(76);
+  assert.equal(tall.job?.job, 'gather-wood');
+  assert.ok(tall.broken.includes('-62,68,54'), 'starts at the foot of the trunk');
+  // A short bare post might be somebody's build. Leave it.
+  assert.deepEqual((await work(71)).broken, []);
+});
