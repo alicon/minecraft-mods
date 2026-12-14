@@ -7,6 +7,7 @@ import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { hasCompanionWalkRoute, standingTile } from './expedition-companion-tether.mjs';
 import { clearPowderSnow } from './expedition-dig-out.mjs';
+import { doIdleWork, safeIdleWork } from './expedition-idle-work.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
@@ -5032,6 +5033,20 @@ export async function prepareShelteredCamp(action, craft, camp, options) {
   return withPlayerShelterGoal(() => prepareCampWithCover(action, craft, camp, options));
 }
 
+// 4rQjyM: nine minutes at a village window with a pickaxe, meals packed and a spruce 16 blocks away.
+// Daylight at a sheltered bed is for the same camp work as at a field bed: step out, do it, come back.
+async function workOutsideShelter(action, [x, y, z]) {
+  const tried = new Set();
+  for (let job = 0; job < 8; job++) {
+    const pose = await observeAfterLanding(action);
+    if (!safeIdleWork(pose) || pose.timeOfDay >= CAMP_DEPARTURE_CUTOFF) return;
+    const work = await doIdleWork(action, pose, { activity: 'before-bed', anchor: [x + 0.5, y, z + 0.5],
+      leash: BED_REACH + 2, tried, due: pose.gameTime + CAMP_DEPARTURE_CUTOFF - pose.timeOfDay });
+    if (!work || work.job === 'survey') return;
+    await action.reportIdleWork?.('before-bed', work, pose.gameTime);
+  }
+}
+
 async function prepareCampWithCover(action, craft, camp,
   { reportScouting, chooseCampSupplies, chooseMiningTarget, prepareStoneKit = true } = {}) {
   const player = await action('observe');
@@ -5043,10 +5058,11 @@ async function prepareCampWithCover(action, craft, camp,
     stock = await action('get_inventory');
   }
   const needFood = dogMealCount(stock) < 2;
-  const canMakeStoneKit = prepareStoneKit
-    && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE)
-    && (camp.table || count(stock, 'minecraft:crafting_table'));
-  if (!needFood && !canMakeStoneKit) return;
+  const wantsStoneKit = prepareStoneKit
+    && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE);
+  let canMakeStoneKit = wantsStoneKit && (camp.table || count(stock, 'minecraft:crafting_table'));
+  const spareDaylight = !needFood && safeIdleWork(player);
+  if (!needFood && !canMakeStoneKit && !spareDaylight) return;
   const { bed, door, entrance } = camp;
   const inside = [2 * door[0] - entrance[0], door[1], 2 * door[2] - entrance[2]];
   if (!await leaveShelter(action, camp)) return;
@@ -5054,6 +5070,13 @@ async function prepareCampWithCover(action, craft, camp,
     await reportScouting?.(prepareStoneKit
       ? 'Use daylight to collect food and stone near the shelter.'
       : 'Use daylight to find food for Mushroom near the shelter.');
+    if (spareDaylight) {
+      await workOutsideShelter(action, entrance);
+      // 4rQjyM: the workbench stayed at the first camp. Wood from this trip makes another.
+      if (wantsStoneKit && !canMakeStoneKit) {
+        canMakeStoneKit = await packQuarryCraftingKit(action, craft, { carriedOnly: true });
+      }
+    }
     if (canMakeStoneKit) {
       camp.table ??= await placeCampWorkbench(action, camp, false);
     }
