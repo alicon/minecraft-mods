@@ -12,6 +12,11 @@ const adjacentStop = 0.3;
 const pickupTicks = 18;
 const woodReserve = 12;
 const coalReserve = 8;
+const stoneReserve = 64;
+const coalErrand = { tag: 'coal', ore: 'minecraft:coal_ore', drop: /^minecraft:(?:char)?coal$/, reserve: coalReserve, job: 'mine-coal' };
+// UUNiQu: seven minutes staring at the sky with a stone pickaxe, one cobblestone and no tree or coal to take.
+// With wood and coal seen to, a waiting player with a pickaxe mines the stone showing near camp.
+const stoneErrand = { tag: 'stone', ore: 'minecraft:stone', drop: /^minecraft:cobblestone$/, reserve: stoneReserve, job: 'mine-stone' };
 const errandWalk = 8;
 const woodWalk = 20;
 const groundReach = 4;
@@ -233,19 +238,23 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (visit?.short) return fellTree(visit);
     // hlIMKt: five minutes at the bed with coal showing in a ledge 5 blocks away. Go and take it.
     if (!tried.has('coal')) {
-      const job = await fetchCoal();
+      const job = await fetchOre(coalErrand);
       if (job) return job;
     }
     if (visit) return fellTree(visit);
+    if (!tried.has('stone')) {
+      const job = await fetchOre(stoneErrand);
+      if (job) return job;
+    }
   }
-  async function fetchCoal() {
+  async function fetchOre({ tag, ore: wanted, drop, reserve, job }) {
     const center = [origin[0], origin[1] - 1, origin[2]];
     const view = await action('get_blocks', { center, size: [19, 11, 19], format: 'json' });
     if (!view?.cells || view.stats?.unloadedChunks) return;
-    tried.add('coal');
+    tried.add(tag);
     const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
     const inView = tile => tile.every((axis, i) => Math.abs(axis - center[i]) <= (i === 1 ? 5 : 9));
-    const exposed = view.cells.filter(({ x, y, z, b }) => b === 'minecraft:coal_ore'
+    const exposed = view.cells.filter(({ x, y, z, b }) => b === wanted
       && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([dx, dy, dz]) => {
         const side = [x + dx, y + dy, z + dz];
         return inView(side) && !blocks.has(String(side));
@@ -253,9 +262,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (!exposed.length) return;
     const stock = await action('get_inventory');
     const pickaxe = pickaxes.find(id => stock?.slots?.some(item => item.id === id));
-    const carried = stock?.slots?.filter(item => /^minecraft:(?:char)?coal$/.test(item.id))
+    const carried = stock?.slots?.filter(item => drop.test(item.id))
       .reduce((sum, item) => sum + item.count, 0);
-    if (!pickaxe || carried >= coalReserve) return;
+    if (!pickaxe || carried >= reserve) return;
     const stances = exposed.flatMap(({ x, y, z }) => [-2, -1, 0, 1].flatMap(dy =>
       [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dz => ({ ore: [x, y, z], stance: [x + dx, y + dy, z + dz] })))))
       .filter(({ ore, stance: [x, y, z] }) => hasDrySupport(blocks.get(String([x, y - 1, z])) ?? '')
@@ -268,7 +277,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const legs = walkLegs(view.cells, origin, stance);
       if (!legs || !walkLegs(view.cells, stance, origin)) continue;
       for (const leg of legs) {
-        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) return { job: 'mine-coal', mined: 0 };
+        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) return { job, mined: 0 };
       }
       await hold(action, pickaxe);
       // Follow the vein while it keeps showing. The bed's footing stays put.
@@ -277,10 +286,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         const here = await action('observe');
         if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
         const before = mined.size;
-        await mineVisible(action, anchor.map(Math.floor), mined, new Set(['minecraft:coal_ore']), new Set(['minecraft:coal']));
+        await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
+          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']));
         if (mined.size === before) break;
       }
-      return { job: 'mine-coal', mined: mined.size };
+      // Stone is plentiful: keep coming back while the pickaxe is still getting some.
+      if (wanted === stoneErrand.ore && mined.size) tried.delete(tag);
+      return { job, mined: mined.size };
     }
   }
   async function findTree() {
