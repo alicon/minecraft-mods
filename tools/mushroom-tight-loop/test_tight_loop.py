@@ -588,6 +588,18 @@ class ClaudeWorker(unittest.TestCase):
                     tl.run_claude('p', folder, out, read_only=False, env=env)
 
 
+class UsageLimitTest(unittest.TestCase):
+    def test_only_a_last_attempt_stopped_by_the_usage_limit_is_forgiven(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            self.assertFalse(tl.out_of_usage(folder))
+            log = folder / 'worker.log'
+            log.write_text("RuntimeError: Claude failed (1): You've hit your 5-hour limit · resets 7pm\n")
+            self.assertTrue(tl.out_of_usage(folder))
+            log.write_text(log.read_text() + 'RuntimeError: Claude failed (1): something else\n')
+            self.assertFalse(tl.out_of_usage(folder))
+
+
 if __name__ == '__main__':
     unittest.main()
 
