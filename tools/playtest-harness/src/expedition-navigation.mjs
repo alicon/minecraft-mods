@@ -1376,6 +1376,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
               * Math.abs(destination[1] - climbHeight))
             - route.length * 0.25 + fresh * 0.1
+            // bPQHPG: on a plain walk, footing below the goal gets us no closer. Stepping down toward
+            // a sheep at Y=65 led from Y=68 to Y=29 underground and cost five minutes.
+            - (preferredGround || hazards.length ? 0 : 2 * Math.max(0, destination[1] - ty))
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
