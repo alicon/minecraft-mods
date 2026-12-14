@@ -187,9 +187,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     [pose.position.x, pose.position.y + 1.62, pose.position.z]);
   // iTfLsi: use Survival block reach for both logs and grass. The drop still needs a dry route.
   const inReach = (x, y, z) => eyeDistance({ x, y, z }) <= 4.5;
-  const standingTree = ({ x, y, z, b }, cells = area.cells) => naturalLog.test(b) && !tried.has(String([x, y, z]))
-    && cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
-      && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3);
+  // 7u0h2l: four minutes at the bed beside a seven-log birch whose leaves start four blocks above its foot.
+  // A tall trunk is still a tree: look for the canopy above the top of the trunk, however tall it is.
+  const standingTree = ({ x, y, z, b }, cells = area.cells) => {
+    if (!naturalLog.test(b) || tried.has(String([x, y, z]))) return false;
+    let top = y;
+    while (cells.some(log => log.b === b && log.x === x && log.z === z && log.y === top + 1)) top++;
+    return cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
+      && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= top + 3);
+  };
   const tree = gatherSupplies && pose.gameTime + 70 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!inReach(x, y, z) || !standingTree(log)) return false;
