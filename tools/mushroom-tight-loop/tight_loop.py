@@ -980,7 +980,7 @@ class Loop:
             if not allowed:
                 return
             now = time.time()
-            previous = job.get('attempts', 0)
+            previous = 0 if out_of_usage(folder) else job.get('attempts', 0)
             if previous >= 2:
                 # A legacy checkout failure never reached inference. Reattachment is a different
                 # recovery, once only. Keep the cumulative attempt count and the original claim.
@@ -1005,7 +1005,7 @@ class Loop:
                 if not self.can_run_bug(job, now):
                     self.put(job, state='pending', lease_until=None)
                     return
-            attempts = job.get('attempts', 0) + 1
+            attempts = previous + 1
             delay = min(3600, RETRY_S * 2 ** min(attempts - 1, 6))
             fields = {}
             if job.get('bug'):
@@ -1141,6 +1141,15 @@ def worker_checkout(job):
             else:
                 git(REPO, 'worktree', 'add', '-b', branch, str(tree), 'origin/main')
     return tree
+
+
+def out_of_usage(folder):
+    """Whether the plan's usage limit stopped the last attempt. It never got to work, so it was not a try."""
+    try:
+        last = (folder / 'worker.log').read_text(errors='replace').rstrip().rsplit('\n', 1)[-1]
+    except OSError:
+        return False
+    return 'hit your' in last and 'limit' in last
 
 
 def worker(job, folder, lock_fd):
