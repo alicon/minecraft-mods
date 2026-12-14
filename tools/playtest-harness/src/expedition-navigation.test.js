@@ -22062,3 +22062,15 @@ test('a far tree filling the scan cap does not hide the trunk underfoot (TpuVVE)
   assert.equal(await harvestReachableLog(action, undefined, undefined, { attempts: 1 }), 'minecraft:spruce_log');
   assert.deepEqual(broken, [underfoot]);
 });
+
+test('bPQHPG: a level flock is not approached by stepping down into a cleft', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Sheep at Y=65, player at Y=64. A stair cut runs straight at the flock and
+  // bottoms out far below it; level ground leads away around it.
+  const start = [168, 64, -107];
+  const floor = ([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:stone' });
+  const stair = Array.from({ length: 9 }, (_, i) => [168 + i, 64 - i, -107]);
+  const level = Array.from({ length: 5 }, (_, i) => [168, 64, -106 + i]);
+  const step = dryWaypoint([...stair, ...level].map(floor), start, [], [199, 65, -148]);
+  assert.equal(step[1], 64, `walked down to ${step}`);
+});
