@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Keep the Noelle (creative scenario) lane running on the live release pins (#875).
+"""Keep the Noelle (creative scenario) lane running on the newest live release pin (#875).
 
-The QA app requests this worker on demand. It runs a standing roster on the live Mac pin
-(releases/production-mac-java.json). Mac and Linux both run creative scenarios. A standing roster
+The QA app requests this worker on demand. It runs a standing roster on the newest of the
+Mac and Linux pins (releases/production-*-java.json). Mac and Linux both run creative scenarios. A standing roster
 can't change in place. A pin move drains outstanding trials before the app starts the next roster.
 The scenario scout (meta-supervisor config information_value_standing) is pointed at the current plan.
 """
@@ -35,7 +35,10 @@ MIN_PIN_S = 2 * 3600
 
 
 def live_pin(qa=QA):
-    return json.loads((qa / 'releases/production-mac-java.json').read_text())['revision']
+    """The newest release pin on either host, so one stuck host cannot hold the lane on an old build."""
+    paths = (qa / f'releases/production-{host}-java.json' for host in ('mac', 'linux'))
+    pins = [json.loads(path.read_text()) for path in paths if path.is_file()]
+    return max(pins, key=lambda pin: pin.get('at', ''))['revision']
 
 
 def plan_for(revision, hosts=('mac', 'linux'), seed=20261209):
