@@ -1555,3 +1555,13 @@ test('yAPKYO: a trunk that climbs out of view is a tree, though its leaves are o
   // A short bare post might be somebody's build. Leave it.
   assert.deepEqual((await work(71)).broken, []);
 });
+
+test('MwHXbC: a hidden zombie past seven blocks does not stop work beside the bed', async () => {
+  const { safeIdleWork } = await import('./expedition-idle-work.mjs');
+  const near = (distance, lineOfSight) => pose(10_334, { timeOfDay: 10_334,
+    threats: [{ type: 'minecraft:zombie', distance, lineOfSight }] });
+  assert.equal(safeIdleWork(near(8.1, false)), true);
+  assert.equal(safeIdleWork(near(9.8, false)), true);
+  assert.equal(safeIdleWork(near(8.1, true)), false);
+  assert.equal(safeIdleWork(near(7, false)), false);
+});

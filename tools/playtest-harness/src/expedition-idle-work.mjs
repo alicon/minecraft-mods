@@ -47,7 +47,10 @@ export function safeIdleWork(pose) {
     && !pose.screen && !pose.inWater && !pose.onFire && !pose.sleeping && pose.health >= 14 && pose.food >= 8
     && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < EARLIEST_NATIVE_BEDTIME
     && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
-    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10);
+    // MwHXbC: 37 seconds standing at the bed over a zombie 8 to 10 blocks away that nobody could see.
+    // Work goes on around a hidden mob until it is close. Every step looks again.
+    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10
+      && (threat.lineOfSight !== false || threat.distance <= 7));
 }
 
 /** The straight legs of a short dry walk, however often it turns. Leaves can be broken. */
