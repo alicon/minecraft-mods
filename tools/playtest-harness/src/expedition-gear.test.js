@@ -920,6 +920,49 @@ test('camp recall empties the hand after the watcher selects a stick', async () 
   assert.equal(sitting, false);
 });
 
+test('IDRUl8 calls Mushroom from a distant stance instead of stepping in past a block edge', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 6199, uuid: 'original', health: 12, pos: [-72.22, 99, 41.73] };
+  const cells = [-73, -72, -71, -70].flatMap(x => [40, 41, 42, 43, 44].map(z =>
+    ({ x, y: 98, z, b: 'minecraft:grass_block' })));
+  let position = { x: -73.06, y: 99, z: 40.33 };
+  let sitting = false;
+  let recalls = 0;
+  const calledFrom = [];
+  const gap = () => Math.hypot(position.x - dog.pos[0], position.z - dog.pos[2]);
+  const action = async (name, args, options) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [{ ...dog, sitting, distance: gap() }] };
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [], selectedSlot: 0 };
+      case 'look': return {};
+      case 'go_to':
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      case 'move': {
+        const yaw = args.yaw * Math.PI / 180;
+        const step = args.ticks * 0.1;
+        position = { x: position.x - Math.sin(yaw) * step, y: 99, z: position.z + Math.cos(yaw) * step };
+        return { completed: true };
+      }
+      case 'interact_entity':
+        // The first recall line hits terrain; unless told to stay put, the reach retry walks up to him.
+        if (sitting && recalls++ === 0) {
+          if (options?.stayPut) return { success: false, status: 'blocked' };
+          position = { x: -72.54, y: 99, z: 42.65 };
+        }
+        if (sitting) calledFrom.push(gap());
+        sitting = !sitting;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [-72, 99, 42], async () => {}), true);
+  assert.equal(calledFrom.length, 1);
+  assert.ok(calledFrom[0] >= 2.27, `called from ${calledFrom[0]}`);
+});
+
 test('OzcXch clears tall grass and aims again before asking Mushroom to stay', async () => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const dog = { id: 2495, uuid: 'original', health: 12, pos: [72.8, 90, 9.33] };
