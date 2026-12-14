@@ -21922,3 +21922,31 @@ test('gAfiOk: back off from a creeper in view before cutting the next block', as
   }, player);
   assert.ok(calls.includes('get_entities'), 'the dig gives way to a retreat');
 });
+
+test('a flight back on a fled tile takes the slope beside the cliff', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  // Fu7DbD: surveyed tops under the pillager's feet. The cliff is north and west; the slope falls east.
+  const rows = { '-18': { 46: 79, 47: 79, 48: 79, 49: 77, 50: 76, 51: 75 },
+    '-17': { 46: 79, 47: 77, 48: 76, 49: 75, 50: 74, 51: 72, 52: 71, 53: 71 },
+    '-16': { 46: 77, 47: 75, 48: 75, 49: 73, 50: 71 } };
+  const ground = Object.entries(rows).flatMap(([z, row]) => Object.entries(row).flatMap(([x, y]) =>
+    [cell(Number(x), y, Number(z)), cell(Number(x), y - 1, Number(z))]));
+  const pillager = { id: 163, type: 'minecraft:pillager', hostile: true, pos: [47.59, 73, -10.88],
+    distance: 7, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: 48.5, y: 77, z: -16.5 },
+    health: 10.3, timeOfDay: 1700, threats: [pillager] };
+  const flee = async visited => {
+    let walk;
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_entities') return { entities: [pillager] };
+      if (name === 'set_reflexes') return {};
+      if (name === 'get_blocks') return { cells: ground };
+      if (name === 'go_to') walk = args.pos;
+      return { arrived: true, position: walk };
+    };
+    await retreatFromNearbyMob(action, player, visited, new Set());
+    return walk;
+  };
+  assert.ok((await flee([[47, 78, -17], [48, 77, -17]]))[0] > 48, 'Run down the open slope');
+});

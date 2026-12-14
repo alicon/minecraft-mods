@@ -1746,6 +1746,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   // Aim as far as a corner of the surveyed square, on the actual escape bearing.
   const scale = Math.hypot(8, 8) / (Math.hypot(dx, dz) || 1);
   const away = [here[0] + dx * scale, here[1], here[2] + dz * scale];
+  // Fu7DbD: a pillager stood below, and a cliff stood straight away from it. The flight paced two tiles
+  // under the cliff until hurt, because the open slope beside it first loses height toward the archer. Back
+  // on a tile already fled from, drop the compass bearing and count only the gap along the ground.
+  const stalled = visited.some(tile => String(tile) === String(here));
+  const gaps = stalled ? hazards.map(([x, , z]) => [x, here[1], z]) : hazards;
   visited.push(here);
   // A blow or ranged commitment reflex while running should not leave the player standing next to the pursuer (#842).
   const reflexes = await action('set_reflexes').catch(() => null);
@@ -1762,9 +1767,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     // Take the escape step before regrouping with Mushroom (8gb7Pw).
     // ohSDdb: measure mob clearance at the block centers the player walks to.
     // NGKY9G: drop the escape bearing if it would leave us closer to another threat.
-    const bearing = saferHazardStep(hazards, blockCenter(here), blockCenter(away)) ? away : undefined;
+    const bearing = !stalled && saferHazardStep(hazards, blockCenter(here), blockCenter(away)) ? away : undefined;
     const preferShelter = exposedToRangedThreat && allowRetreatGap && threats.every(t => t.distance > 7);
-    const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, hazards,
+    const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, gaps,
       pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, preferShelter, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.
         nativeFlee = reason === 'interrupted: fleeing a creeper'
