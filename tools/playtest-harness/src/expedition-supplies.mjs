@@ -22,8 +22,8 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
+  approachStarterTrunk, breakVisible, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectDroppedLog, creeperInTheWay, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -626,21 +626,22 @@ const perchedOn = new Map();
 const longSwing = new Set();
 async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   if (!recoveringWalk && await yieldToWatcher()) await letHeldUseFinish(() => runAction('observe'));
-  // Back off from close creepers that can reach the route (QBzSwY, VQuUFY).
-  const creeper = name === 'go_to' && !dodgingCreeper && Array.isArray(args.pos) && lastPlayer?.position
-    && lastPlayer.threats?.some(isCloseCreeper);
-  if (creeper) {
+  // Native walking adjusts yaw and preserves pitch from the previous input.
+  if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
+  // Back off from close creepers that can reach the route (QBzSwY, VQuUFY). Checked after the look, which
+  // observes again (gAfiOk: the walk started on a view two seconds old).
+  if (!dodgingCreeper && Array.isArray(args.pos) && lastPlayer?.position && creeperInTheWay(name, lastPlayer)) {
     dodgingCreeper = true;
     try {
-      if (await retreatFromCloseCreeper(playerAction, lastPlayer, args.pos).catch(() => false)) {
-        return { arrived: false, reason: 'backed away from a creeper' };
+      if (await retreatFromCloseCreeper(playerAction, lastPlayer, name === 'go_to' ? args.pos : undefined)
+        .catch(() => false)) {
+        return name === 'go_to' ? { arrived: false, reason: 'backed away from a creeper' }
+          : { broken: false, reason: 'backed away from a creeper' };
       }
     } finally {
       dodgingCreeper = false;
     }
   }
-  // Native walking adjusts yaw and preserves pitch from the previous input.
-  if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
   let observation;
   // uLsbrJ: the restored Mac world was visible while the game thread was still 48 seconds behind.
