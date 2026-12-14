@@ -147,7 +147,7 @@ const WOOL_DYES = {
 const DYE_SOURCE_BLOCKS = { 'minecraft:cocoa_beans': 'minecraft:cocoa' };
 const DYE_HARVEST_REACH = 3.6;
 
-const EARLIEST_NATIVE_BEDTIME = 12_542;
+export const EARLIEST_NATIVE_BEDTIME = 12_542;
 const BED_REACH = 3;
 
 export function isBedtime(player) {
@@ -5379,7 +5379,7 @@ export async function adoptAtNight(action, camp, craft,
       // iTfLsi: use daylight for safe field errands even when adoption skips the stone kit.
       // EXrQLd, caHpSL: allow dry daylight errands up to two blocks beyond bed reach, then walk back to sleep.
       leash: door ? 0 : BED_REACH + 2, lookOnly: Boolean(door),
-      due: player.gameTime + Math.max(0, FIELD_CAMP_WORK_END - player.timeOfDay), tried: idleJobs,
+      due: player.gameTime + Math.max(0, EARLIEST_NATIVE_BEDTIME - player.timeOfDay), tried: idleJobs,
     });
     if (job) continue;
     // The next observation still owns sleeping or reacting to Mushroom.
