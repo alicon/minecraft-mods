@@ -22,7 +22,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectDroppedLog, creeperInTheWay, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, breakWithBambooCutter, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectDroppedLog, creeperInTheWay, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -452,7 +452,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
       }
     }
   }
-  let result = await playerAction(name, args);
+  let result = await breakWithBambooCutter(playerAction, probed, () => playerAction(name, args));
   // A ghost block (SjIoqT: the server still had a smooth stone slab overhead while the client saw air, so ~280
   // breaks failed with "there is no block"): a player right-clicks it so the server re-sends it, then mines it.
   if (name === 'break_block' && /there is no block/.test(result?.error ?? '') && probed

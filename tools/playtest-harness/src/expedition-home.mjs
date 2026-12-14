@@ -1120,6 +1120,22 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
 const WEB_CUTTERS = ['minecraft:shears', 'minecraft:netherite_sword', 'minecraft:diamond_sword', 'minecraft:iron_sword',
   'minecraft:stone_sword', 'minecraft:golden_sword', 'minecraft:wooden_sword'];
 
+// ocnE34: cut bamboo with a sword. With dirt or a stick in hand six swings timed out, and a creeper walked from 16
+// blocks to 8 meanwhile, while the sword sat in the hotbar. A sword takes a stalk in one swing.
+export async function breakWithBambooCutter(action, block, swing) {
+  if (block !== 'minecraft:bamboo') return swing();
+  const inventory = await action('get_inventory');
+  const sword = WEB_CUTTERS.find(id => id.endsWith('_sword') && inventory?.slots?.some(entry => entry.id === id));
+  if (!sword) return swing();
+  await hold(action, sword);
+  try {
+    return await swing();
+  } finally {
+    // The caller may be part way through mining with what it held before.
+    await action('select_slot', { slot: inventory.selectedSlot });
+  }
+}
+
 /** Cut a cobweb with shears or a sword when carried (instant), otherwise by hand. */
 export async function cutCobweb(action, pos) {
   const inventory = await action('get_inventory');
