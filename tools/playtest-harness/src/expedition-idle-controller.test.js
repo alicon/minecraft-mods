@@ -546,7 +546,7 @@ test('a daytime adoption wait yields to idle work and gives the bed priority at 
     calls.push(scope);
     assert.equal(scope, 'before-bed');
     assert.equal(player.timeOfDay, 4000);
-    assert.ok(options.due < 12_542);
+    assert.ok(options.due <= 12_542);
     daylight = false;
     return { job: 'survey' };
   };
@@ -1378,4 +1378,25 @@ test('hHr1jk: with enough wood and coal and minutes left before bed, fell the ne
     due: 12_500, tried: new Set(['look', 'sapling']), leash: 3 });
   assert.equal(job?.job, 'gather-wood');
   assert.equal(job.logs, trunk.length);
+});
+
+test('4wlzKy: camp work carries on past 17:30 until the bed opens', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  // 17:32 in game. The player stood at the field bed for another minute.
+  const player = pose(11_533, { timeOfDay: 11_533, position: { x: -46.5, y: 73, z: -287.5 } });
+  const cells = [{ x: -47, y: 72, z: -289, b: 'minecraft:white_bed' }, { x: -46, y: 72, z: -288, b: 'minecraft:grass_block' },
+    { x: -46, y: 73, z: -288, b: 'minecraft:short_grass' }];
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:short_grass' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'break_block') return { broken: true };
+    assert.fail(name);
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-46.5, 72, -288.5],
+    due: 12_542, tried: new Set(['coal', 'no-tree']), leash: 5 });
+  assert.deepEqual(job, { job: 'clear-grass', block: 'minecraft:short_grass', broken: true });
 });

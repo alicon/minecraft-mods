@@ -1,4 +1,4 @@
-import { hold, mineVisible } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, hold, mineVisible } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
@@ -35,10 +35,12 @@ function surveyHeadings(pose, cells) {
   return turns.sort((a, b) => coverage(a) - coverage(b));
 }
 
+// 4wlzKy: camp work stopped at 17:30 and the player stared at a torch until the bed opened at 18:32.
+// A player waiting for bed keeps busy until the bed is usable.
 export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
     && !pose.screen && !pose.inWater && !pose.onFire && !pose.sleeping && pose.health >= 14 && pose.food >= 8
-    && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < 11_500
+    && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < EARLIEST_NATIVE_BEDTIME
     && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
     && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10);
 }
