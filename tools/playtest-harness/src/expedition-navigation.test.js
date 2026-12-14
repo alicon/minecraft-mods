@@ -21950,3 +21950,26 @@ test('a flight back on a fled tile takes the slope beside the cliff', async () =
   };
   assert.ok((await flee([[47, 78, -17], [48, 77, -17]]))[0] > 48, 'Run down the open slope');
 });
+
+test('a sheep scout leaves a searched patch instead of turning back to grass inside it (MHPKkM)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Logged positions while the player criss-crossed the same ground with no sheep in view.
+  const visited = [[-201, 64, -9], [-213, 63, 28], [-197, 63, 104], [-104, 63, 104], [-49, 63, 83],
+    [-80, 64, 93], [-109, 64, 43], [-193, 63, 43], [-164, 63, 85], [-117, 63, 134], [-29, 63, 132],
+    [-58, 63, 108], [-102, 64, 66], [-186, 63, 18], [-53, 63, 5]];
+  const start = visited.at(-1);
+  const cells = [];
+  for (let x = start[0] - 11; x <= start[0] + 11; x++) {
+    for (let z = start[2] - 11; z <= start[2] + 11; z++) {
+      // A little grass lies back toward the middle of the walk. The rest is snow.
+      const inward = x >= -64 && x <= -58 && z >= 10 && z <= 16;
+      cells.push({ x, y: 62, z, b: inward ? 'minecraft:grass_block' : 'minecraft:snow_block' });
+    }
+  }
+  let route;
+  dryWaypoint(cells, start, visited, undefined, 'grass', new Set(), undefined, undefined,
+    { preferPasture: true, plannedRoute: planned => { route = planned; } });
+  const centre = [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length);
+  const out = ([x, , z]) => Math.hypot(x - centre[0], z - centre[1]);
+  assert.ok(out(route.at(-1)) > out(start) + 5, `route ended at ${route.at(-1)}`);
+});

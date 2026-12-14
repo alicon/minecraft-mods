@@ -1200,6 +1200,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const earlier = preferPasture && ['grass', 'timber'].includes(preferredGround) && !destination && !exactTargets
     ? visited.filter(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= searchSteps) : [];
   const trailGap = (x, z) => Math.min(2 * searchSteps, ...earlier.map(([tx, , tz]) => Math.hypot(x - tx, z - tz)));
+  // MHPKkM: sheep show from much farther off than one walk reaches, so ten minutes of
+  // fresh footing inside the same 180 x 140 patch found none. Keep heading out of it.
+  const searchedCentre = earlier.length && preferredGround === 'grass'
+    ? [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length) : null;
+  const fromCentre = (x, z) => searchedCentre ? Math.hypot(x - searchedCentre[0], z - searchedCentre[1]) : 0;
   // ufx4Gn: avoid doubling back along a treeless ridge. Once clear, let safe climbs and straight walks win.
   const reachLimit = preferredGround === 'timber' ? trailGap(start[0], start[2]) : 2 * searchSteps;
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
@@ -1342,6 +1347,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
         const gapFromTrail = earlier.length ? trailGap(tx, tz) : 0;
         const reach = earlier.length ? Math.min(reachLimit, gapFromTrail) - searchSteps : 0;
+        const outward = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
@@ -1373,7 +1379,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
-          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus + reach
+          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus + reach + outward
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             // vkKJV5, rO2mL4: favor the new ground a descent reaches. Extra depth can lead straight into a ravine.
             + (preferredGround === 'downhill' && ty < lowestScoutedY ? fresh : 0)
