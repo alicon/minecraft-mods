@@ -1220,7 +1220,6 @@ test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells i
     for (let z = -146; z <= -137; z++) cells.push({ x, y: 68, z, b: 'minecraft:grass_block' });
   }
   for (let y = 69; y <= 72; y++) cells.push({ x: -85, y, z: -138, b: 'minecraft:oak_log' });
-  let planks = 1;
   let aimed;
   const walks = [];
   const broken = [];
@@ -1228,7 +1227,7 @@ test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells i
   const action = async (name, args) => {
     if (name === 'get_blocks') return { cells };
     if (name === 'get_entities') return { entities: [] };
-    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:birch_planks', count: planks }] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:birch_planks', count: 1 }] };
     if (name === 'observe') {
       const hidden = aimed?.[1] === 71 && !punched.includes(71);
       return { ...player, crosshair: hidden ? { pos: [-84, 71, -138], block: 'minecraft:oak_leaves' } : { pos: aimed } };
@@ -1248,10 +1247,6 @@ test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells i
   const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-80.5, 69, -142.5],
     due: 11_500, tried: new Set(['look', 'sapling']), leash: 5 });
 
-  planks = 12;
-  assert.notEqual((await pulse())?.job, 'gather-wood', 'a stocked player stays by the bed');
-  assert.deepEqual(walks, []);
-  planks = 1;
   assert.deepEqual(await pulse(), { job: 'gather-wood', block: 'minecraft:oak_log', broken: true, logs: 4 });
   assert.deepEqual(broken, [69, 70, 71, 72]);
   assert.deepEqual(punched, [70, 71], 'breaks the leaves in the way of the feet and the eyes');
@@ -1349,4 +1344,38 @@ test('L6jcG5: with no wood and time to kill, walk back to the half-chopped oak 1
   assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [-7, 10], 'back at camp');
   // A ten-block leg needs more than the old fixed 45 ticks.
   assert.ok(walks.some(walk => walk.maxTicks >= 100), 'long legs get time to finish');
+});
+
+test('hHr1jk: with enough wood and coal and minutes left before bed, fell the next tree anyway', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(7478, { timeOfDay: 7478, position: { x: -6.5, y: 103, z: -7.5 } });
+  const cells = [];
+  for (let x = -12; x <= 0; x++) {
+    for (let z = -13; z <= -3; z++) cells.push({ x, y: 102, z, b: 'minecraft:grass_block' });
+  }
+  const trunk = [103, 104, 105, 106].map(y => [-4, y, -6]);
+  cells.push(...trunk.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:birch_log' })),
+    { x: -4, y: 106, z: -5, b: 'minecraft:birch_leaves' });
+  let aimed;
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_log', count: 14 },
+      { id: 'minecraft:coal', count: 8 }, { id: 'minecraft:stone_pickaxe', count: 1 }] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-6.5, 103, -7.5],
+    due: 12_500, tried: new Set(['look', 'sapling']), leash: 3 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.equal(job.logs, trunk.length);
 });
