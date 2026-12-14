@@ -344,9 +344,14 @@ async function release(action, uuid, press) {
 }
 
 export function playLikeNoelle(action, uuid, start, profile, helpers) {
-  return withScentTargets([], () => profile === 'day-out'
-    ? dayOut(action, uuid, start, helpers)
-    : playProfile(action, uuid, start, profile, helpers));
+  return withScentTargets([], async () => {
+    // 3paEV7: a player at play with empty hands never runs at an archer. The charge reflex left the zigzag,
+    // dropped eight blocks off the grass into water after a skeleton 11 blocks away, and the player died there.
+    await action('set_reflexes', { chargeRanged: false });
+    return profile === 'day-out'
+      ? dayOut(action, uuid, start, helpers)
+      : playProfile(action, uuid, start, profile, helpers);
+  });
 }
 
 // Always come back to the same patch of grass. Never reset the world or reacquire a dog by name.

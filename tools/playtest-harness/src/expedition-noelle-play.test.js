@@ -12,6 +12,10 @@ function world({ follows = true, leavesStay = false } = {}) {
       return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
     }
     if (name === 'get_inventory') return { slots: [] };
+    if (name === 'set_reflexes') {
+      Object.assign(state.reflexes ??= { autoDefend: true, chargeRanged: true }, args);
+      return state.reflexes;
+    }
     if (name === 'get_blocks') {
       const [cx, y, cz] = args.center;
       const cells = [];
@@ -53,6 +57,22 @@ test('every Noelle profile ends with Mushroom following to the next spot', async
     assert.equal(await playLikeNoelle(action, UUID, [0, 64, 0], profile, helpers), true, profile);
     assert.equal(state.sitting, false, `${profile} leaves Mushroom standing`);
   }
+});
+
+test('3paEV7: stop charging archers before the first zigzag leg, so play never leaves the grass for a skeleton', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [-432, 75, 144];
+  state.player = home;
+  state.dog = [-431, 75, 141];
+  const charging = [];
+  await playLikeNoelle((name, args) => {
+    if (name === 'go_to') charging.push(state.reflexes?.chargeRanged ?? true);
+    return action(name, args);
+  }, UUID, home, 'zigzag-run', helpers);
+  assert.ok(charging.length >= 6);
+  assert.ok(charging.every(on => on === false));
+  assert.equal(state.reflexes.autoDefend, true, 'still hits back at whatever reaches the player');
 });
 
 test('command spam presses ten times and stands Mushroom back up', async () => {
