@@ -17562,6 +17562,24 @@ test('a soil-covered quarry has a dry descending step without undermining camp',
   assert.equal(quarryStep(blocks, start, bed, [[1, 5, 0]]), null);
 });
 
+test('after an empty quarry the stair may pass one block nearer the camp bed (wMBRpt)', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  // The trial's swamp island two stairs down: water north, the bed south at z=70, earlier stairs west.
+  const bed = [11, 63, 70];
+  const cells = [];
+  for (let x = 8; x <= 12; x++) {
+    for (let z = 65; z <= 69; z++) cells.push(cell(x, 59, z), cell(x, 60, z), cell(x, 61, z));
+    for (let z = 66; z <= 69; z++) cells.push(cell(x, 62, z, x === 12 && z < 68 ? 'water' : 'grass_block'));
+    cells.push(cell(x, 62, 65, 'water'));
+  }
+  const terrain = cells.filter(({ x, y, z }) => String([x, y, z]) !== '10,61,67' && String([x, y, z]) !== '9,62,67');
+  const stairs = [[9, 63, 66], [9, 62, 67]];
+  assert.equal(quarryStep(terrain, [10, 61, 67], bed, stairs), null);
+  assert.deepEqual(quarryStep(terrain, [10, 61, 67], bed, stairs, { bedRing: 1 })?.landing, [10, 60, 68]);
+  assert.equal(quarryStep(terrain, [10, 61, 68], bed, [...stairs, [9, 61, 68], [11, 61, 68], [10, 61, 67]],
+    { bedRing: 1 }), null, 'Never dig the block touching the bed');
+});
+
 test('a horizontal arrival still waits for the player to land one block lower', async () => {
   const { settleOnDryStep } = await import('./expedition-home.mjs');
   const landing = [410, 68, 235];

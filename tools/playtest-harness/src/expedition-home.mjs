@@ -8129,7 +8129,10 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (work === 'camp' || (surfaceOnly && work === 'quarry')) break;
     if (stairs.length || work === 'quarry') {
       const descent = stairs.length < 14
-        ? await descendQuarry(action, player, bed, stairs, protectedGround, { wantedBlocks: ore })
+        ? await descendQuarry(action, player, bed, stairs, protectedGround,
+          // wMBRpt: water on one side and the bed's two-block margin on the other ended three stairs
+          // above the rock. After a quarry comes up empty, dig as near as one block from the bed.
+          { wantedBlocks: ore, bedRing: stalledQuarries ? 1 : 2 })
         : 'unavailable';
       if (Array.isArray(descent)) {
         progressing = true;
