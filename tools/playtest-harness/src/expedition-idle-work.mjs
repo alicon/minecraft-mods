@@ -218,14 +218,17 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   // 4Ol0G3: short of wood with a tree a short walk from the bed, walk over and take it.
   // L6jcG5: seven minutes at the bed with no wood, and the half-chopped starter oak 16 blocks away.
   // Any leafy log we can reach from the ground counts, even where the bottom of the trunk is gone.
+  // hHr1jk: the reserve decides what comes first, never whether to stand still. With minutes left before
+  // bed, a player who has enough wood and coal goes on chopping.
   if (gatherSupplies && activity === 'before-bed' && !dog && pose.gameTime + 600 < due) {
     const visit = await findTree();
-    if (visit) return fellTree(visit);
+    if (visit?.short) return fellTree(visit);
     // hlIMKt: five minutes at the bed with coal showing in a ledge 5 blocks away. Go and take it.
     if (!tried.has('coal')) {
       const job = await fetchCoal();
       if (job) return job;
     }
+    if (visit) return fellTree(visit);
   }
   async function fetchCoal() {
     const center = [origin[0], origin[1] - 1, origin[2]];
@@ -295,8 +298,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const stock = await action('get_inventory');
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
         .reduce((sum, item) => sum + item.count, 0);
-      if (carried < woodReserve) return { ...visit, legs, cells: view.cells };
-      break;
+      return { ...visit, legs, cells: view.cells, short: carried < woodReserve };
     }
     tried.add('no-tree');
   }
