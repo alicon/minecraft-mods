@@ -1,4 +1,4 @@
-import { hold } from './expedition-home.mjs';
+import { hold, mineVisible } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
@@ -11,7 +11,9 @@ const tileCenter = ([x, y, z]) => [x + 0.5, y, z + 0.5];
 const adjacentStop = 0.3;
 const pickupTicks = 18;
 const woodReserve = 12;
-const treeWalk = 8;
+const coalReserve = 8;
+const errandWalk = 8;
+const pickaxes = ['minecraft:stone_pickaxe', 'minecraft:wooden_pickaxe', 'minecraft:iron_pickaxe'];
 
 // AgC1wm: a window stops the crosshair, but we can still see outside.
 const isWindow = block => /^minecraft:(?:[a-z_]+_stained_)?glass(?:_pane)?$/.test(block);
@@ -218,13 +220,63 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         && area.cells.some(c => c.x === log.x && c.z === log.z && c.y === log.y - 1 && hasDrySupport(c.b)))
       .flatMap(log => [[1, 0], [-1, 0], [0, 1], [0, -1]]
         .map(([dx, dz]) => ({ log, stance: [log.x + dx, log.y, log.z + dz] })))
-      .filter(({ stance }) => range(tileCenter(stance), anchor) <= treeWalk
+      .filter(({ stance }) => range(tileCenter(stance), anchor) <= errandWalk
         && walkLegs(area.cells, origin, stance) && walkLegs(area.cells, stance, origin))
       .sort((a, b) => range(tileCenter(a.stance), coords(pose)) - range(tileCenter(b.stance), coords(pose)));
     const stock = visit && await action('get_inventory');
     const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
       .reduce((sum, item) => sum + item.count, 0);
     if (visit && carried < woodReserve) return fellTree(visit);
+    // hlIMKt: five minutes at the bed with coal showing in a ledge 5 blocks away. Go and take it.
+    if (!tried.has('coal')) {
+      const job = await fetchCoal();
+      if (job) return job;
+    }
+  }
+  async function fetchCoal() {
+    const center = [origin[0], origin[1] - 1, origin[2]];
+    const view = await action('get_blocks', { center, size: [19, 11, 19], format: 'json' });
+    if (!view?.cells || view.stats?.unloadedChunks) return;
+    tried.add('coal');
+    const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+    const inView = tile => tile.every((axis, i) => Math.abs(axis - center[i]) <= (i === 1 ? 5 : 9));
+    const exposed = view.cells.filter(({ x, y, z, b }) => b === 'minecraft:coal_ore'
+      && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([dx, dy, dz]) => {
+        const side = [x + dx, y + dy, z + dz];
+        return inView(side) && !blocks.has(String(side));
+      }));
+    if (!exposed.length) return;
+    const stock = await action('get_inventory');
+    const pickaxe = pickaxes.find(id => stock?.slots?.some(item => item.id === id));
+    const carried = stock?.slots?.filter(item => /^minecraft:(?:char)?coal$/.test(item.id))
+      .reduce((sum, item) => sum + item.count, 0);
+    if (!pickaxe || carried >= coalReserve) return;
+    const stances = exposed.flatMap(({ x, y, z }) => [-2, -1, 0, 1].flatMap(dy =>
+      [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dz => ({ ore: [x, y, z], stance: [x + dx, y + dy, z + dz] })))))
+      .filter(({ ore, stance: [x, y, z] }) => hasDrySupport(blocks.get(String([x, y - 1, z])) ?? '')
+        && !blocks.has(String([x, y, z])) && !blocks.has(String([x, y + 1, z]))
+        && String([x, y - 1, z]) !== String(ore)
+        && range(tileCenter([x, y, z]), anchor) <= errandWalk)
+      .sort((a, b) => range(a.stance, a.ore) - range(b.stance, b.ore)
+        || range(a.stance, origin) - range(b.stance, origin));
+    for (const { stance } of stances) {
+      const legs = walkLegs(view.cells, origin, stance);
+      if (!legs || !walkLegs(view.cells, stance, origin)) continue;
+      for (const leg of legs) {
+        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) return { job: 'mine-coal', mined: 0 };
+      }
+      await hold(action, pickaxe);
+      // Follow the vein while it keeps showing. The bed's footing stays put.
+      const mined = new Set();
+      for (let swing = 0; swing < coalReserve; swing++) {
+        const here = await action('observe');
+        if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
+        const before = mined.size;
+        await mineVisible(action, anchor.map(Math.floor), mined, new Set(['minecraft:coal_ore']), new Set(['minecraft:coal']));
+        if (mined.size === before) break;
+      }
+      return { job: 'mine-coal', mined: mined.size };
+    }
   }
   async function fellTree({ log: { x, y, z, b }, stance }) {
     tried.add(String([x, y, z]));
