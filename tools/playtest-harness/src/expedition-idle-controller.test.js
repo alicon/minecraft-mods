@@ -1259,3 +1259,52 @@ test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells i
   const [x, , z] = walks.at(-2);
   assert.equal(Math.abs(x + 85) + Math.abs(z + 138), 1, 'chops from beside the trunk');
 });
+
+test('hlIMKt: a player waiting for bed walks down to coal showing near camp and mines it', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(7591, { timeOfDay: 7591, position: { x: -37.5, y: 72, z: -52.6 } });
+  const cells = [{ x: -38, y: 72, z: -51, b: 'minecraft:yellow_bed' }, { x: -33, y: 69, z: -51, b: 'minecraft:coal_ore' }];
+  // Camp at y=72 steps down one block at a time to a floor at y=69 beside the coal.
+  for (let x = -40; x <= -32; x++) {
+    for (let z = -55; z <= -50; z++) {
+      const floor = x <= -36 ? 71 : x === -35 ? 70 : x === -34 ? 69 : 68;
+      cells.push({ x, y: floor, z, b: 'minecraft:grass_block' });
+    }
+  }
+  let coal = 1;
+  let aimed;
+  const walks = [];
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 }, { id: 'minecraft:birch_log', slot: 1, count: 12 },
+        { id: 'minecraft:coal', slot: 2, count: coal }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:coal_ore' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-37.5, 72, -50.5],
+    due: 11_500, tried: new Set(['look', 'sapling']), leash: 5 });
+
+  coal = 8;
+  assert.notEqual((await pulse())?.job, 'mine-coal', 'a stocked player stays by the bed');
+  assert.deepEqual(walks, []);
+  coal = 1;
+  player = pose(7600, { timeOfDay: 7600, position: { x: -37.5, y: 72, z: -52.6 } });
+  assert.deepEqual(await pulse(), { job: 'mine-coal', mined: 1 });
+  assert.deepEqual(broken, ['-33,69,-51']);
+  assert.equal(walks.at(-1)[1], 69, 'ends on the floor beside the coal');
+});
