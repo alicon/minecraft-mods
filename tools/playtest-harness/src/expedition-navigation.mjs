@@ -571,7 +571,7 @@ export function quarryBlock(id, masonry = false) {
 
 export function quarryStep(cells, [x, y, z], bed, walked,
   { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false, preferIron = false,
-    wantedBlocks } = {}) {
+    wantedBlocks, bedRing = 2 } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
   const candidates = [];
@@ -579,7 +579,7 @@ export function quarryStep(cells, [x, y, z], bed, walked,
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
     const tz = z + dz;
-    if ((bed && Math.max(Math.abs(tx - bed[0]), Math.abs(tz - bed[2])) <= 2)
+    if ((bed && Math.max(Math.abs(tx - bed[0]), Math.abs(tz - bed[2])) <= bedRing)
         || walked.some(([px, , pz]) => px === tx && pz === tz)) continue;
     for (const drop of drops) {
       const landing = [tx, y - drop, tz];
