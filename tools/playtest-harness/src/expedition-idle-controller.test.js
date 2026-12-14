@@ -1306,6 +1306,53 @@ test('hlIMKt: a player waiting for bed walks down to coal showing near camp and 
   assert.equal(walks.at(-1)[1], 69, 'ends on the floor beside the coal');
 });
 
+test('UUNiQu: with one cobblestone, no coal and no tree, mine the stone showing below camp instead of staring at the sky', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(4555, { timeOfDay: 4555, position: { x: 192.71, y: 71, z: 199.66 } });
+  const cells = [{ x: 192, y: 71, z: 200, b: 'minecraft:yellow_bed' }];
+  // The camp steps down one block at a time to the quarry floor beside the stone.
+  for (let x = 190; x <= 198; x++) {
+    for (let z = 198; z <= 201; z++) {
+      cells.push({ x, y: x <= 194 ? 70 : x === 195 ? 69 : x === 196 ? 68 : 67, z, b: 'minecraft:grass_block' });
+    }
+  }
+  cells.push({ x: 199, y: 68, z: 199, b: 'minecraft:stone' });
+  let cobblestone = 64;
+  let aimed;
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 },
+        { id: 'minecraft:cobblestone', slot: 1, count: cobblestone }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const tried = new Set(['look', 'sapling']);
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [192.5, 71, 200.5],
+    due: 12_542, tried, leash: 4.5 });
+
+  assert.notEqual((await pulse())?.job, 'mine-stone', 'a full stack is enough');
+  cobblestone = 1;
+  tried.delete('stone');
+  player = pose(4600, { timeOfDay: 4600, position: { x: 192.71, y: 71, z: 199.66 } });
+  assert.deepEqual(await pulse(), { job: 'mine-stone', mined: 1 });
+  assert.deepEqual(broken, ['199,68,199']);
+  assert.ok(!tried.has('stone'), 'free to go back for more');
+});
+
 test('L6jcG5: with no wood and time to kill, walk back to the half-chopped oak 16 blocks away', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   let player = pose(4200, { timeOfDay: 4200, position: { x: -6.5, y: 88, z: 10.5 } });
