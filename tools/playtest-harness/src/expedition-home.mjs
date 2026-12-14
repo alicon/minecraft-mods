@@ -1668,6 +1668,15 @@ export function isCloseCreeper(threat) {
   return threat.type === 'minecraft:creeper' && threat.distance <= CLOSE_CREEPER_RANGE;
 }
 
+// gAfiOk: a creeper walked from 8 blocks to 2.7 in plain sight while the player cut a step, then blew them up.
+// Back off before walking past a close creeper, and before digging with one in view. A creeper the player cannot
+// see may be behind the rock being worked, so only a seen or hissing one stops the dig.
+export function creeperInTheWay(name, player) {
+  if (name === 'go_to') return Boolean(player?.threats?.some(isCloseCreeper));
+  return name === 'break_block' && Boolean(player?.threats?.some(threat =>
+    isCloseCreeper(threat) && (threat.lineOfSight === true || threat.hissing)));
+}
+
 export async function retreatFromCloseCreeper(action, player, destination) {
   const threats = player.threats?.filter(isCloseCreeper);
   return Boolean(threats?.length) && retreatFromNearbyMob(action, { ...player, threats }, [], new Set(),

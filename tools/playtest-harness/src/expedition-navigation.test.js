@@ -21904,3 +21904,21 @@ test('jh5wzC: go back to the other flock once the sheep in view are gone', async
   await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report),
     error => error === remembered);
 });
+
+test('gAfiOk: back off from a creeper in view before cutting the next block', async () => {
+  const { creeperInTheWay, retreatFromCloseCreeper } = await import('./expedition-home.mjs');
+  const threat = { id: 4783, type: 'minecraft:creeper', distance: 2.7, lineOfSight: true, hissing: true };
+  const player = { onGround: true, health: 20, position: { x: 121.3, y: 63, z: 182.5 }, threats: [threat] };
+  assert.equal(creeperInTheWay('break_block', player), true);
+  assert.equal(creeperInTheWay('break_block', { threats: [{ ...threat, distance: 8.1 }] }), false);
+  assert.equal(creeperInTheWay('break_block', { threats: [{ ...threat, lineOfSight: false, hissing: false }] }), false,
+    'keep digging with the creeper behind the rock');
+  assert.equal(creeperInTheWay('go_to', { threats: [{ ...threat, lineOfSight: false, hissing: false }] }), true);
+  assert.equal(creeperInTheWay('look', player), false);
+  const calls = [];
+  await retreatFromCloseCreeper(async name => {
+    calls.push(name);
+    return name === 'get_entities' ? { entities: [{ ...threat, hostile: true, pos: [118.6, 63, 182.5] }] } : null;
+  }, player);
+  assert.ok(calls.includes('get_entities'), 'the dig gives way to a retreat');
+});
