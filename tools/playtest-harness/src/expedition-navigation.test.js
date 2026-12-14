@@ -22038,3 +22038,27 @@ test('a sheep scout leaves a searched patch instead of turning back to grass ins
   const out = ([x, , z]) => Math.hypot(x - centre[0], z - centre[1]);
   assert.ok(out(route.at(-1)) > out(start) + 5, `route ended at ${route.at(-1)}`);
 });
+
+test('a far tree filling the scan cap does not hide the trunk underfoot (TpuVVE)', async () => {
+  const { harvestReachableLog } = await import('./expedition-home.mjs');
+  const underfoot = [-18, 71, -47];
+  const farTree = Array.from({ length: 8 }, (_, level) => [-19, 67 + level, -52]);
+  let stock = 0;
+  const broken = [];
+  const action = async (name, args) => {
+    const position = { x: -17.64, y: 72, z: -46.7 };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position,
+      crosshair: { type: 'block', pos: underfoot, block: 'minecraft:spruce_log' } };
+    // The bridge fills its cap in chunk order: the far tree's chunk comes first.
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:spruce_log',
+      positions: args.radius <= 6 ? [...farTree, underfoot] : farTree, truncated: args.radius > 6 }] };
+    if (name === 'get_inventory') return { slots: stock ? [{ id: 'minecraft:spruce_log', count: stock }] : [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') return args.pos.join() === underfoot.join() ? { arrived: true }
+      : { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+    if (name === 'break_block') { broken.push(args.pos); stock++; return { broken: true }; }
+    return {};
+  };
+  assert.equal(await harvestReachableLog(action, undefined, undefined, { attempts: 1 }), 'minecraft:spruce_log');
+  assert.deepEqual(broken, [underfoot]);
+});
