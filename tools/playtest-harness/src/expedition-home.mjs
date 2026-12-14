@@ -2740,6 +2740,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let dyeTarget;
   const checkedVillages = [];
   let sighting;
+  let otherFlock;
   let shelterSteps = 0;
   let stalls = 0;
   let walksWithoutTarget = 0;
@@ -2980,6 +2981,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const sheep = await nextSheep();
     if (sheep) sighting = sheep.distance > LIVESTOCK_HUNT_RANGE
       ? { pos: sheep.pos, best: sheep.distance, expires: round + SCOUT_SIGHTING_ROUNDS } : undefined;
+    // jh5wzC: while hunting one sheep, three more showed 73 blocks off. They left
+    // client range six seconds later. Remember one flock apart from this one.
+    if (sheep) {
+      const apart = entity => Math.hypot(...entity.pos.map((value, axis) => value - sheep.pos[axis])) >= NEARBY_FLOCK_RANGE;
+      if (otherFlock && !apart({ pos: otherFlock })) otherFlock = undefined;
+      otherFlock = nearby.entities.find(entity => apart(entity) && canPursue(entity, 8))?.pos ?? otherFlock;
+    }
     let target = sheep;
     const lookForFood = !meal && player.food <= 15;
     const entities = (await action('get_entities', lookForFood
@@ -3169,6 +3177,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     // A flock can leave the next scan while the player crosses a ridge. Its
     // last position can guide dry walking, but only a fresh entity can be hunted.
+    // jh5wzC: with no sheep in view or left to follow, go back to the other flock once.
+    if (otherFlock && !target && !lastRetreat && !(sighting?.expires >= round
+        && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE)) {
+      sighting = { remembered: true, pos: otherFlock, expires: round + SCOUT_SIGHTING_ROUNDS,
+        best: Math.hypot(...tile.map((axis, index) => axis - otherFlock[index])) };
+      otherFlock = undefined;
+    }
     // kaPVbP: a villager is a clue to nearby beds. Check that neighborhood once
     // using the same dry approach and progress limit as a lost flock.
     if (craft && !target && !lastRetreat && !(sighting?.expires >= round)) {
@@ -3185,6 +3200,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE
       ? sighting.pos : undefined;
     const next = lastSeen && sighting.village ? 'Spotted a villager. Looking for a bed near the houses.'
+      : lastSeen && sighting.remembered ? 'Heading back toward the other sheep I saw.'
       : lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
       : target === sheep ? 'No sheep nearby. Looking for open grassland.'
       : dyeSource === target ? 'Looking for dye to make the wool match.'

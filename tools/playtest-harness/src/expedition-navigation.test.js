@@ -21861,3 +21861,28 @@ test('a player who slipped under the quarry stairs builds back up to them (wsco4
   await leaveQuarry(action, [stair]);
   assert.deepEqual(at, stair);
 });
+
+test('jh5wzC: go back to the other flock once the sheep in view are gone', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const near = { id: 221, type: 'minecraft:sheep', pos: [-93.5, 113, 4.28], distance: 10 };
+  const other = { id: 1020, type: 'minecraft:sheep', pos: [-104, 111, 75], distance: 76 };
+  const remembered = new Error('Heading for the remembered flock');
+  let scans = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19,
+        position: scans ? { x: -94, y: 113, z: 4 } : { x: -88, y: 106, z: 0 } };
+      case 'get_entities':
+        if (args.type !== 'sheep') return { entities: [] };
+        return { entities: scans++ === 0 ? [near, other] : [] };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const report = message => {
+    if (message === 'Heading back toward the other sheep I saw.') throw remembered;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report),
+    error => error === remembered);
+});
