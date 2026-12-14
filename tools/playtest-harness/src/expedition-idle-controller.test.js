@@ -1353,6 +1353,43 @@ test('UUNiQu: with one cobblestone, no coal and no tree, mine the stone showing 
   assert.ok(!tried.has('stone'), 'free to go back for more');
 });
 
+test('0OeSns: walk back down a stair that keeps turning to mine the quarry 6 blocks from the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(6268, { timeOfDay: 6268, position: { x: -42.48, y: 82, z: -76.5 } });
+  // The only way from camp to the stone turns at every other block and drops four.
+  const stair = [[-43, 82, -77], [-43, 82, -78], [-42, 81, -78], [-42, 81, -79], [-41, 80, -79],
+    [-41, 80, -80], [-40, 79, -80], [-40, 79, -79], [-39, 78, -79]];
+  const cells = stair.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' }));
+  const stone = [-39, 78, -81];
+  cells.push({ x: stone[0], y: stone[1], z: stone[2], b: 'minecraft:stone' });
+  const walked = [];
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      walked.push(args.pos);
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    return { broken: true };
+  };
+
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-42.48, 82, -76.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 3 });
+  assert.equal(job?.job, 'mine-stone');
+  assert.ok(walked.length > 4, 'the walk has more than four straight legs');
+});
+
 test('L6jcG5: with no wood and time to kill, walk back to the half-chopped oak 16 blocks away', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   let player = pose(4200, { timeOfDay: 4200, position: { x: -6.5, y: 88, z: 10.5 } });

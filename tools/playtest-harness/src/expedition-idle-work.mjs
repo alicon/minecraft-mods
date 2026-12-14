@@ -50,12 +50,15 @@ export function safeIdleWork(pose) {
     && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10);
 }
 
-/** The straight legs of a short dry walk, or nothing if it takes more than a few. Leaves can be broken. */
+/** The straight legs of a short dry walk, however often it turns. Leaves can be broken. */
 function walkLegs(area, from, to) {
   const cells = area.filter(cell => !cell.b.endsWith('_leaves'));
   const legs = [];
   for (let here = from; String(here) !== String(to); legs.push(here)) {
-    here = legs.length < 4 && dryWaypoint(cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1 });
+    // 0OeSns: five minutes at the bed with the quarry just dug 6 blocks away, because the stair back to it
+    // turned more than three times. The errand's distance limits the walk; the turns don't.
+    // Twelve matches the steps dryWaypoint searches.
+    here = legs.length < 12 && dryWaypoint(cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1 });
     if (!here) return;
   }
   return legs;
