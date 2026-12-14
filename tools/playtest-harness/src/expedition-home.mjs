@@ -3527,6 +3527,16 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     .filter(({ pos }) => withinCamp(pos))
     .sort((a, b) => Math.hypot(a.pos[0] + 0.5 - x, a.pos[1] + 0.5 - y - 1.62, a.pos[2] + 0.5 - z)
       - Math.hypot(b.pos[0] + 0.5 - x, b.pos[1] + 0.5 - y - 1.62, b.pos[2] + 0.5 - z));
+  // TpuVVE: a capped scan lists logs in chunk order, so a far tree can crowd out the
+  // trunk underfoot. When the scan is cut short, look within reach first.
+  const scanCandidates = async position => {
+    const view = await action('scan_blocks', scan);
+    if (view.matches.some(match => match.truncated)) {
+      const near = candidatesFrom(await action('scan_blocks', { ...scan, radius: 6, max: 192 }), position);
+      if (near.length) return near;
+    }
+    return candidatesFrom(view, position);
+  };
   // WCnzwB: hand an exposed camp back to the caller before starting an optional wood run.
   const start = await action('observe');
   if (camp && start.threats?.some(isImmediateShelterThreat)) return;
@@ -3535,13 +3545,13 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     && Math.abs(timberSite[1] - initial.y) <= 10 ? timberSite : undefined;
   const maxScouting = knobs.maxScouting;
   const searchLimit = timberSite ? maxScouting : knobs.searchLimit;
-  let candidates = candidatesFrom(await action('scan_blocks', scan), initial);
+  let candidates = await scanCandidates(initial);
   let scouting = 0;
   let distantTree;
   for (let attempt = 0; attempt < knobs.attempts; attempt++) {
     while (!candidates.length) {
       let player = await action('observe');
-      candidates = candidatesFrom(await action('scan_blocks', scan), player.position);
+      candidates = await scanCandidates(player.position);
       if (candidates.length) break;
       if (player.inWorld && player.onGround && !player.dead && !player.inWater && player.health >= 8
           && !player.threats?.some(threat => threat.distance <= 6)) {
