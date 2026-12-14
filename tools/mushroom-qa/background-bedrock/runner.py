@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -472,6 +473,10 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        if sys.platform == "darwin":
+            # An idle Mac sleeps mid-check and drops the worker's SSH session.
+            # The assertion ends with this process.
+            subprocess.Popen(["/usr/bin/caffeinate", "-is", "-w", str(os.getpid())])
         tick(home)
 
 

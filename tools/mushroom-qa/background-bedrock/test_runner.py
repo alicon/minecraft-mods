@@ -1,5 +1,6 @@
 from hashlib import sha256
 import json
+import os
 from collections import Counter
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -15,6 +16,7 @@ from zipfile import ZipFile
 import gameplay
 from install import REPO, stage_gameplay_tools
 import rejoin
+import runner
 from runner import CASES, LABEL, MIXED, MIXED_CASES, play_reason, read_json, tick, verified_play, write_json
 
 FEED = dict(healthBefore=14, healthAfter=17, maxHealth=20, treatsBefore=2, treatsAfter=1, orderedSit=False)
@@ -589,6 +591,19 @@ class BackgroundBedrockTest(unittest.TestCase):
         self.assertFalse(verified_observation("survival-feed", {**valid, "endTick": 99}))
         full = {**valid, "healthBefore": 20, "healthAfter": 20, "startedFullHealth": True}
         self.assertTrue(verified_observation("survival-feed", full))
+
+
+class MacStaysAwake(unittest.TestCase):
+    def test_a_check_holds_off_sleep_until_the_runner_exits(self):
+        held = []
+        with TemporaryDirectory() as home, \
+                patch.object(runner, "__file__", str(Path(home) / "runner.py")), \
+                patch.object(runner.sys, "platform", "darwin"), \
+                patch.object(runner.subprocess, "Popen", side_effect=lambda command: held.append(command)), \
+                patch.object(runner, "tick", side_effect=lambda _: self.assertTrue(held)) as ran:
+            runner.main()
+        ran.assert_called_once()
+        self.assertEqual(held, [["/usr/bin/caffeinate", "-is", "-w", str(os.getpid())]])
 
 
 class PairedRejoin(unittest.TestCase):
