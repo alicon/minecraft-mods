@@ -479,11 +479,13 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   const safeFooting = owner => owner?.onGround && !owner.inWater && owner.health >= 16
     && !owner.threats?.some(threat => threat.distance <= 12);
   // Yscn6V: restore the empty hand after other actions, then keep it through the aimed Use.
-  const useCampCue = id => withControllerWheel('finish Mushroom’s camp cue', async () => {
+  const useCampCue = (id, options) => withControllerWheel('finish Mushroom’s camp cue', async () => {
     await selectEmptyHand(action);
     const owner = await action('observe');
     if (!safeFooting(owner) || owner.mainHand?.count || owner.crosshair?.id !== id) return;
-    return Boolean((await action('interact_entity', { entityId: id }))?.success);
+    const used = await action('interact_entity', { entityId: id }, options);
+    if (options?.stayPut && ['blocked', 'out_of_range'].includes(used?.status)) return;
+    return Boolean(used?.success);
   });
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 10 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health >= 9);
@@ -649,7 +651,9 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       if (!waiting || waiting.distance < 2.27 || waiting.distance > 3.2) continue;
       await verify('waiting-at-distance');
       // SF0IIN: call from the clear stance as soon as the crosshair confirms Mushroom.
-      const recalled = await useCampCue(dog.id);
+      // IDRUl8: call him from here or try the next stance. Stepping in to clear a block edge
+      // left the player 1 block from Mushroom, who then had nowhere to follow.
+      const recalled = await useCampCue(dog.id, { stayPut: true });
       if (recalled === undefined) continue;
       exercisedRecall = true;
       assert.ok(recalled, 'Mushroom did not accept the stay or recall interaction');
