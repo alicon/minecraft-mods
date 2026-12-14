@@ -5418,6 +5418,20 @@ export async function adoptAtNight(action, camp, craft,
           if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && quarryCraftingSupplies(stock).planksNeeded
               && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) continue;
         }
+        // Z7L3qH: a zombie hit (8 HP) ended the daylight quarry after two seconds, and the healed player
+        // stood by the bed for nine minutes, then ran out of time making the same stone kit after sleeping.
+        // A chore cut short by harm gets another turn once the player has recovered.
+        if (!door && camp.table && craft && prepareStoneKit && !fallen && daylight < CAMP_DEPARTURE_CUTOFF
+            && !idleJobs.has('stone-kit')) {
+          const stock = await action('get_inventory');
+          if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE))
+              && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE))) {
+            idleJobs.add('stone-kit');
+            await earnStoneKit(action, craft, camp, { beforeNight: true });
+            if ((await action('observe'))?.health < 14) idleJobs.delete('stone-kit');
+            continue;
+          }
+        }
         action.reportStationary?.('before-bed', player.gameTime);
       }
     }
