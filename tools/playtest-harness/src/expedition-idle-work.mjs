@@ -17,8 +17,11 @@ const coalErrand = { tag: 'coal', ore: 'minecraft:coal_ore', drop: /^minecraft:(
 // UUNiQu: seven minutes staring at the sky with a stone pickaxe, one cobblestone and no tree or coal to take.
 // With wood and coal seen to, a waiting player with a pickaxe mines the stone showing near camp.
 const stoneErrand = { tag: 'stone', ore: 'minecraft:stone', drop: /^minecraft:cobblestone$/, reserve: stoneReserve, job: 'mine-stone' };
-const errandWalk = 8;
-const woodWalk = 20;
+// C5ukyA: three and a half minutes at the bed with no wood, an oak 22 blocks off and the quarry stone 10 away,
+// both just past the walking limits. With time to kill a player walks as far for any supply.
+const supplyWalk = 32;
+const supplyView = [2 * supplyWalk + 1, 11, 2 * supplyWalk + 1];
+const stanceTries = 32;
 const groundReach = 4;
 const pickaxes = ['minecraft:stone_pickaxe', 'minecraft:wooden_pickaxe', 'minecraft:iron_pickaxe'];
 
@@ -258,11 +261,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   async function fetchOre({ tag, ore: wanted, drop, reserve, job }) {
     const center = [origin[0], origin[1] - 1, origin[2]];
-    const view = await action('get_blocks', { center, size: [19, 11, 19], format: 'json' });
+    const view = await action('get_blocks', { center, size: supplyView, format: 'json' });
     if (!view?.cells || view.stats?.unloadedChunks) return;
     tried.add(tag);
     const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
-    const inView = tile => tile.every((axis, i) => Math.abs(axis - center[i]) <= (i === 1 ? 5 : 9));
+    const inView = tile => tile.every((axis, i) => Math.abs(axis - center[i]) <= (i === 1 ? 5 : supplyWalk));
     const exposed = view.cells.filter(({ x, y, z, b }) => b === wanted
       && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([dx, dy, dz]) => {
         const side = [x + dx, y + dy, z + dz];
@@ -279,10 +282,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .filter(({ ore, stance: [x, y, z] }) => hasDrySupport(blocks.get(String([x, y - 1, z])) ?? '')
         && !blocks.has(String([x, y, z])) && !blocks.has(String([x, y + 1, z]))
         && String([x, y - 1, z]) !== String(ore)
-        && range(tileCenter([x, y, z]), anchor) <= errandWalk)
+        && range(tileCenter([x, y, z]), anchor) <= supplyWalk)
       .sort((a, b) => range(a.stance, a.ore) - range(b.stance, b.ore)
         || range(a.stance, origin) - range(b.stance, origin));
-    for (const { stance } of stances) {
+    // Each spot with no way there costs a path search, so try a few dozen.
+    const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
+    for (const stance of [...spots.values()].slice(0, stanceTries)) {
       const legs = walkLegs(view.cells, origin, stance);
       if (!legs || !walkLegs(view.cells, stance, origin)) continue;
       for (const leg of legs) {
@@ -306,7 +311,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   async function findTree() {
     if (tried.has('no-tree')) return;
-    const view = await action('get_blocks', { center: [origin[0], origin[1] + 3, origin[2]], size: [41, 11, 41], format: 'json' });
+    const view = await action('get_blocks', { center: [origin[0], origin[1] + 3, origin[2]], size: supplyView, format: 'json' });
     if (!view?.cells || view.stats?.unloadedChunks) return;
     const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
     const clearBelow = ({ x, y, z }) => Array.from({ length: y - origin[1] }, (_, i) => blocks.get(String([x, origin[1] + i, z])))
@@ -316,7 +321,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         && hasDrySupport(blocks.get(String([log.x, origin[1] - 1, log.z])) ?? ''))
       .flatMap(log => [[1, 0], [-1, 0], [0, 1], [0, -1]]
         .map(([dx, dz]) => ({ log, stance: [log.x + dx, origin[1], log.z + dz] })))
-      .filter(({ stance }) => range(tileCenter(stance), anchor) <= woodWalk)
+      .filter(({ stance }) => range(tileCenter(stance), anchor) <= supplyWalk)
       .map(visit => ({ ...visit, targets: reachableFrom(view.cells, visit) }))
       // Stand where the most of the tree is in reach, then take the shorter walk.
       .sort((a, b) => b.targets.length - a.targets.length

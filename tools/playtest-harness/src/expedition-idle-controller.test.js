@@ -1565,3 +1565,40 @@ test('MwHXbC: a hidden zombie past seven blocks does not stop work beside the be
   assert.equal(safeIdleWork(near(8.1, true)), false);
   assert.equal(safeIdleWork(near(7, false)), false);
 });
+
+test('C5ukyA: with no wood and three minutes to kill, walk to the oak 22 blocks from the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(8309, { timeOfDay: 8309, position: { x: -33.5, y: 70, z: 166.5 } });
+  const cells = [{ x: -35, y: 70, z: 166, b: 'minecraft:white_bed' }];
+  for (let x = -38; x <= -30; x++) {
+    for (let z = 140; z <= 169; z++) cells.push({ x, y: 69, z, b: 'minecraft:grass_block' });
+  }
+  const trunk = [70, 71, 72, 73, 74, 75].map(y => [-33, y, 144]);
+  cells.push(...trunk.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:oak_log' })),
+    { x: -33, y: 76, z: 144, b: 'minecraft:oak_leaves' });
+  let aimed;
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(cell => Math.abs(cell.x - args.center[0]) <= (args.size[0] - 1) / 2
+        && Math.abs(cell.z - args.center[2]) <= (args.size[2] - 1) / 2 && !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stick', count: 1 }] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-33.5, 70, 166.5],
+    due: 12_542, tried: new Set(['look', 'sapling']), leash: 4.5 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.ok(job.logs >= 4, `felled ${job.logs}`);
+  assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [-34, 166], 'back at camp');
+});
