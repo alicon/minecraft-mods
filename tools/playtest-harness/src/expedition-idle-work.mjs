@@ -296,7 +296,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       await hold(action, pickaxe);
       // Follow the vein while it keeps showing. The bed's footing stays put.
       const mined = new Set();
-      for (let swing = 0; swing < coalReserve; swing++) {
+      // TlaVkg: stopping after 8 blocks sent the player 23 blocks home between every 8 stone.
+      // Take what you walked out for before walking back.
+      for (let swing = 0; swing < reserve - carried; swing++) {
         const here = await action('observe');
         if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
         const before = mined.size;
