@@ -1389,3 +1389,28 @@ test('day out cannot count a running game with no reachable circle points', asyn
   assert.equal(games, 3);
   assert.equal(state.pets, 1);
 });
+
+test('the meadow pond holds its water (uTgeqi)', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../mods/mushroom-the-yorkie/src/'
+    + 'versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionNoellePlayClientScenario.java'), 'utf8');
+  // Replay the fixture's fills in order. Heights are relative to home, so the one meadow layer is y=-1.
+  const fills = [...source.matchAll(
+    /betweenClosed\(home\.offset\(([-\d, ]+)\), home\.offset\(([-\d, ]+)\)\)\) \{\s*level\.setBlockAndUpdate\(pos, Blocks\.(\w+)/g)];
+  const blocks = new Map();
+  for (const [, from, to, block] of fills) {
+    const [a, b] = [from, to].map(text => text.split(',').map(Number));
+    for (let x = a[0]; x <= b[0]; x++) {
+      for (let y = a[1]; y <= b[1]; y++) {
+        for (let z = a[2]; z <= b[2]; z++) blocks.set(`${x},${y},${z}`, block);
+      }
+    }
+  }
+  const water = [...blocks].filter(([, block]) => block === 'WATER').map(([key]) => key.split(',').map(Number));
+  assert.equal(water.length, 7 * 7 * 2);
+  for (const [x, y, z] of water) {
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+      const key = `${x + dx},${y + dy},${z + dz}`;
+      assert.ok(blocks.has(key) || y + dy === -1, `water at ${x},${y},${z} leaks to ${key}`);
+    }
+  }
+});
