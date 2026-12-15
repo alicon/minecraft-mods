@@ -5476,6 +5476,14 @@ export async function adoptAtNight(action, camp, craft,
           }
           if (PREPARED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
         }
+        // 60MSsz: a desert field camp stood idle for six daylight minutes with nothing for Mushroom to eat, then the
+        // morning rabbit chase ran out of tries. A player who has no dog food uses the daylight to find some.
+        if (!door && !fallen && !priorDog && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('dog-meal')
+            && !dogMealCount(await action('get_inventory'))) {
+          idleJobs.add('dog-meal');
+          await forageExpeditionMeal(action, { camp: bed, maxAttempts: 28 });
+          continue;
+        }
         // 3hE218: use a spare torch to light an unlit field camp while daylight is safe.
         if (!door && daylight < FIELD_CAMP_WORK_END && safeToLightShelter(player) && !idleJobs.has('camp-light')) {
           idleJobs.add('camp-light');

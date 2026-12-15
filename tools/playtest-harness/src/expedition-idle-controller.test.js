@@ -1116,7 +1116,8 @@ test('iTfLsi: finish a reachable birch above a dry pickup lane while waiting for
   const action = async (name, args) => {
     if (name === 'observe') return { ...player, crosshair: { pos: aim } };
     if (name === 'get_blocks') return { cells };
-    if (name === 'get_inventory') return { slots: [] };
+    // 60MSsz: with no dog food the wait goes to finding some first, so this player carries a meal.
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:mutton', count: 1, slot: 0 }] };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'look') return void (aim = args.at);
     assert.equal(name, 'break_block');
