@@ -1,0 +1,10 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java b/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
+index cba73b2..c6f1d5d 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
+@@ -107,0 +108,5 @@ public final class GetEntitiesTool implements McpTool {
++				// xntPl7: a bed needs three matching wool, so report which color each sheep carries.
++				if (e instanceof net.minecraft.world.entity.animal.sheep.Sheep sheep) {
++					o.addProperty("color", sheep.getColor().getSerializedName());
++					o.addProperty("sheared", sheep.isSheared());
++				}
