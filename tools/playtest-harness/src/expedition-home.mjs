@@ -8029,7 +8029,7 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     const next = [here[0] + lean[0], here[1] + climb, here[2] + lean[1]];
     // Check the whole cut, including the ceiling above a possible level crossing.
     const volume = await action('get_blocks', { center: [next[0], next[1] - 1, next[2]],
-      size: [3, climb < 0 ? 9 : 7, 3], format: 'json' });
+      size: [3, climb < 0 ? 11 : 7, 3], format: 'json' });
     if (!volume?.cells || volume.stats?.unloadedChunks) return null;
     const footing = () => volume.cells.find(cell => cell.x === next[0] && cell.y === next[1] - 1 && cell.z === next[2])?.b;
     const missingStep = climb < 0 && !hasStrongholdSupport(footing());
@@ -8061,7 +8061,11 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       continue;
     }
     // VOjK6p: breaking the block underfoot starts the fall before the walker can refuse a drop.
-    if (climb < 0 && missingStep) return null;
+    // SsRrVX: Mushroom stood 7 blocks straight below a one-block grass roof over a hollow and the run stopped. A healthy
+    // player directly over a dog within a short drop breaks the roof and drops in (about 4 hearts' worth at most).
+    const dropToDog = Math.floor(player.position.y) - Math.floor(dog.pos[1]);
+    const shortDrop = !lean.some(Boolean) && dropToDog <= 7 && player.onGround && !player.onFire && player.health >= 14;
+    if (climb < 0 && missingStep && !shortDrop) return null;
     await wallOffLavaDrops(action, volume, placed, here, next);
     let clear = [[...next], [next[0], next[1] + 1, next[2]]];
     const pillar = climb > 0 && !lean.some(Boolean);

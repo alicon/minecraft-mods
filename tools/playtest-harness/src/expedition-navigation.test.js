@@ -22248,3 +22248,22 @@ test('hGD09R: sunproof hostiles within 24 blocks keep the dugout roof closed at 
   };
   assert.deepEqual((await sunproofHostilesNear(action)).map(entity => entity.id), [5046]);
 });
+
+test('SsRrVX: break the grass roof and drop in when Mushroom is 7 blocks straight below', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const events = [];
+  const cells = [cell(-299, 72, -106, 'grass_block')];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: -298.5, y: 73, z: -105.5 } };
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': return { slots: [] };
+      case 'break_block': events.push(['cut', args.pos]); return { broken: true };
+      case 'go_to': events.push(['walk', args.pos]); return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await tunnelTowardCompanion(action, async () => ({ pos: [-298.5, 66, -105.5], distance: 7 }), 1);
+  assert.deepEqual(events[0], ['cut', [-299, 72, -106]]);
+});
