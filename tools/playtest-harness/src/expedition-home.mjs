@@ -221,6 +221,19 @@ export function woolColor(inventory) {
   return [...colors].find(color => count(inventory, `minecraft:${color}_wool`) >= 3);
 }
 
+// xntPl7: with 2 white wool carried, the nearest sheep was gray and left no bed to craft.
+// Hunt the color already carried most; take another sheep only when none is in reach.
+export function pickWoolSheep(inventory, sheep) {
+  const woolly = sheep.filter(entity => !entity.sheared);
+  const carried = inventory.slots.map(({ id }) => WOOL.exec(id)?.[1]).filter(Boolean)
+    .sort((a, b) => count(inventory, `minecraft:${b}_wool`) - count(inventory, `minecraft:${a}_wool`));
+  for (const color of carried) {
+    const match = woolly.find(entity => entity.color === color);
+    if (match) return match;
+  }
+  return woolly[0];
+}
+
 function availableDye(inventory, color) {
   // EICe7L: count the dye each ingredient yields when choosing how to finish a bed.
   return count(inventory, `minecraft:${color}_dye`)
@@ -2977,7 +2990,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     let nearby;
     const nextSheep = async () => {
       nearby ??= await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
-      return nearby.entities.find(entity => canPursue(entity, 8));
+      return pickWoolSheep(inventory, nearby.entities.filter(entity => canPursue(entity, 8)));
     };
     if (player.dimension === 'minecraft:overworld' && player.onGround
         && player.timeOfDay >= FIELD_CAMP_WORK_END && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
