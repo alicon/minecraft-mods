@@ -12576,6 +12576,49 @@ test('quarry exit clears verified headroom when the blocked direct path keeps un
   assert.equal(blocked, 1);
 });
 
+test('quarry exit digs out the ceiling over a placed one-block step that go_to calls blocked at feet (YBa95H)', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const here = [-6, 71, 159];
+  const exit = [-6, 72, 158];
+  const ceiling = [-6, 73, 159];
+  let cells = [
+    cell(-6, 70, 159, 'stone'), cell(-6, 70, 158, 'stone'), cell(-6, 71, 158, 'dirt'),
+    cell(-7, 71, 159, 'stone'), cell(-5, 71, 159, 'stone'), cell(-6, 71, 160, 'stone'),
+    cell(-7, 72, 159, 'air'), cell(-5, 72, 159, 'coal_ore'), cell(-6, 72, 160, 'stone'),
+    cell(...ceiling, 'dirt'), cell(-6, 73, 160, 'dirt'), cell(-7, 73, 159, 'dirt'),
+  ];
+  let current = here;
+  let aim;
+  let tries = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const at = current === exit ? exit : [current[0] + 0.5, current[1], current[2] + 0.3];
+        return { inWorld: true, onGround: true, health: 20, position: { x: at[0], y: at[1], z: at[2] },
+          crosshair: aim ? { pos: aim, block: 'minecraft:dirt' } : null };
+      }
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, ceiling);
+        cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(ceiling));
+        return { broken: true };
+      case 'go_to':
+        if (cells.some(({ x, y, z }) => String([x, y, z]) === String(ceiling))) {
+          tries++;
+          return { arrived: false, reason: 'blocked by minecraft:dirt at -6,71,158 (feet); break it or go around' };
+        }
+        current = args.pos;
+        return { arrived: true, position: { x: -5.5, y: 72, z: 158.5 } };
+      default: return {};
+    }
+  };
+  assert.ok(await climbQuarry(action, exit));
+  assert.ok(tries >= 1 && tries < 4);
+  assert.equal(cells.some(({ x, y, z }) => String([x, y, z]) === String(ceiling)), false);
+});
+
 for (const [description, connected, surfaceY] of [
   ['climbs from the bank along connected dry ground', true],
   ['holds at a bank disconnected from the old stairs', false],
