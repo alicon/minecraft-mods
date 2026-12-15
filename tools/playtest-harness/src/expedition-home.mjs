@@ -6279,6 +6279,12 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
     if (!player?.inWorld || player.dead || player.health < 8) return false;
     if (player.inWater || player.onGround === false) continue;
     if (attempt < 2 && await raiseQuarryStance(action, player, pos)) continue;
+    // YBa95H: a placed dirt step one block up sat under a dirt ceiling over the player's own cell, so the
+    // jump could not clear it and go_to said "blocked ... (feet)" eight times. A player digs out the ceiling.
+    if (!clearedDetourHeadroom && result?.reason?.includes(' (feet)') && await clearDetourHeadroom(player)) {
+      clearedDetourHeadroom = true;
+      continue;
+    }
     if (result?.arrived && player.position.y < pos[1]) {
       const volume = await action('get_blocks', { center: pos, size: [5, 7, 5], format: 'json' });
       // hwCNPu: rebuild a missing stair or take another exit instead of walking back into the hole.
