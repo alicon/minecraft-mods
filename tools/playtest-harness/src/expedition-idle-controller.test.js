@@ -1677,3 +1677,41 @@ test('6VjjzM: mine the coal showing in the quarry 6 blocks below camp instead of
     due: 12_542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 });
   assert.deepEqual(job, { job: 'mine-coal', mined: 1 });
 });
+
+test('UQ2bi8: with minutes to kill, walk down the slope to the oak 32 blocks from the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  // The player stood by the workbench, two blocks south of the bed, with no wood at all.
+  let player = pose(4817, { timeOfDay: 4817, position: { x: 43.48, y: 72, z: 156.56 } });
+  const cells = [{ x: 44, y: 72, z: 154, b: 'minecraft:white_bed' }];
+  // Grass stepping down from camp (stand at 72) to the oak's foot (stand at 70).
+  for (let x = 43; x <= 48; x++) {
+    for (let z = 120; z <= 158; z++) cells.push({ x, y: z >= 140 ? 71 : z >= 132 ? 70 : 69, z, b: 'minecraft:grass_block' });
+  }
+  cells.push(...[70, 71, 72, 73, 74].map(y => ({ x: 46, y, z: 122, b: 'minecraft:oak_log' })),
+    { x: 46, y: 75, z: 122, b: 'minecraft:oak_leaves' });
+  let aimed;
+  const broken = new Set();
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(cell => [cell.x, cell.y, cell.z]
+        .every((v, i) => Math.abs(v - args.center[i]) <= (args.size[i] - 1) / 2) && !broken.has(String([cell.x, cell.y, cell.z]))) };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stick', count: 1 }] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.add(String(args.pos));
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [44.5, 72, 154.5],
+    due: 12_542, tried: new Set(['look', 'sapling']), leash: 4 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.ok(job.logs >= 4, `felled ${job.logs}`);
+  assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [43, 156], 'back at camp');
+});
