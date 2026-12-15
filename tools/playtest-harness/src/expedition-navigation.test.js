@@ -22107,3 +22107,14 @@ test('JVZFzu: a wounded player walls off an archer that still sees them after on
   assert.deepEqual(placed, [[-31, 86, 25], [-31, 87, 25], [-30, 86, 26], [-30, 87, 26]]);
   assert.equal(walks, before, 'no further walk in view');
 });
+
+test('Zr3rFi: a hillside with no flat ground gets a notch dug for the bed', async () => {
+  const { buildingSpotsWithGroundCover, nearbyBuildingSpots } = await import('./expedition-navigation.mjs');
+  const position = { x: 0.5, y: 1, z: 0.5 };
+  const blocks = [cell(2, 0, 0), cell(3, 0, 0), cell(2, 1, 0, 'dirt'), cell(3, 1, 0, 'stone'),
+    cell(2, 2, 0, 'dirt'), cell(3, 2, 0, 'stone'), cell(2, 3, 0, 'stone'), cell(3, 3, 0, 'stone')];
+  assert.deepEqual(nearbyBuildingSpots(blocks, position, true), []);
+  const spots = buildingSpotsWithGroundCover(blocks, position, true);
+  const notch = spots.find(({ pos }) => String(pos) === '2,1,0');
+  assert.equal(notch.clear.length, 4);
+});
