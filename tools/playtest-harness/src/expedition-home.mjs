@@ -6465,6 +6465,26 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
   }
 }
 
+async function clearTableSightline(action, table) {
+  let cleared = false;
+  for (let cut = 0; cut < 3; cut++) {
+    const reach = await action('can_reach', { pos: table, operation: 'block', suggest: true });
+    if (reach?.status !== 'blocked' || !Array.isArray(reach.blockedAt)) break;
+    const blocker = reach.blockedAt;
+    if (String(blocker) === String(table)) break;
+    const player = await action('observe');
+    if (!player?.inWorld || !player.onGround || player.dead || player.health < 8
+        || blocker[1] < Math.floor(player.position.y) || isBelowFootprint(player.position, ...blocker)) break;
+    const view = await action('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
+    const block = view?.cells?.[0]?.b;
+    if (!block || view.stats?.unloadedChunks || !/^minecraft:(stone|cobblestone|dirt|grass_block|coarse_dirt|podzol|snow_block|snow|gravel|sand|andesite|diorite|granite|deepslate)$/.test(block)) break;
+    const mined = await action('break_block', { pos: blocker, maxTicks: 100 });
+    if (mined?.status === 'blocked' || mined?.ok === false) break;
+    cleared = true;
+  }
+  return cleared;
+}
+
 async function openCampTable(action, table, visited, { allowMissing = false } = {}) {
   const rejectedSteps = new Set();
   const rejectedClimbs = new Set();
@@ -6482,6 +6502,9 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
           return false;
         }
       }
+      // nRpzvT: the table sat inside a hillside and a stone corner hid it from the
+      // player's eyes. A player digs out whatever stands in the line, then clicks again.
+      if (await clearTableSightline(action, table) && await openWorkbench(action, table)) return true;
     }
     // bvJmr6: only charge a detour if we did not reach a new block closer to the table.
     const remaining = Math.floor(distance);
