@@ -1602,3 +1602,42 @@ test('C5ukyA: with no wood and three minutes to kill, walk to the oak 22 blocks 
   assert.ok(job.logs >= 4, `felled ${job.logs}`);
   assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [-34, 166], 'back at camp');
 });
+
+test('TlaVkg: take all the stone needed from a ledge 23 blocks from the bed before walking home', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(5000, { timeOfDay: 5000, position: { x: 283.5, y: 66, z: 100.5 } });
+  const cells = [{ x: 283, y: 66, z: 101, b: 'minecraft:white_bed' }];
+  for (let x = 282; x <= 305; x++) {
+    for (let z = 86; z <= 102; z++) cells.push({ x, y: 65, z, b: 'minecraft:grass_block' });
+  }
+  // Twelve stone showing in one face, with 8 cobblestone already carried.
+  for (let y = 66; y <= 69; y++) {
+    for (let z = 87; z <= 89; z++) cells.push({ x: 303, y, z, b: 'minecraft:stone' });
+  }
+  let aimed;
+  const broken = new Set();
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.has(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 },
+        { id: 'minecraft:cobblestone', slot: 1, count: 8 }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.add(String(args.pos));
+    return { broken: true };
+  };
+
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [283.5, 66, 100.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 5 });
+  assert.deepEqual(job, { job: 'mine-stone', mined: 12 });
+});
