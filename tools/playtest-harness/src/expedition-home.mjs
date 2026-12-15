@@ -7103,6 +7103,13 @@ async function quarryShelterWalls(action, plan, report) {
   }
 }
 
+const SUNPROOF_HOSTILE = /husk|parched|stray|bogged|wither_skeleton/;
+export async function sunproofHostilesNear(action, radius = 24) {
+  const view = await action('get_entities', { radius, max: 96 });
+  return (view?.entities ?? []).filter(entity => entity.hostile && SUNPROOF_HOSTILE.test(entity.type ?? '')
+    && entity.distance <= radius);
+}
+
 async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
   let coveredHealth;
   let sawNight = !waitThroughNight;
@@ -7110,6 +7117,7 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
   let triedStone = false;
   const clearanceTicks = 400;
   let exitDeadline;
+  let farWaitUntil;
   let previousThreats = [];
   let bestClearance;
   let lastTick = -Infinity;
@@ -7144,7 +7152,17 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
         return { ...threat, distance };
       }).filter(isImmediateShelterThreat);
     }
-    if (daylight && !nearby.length) return { health: coveredHealth, plan };
+    // hGD09R: a husk and a camel-husk parched stood 19 blocks off, beyond the 16-block threat list. The
+    // player dug out at dawn, scouted into them and died in six seconds. Sun does not burn those
+    // mobs, so look a little farther before opening the roof. The wait is bounded and never fails the run.
+    if (daylight && !nearby.length) {
+      farWaitUntil ??= hidden.gameTime + clearanceTicks;
+      const far = hidden.gameTime < farWaitUntil ? await sunproofHostilesNear(action) : [];
+      if (!far.length) return { health: coveredHealth, plan };
+      await report?.(`Waiting for a ${far[0].type.replace('minecraft:', '')} to move off before leaving the dugout.`);
+      await wait(2_500);
+      continue;
+    }
     assert.ok(Number.isFinite(hidden.gameTime) && Number.isFinite(hidden.timeOfDay),
       'The player has no readable Overworld clock in the emergency dugout');
     // aoBWoq: a slow night spent nearly every poll before sunrise. Give nearby mobs time to clear in world ticks.

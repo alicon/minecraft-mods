@@ -7510,6 +7510,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
         ascents.push(args.pos[1]);
         position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
         return { arrived: true };
+      case 'get_entities': return { entities: [] };
       default: assert.fail(name);
     }
   };
@@ -21251,6 +21252,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
         player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
         return { arrived: true };
       }
+      if (name === 'get_entities') return { entities: [] };
       assert.fail(name);
     };
     const result = await shelterUnderRangedFire(action, player, { waitThroughNight: true, wait: async ms => {
@@ -22214,4 +22216,19 @@ test('V2dfPY: a furnace drop three blocks overhead is not treated as picked up w
   };
   assert.equal(await collectCampFurnace(action, furnace, 0), false);
   assert.ok(calls.includes('get_blocks'), 'searched for a way up to the drop');
+});
+
+test('hGD09R: sunproof hostiles within 24 blocks keep the dugout roof closed at dawn', async () => {
+  const { sunproofHostilesNear } = await import('./expedition-home.mjs');
+  const action = async (name, args) => {
+    assert.equal(name, 'get_entities');
+    assert.equal(args.radius, 24);
+    return { entities: [
+      { id: 5046, type: 'minecraft:husk', distance: 18.77, hostile: true },
+      { id: 5047, type: 'minecraft:camel_husk', distance: 18.9 },
+      { id: 1, type: 'minecraft:zombie', distance: 20, hostile: true },
+      { id: 2, type: 'minecraft:parched', distance: 30, hostile: true },
+    ] };
+  };
+  assert.deepEqual((await sunproofHostilesNear(action)).map(entity => entity.id), [5046]);
 });
