@@ -232,3 +232,55 @@ test('Z7L3qH: a healed player goes back for the stone kit instead of waiting at 
   await assert.rejects(adoptAtNight(action, { bed, table: [-36, 70, 241] }, assert.fail, { sleepStarted: true }),
     error => error === quarrying);
 });
+
+test('EDdKLH: walk down the terrace to the bed by one surveyed route instead of pacing above it', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  // Highest solid block per column from the trial's surveys, x -292..-278 by z 742..757.
+  const tops = `
+    75 77 78 80 81 83 84 85 85 85 85 86 86 85 85
+    74 76 77 78 79 81 83 84 85 85 85 85 85 85 85
+    72 75 76 77 78 79 81 83 84 84 84 85 85 85 85
+    71 73 75 77 77 78 80 81 83 83 83 84 84 84 84
+    70 72 74 75 77 77 78 80 81 82 82 83 83 83 83
+    70 71 72 74 75 76 77 78 79 79 80 81 81 81 81
+    69 70 71 72 73 75 76 77 78 78 79 79 79 79 79
+    68 69 70 71 71 74 75 77 77 78 78 78 79 79 79
+    68 69 70 70 71 72 74 75 76 77 77 78 78 78 78
+    67 68 69 70 70 71 72 74 75 76 76 76 77 77 77
+    66 67 68 69 69 70 71 71 69 74 74 75 76 76 76
+    66 67 68 69 69 70 71 71 72 73 74 74 75 75 76
+    66 67 68 69 69 70 70 71 71 72 73 74 74 75 75
+    67 67 68 68 69 69 70 70 71 71 72 73 73 74 75
+    67 67 68 68 69 69 70 70 70 71 71 72 73 74 74
+    66 67 67 68 68 69 69 70 70 70 71 71 71 72 73`
+    .trim().split('\n').map(row => row.trim().split(' ').map(Number));
+  const bed = [-289, 71, 750];
+  const terrain = tops.flatMap((row, dz) => row.flatMap((top, dx) =>
+    Array.from({ length: top - 63 }, (_, up) => ({ x: -292 + dx, y: 64 + up, z: 742 + dz, b: 'minecraft:stone' }))));
+  terrain.push({ x: -289, y: 71, z: 750, b: 'minecraft:yellow_bed' }, { x: -289, y: 71, z: 751, b: 'minecraft:yellow_bed' });
+  const arrived = new Error('within reach of the bed');
+  let pos = [-289, 76, 746];
+  let walks = 0;
+  const here = () => ({ ...player, raining: false, timeOfDay: 11_500, gameTime: 11_500, food: 18,
+    position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      if (Math.hypot(pos[0] - bed[0], pos[1] - bed[1], pos[2] - bed[2]) <= 3) throw arrived;
+      return here();
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      const origin = args.center.map((value, axis) => value - (args.size[axis] >> 1));
+      const cells = terrain.filter(({ x, y, z }) => [x, y, z]
+        .every((value, axis) => value >= origin[axis] && value < origin[axis] + args.size[axis]));
+      return { origin, size: args.size, cells, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'go_to') {
+      assert.ok(++walks <= 30, `Still pacing at ${pos} after ${walks} walks`);
+      pos = args.pos;
+      return { arrived: true, position: [pos[0] + 0.5, pos[1], pos[2] + 0.5], player: here() };
+    }
+    return {};
+  };
+  await assert.rejects(adoptAtNight(action, { bed }, undefined, { sleepStarted: true }), error => error === arrived);
+});

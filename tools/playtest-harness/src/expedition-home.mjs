@@ -5198,6 +5198,21 @@ async function useNativeBed(action, bed, onMissing) {
   return (await action('observe'))?.screen === 'InBedChatScreen';
 }
 
+// EDdKLH: guessing one step at a time paced a terrace above the bed for 64 seconds while the same survey
+// held a 13-step way down. Walk back to a placed block along a whole surveyed route into reach of it.
+// Guess a step only when the survey shows no route.
+async function stepBackTo(action, player, visited, block, reach, ground, rejectedSteps, options) {
+  const near = [-3, -2, -1, 0, 1, 2, 3];
+  const stances = near.flatMap(dx => [-1, 0, 1].flatMap(dy => near
+    .filter(dz => (dx || dz) && Math.hypot(dx, dy, dz) <= reach)
+    .map(dz => [block[0] + dx, block[1] + dy, block[2] + dz])));
+  const volume = await action('get_blocks', { center: feet(player), size: [23, 15, 23], format: 'json' });
+  if (!volume) return false;
+  return await stepOut(action, player, visited, block, 'surface', rejectedSteps, undefined, undefined, 90,
+      { volume, exactTargets: stances, longDryRoute: true })
+    || stepOut(action, player, visited, block, ground, rejectedSteps, undefined, undefined, 90, options);
+}
+
 function withinBedReach({ position }, bed) {
   const { x, y, z } = position ?? {};
   return Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= BED_REACH;
@@ -5368,7 +5383,7 @@ export async function adoptAtNight(action, camp, craft,
       // Return to the placed bed while the route is still dry and light (xnuGEQ).
       if (!door && !nearBed) {
         bedApproach.push(feet(player));
-        if (await stepOut(action, player, bedApproach, bed, 'surface', rejectedBedSteps)) continue;
+        if (await stepBackTo(action, player, bedApproach, bed, 2.5, 'surface', rejectedBedSteps)) continue;
       } else if (bedtime && await useNativeBed(bedAction, bed, door ? undefined : onMissingBed)) {
         wakeBy = performance.now() + sleepTimeoutMs;
         await setTimeout(500);
@@ -6425,7 +6440,7 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
     else if (++detours >= 24) break;
     visited.push(feet(player));
     // xR5LDh: When the walk back to the workbench repeats, cut a surveyed stair out.
-    await stepOut(action, player, visited, table, false, rejectedSteps, undefined, undefined, 90, { rejectedClimbs });
+    await stepBackTo(action, player, visited, table, 3, false, rejectedSteps, { rejectedClimbs });
   }
   throw new Error('Could not walk back to the crafting table after quarrying');
 }
