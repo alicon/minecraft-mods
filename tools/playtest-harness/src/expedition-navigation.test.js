@@ -22195,3 +22195,23 @@ test('VARtbS: the pit pacing four blocks below the bed reads as a detour that tr
     [106, 61, 28], [106, 60, 27], [106, 61, 28], [106, 60, 27]];
   assert.ok(scoutingDetour(pit));
 });
+
+test('V2dfPY: a furnace drop three blocks overhead is not treated as picked up when go_to says arrived', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = [-34, 107, 41];
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [{ id: 1674, pos: [-34.26, 107, 42.57], item: { id: 'minecraft:furnace', count: 1 } }] };
+      case 'go_to': return { arrived: true, position: [-34.27, 104, 42.59] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: -34.27, y: 104, z: 42.59 } };
+      case 'break_block': return { broken: false };
+      case 'get_blocks': return { cells: [], stats: { unloadedChunks: 0 } };
+      default: return {};
+    }
+  };
+  assert.equal(await collectCampFurnace(action, furnace, 0), false);
+  assert.ok(calls.includes('get_blocks'), 'searched for a way up to the drop');
+});
