@@ -397,13 +397,20 @@ export function nearbyBuildingSpots(cells, player, bed, allowAdjacent = false) {
 
 export function buildingSpotsWithGroundCover(cells, player, bed, allowAdjacent = false) {
   const coverType = bed ? HEADROOM : TABLE_COVER;
-  const clearable = id => !air(id) && (id === 'minecraft:snow' || coverType.test(id));
+  const soft = id => !air(id) && (id === 'minecraft:snow' || coverType.test(id));
+  // Zr3rFi: on a hillside a player digs a notch into the dirt or stone for the bed instead of giving up.
+  const diggable = id => bed && !air(id) && !soft(id) && quarryBlock(id);
+  const clearable = id => soft(id) || diggable(id);
   const cover = new Set(cells.filter(({ b }) => clearable(b)).map(({ x, y, z }) => `${x},${y},${z}`));
+  const dug = new Set(cells.filter(({ b }) => diggable(b)).map(({ x, y, z }) => `${x},${y},${z}`));
   return buildingSpots(cells, player, bed, id => air(id) || clearable(id), allowAdjacent).flatMap(({ pos, head, adjacent }) => {
     const space = bed ? [pos, head, ...adjacent].flatMap(([x, y, z]) => [[x, y, z], [x, y + 1, z]]) : [pos];
     const covered = new Map(space.filter(point => cover.has(point.join(','))).map(point => [point.join(','), point]));
+    // Only the bed's own two cells are dug; spare orientations stay untouched.
+    const own = new Set([pos, head].flatMap(([x, y, z]) => [[x, y, z], [x, y + 1, z]]).map(point => point.join(',')));
+    for (const key of [...covered.keys()]) if (dug.has(key) && !own.has(key)) covered.delete(key);
     return covered.size ? [{ pos, clear: [...covered.values()] }] : [];
-  });
+  }).sort((a, b) => a.clear.length - b.clear.length);
 }
 
 export function exitObstruction(cells, [x, y, z], destination, { toward, rejectedSteps } = {}) {
