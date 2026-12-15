@@ -1414,3 +1414,20 @@ test('the meadow pond holds its water (uTgeqi)', () => {
     }
   }
 });
+
+test('jLwUdU: resume the walk home after backing away from a creeper at the pond', async () => {
+  const { playLikeNoelle } = await load();
+  const home = [68, 108, 35];
+  const { action, helpers, state } = world();
+  state.player = home;
+  let backed = 0;
+  const swim = async (name, args) => {
+    if (name === 'go_to' && args.pos[0] === 68 && state.walks.some(([x]) => x >= 76) && !backed) {
+      backed++;
+      return { arrived: false, reason: 'backed away from a creeper', position: state.player };
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(swim, UUID, home, 'pond-swim', helpers), true);
+  assert.equal(backed, 1);
+});
