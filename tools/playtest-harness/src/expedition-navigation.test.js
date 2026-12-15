@@ -17765,6 +17765,22 @@ test('a player supported by the rim walks into the verified dugout opening (gHKu
   assert.equal(await settleOnDryStep(action, landing, async () => {}, false, 0), true);
 });
 
+test('a player still dropping into the dugout opening on the last poll gets time to land (1JasCc)', async () => {
+  const { settleOnDryStep } = await import('./expedition-home.mjs');
+  const landing = [-88, 65, 186];
+  let polls = 0;
+  const action = async name => {
+    assert.equal(name, 'observe');
+    polls++;
+    return polls < 8
+      ? { inWorld: true, onGround: true, health: 20, position: { x: -87.96, y: 66, z: 186.86 } }
+      : polls === 8
+        ? { inWorld: true, onGround: false, health: 20, position: { x: -87.67, y: 65.77, z: 186.64 } }
+        : { inWorld: true, onGround: true, health: 20, position: { x: -87.67, y: 65, z: 186.64 } };
+  };
+  assert.equal(await settleOnDryStep(action, landing, async () => {}, false, 0, undefined, { allowNudge: false }), true);
+});
+
 test('a grounded stair landing gets time for lateral drift to settle within its column', async () => {
   const { settleOnDryStep } = await import('./expedition-home.mjs');
   const landing = [298, 57, 115];

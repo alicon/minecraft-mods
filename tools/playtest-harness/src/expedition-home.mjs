@@ -6027,7 +6027,7 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
   footing = feet, { allowNudge = true, stepOffRim = false, onLanding } = {}) {
   const target = landing.join(',');
   let previous;
-  for (let attempt = 0; attempt < (confirmStopped ? 14 : 8); attempt++) {
+  for (let attempt = 0; attempt < (confirmStopped ? 14 : 12); attempt++) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < minimumHealth || player.inWater) return false;
     if (player.onGround && footing(player).join(',') === target) {
@@ -6045,7 +6045,10 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
     }
     // Extend the wait only for a player already supported in the verified
     // destination column. A drift out of it still invalidates the landing.
-    if (attempt >= 7 && !previous) return false;
+    // 1JasCc: a player still dropping through the opening (a slow rim step-off) is on its way in.
+    const dropping = !player.onGround && player.position.y > landing[1] && player.position.y - landing[1] < 1.5
+      && Math.floor(player.position.x) === landing[0] && Math.floor(player.position.z) === landing[2];
+    if (attempt >= 7 && !previous && !(dropping && attempt < 11)) return false;
     if (allowNudge && attempt >= 3 && player.onGround && Math.abs(player.position.y - landing[1] - 1) < 0.05) {
       const dx = landing[0] + 0.5 - player.position.x;
       const dz = landing[2] + 0.5 - player.position.z;
