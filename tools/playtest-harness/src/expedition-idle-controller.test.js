@@ -1641,3 +1641,39 @@ test('TlaVkg: take all the stone needed from a ledge 23 blocks from the bed befo
     due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 5 });
   assert.deepEqual(job, { job: 'mine-stone', mined: 12 });
 });
+
+test('6VjjzM: mine the coal showing in the quarry 6 blocks below camp instead of standing at the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(4563, { timeOfDay: 4563, position: { x: 46.5, y: 72, z: 67.75 } });
+  // A stair from camp down to a quarry floor at Y=65, with coal in its far face.
+  const floor = Array.from({ length: 14 }, (_, i) => ({ x: 46, y: Math.max(64, 71 - i), z: 67 + i, b: 'minecraft:dirt' }));
+  const cells = [...floor, { x: 46, y: 66, z: 80, b: 'minecraft:coal_ore' }];
+  let aimed;
+  const broken = new Set();
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(cell => ['x', 'y', 'z'].every((axis, i) =>
+        Math.abs(cell[axis] - args.center[i]) <= (args.size[i] - 1) / 2) && !broken.has(String([cell.x, cell.y, cell.z]))) };
+    }
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:coal_ore' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.add(String(args.pos));
+    return { broken: true };
+  };
+
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [46.5, 72, 67.75],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 });
+  assert.deepEqual(job, { job: 'mine-coal', mined: 1 });
+});

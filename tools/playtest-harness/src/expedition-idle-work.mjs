@@ -21,6 +21,10 @@ const stoneErrand = { tag: 'stone', ore: 'minecraft:stone', drop: /^minecraft:co
 // both just past the walking limits. With time to kill a player walks as far for any supply.
 const supplyWalk = 32;
 const supplyView = [2 * supplyWalk + 1, 11, 2 * supplyWalk + 1];
+// 6VjjzM: six minutes at the bed with coal and stone showing in the player's own quarry, 6 and 7 blocks
+// below camp and 1 too deep to be seen. Look for ore as far down as a quarry goes.
+const oreBelow = 10;
+const oreAbove = 4;
 const stanceTries = 32;
 const groundReach = 4;
 const pickaxes = ['minecraft:stone_pickaxe', 'minecraft:wooden_pickaxe', 'minecraft:iron_pickaxe'];
@@ -260,12 +264,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
   }
   async function fetchOre({ tag, ore: wanted, drop, reserve, job }) {
-    const center = [origin[0], origin[1] - 1, origin[2]];
-    const view = await action('get_blocks', { center, size: supplyView, format: 'json' });
+    const half = (oreBelow + oreAbove) / 2;
+    const center = [origin[0], origin[1] + oreAbove - half, origin[2]];
+    const view = await action('get_blocks', { center, size: [supplyView[0], 2 * half + 1, supplyView[2]], format: 'json' });
     if (!view?.cells || view.stats?.unloadedChunks) return;
     tried.add(tag);
     const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
-    const inView = tile => tile.every((axis, i) => Math.abs(axis - center[i]) <= (i === 1 ? 5 : supplyWalk));
+    const inView = tile => tile.every((axis, i) => Math.abs(axis - center[i]) <= (i === 1 ? half : supplyWalk));
     const exposed = view.cells.filter(({ x, y, z, b }) => b === wanted
       && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([dx, dy, dz]) => {
         const side = [x + dx, y + dy, z + dz];
