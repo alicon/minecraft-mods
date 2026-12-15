@@ -22144,3 +22144,11 @@ test('a stone corner hiding the crafting table is dug out before the click (nRpz
   await earnStoneKit(action, async item => crafts.push(item), { table, bed: [0, 63, 1] }, { beforeNight: true });
   assert.equal(stone, false);
 });
+
+test('VARtbS: the pit pacing four blocks below the bed reads as a detour that triggers digging out', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  // Feet tiles from the quarry pit at 02:09:41-02:09:50, bed at 109,64,27.
+  const pit = [[106, 61, 28], [106, 61, 29], [106, 61, 28], [106, 61, 29], [105, 61, 29], [106, 61, 29],
+    [106, 61, 28], [106, 60, 27], [106, 61, 28], [106, 60, 27]];
+  assert.ok(scoutingDetour(pit));
+});

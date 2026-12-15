@@ -5432,6 +5432,17 @@ export async function adoptAtNight(action, camp, craft,
       // Return to the placed bed while the route is still dry and light (xnuGEQ).
       if (!door && !nearBed) {
         bedApproach.push(feet(player));
+        // VARtbS: after a stone quarry the player paced a three-block-deep pit for 157 s, 4 blocks from the bed,
+        // because no surveyed walk led out. Pacing is the cue to do what a player does: dig and pillar toward the bed.
+        if (scoutingDetour(bedApproach)) {
+          bedApproach.length = 0;
+          const target = [bed[0] + 0.5, bed[1], bed[2] + 0.5];
+          const reached = await tunnelTowardCompanion(action, async () => {
+            const at = (await action('observe'))?.position;
+            return at && { pos: target, distance: Math.hypot(target[0] - at.x, target[1] - at.y, target[2] - at.z) };
+          }, 32);
+          if (reached) continue;
+        }
         if (await stepBackTo(action, player, bedApproach, bed, 2.5, 'surface', rejectedBedSteps)) continue;
       } else if (bedtime && await useNativeBed(bedAction, bed, door ? undefined : onMissingBed)) {
         wakeBy = performance.now() + sleepTimeoutMs;
