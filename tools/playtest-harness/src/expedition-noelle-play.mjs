@@ -70,6 +70,14 @@ async function walk(action, pos, wait, stopDistance = 1) {
       && Math.floor(result.position?.[1]) === pos[1]) {
     result = await moveForPlay(action, waypoint, wait);
   }
+  // jLwUdU: a step back from a close creeper is a pause, not a failed walk. Let it pass and resume the route.
+  for (let backoff = 0; backoff < 3 && result?.reason === 'backed away from a creeper'; backoff++) {
+    await waitForPlayToResume(action, wait, async player => {
+      if (player.threats?.some(({ type, distance }) => type === 'minecraft:creeper' && distance <= 6)) return false;
+      result = await moveForPlay(action, waypoint, wait);
+      return true;
+    });
+  }
   return result?.arrived === true;
 }
 
