@@ -202,3 +202,33 @@ test('qFgEbl: cook the spare portion inside the village house before waiting hun
   action.reportStationary = () => assert.fail('waiting hungry with a spare portion');
   await assert.rejects(adoptAtNight(action, camp, assert.fail), error => error === ready);
 });
+
+test('Z7L3qH: a healed player goes back for the stone kit instead of waiting at the field bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-37, 70, 239];
+  const healths = [9, 14];
+  const slots = [{ id: 'minecraft:stick', count: 3, slot: 0 }, { id: 'minecraft:mutton', count: 4, slot: 2 },
+    { id: 'minecraft:spruce_planks', count: 2, slot: 4 }, { id: 'minecraft:cobblestone', count: 1, slot: 9 },
+    { id: 'minecraft:wooden_pickaxe', count: 1, damage: 5, maxDamage: 59, slot: 7 },
+    { id: 'minecraft:crafting_table', count: 1, slot: 8 }];
+  const quarrying = new Error('surveyed for stone');
+  let health;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      health = healths.shift() ?? 14;
+      return { ...player, raining: false, timeOfDay: 2300, gameTime: 2300, health,
+        position: { x: -36.63, y: 70, z: 242.49 } };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots, mainHand: slots[4] };
+    if (name === 'get_blocks' && String(args.size) === '11,9,11') {
+      assert.equal(health, 14, 'Quarry only once recovered');
+      throw quarrying;
+    }
+    if (['select_slot', 'look', 'stop'].includes(name)) return {};
+    assert.fail(`Unexpected ${name} ${JSON.stringify(args)}`);
+  };
+  action.idlePulse = async () => ({ job: 'survey' });
+  await assert.rejects(adoptAtNight(action, { bed, table: [-36, 70, 241] }, assert.fail, { sleepStarted: true }),
+    error => error === quarrying);
+});
