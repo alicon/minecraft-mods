@@ -102,7 +102,7 @@ const INFESTED_STONE_BRICKS = /^minecraft:infested_(?:(?:mossy_|cracked_|chisele
 
 const air = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
 
-function gap(id) {
+export function gap(id) {
   return id === undefined || HEADROOM.test(id) || WALKABLE_PLANTS.test(id);
 }
 
