@@ -1475,3 +1475,15 @@ for (const fault of ['fossil scent', 'spreading lava', 'unloaded bank', 'distant
     assert.ok(surveyed);
   });
 }
+
+test('qQ30ZI: a walk paused to regroup with Mushroom resumes instead of failing', async () => {
+  const { walk } = await import('./expedition-nether.mjs');
+  const results = [
+    { arrived: false, reason: 'interrupted: regrouped with Mushroom', position: [22, 76, 4] },
+    { arrived: true },
+  ];
+  let calls = 0;
+  await walk(async () => results[calls++], [16, 78, 0]);
+  assert.equal(calls, 2);
+  await assert.rejects(walk(async () => ({ arrived: false, reason: 'lava ahead, stopped' }), [16, 78, 0]));
+});

@@ -1041,8 +1041,12 @@ export function withCompanion(action, dimension, uuid, { maxDistance } = {}) {
     + dimension, ['M1-exists', 'M2-identity', 'M3-follow', 'M4-dimension'])));
 }
 
-async function walk(action, pos) {
-  const walk = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 90 });
+export async function walk(action, pos) {
+  let walk = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 90 });
+  // qQ30ZI: stopping to regroup with Mushroom (0.8 blocks away) is a pause, not a failed walk; a player keeps going.
+  for (let resumes = 0; !walk?.arrived && walk?.reason === 'interrupted: regrouped with Mushroom' && resumes < 3; resumes++) {
+    walk = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 90 });
+  }
   assert.ok(walk?.arrived, `Could not safely walk to ${pos}: ${walk?.reason ?? 'interrupted'}`);
 }
 
