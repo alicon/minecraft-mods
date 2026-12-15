@@ -22152,3 +22152,22 @@ test('VARtbS: the pit pacing four blocks below the bed reads as a detour that tr
     [106, 61, 28], [106, 60, 27], [106, 61, 28], [106, 60, 27]];
   assert.ok(scoutingDetour(pit));
 });
+
+test('5an3dS: a creeper closing on the dugout stair sends the player back down to wait', async () => {
+  const { retreatToDugoutFloor } = await import('./expedition-home.mjs');
+  const plan = { floor: [176, 84, 178] };
+  const make = (threats, feetY = 84) => {
+    const walks = [];
+    return { walks, action: async (name, args) => {
+      if (name === 'go_to') { walks.push(args.pos); return { arrived: true }; }
+      assert.equal(name, 'observe');
+      return { inWorld: true, health: 20, position: { x: 176.5, y: feetY, z: 178.5 }, onGround: true, threats };
+    } };
+  };
+  const near = make([{ type: 'minecraft:creeper', distance: 6.2, lineOfSight: true }]);
+  assert.equal(await retreatToDugoutFloor(near.action, plan, 20), true);
+  assert.deepEqual(near.walks, [[176, 84, 178]]);
+  const quiet = make([]);
+  assert.equal(await retreatToDugoutFloor(quiet.action, plan, 20), false);
+  assert.deepEqual(quiet.walks, []);
+});
