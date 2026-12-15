@@ -12,7 +12,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
-  dugoutStone, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
+  dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -1721,6 +1721,36 @@ export async function giveBearsSpace(action, player, visited, rejectedSteps, rem
     POLAR_BEAR_CLEARANCE, undefined, undefined, rememberEscape);
 }
 
+// JVZFzu: a skeleton kept a clear shot for 30 seconds while every retreat step "worked" by moving. The player went
+// from 20 HP to 0.1 carrying 83 cobblestone. A wounded player sprints from an archer once; if it can still see them,
+// they stack blocks between.
+const fledArchers = new WeakMap();
+
+async function wallOffArcher(action, player, archer) {
+  if (!player.onGround || player.inWater) return false;
+  const [x, y, z] = feet(player);
+  const dx = archer.pos[0] - player.position.x;
+  const dz = archer.pos[2] - player.position.z;
+  // A diagonal shot needs both sides of the corner.
+  const sides = [[Math.sign(dx), 0, Math.abs(dx)], [0, Math.sign(dz), Math.abs(dz)]]
+    .filter(([, , reach]) => reach > Math.max(Math.abs(dx), Math.abs(dz)) / 3);
+  const volume = await action('get_blocks', { center: [x, y, z], size: [3, 5, 3], format: 'json' });
+  if (!volume?.cells || !await holdBuildingBlock(action)) return false;
+  const blocks = new Map(volume.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  let placed = 0;
+  for (const [sx, sz] of sides) {
+    // Bottom up: a missing floor block beside us is the support for the wall.
+    for (const height of [y - 1, y, y + 1]) {
+      const pos = [x + sx, height, z + sz];
+      if (!gap(blocks.get(String(pos)))) continue;
+      const result = await action('place_block', { pos }).catch(() => null);
+      if (result?.blockAtPos && !gap(result.blockAtPos)) placed++;
+      else if (height >= y) return false;
+    }
+  }
+  return placed > 0;
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape, destination } = {}) {
   // A scouting walk can cover ten blocks before the next observation.
@@ -1769,6 +1799,12 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   }
   if (!danger) return false;
   if (mountedTarget && await engageMountedThreat(action, player, mountedTarget)) return true;
+  if (exposedToRangedThreat && ARCHER.test(danger.type) && threats.every(threat => threat.distance > 5)) {
+    const fled = fledArchers.get(visited) ?? new Set();
+    fledArchers.set(visited, fled);
+    if (fled.has(danger.id) && await wallOffArcher(action, player, danger)) return true;
+    fled.add(danger.id);
+  }
   const here = feet(player);
   // ei9Zqh: a pursuer just off the path shouldn't turn a straight escape into a diagonal.
   const dx = player.position.x - danger.pos[0];

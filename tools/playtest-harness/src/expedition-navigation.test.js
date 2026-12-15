@@ -323,6 +323,7 @@ test('sOJj3Q: sidestep a trunk to get farther from a lone pursuer on a narrow ba
     if (name === 'get_entities') return { entities: [attacker] };
     if (name === 'set_reflexes') return {};
     if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
     assert.equal(name, 'go_to');
     walks.push(args.pos);
     player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
@@ -22073,4 +22074,36 @@ test('bPQHPG: a level flock is not approached by stepping down into a cleft', as
   const level = Array.from({ length: 5 }, (_, i) => [168, 64, -106 + i]);
   const step = dryWaypoint([...stair, ...level].map(floor), start, [], [199, 65, -148]);
   assert.equal(step[1], 64, `walked down to ${step}`);
+});
+
+test('JVZFzu: a wounded player walls off an archer that still sees them after one sprint', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const skeleton = { id: 219, type: 'minecraft:skeleton', pos: [-36.3, 84, 33.4],
+    distance: 9.7, hostile: true, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: -29.5, y: 86, z: 25.5 },
+    health: 14, timeOfDay: 6500, threats: [skeleton] };
+  const placed = [];
+  let walks = 0;
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [skeleton] };
+    if (name === 'set_reflexes' || name === 'stop') return {};
+    if (name === 'get_blocks') return { cells: [cell(-30, 85, 25), cell(-31, 85, 25), cell(-30, 85, 26)] };
+    if (name === 'get_inventory') return { slots: [{ slot: 2, id: 'minecraft:cobblestone', count: 64 }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:cobblestone' } };
+    if (name === 'place_block') {
+      placed.push(args.pos);
+      return { placed: true, blockAtPos: 'minecraft:cobblestone' };
+    }
+    if (name === 'observe') return player;
+    if (name === 'go_to') walks++;
+    return { arrived: false, reason: 'took damage', position: [-29.5, 86, 25.5] };
+  };
+  const visited = [];
+  await retreatFromNearbyMob(action, player, visited, new Set());
+  assert.deepEqual(placed, [], 'the first hit gets a sprint');
+  const before = walks;
+  assert.equal(await retreatFromNearbyMob(action, player, visited, new Set()), true);
+  // The shot is diagonal, so both sides of the corner get a two-block wall.
+  assert.deepEqual(placed, [[-31, 86, 25], [-31, 87, 25], [-30, 86, 26], [-30, 87, 26]]);
+  assert.equal(walks, before, 'no further walk in view');
 });
