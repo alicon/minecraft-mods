@@ -318,16 +318,27 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   async function findTree() {
     if (tried.has('no-tree')) return;
-    const view = await action('get_blocks', { center: [origin[0], origin[1] + 3, origin[2]], size: supplyView, format: 'json' });
+    // UQ2bi8, 7u0h2l: six minutes at the bed, and only trees rooted at camp height counted. Look down a
+    // hillside too, and stand on the ground under the trunk, wherever that is.
+    // The walk is measured from the bed, so look from there: the only oak was 32 blocks from the bed and
+    // 34 from where the player stood.
+    const [bedX, , bedZ] = anchor.map(Math.floor);
+    const view = await action('get_blocks', { center: [bedX, origin[1] + 1, bedZ],
+      size: [supplyView[0] + 2, 15, supplyView[2] + 2], format: 'json' });
     if (!view?.cells || view.stats?.unloadedChunks) return;
     const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
-    const clearBelow = ({ x, y, z }) => Array.from({ length: y - origin[1] }, (_, i) => blocks.get(String([x, origin[1] + i, z])))
-      .every(b => !b || b.endsWith('_leaves'));
-    const visits = view.cells.filter(log => log.y >= origin[1] && log.y - origin[1] <= groundReach
-        && standingTree(log, view.cells, origin[1] + 8) && clearBelow(log)
-        && hasDrySupport(blocks.get(String([log.x, origin[1] - 1, log.z])) ?? ''))
-      .flatMap(log => [[1, 0], [-1, 0], [0, 1], [0, -1]]
-        .map(([dx, dz]) => ({ log, stance: [log.x + dx, origin[1], log.z + dz] })))
+    // The height to stand at under this log, past any air and leaves. Another log below is not ground.
+    const footing = ({ x, y, z }) => {
+      let ground = y - 1;
+      while (ground > origin[1] - 7 && (blocks.get(String([x, ground, z]))?.endsWith('_leaves') ?? true)) ground--;
+      const b = blocks.get(String([x, ground, z])) ?? '';
+      return hasDrySupport(b) && !naturalLog.test(b) && !b.endsWith('_leaves') ? ground + 1 : undefined;
+    };
+    const visits = view.cells.filter(log => standingTree(log, view.cells, origin[1] + 8))
+      .map(log => ({ log, foot: footing(log) }))
+      .filter(({ log, foot }) => foot !== undefined && log.y - foot <= groundReach)
+      .flatMap(({ log, foot }) => [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        .map(([dx, dz]) => ({ log, stance: [log.x + dx, foot, log.z + dz] })))
       .filter(({ stance }) => range(tileCenter(stance), anchor) <= supplyWalk)
       .map(visit => ({ ...visit, targets: reachableFrom(view.cells, visit) }))
       // Stand where the most of the tree is in reach, then take the shorter walk.
