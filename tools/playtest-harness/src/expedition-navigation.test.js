@@ -22118,3 +22118,29 @@ test('Zr3rFi: a hillside with no flat ground gets a notch dug for the bed', asyn
   const notch = spots.find(({ pos }) => String(pos) === '2,1,0');
   assert.equal(notch.clear.length, 4);
 });
+
+test('a stone corner hiding the crafting table is dug out before the click (nRpzvT)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [197, 79, -219];
+  let stone = true, opened = false;
+  const crafts = [];
+  const player = { inWorld: true, onGround: true, health: 20, food: 9, timeOfDay: 2843,
+    position: { x: 199.7, y: 80, z: -217.5 } };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 5 }] };
+      case 'get_blocks': if (String(args.center) === String(table)) return { cells: [{ x: 197, y: 79, z: -219, b: 'minecraft:crafting_table' }], stats: {} };
+        return { cells: [{ x: 198, y: 80, z: -218, b: 'minecraft:stone' }], stats: {} };
+      case 'look': player.crosshair = { pos: args.at, block: 'minecraft:crafting_table' }; return {};
+      case 'can_reach': return stone ? { status: 'blocked', blockedAt: [198, 80, -218] } : { ok: true };
+      case 'break_block': assert.deepEqual(args.pos, [198, 80, -218]); stone = false; return { ok: true };
+      case 'interact_block': return stone ? { status: 'blocked', blockedAt: [198, 80, -218] } : { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      case 'go_to': return { arrived: true, position: Object.values(player.position) };
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, async item => crafts.push(item), { table, bed: [0, 63, 1] }, { beforeNight: true });
+  assert.equal(stone, false);
+});
