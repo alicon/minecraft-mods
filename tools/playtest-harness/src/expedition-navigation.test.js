@@ -22449,3 +22449,38 @@ test('Rvu1fF: a meal hunt keeps going while Mushroom follows five blocks downhil
   await forageExpeditionMeal(action, { companionUuid: dog.uuid, maxAttempts: 1 });
   assert.ok(seen.includes('get_blocks') || seen.includes('go_to') || seen.includes('look'), seen.join());
 });
+
+test('a furnace under low leaves is picked up after cutting every head leaf on the way (bq7shh)', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = 'minecraft:furnace';
+  const leaves = new Set(['270,81,165', '271,81,165', '270,81,166', '271,81,166']);
+  let position = [270.79, 80, 167.3];
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: collected ? [{ id: furnace, count: 1 }] : [] };
+      case 'get_entities': return { entities: [{ id: 2373, item: { id: furnace }, pos: [270.93, 80, 165.65] }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_blocks': return { cells: [...leaves].map(key => {
+        const [x, y, z] = key.split(',').map(Number);
+        return { x, y, z, b: 'minecraft:spruce_leaves' };
+      }) };
+      case 'go_to':
+        if (leaves.has('270,81,166')) return { arrived: false, position,
+          reason: 'blocked by minecraft:spruce_leaves at 270,81,166 (head); break it or go around' };
+        if (leaves.has('271,81,166')) {
+          position = [270.9, 81.12, 167.3];
+          return { arrived: false, position,
+            reason: 'stuck 1.65 blocks away: blocked by minecraft:spruce_leaves at 270,83,167 (above head (blocks jumping)); break it or go around' };
+        }
+        collected = true;
+        return { arrived: true, position: [270.9, 80, 166.3] };
+      case 'break_block':
+        assert.ok(leaves.delete(String(args.pos)), `unexpected break ${args.pos}`);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [270, 80, 166], 0), true);
+});
