@@ -9214,6 +9214,67 @@ test('4rQjyM: with meals packed, work outside a village house instead of watchin
   assert.equal(open, false);
 });
 
+test('Ya9hjk: with no dog food to be found, still cut the nearby spruce before going back in', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [9, 64, 69], door: [11, 64, 68], entrance: [13, 63, 68] };
+  const inside = [9, 64, 68];
+  const slots = [['wooden_sword', 1], ['wooden_pickaxe', 1], ['stick', 1], ['spruce_planks', 5],].map(([item, count], slot) => ({ id: `minecraft:${item}`, slot: slot + 4, count }));
+  const stack = item => slots.find(found => found.id === `minecraft:${item}`);
+  const floor = Array.from({ length: 9 }, (_, dx) =>
+    Array.from({ length: 22 }, (_, dz) => cell(9 + dx, 62, 65 + dz, 'dirt'))).flat();
+  // The recorded spruce, 16 blocks from the door: six logs from y63 under its leaves.
+  const tree = [...Array.from({ length: 6 }, (_, dy) => cell(14, 63 + dy, 83, 'spruce_log')),
+    cell(13, 67, 83, 'spruce_leaves'), cell(15, 68, 83, 'spruce_leaves'), cell(14, 69, 83, 'spruce_leaves')];
+  const crafted = [];
+  let table;
+  const felled = new Set();
+  let logs = 0;
+  let at = inside;
+  let aim;
+  let open = false;
+  let tick = 1_000;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+        food: 20, threats: [], gameTime: tick += 10, timeOfDay: 2_100, yaw: 0, pitch: 4,
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+        crosshair: aim ? { type: 'block', pos: aim, block: 'minecraft:spruce_log' } : { type: 'miss' } };
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...floor, ...tree, ...(table ? [cell(...table, 'crafting_table')] : [])]
+        .filter(found => !felled.has(String([found.x, found.y, found.z]))) };
+      case 'go_to':
+        if (!open && String(at) === String(inside)) return { arrived: false };
+        at = args.pos;
+        return { arrived: true };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        felled.add(String(args.pos));
+        if (!logs++) slots.push({ id: 'minecraft:spruce_log', slot: 2, count: 0 });
+        stack('spruce_log').count++;
+        return { broken: true };
+      case 'interact_block':
+        if (args.pos[1] === 64 && String(args.pos) === String(camp.door)) open = !open;
+        return { success: true, screenOpened: 'CraftingScreen' };
+      case 'select_slot': return { mainHand: slots.find(found => found.slot === args.slot) };
+      case 'place_block':
+        table = args.pos;
+        return { placed: true, blockAtPos: 'minecraft:crafting_table' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  const craft = async id => {
+    crafted.push(id);
+    if (id === 'minecraft:spruce_planks') stack('spruce_planks').count += 4;
+    else if (id === 'minecraft:crafting_table') slots.push({ id, slot: 1, count: 1 });
+  };
+  await prepareShelteredCamp(action, craft, camp);
+  assert.equal(logs, 6);
+  assert.deepEqual(at, inside);
+  assert.equal(open, false);
+});
+
 test('O8qNI9: the first-meal trip leaves a village bed in daylight with no food', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [51, 96, 14], door: [53, 96, 13], entrance: [55, 95, 13] };

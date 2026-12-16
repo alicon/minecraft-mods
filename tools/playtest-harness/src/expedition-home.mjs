@@ -5174,6 +5174,16 @@ async function prepareCampWithCover(action, craft, camp,
   const { bed, door, entrance } = camp;
   const inside = [2 * door[0] - entrance[0], door[1], 2 * door[2] - entrance[2]];
   if (!await leaveShelter(action, camp)) return;
+  const returnToEntrance = async () => {
+    const visited = [];
+    const rejected = new Set();
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const current = await action('observe');
+      if (atShelterEntrance(current, entrance)) break;
+      visited.push(feet(current));
+      await stepOut(action, current, visited, entrance, 'surface', rejected);
+    }
+  };
   try {
     await reportScouting?.(prepareStoneKit
       ? 'Use daylight to collect food and stone near the shelter.'
@@ -5200,15 +5210,14 @@ async function prepareCampWithCover(action, craft, camp,
       });
     }
     if (needFood && !forageFirst) await forageBesideShelter(action, craft, camp);
-  } finally {
-    const visited = [];
-    const rejected = new Set();
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const current = await action('observe');
-      if (atShelterEntrance(current, entrance)) break;
-      visited.push(feet(current));
-      await stepOut(action, current, visited, entrance, 'surface', rejected);
+    // Ya9hjk: no dog food packed, a 30-second food trip found none, and the player watched the door for eight
+    // minutes with two spruces and stone a short walk away. Leftover daylight is for camp work either way.
+    if (needFood) {
+      await returnToEntrance();
+      await workOutsideShelter(action, entrance);
     }
+  } finally {
+    await returnToEntrance();
     assert.ok(await enterShelter(action, { door, inside }), 'Could not return through the shelter door before bedtime');
   }
 }
