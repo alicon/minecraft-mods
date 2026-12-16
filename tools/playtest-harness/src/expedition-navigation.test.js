@@ -22350,3 +22350,22 @@ test('a scout pacing two cave tiles with no timber digs up toward the sky (56IV7
   assert.deepEqual(timberScoutingRecovery(trail, undefined, 12)?.anchor, [-5, 39, 2]);
   assert.equal(timberScoutingRecovery(trail, undefined, 11), null);
 });
+
+test('Rvu1fF: a meal hunt keeps going while Mushroom follows five blocks downhill', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 5.85, pos: [0.5, 62.75, 5.5] };
+  const seen = [];
+  const action = async (name, args) => {
+    seen.push(name);
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20, timeOfDay: 14000,
+          position: { x: 0.5, y: 67, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: args?.type === 'minecraft:sheep' ? [] : [dog] };
+      default: return { cells: [], arrived: false };
+    }
+  };
+  await forageExpeditionMeal(action, { companionUuid: dog.uuid, maxAttempts: 1 });
+  assert.ok(seen.includes('get_blocks') || seen.includes('go_to') || seen.includes('look'), seen.join());
+});
