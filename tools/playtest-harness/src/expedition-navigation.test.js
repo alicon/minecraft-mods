@@ -22267,3 +22267,50 @@ test('SsRrVX: break the grass roof and drop in when Mushroom is 7 blocks straigh
   await tunnelTowardCompanion(action, async () => ({ pos: [-298.5, 66, -105.5], distance: 7 }), 1);
   assert.deepEqual(events[0], ['cut', [-299, 72, -106]]);
 });
+
+test('0SlJb3: walk to flat ground when no surveyed spot on a mountain face takes the bed', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const bed = 'minecraft:black_bed';
+  const world = new Map();
+  const set = (x, y, z, b) => world.set(`${x},${y},${z}`, b);
+  // A narrow dirt spine at x=312..313 (one block wide strip, walls of air), then a flat stone shelf from x=318.
+  for (let x = 312; x <= 324; x++) for (let z = 130; z <= 140; z++) {
+    const flat = x >= 318;
+    const spine = x <= 314 && z >= 133 && z <= 134;
+    if (flat || spine) { set(x, 134, z, 'minecraft:dirt'); set(x, 133, z, 'minecraft:stone'); }
+  }
+  for (let x = 315; x <= 317; x++) { set(x, 134, 133, 'minecraft:dirt'); set(x, 133, 133, 'minecraft:stone'); }
+  let pos = { x: 313.5, y: 135, z: 133.5 };
+  let placed = false;
+  const action = async (name, args = {}) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, position: { ...pos }, onGround: true, health: 20, threats: [] };
+      case 'get_inventory': return { slots: [{ id: bed, slot: 3, count: placed ? 0 : 1 }] };
+      case 'select_slot': return { mainHand: { id: bed } };
+      case 'get_blocks': {
+        const [cx, cy, cz] = args.center;
+        const [sx, sy, sz] = args.size;
+        const cells = [];
+        for (const [key, b] of world) {
+          const [x, y, z] = key.split(',').map(Number);
+          if (Math.abs(x - cx) <= (sx - 1) / 2 && Math.abs(y - cy) <= (sy - 1) / 2 && Math.abs(z - cz) <= (sz - 1) / 2) cells.push({ x, y, z, b });
+        }
+        return { cells, stats: { unloadedChunks: 0 } };
+      }
+      case 'go_to': pos = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: [...args.pos], player: { position: pos, onGround: true } };
+      case 'look': case 'stop': return {};
+      case 'interact_block': {
+        const [x, y, z] = args.pos;
+        // Placement only works on the wide shelf.
+        if (x < 318) return { ok: false, status: 'blocked' };
+        set(x, y + 1, z, bed); set(x + 1, y + 1, z, bed); set(x, y + 1, z + 1, bed); placed = true;
+        return { success: true };
+      }
+      case 'get_entities': return { entities: [] };
+      default: return {};
+    }
+  };
+  const result = await placeBeside(action, bed);
+  assert.ok(result[0] >= 318, `bed placed on the shelf, got ${result}`);
+});

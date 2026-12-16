@@ -3380,7 +3380,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   throw new Error('Sheep search ended before earning three matching wool blocks');
 }
 
-export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed, replaceTable } = {}) {
+export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed, replaceTable, relocatedForBed = false } = {}) {
   const table = item === 'minecraft:crafting_table';
   const gravel = item === 'minecraft:gravel';
   let defensePolls = 20;
@@ -3419,29 +3419,38 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     return table && !spots.length ? spotsAt(view.cells, player.position, true) : spots;
   };
   let spots = await inspect();
-  if (!spots.length && bed && required && safeCompanionWait(player)) {
-    // ad7868: climb out of the dip to a dry stance with room for both halves.
+  // ad7868: climb out of the dip to a dry stance with room for both halves.
+  // 0SlJb3: after every surveyed spot fails (a notch in a mountain face the player cannot reach), walk to
+  // the nearest flat ground that fits the bed, as a player would, instead of ending the run.
+  const relocate = async (radius, searchSteps, flatOnly) => {
     const start = feet(player);
-    const terrain = await action('get_blocks', { center: start, size: [15, 9, 15], format: 'json' });
-    if (terrain?.cells && !terrain.stats?.unloadedChunks) {
-      const targets = terrain.cells.filter(({ x, y, z, b }) => hasDrySupport(b)
-        && Math.max(Math.abs(x - start[0]), Math.abs(z - start[2])) <= 3 && Math.abs(y + 1 - start[1]) <= 2)
-        .map(({ x, y, z }) => [x, y + 1, z])
-        .filter(([x, y, z]) => spotsAt(terrain.cells, { x: x + 0.5, y, z: z + 0.5 }).length);
-      let route;
-      if (targets.length && dryWaypoint(terrain.cells, start, [], undefined, 'surface', undefined, undefined, targets,
-        { survey: terrain, searchSteps: 4, plannedRoute: path => { route = path; } })) {
-        for (const step of route) {
-          const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
-          if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, true, 14)) break;
-          player = await action('observe');
-          if (!safeCompanionWait(player)) break;
-          spots = await inspect();
-          if (spots.length) break;
-        }
-      }
+    const terrain = await action('get_blocks', { center: start, size: [radius * 2 + 1, 9, radius * 2 + 1], format: 'json' });
+    if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
+    const fitsAt = (x, y, z) => flatOnly
+      ? nearbyBuildingSpots(terrain.cells, { x: x + 0.5, y, z: z + 0.5 }, true).some(([sx, , sz]) =>
+        !avoidColumns.some(([ax, , az]) => ax === sx && az === sz))
+      : spotsAt(terrain.cells, { x: x + 0.5, y, z: z + 0.5 }).length;
+    const targets = terrain.cells.filter(({ x, y, z, b }) => hasDrySupport(b)
+      && Math.max(Math.abs(x - start[0]), Math.abs(z - start[2])) <= radius && Math.abs(y + 1 - start[1]) <= (flatOnly ? 6 : 2))
+      .map(({ x, y, z }) => [x, y + 1, z])
+      // Skip the stretch where the surveyed spots just failed: the target must be somewhere new.
+      .filter(([x, y, z]) => (!flatOnly || Math.hypot(x - start[0], z - start[2]) > 4) && fitsAt(x, y, z))
+      .sort((a, b) => Math.hypot(a[0] - start[0], a[2] - start[2]) - Math.hypot(b[0] - start[0], b[2] - start[2]));
+    let route;
+    if (!targets.length || !dryWaypoint(terrain.cells, start, [], undefined, 'surface', undefined, undefined,
+      flatOnly ? targets.slice(0, 40) : targets, { survey: terrain, searchSteps, plannedRoute: path => { route = path; } })) return false;
+    for (const step of route) {
+      const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
+      if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, true, 14)) break;
+      player = await action('observe');
+      if (!safeCompanionWait(player)) break;
+      spots = await inspect();
+      // A flat-ground walk goes all the way to the planned target; the nearer spots are the ones that just failed.
+      if (spots.length && !flatOnly) break;
     }
-  }
+    return true;
+  };
+  if (!spots.length && bed && required && safeCompanionWait(player)) await relocate(3, 4, false);
   const click = async (name, args) => {
     const result = await action(name, args);
     if (table && await clearBlockingPlant(action, result, args.pos, view, feet(player)[1])) {
@@ -3496,6 +3505,14 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
     }
     await equipForPlacement();
+  }
+  if (bed && required && !relocatedForBed && safeCompanionWait(await action('observe'))) {
+    player = await action('observe');
+    const failed = spots.map(({ pos }) => pos);
+    if (await relocate(10, 14, true)) {
+      return placeBeside(action, item, { avoidColumns: [...avoidColumns, ...failed], required, placementAllowed, replaceTable,
+        relocatedForBed: true });
+    }
   }
   if (required) throw new Error(`No nearby supported position for ${item}`);
 }
