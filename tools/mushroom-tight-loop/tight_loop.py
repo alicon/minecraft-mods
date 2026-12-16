@@ -214,7 +214,9 @@ def read_strategy(path=STRATEGY_FILE):
     return name, STRATEGIES[name]
 
 
-def worker_harness(path=STRATEGY_FILE):
+def worker_harness(path=None):
+    if path is None:
+        path = STRATEGY_FILE
     return agy_harness.selected_harness(
         QA, env_var='TIGHT_LOOP_HARNESS', config=read_strategy_config(path), config_key='harness', default='codex',
     )
@@ -980,7 +982,16 @@ class Loop:
             if not allowed:
                 return
             now = time.time()
-            previous = 0 if out_of_usage(folder) else job.get('attempts', 0)
+            limited = out_of_usage(folder)
+            # Quota failures do not spend a gameplay attempt. Back off independently
+            # of that counter, including after the app restarts.
+            if limited and 'Claude failed' in limited and 'weekly limit' in limited and worker_harness() == 'claude':
+                retry = (folder / 'worker.log').stat().st_mtime + 3600
+                if now < retry:
+                    if job.get('quota_retry_at') != retry:
+                        self.put(job, quota_retry_at=retry)
+                    return
+            previous = 0 if limited else job.get('attempts', 0)
             if previous >= 2:
                 # A legacy checkout failure never reached inference. Reattachment is a different
                 # recovery, once only. Keep the cumulative attempt count and the original claim.
@@ -1007,7 +1018,7 @@ class Loop:
                     return
             attempts = previous + 1
             delay = min(3600, RETRY_S * 2 ** min(attempts - 1, 6))
-            fields = {}
+            fields = {'quota_retry_at': None} if job.get('quota_retry_at') else {}
             if job.get('bug'):
                 fields.update(attempt_times=job.get('attempt_times', []) + [now],
                               lease_until=now + job.get('timeout_s', WORKER_TIMEOUT_S))
@@ -1144,12 +1155,12 @@ def worker_checkout(job):
 
 
 def out_of_usage(folder):
-    """Whether the plan's usage limit stopped the last attempt. It never got to work, so it was not a try."""
+    """Return the quota error from the last attempt, if any."""
     try:
         last = (folder / 'worker.log').read_text(errors='replace').rstrip().rsplit('\n', 1)[-1]
     except OSError:
-        return False
-    return 'hit your' in last and 'limit' in last
+        return None
+    return last if 'hit your' in last and 'limit' in last else None
 
 
 def worker(job, folder, lock_fd):
