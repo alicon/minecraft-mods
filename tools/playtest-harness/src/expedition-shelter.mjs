@@ -107,6 +107,7 @@ export async function findShelteredBed(action, player, excluded, options) {
           [entrance], { longDryRoute: true, survey })) return { ...site, approach: survey };
       }
       // From a different hillside the same bed might be reachable.
+      options?.onSighted?.(site);
       continue;
     }
     excluded.add(String(bed));
