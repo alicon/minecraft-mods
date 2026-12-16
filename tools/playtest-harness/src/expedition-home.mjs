@@ -2827,6 +2827,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let shelter;
   let dyeTarget;
   const checkedVillages = [];
+  const seenBeds = new Map();
+  let bedGoal;
   let sighting;
   let otherFlock;
   let shelterSteps = 0;
@@ -2983,11 +2985,21 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
       detour = undefined;
     }
-    const nearVillage = sighting?.village
+    const nearVillage = (sighting?.village || sighting?.bed)
       && Math.hypot(...feet(player).map((value, i) => value - sighting.pos[i])) <= 16;
     if (craft && !shelter && (nearVillage || round % 8 === 0)) {
       if (nearVillage) sighting = undefined;
-      shelter = await findShelteredBed(action, player, blockedShelters, { allowOpen: true });
+      // HirNWY: a sheltered bed in sight stays the destination, even before a dry walk reaches its door.
+      shelter = await findShelteredBed(action, player, blockedShelters, { allowOpen: true,
+        onSighted: ({ entrance }) => {
+          const key = String(entrance);
+          if (!seenBeds.has(key)) {
+            seenBeds.set(key, { bed: true, pos: entrance,
+              best: Math.hypot(...feet(player).map((value, axis) => value - entrance[axis])),
+              expires: round + WOOL_SCOUT_FINISH_FLOCK_ROUNDS });
+          }
+          if (!(bedGoal?.expires >= round)) bedGoal = seenBeds.get(key);
+        } });
       shelterSteps = 0;
     }
     // VKGxPg: even hungry, take a reachable sheltered bed before spending more food scouting for wool.
@@ -3272,6 +3284,16 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         best: Math.hypot(...tile.map((axis, index) => axis - otherFlock[index])) };
       otherFlock = undefined;
     }
+    // HirNWY: only a new closest block keeps the bed goal and the search alive, so pacing cannot renew it.
+    if (bedGoal?.expires >= round) {
+      const distance = Math.hypot(...tile.map((value, axis) => value - bedGoal.pos[axis]));
+      if (distance <= bedGoal.best - 1) {
+        bedGoal.best = distance;
+        bedGoal.expires = round + WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
+        roundLimit = Math.max(roundLimit, round + 1 + WOOL_SCOUT_FINISH_FLOCK_ROUNDS);
+      }
+      if (!target && !lastRetreat) sighting = bedGoal;
+    }
     // kaPVbP: a villager is a clue to nearby beds. Check that neighborhood once
     // using the same dry approach and progress limit as a lost flock.
     if (craft && !target && !lastRetreat && !(sighting?.expires >= round)) {
@@ -3287,7 +3309,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const lastSeen = !target && sighting?.expires >= round
       && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE
       ? sighting.pos : undefined;
-    const next = lastSeen && sighting.village ? 'Spotted a villager. Looking for a bed near the houses.'
+    const next = lastSeen && sighting.bed ? 'I can see a bed. Making a way up to the house.'
+      : lastSeen && sighting.village ? 'Spotted a villager. Looking for a bed near the houses.'
       : lastSeen && sighting.remembered ? 'Heading back toward the other sheep I saw.'
       : lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
       : target === sheep ? 'No sheep nearby. Looking for open grassland.'
@@ -3364,7 +3387,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
     if (lastSeen && !moved) sighting = undefined;
-    else if (lastSeen && landing) {
+    else if (lastSeen && landing && !sighting.bed) {
       // ZQ8OI1: keep the flock bearing while short dry steps gain new ground. Pacing cannot renew it.
       const distance = Math.hypot(...landing.map((value, axis) => value - lastSeen[axis]));
       if (distance <= sighting.best - 1) {
@@ -3374,9 +3397,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     // u0UDEA: sheep 4 blocks up and 5 away on a stone hillside stalled the walk five times in a row.
     // A player with a pickaxe keeps cutting steps toward an animal above (from the second stalled walk) instead of giving up.
-    const climbedToward = !moved && stalls >= 1 && target && target !== dyeSource && target.pos[1] > tile[1] + 1
+    const climbGoal = target ? target !== dyeSource && target.pos
+      : lastSeen && bedGoal?.pos === lastSeen && lastSeen;
+    const climbedToward = !moved && stalls >= 1 && climbGoal && climbGoal[1] > tile[1] + 1
       && await cutScoutingFoothold(action, here, {
-        anchor: target.pos, rejectedClimbs, maxAnchorDistance: target.distance,
+        anchor: climbGoal, rejectedClimbs,
+        maxAnchorDistance: target ? target.distance : Math.hypot(...tile.map((value, axis) => value - climbGoal[axis])),
       });
     if (moved || climbedToward || await leaveCanopy(here)) {
       stalls = 0;

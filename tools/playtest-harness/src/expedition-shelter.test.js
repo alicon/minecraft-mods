@@ -931,3 +931,30 @@ test('qVj8Ut: use a snowy village bed under a blue ice roof', async () => {
   assert.deepEqual(shelteredBed(cells, bed),
     { bed, door: [-37, 63, 10], entrance: [-37, 63, 11], inside: [-37, 63, 9] });
 });
+
+test('HirNWY: a sheltered bed seen 30 blocks up stays the destination when no dry walk reaches it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // The trial had blue beds at y148 while scouting at y118: scanned, verified, then forgotten.
+  const high = house.map(block => ({ ...block, y: block.y + 30 }));
+  const fields = Array.from({ length: 41 }, (_, i) => cell(i - 40, 63, 0, 'snow_block'));
+  const reports = [];
+  const walking = new Error('Walked');
+  let target;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 5, threats: [],
+        position: { x: -19.5, y: 64, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks': return { matches: [{ positions: [[bed[0], bed[1] + 30, bed[2]]] }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...fields, ...high] };
+      case 'go_to': target = args.pos; throw walking;
+      case 'look': case 'move': return {};
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, async () => {},
+    async line => reports.push(line)), error => error === walking);
+  assert.equal(reports.at(-1), 'I can see a bed. Making a way up to the house.');
+  assert.ok(target[0] > -20, `walks toward the house, not ${target}`);
+});
