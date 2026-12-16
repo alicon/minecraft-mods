@@ -305,3 +305,19 @@ test('60MSsz: a field camp with no dog food uses the daylight to look for some i
   action.idlePulse = async () => assert.fail('stood idle instead of looking for food');
   await assert.rejects(adoptAtNight(action, { bed }, assert.fail, { sleepStarted: true }), error => error === searching);
 });
+
+test('VXEsRf: a sheltered bed 3.2 blocks past the door tile is walked to before sleeping', async () => {
+  const { walkIntoBedReach } = await import('./expedition-home.mjs');
+  const shelteredBed = [129, 67, -158];
+  let at = { x: 130.7, y: 66, z: -154.3 };
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'go_to') { at = { x: 129.5, y: 67, z: -156 }; return { arrived: true }; }
+    return { inWorld: true, position: at };
+  };
+  assert.equal(await walkIntoBedReach(action, shelteredBed), true);
+  assert.deepEqual(calls, ['go_to', 'observe']);
+  const stuck = async name => ({ inWorld: true, position: { x: 130.7, y: 66, z: -154.3 }, arrived: false, name });
+  assert.equal(await walkIntoBedReach(stuck, shelteredBed), false);
+});

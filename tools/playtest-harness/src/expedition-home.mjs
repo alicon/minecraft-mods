@@ -5295,6 +5295,13 @@ async function stepBackTo(action, player, visited, block, reach, ground, rejecte
     || stepOut(action, player, visited, block, ground, rejectedSteps, undefined, undefined, 90, options);
 }
 
+// Walk to within two blocks of the bed. True when the player ended inside native bed reach.
+export async function walkIntoBedReach(action, bed) {
+  await action('go_to', { pos: [bed[0], bed[1], bed[2]], stopDistance: 1.8, maxTicks: 60 });
+  const player = await action('observe');
+  return Boolean(player?.inWorld && withinBedReach(player, bed));
+}
+
 function withinBedReach({ position }, bed) {
   const { x, y, z } = position ?? {};
   return Math.hypot(x - bed[0] - 0.5, y - bed[1], z - bed[2] - 0.5) <= BED_REACH;
@@ -5371,6 +5378,7 @@ export async function adoptAtNight(action, camp, craft,
   // 2oVF9Y: a displaced field bed is still usable after a safe pickup and replacement.
   const onMissingBed = player => recoverMissingFieldBed(action, camp, player, triedBedDrops);
   let nextDaylightBedCheck = 0;
+  let doorBedWalks = 0;
   let attemptsRemaining = 180;
   let lastDaylight;
   let lastDusk;
@@ -5477,6 +5485,10 @@ export async function adoptAtNight(action, camp, craft,
           if (reached) continue;
         }
         if (await stepBackTo(action, player, bedApproach, bed, 2.5, 'surface', rejectedBedSteps)) continue;
+      } else if (door && !inReach && doorBedWalks++ < 12 && await walkIntoBedReach(action, bed)) {
+        // VXEsRf: a sheltered bed's first tile inside the door sat 3.2 blocks from the bed, so every
+        // "use bed" answered "too far away" for 15 minutes. A player steps next to the bed first.
+        continue;
       } else if (bedtime && await useNativeBed(bedAction, bed, door ? undefined : onMissingBed)) {
         wakeBy = performance.now() + sleepTimeoutMs;
         await setTimeout(500);
