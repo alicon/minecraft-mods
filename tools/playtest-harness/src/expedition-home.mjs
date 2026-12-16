@@ -2346,7 +2346,15 @@ function recentScoutingReversal(trail) {
 export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
   if (!target && walksWithoutTimber < 12) return null;
   const detour = scoutingDetour(trail, { minRise: 2 });
-  return detour?.anchor ? detour : null;
+  if (detour?.anchor) return detour;
+  // 56IV7p: spawned in a cave, the scout paced two tiles for 150s with no higher trail tile to retrace.
+  // With no tree in sight and no trail to climb back to, a player digs a stair up toward the sky.
+  if (detour && !target && trail.slice(-8).every(([x, y, z]) => Math.abs(y - detour.origin[1]) <= 1
+      && Math.hypot(x - detour.origin[0], z - detour.origin[2]) <= 3)) {
+    const [x, y, z] = detour.origin;
+    return { ...detour, anchor: [x, y + 10, z] };
+  }
+  return null;
 }
 
 export async function descendScoutingLedge(action, player, toward, rejected) {
