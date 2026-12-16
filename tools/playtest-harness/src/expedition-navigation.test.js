@@ -22341,3 +22341,12 @@ test('0SlJb3: walk to flat ground when no surveyed spot on a mountain face takes
   const result = await placeBeside(action, bed);
   assert.ok(result[0] >= 318, `bed placed on the shelf, got ${result}`);
 });
+
+test('a scout pacing two cave tiles with no timber digs up toward the sky (56IV7p)', async () => {
+  const { timberScoutingRecovery } = await import('./expedition-home.mjs');
+  const a = [-4, 30, 2];
+  const b = [-5, 29, 2];
+  const trail = [[2, 33, 1], a, b, a, b, a, b, a, b];
+  assert.deepEqual(timberScoutingRecovery(trail, undefined, 12)?.anchor, [-5, 39, 2]);
+  assert.equal(timberScoutingRecovery(trail, undefined, 11), null);
+});
