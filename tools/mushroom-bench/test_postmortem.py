@@ -272,6 +272,25 @@ class PostmortemTests(unittest.TestCase):
         self.assertEqual(report['trapped_share'], 0.682)
         self.assertGreaterEqual(report['dumb_seconds'], 20.0)
 
+    def test_climbing_a_hillside_is_not_pacing(self):
+        # iad0yB 00:16:32-00:17:04: following sheep up a mountain, 15x18 on the map, 24 blocks up.
+        climb = [
+            (171, 98, -142), (170, 98, -142), (170, 98, -143), (169, 98, -143), (161, 96, -143),
+            (161, 97, -144), (164, 99, -144), (164, 100, -145), (169, 101, -145), (169, 104, -149),
+            (168, 104, -149), (168, 107, -152), (169, 108, -152), (169, 109, -153), (176, 115, -153),
+            (176, 116, -154), (176, 117, -155), (176, 118, -156), (173, 118, -156), (173, 119, -157),
+            (172, 119, -157), (171, 119, -157), (171, 120, -160),
+        ]
+
+        def walked(points):
+            return [{'at': at(index * 1.4), 'action': 'go_to', 'args': {'pos': list(point)},
+                     'observation': {'arrived': True, 'position': list(point)}}
+                    for index, point in enumerate(points)]
+
+        self.assertNotIn('pacing', kinds(run(walked(climb))))
+        # The same track on flat ground is still pacing.
+        self.assertIn('pacing', kinds(run(walked([(x, 98, z) for x, _, z in climb]))))
+
     def test_productive_work_inside_small_box_is_not_pacing(self):
         rows = [inventory(0, 1)]
         t = 1
