@@ -645,6 +645,36 @@ class CheckoutRecoveryTest(unittest.TestCase):
         tree = tl.worker_checkout(dict(self.job, public_only=True, claim='other'))
         self.assertEqual('', tl.git(tree, 'branch', '--show-current'))
 
+    def test_weekly_limit_survives_restart_but_releases_on_provider_change(self):
+        loop = tl.Loop()
+        job = loop.put(dict(self.job, attempts=1, retry_after=0))
+        folder = self.root / 'workers/sheep'
+        folder.mkdir()
+        log = folder / 'worker.log'
+        log.write_text("RuntimeError: Claude failed (1): You've hit your weekly limit · resets Dec 20 at 4am")
+        with patch.object(tl, 'worker_harness', return_value='claude') as provider, \
+                patch.object(tl.subprocess, 'Popen') as run, patch.object(tl, 'live_telemetry', None):
+            loop.launch(job, allowed=True)
+            tl.Loop().launch(tl.Loop().jobs['sheep'], allowed=True)
+            run.assert_not_called()
+            provider.return_value = 'codex'
+            tl.Loop().launch(tl.Loop().jobs['sheep'], allowed=True)
+            run.assert_called_once()
+            self.assertEqual(1, tl.Loop().jobs['sheep']['attempts'])
+
+    def test_weekly_limit_retries_after_an_hour(self):
+        loop = tl.Loop()
+        job = loop.put(dict(self.job, attempts=1, retry_after=0))
+        folder = self.root / 'workers/sheep'
+        folder.mkdir()
+        log = folder / 'worker.log'
+        log.write_text("RuntimeError: Claude failed (1): You've hit your weekly limit")
+        os.utime(log, (time.time() - 3601,) * 2)
+        with patch.object(tl, 'worker_harness', return_value='claude'), \
+                patch.object(tl.subprocess, 'Popen') as run, patch.object(tl, 'live_telemetry', None):
+            loop.launch(job, allowed=True)
+            run.assert_called_once()
+
     def test_legacy_slot_gets_one_new_recovery_then_yields_to_chief(self):
         tl.git(self.repo, 'branch', 'tl/sheep')
         loop = tl.Loop()
