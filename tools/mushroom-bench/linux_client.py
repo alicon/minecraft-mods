@@ -1,5 +1,6 @@
 """Launch a pinned Loom client in an isolated Linux benchmark workspace."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,10 +14,31 @@ REFLEXES = ('autoDefend', 'evadeCreepers', 'chargeRanged', 'autoEat', 'autoArmor
 TASK_ARGS = (':mushroom-the-yorkie:runClientGameTest', '-Pclient_game_tests', '-Pyorkie_expedition_survival')
 
 
+def install_feeding_profile(profile, status):
+    # The precompiled Linux client bypasses the Gradle doFirst action.
+    data = profile.read_bytes()
+    settings = json.loads(data)
+    if (not isinstance(settings, dict) or set(settings) != {'structureScentingEnabled'}
+            or settings['structureScentingEnabled'] is not False):
+        raise ValueError('Unexpected feeding isolation profile')
+    config = RUN_DIRECTORY / 'config/mushroom_yorkie.json'
+    try:
+        with config.open('xb') as stream:
+            stream.write(data)
+    except FileExistsError:
+        if config.read_bytes() != data:
+            raise ValueError('Feeding isolation cannot replace an existing game config')
+    Path(status).with_name('feeding-fixture-config').write_text(hashlib.sha256(data).hexdigest() + '\n')
+
+
 def launch(manifest, launcher_args, env):
     runtime = read_json(manifest)
     java = runtime['java']
     expected = (*TASK_ARGS, f'-Pyorkie_expedition_agent_jar={runtime["bridge"]}')
+    profile = Path('tools/playtest-harness/fixtures/java-feeding-isolation.json')
+    isolated = env.get('MUSHROOM_EXPEDITION_STAGE') == 'feeding' and profile.is_file()
+    if isolated:
+        expected += ('--init-script', 'scripts/mushroom-feeding-config.init.gradle')
     path_port = env.get('MUSHROOM_EXPEDITION_BARITONE_PORT')
     if runtime.get('baritone'):
         expected += (f'-Pyorkie_expedition_baritone_jar={runtime["baritone"]}',
@@ -35,8 +57,11 @@ def launch(manifest, launcher_args, env):
         Path(env['MUSHROOM_EXPEDITION_STATUS']).with_name('restored-reflexes.json').write_text(
             json.dumps(dict.fromkeys(REFLEXES, True)))
     config_path = RUN_DIRECTORY / 'config/mcagent.json'
-    config_path.parent.mkdir(parents=True)
-    config_path.write_text(json.dumps(config))
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    if isolated:
+        install_feeding_profile(profile, env['MUSHROOM_EXPEDITION_STATUS'])
+    with config_path.open("x") as stream:
+        json.dump(config, stream)
     vm_flags = [arg for arg in runtime['jvm'] if not arg.startswith(('-Xms', '-Xmx'))]
     if path_port:
         vm_flags = [arg for arg in vm_flags if not arg.startswith('-Dplaytest.bridge.port=')]
