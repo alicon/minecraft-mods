@@ -92,3 +92,18 @@ test('a walk without a terminal native reply retains the bridge timeout', async 
   assert.equal(bridgeActionObservation('go_to', { isError: false }, blocked), blocked);
   assert.equal(bridgeActionObservation('break_block', { isError: true }, { error }), null);
 });
+
+test('a placement click never repositions the player into the cell it fills (d088fC)', async () => {
+  const { retryTargetedAction } = await import('./expedition-target-reach.mjs');
+  const support = { pos: [254, 63, 201], face: 'up' };
+  const blocked = { status: 'blocked', blockedAt: [254, 64, 200] };
+  const moves = [];
+  const result = await retryTargetedAction(async (name) => {
+    if (name === 'can_reach') return { ...blocked, reposition: [254, 64, 201] };
+    if (name === 'observe') return { onGround: true, health: 20 };
+    if (name === 'go_to') moves.push(name);
+    assert.fail(name);
+  }, 'interact_block', support, blocked, { allowPillar: false });
+  assert.deepEqual(moves, []);
+  assert.deepEqual(result, blocked);
+});
