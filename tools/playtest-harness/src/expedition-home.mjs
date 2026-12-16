@@ -6039,8 +6039,10 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   const targets = volume.cells.flatMap(({ x, y, z, b }) => {
     const pos = [x, y, z];
     const key = pos.join(',');
-    // KSrHP6: Leave deeper stone for the next stair so its drop stays within pickup reach.
-    if (stairs?.length && !withinPickupDepth(py, y)) return [];
+    // KSrHP6, pEUPNA: Only mine what we can pick up. Deeper blocks wait for a stair down to them,
+    // whether or not a stair has been started. pEUPNA uncovered stone two below its feet at three
+    // surface spots and left the one cobblestone it broke in the hole.
+    if (!withinPickupDepth(py, y)) return [];
     if (!wanted.has(b) || alreadyMined.has(key) || protectedGround.has(key)
         || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
           || isWaterColumnBlock(hazard.b) && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
