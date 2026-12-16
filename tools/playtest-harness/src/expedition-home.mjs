@@ -3545,13 +3545,38 @@ export async function clearPickupLeaves(action, result, triedLeaves, drop) {
     }
   }
   const obstruction = result?.reason?.match(/^blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
-  if (!obstruction || !Number.isFinite(result.position?.[1])) return false;
-  const pos = obstruction.slice(1).map(Number);
-  const key = String(pos);
+  if (!Number.isFinite(result?.position?.[1])) return false;
+  const named = obstruction?.slice(1).map(Number);
   // Clear leaf obstructions at feet or head height in front of us, never support below our feet.
-  if (pos[1] < Math.floor(result.position[1]) || triedLeaves.has(key)) return false;
-  triedLeaves.add(key);
+  const pos = named && named[1] >= Math.floor(result.position[1]) && !triedLeaves.has(String(named))
+    ? named : await headroomLeaf(action, result, triedLeaves, drop);
+  if (!pos) return false;
+  triedLeaves.add(String(pos));
   return Boolean((await action('break_block', { pos, maxTicks: 30 }))?.broken);
+}
+
+// bq7shh: one head leaf was cut but its neighbour still held the shoulders back, and the walk
+// jumped and blamed the canopy overhead. To reach a drop, cut every leaf at head height on the way.
+async function headroomLeaf(action, result, triedLeaves, drop) {
+  if (!drop?.pos || !/blocked by minecraft:\w+_leaves/.test(result.reason ?? '')) return null;
+  const [x, y, z] = result.position;
+  const [dx, dy, dz] = drop.pos;
+  const head = Math.floor(dy) + 1;
+  if (Math.floor(y) > head) return null;
+  const volume = await action('get_blocks', {
+    center: [Math.floor(dx), head, Math.floor(dz)], size: [7, 1, 7], format: 'json',
+  });
+  // Walk the player's 0.6-wide body from here to the drop.
+  for (let step = 0; step <= 10; step++) {
+    for (const side of [-0.3, 0.3]) {
+      for (const end of [-0.3, 0.3]) {
+        const pos = [Math.floor(x + (dx - x) * step / 10 + side), head, Math.floor(z + (dz - z) * step / 10 + end)];
+        if (!triedLeaves.has(String(pos)) && volume?.cells?.some(cell => cell.x === pos[0] && cell.y === head
+            && cell.z === pos[2] && /_leaves$/.test(cell.b))) return pos;
+      }
+    }
+  }
+  return null;
 }
 
 export async function collectDroppedLog(action, log, maxTicks = 55) {
@@ -5787,7 +5812,7 @@ export async function collectCampFurnace(action, furnace, before) {
       const pickup = !underCanopy && await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
       // V2dfPY: go_to can report "arrived" 3 blocks below a drop resting in the canopy. Nothing was picked up, so treat it as blocked.
       const stranded = pickup?.arrived && pickup.position && drop.pos[1] - pickup.position[1] > 1.5;
-      if (underCanopy || stranded || (!pickup?.arrived && /^blocked by /.test(pickup?.reason ?? ''))) {
+      if (underCanopy || stranded || (!pickup?.arrived && /(?:^|: )blocked by /.test(pickup?.reason ?? ''))) {
         const player = await action('observe');
         if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 14
             || player.threats?.some(threat => threat.distance <= 6)) break;
