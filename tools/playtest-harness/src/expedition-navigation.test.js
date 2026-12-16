@@ -10693,6 +10693,24 @@ test('KSrHP6: keep the next stair intact until its stone is within pickup depth'
   assert.equal(await mine(), true);
 });
 
+test('pEUPNA: leave buried stone alone on the surface when its drop would stay out of reach', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [139, 69, 793];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 7, count: 1, maxDamage: 59 };
+  const action = async name => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: 139.50199277700517, y: 71, z: 792.6999999880791 } };
+      case 'get_blocks': return { cells: [cell(139, 71, 793, 'grass_block'), cell(139, 70, 793, 'dirt'),
+        cell(...stone, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick] };
+      default: assert.fail(`nothing to dig, but called ${name}`);
+    }
+  };
+  assert.equal(await mineVisible(action, [132, 72, 783], new Set(), new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true }), false);
+});
+
 test('stone mining leaves the wall holding back water and takes the dry face (BkjUbo)', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const position = { x: 207.7, y: 58, z: -817.65779 };
@@ -11180,7 +11198,8 @@ test('bvJmr6: aim at the soil above shallow stone when snow at the feet blocks t
         ...[cell(...turf, 'grass_block'), cell(...dirt, 'dirt'), cell(...stone, 'stone')].slice(cuts.length)] };
       case 'observe': {
         const clear = String(aim) === String(face);
-        return { inWorld: true, onGround: true, health: 20, position: { x: -28.57, y: 63, z: 2.49 },
+        return { inWorld: true, onGround: true, health: 20, // pEUPNA: one step down, so the stone's drop is within pickup reach.
+          position: { x: -28.57, y: 62, z: 2.49 },
           crosshair: clear ? { pos: face, block: ['minecraft:grass_block', 'minecraft:dirt', 'minecraft:stone'][cuts.length] }
             : { pos: snow, block: 'minecraft:snow' } };
       }
