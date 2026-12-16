@@ -4878,6 +4878,33 @@ test('a watcher waits while a dry sheep approach gains ground (4ZA72r)', async t
   ]);
 });
 
+test('a stalled wool scout keeps cutting steps toward sheep four blocks up (u0UDEA)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const stop = new Error('Cut a step toward the sheep');
+  const position = { x: -26.5, y: 94, z: -37.5 };
+  const state = { inWorld: true, onGround: true, inWater: false, health: 20, food: 12, position };
+  const sheep = { id: 1983, type: 'minecraft:sheep', pos: [-29.35, 98, -37.06] };
+  // A hillside: the sheep's ledge is above and west, the next block west is a dirt wall.
+  const cells = Array.from({ length: 9 }, (_, i) => cell(-27, 93, -42 + i));
+  cells.push(cell(-28, 94, -38, 'dirt'), cell(-28, 95, -38, 'dirt'), cell(-28, 96, -38));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return state;
+      case 'get_entities':
+        return { entities: [{ ...sheep, distance: Math.hypot(...sheep.pos.map((v, i) => v - Object.values(position)[i])) }] };
+      case 'get_blocks': return { cells };
+      case 'look':
+        state.crosshair = { pos: args.at, block: args.at?.[1] === 96 ? 'minecraft:grass_block' : 'minecraft:dirt' };
+        return {};
+      case 'break_block': throw stop;
+      case 'go_to': return { arrived: false, position: Object.values(position), reason: 'no path' };
+      default: return {};
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === stop);
+});
+
 test('a meal keeps a productive sheep approach through the next scan (xaUFFa)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const { controllerWheelReason } = await import('./expedition-wheel.mjs');
