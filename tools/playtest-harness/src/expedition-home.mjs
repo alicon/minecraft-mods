@@ -4484,7 +4484,9 @@ export async function forageExpeditionMeal(action, {
     const dogs = await action('get_entities', { type: DOG, radius: canWait ? 18 : 12 });
     const dog = dogs?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
     if (!dog) return false;
-    if (dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4) return true;
+    // Rvu1fF: a hunt down a hillside leaves a following Mushroom five blocks below, still coming.
+    // Only a dog stranded six or more blocks away vertically ends the search.
+    if (dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 5) return true;
     return canWait && !dog.sitting && !dog.sleeping && await waitForForagingCompanion(action, owner, dog, 8, {
       onStall: original => { stalledDog = original; },
     });
