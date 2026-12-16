@@ -3364,7 +3364,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         sighting.expires = round + SCOUT_SIGHTING_ROUNDS;
       }
     }
-    if (moved || await leaveCanopy(here)) {
+    // u0UDEA: sheep 4 blocks up and 5 away on a stone hillside stalled the walk five times in a row.
+    // A player with a pickaxe keeps cutting steps toward an animal above (from the second stalled walk) instead of giving up.
+    const climbedToward = !moved && stalls >= 1 && target && target !== dyeSource && target.pos[1] > tile[1] + 1
+      && await cutScoutingFoothold(action, here, {
+        anchor: target.pos, rejectedClimbs, maxAnchorDistance: target.distance,
+      });
+    if (moved || climbedToward || await leaveCanopy(here)) {
       stalls = 0;
     } else {
       stalls++;
