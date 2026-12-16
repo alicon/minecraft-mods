@@ -443,7 +443,7 @@ test('a timber scout crosses clear level sand in one walk (hIKsI8)', async () =>
     }));
     return waypoint;
   };
-  const acrossSand = [-333, 63, -20];
+  const acrossSand = [-333, 63, -22]; // rSsg6w: the end farther from the searched patch.
   assert.deepEqual(await walk(floor), acrossSand);
   assert.notDeepEqual(await walk([...floor, cell(-328, 65, -21, 'sandstone')]), acrossSand);
 });
@@ -22183,6 +22183,25 @@ test('a sheep scout leaves a searched patch instead of turning back to grass ins
   }
   let route;
   dryWaypoint(cells, start, visited, undefined, 'grass', new Set(), undefined, undefined,
+    { preferPasture: true, plannedRoute: planned => { route = planned; } });
+  const centre = [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length);
+  const out = ([x, , z]) => Math.hypot(x - centre[0], z - centre[1]);
+  assert.ok(out(route.at(-1)) > out(start) + 5, `route ended at ${route.at(-1)}`);
+});
+
+test('a timber scout with no tree in sight leaves its searched patch (rSsg6w)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Logged stops on a treeless desert, from the spawn at 240,65,225 to the walk back west.
+  const visited = [[240, 65, 225], [240, 66, 265], [240, 66, 295], [207, 68, 305], [177, 66, 305],
+    [197, 69, 285], [217, 71, 275], [216, 64, 247], [226, 63, 263], [233, 66, 243], [216, 63, 241],
+    [248, 68, 229], [270, 69, 219], [293, 64, 208], [303, 70, 238], [300, 75, 249], [286, 68, 233]];
+  const start = visited.at(-1);
+  const cells = [];
+  for (let x = start[0] - 11; x <= start[0] + 11; x++) {
+    for (let z = start[2] - 11; z <= start[2] + 11; z++) cells.push({ x, y: 67, z, b: 'minecraft:sand' });
+  }
+  let route;
+  dryWaypoint(cells, start, visited, undefined, 'timber', new Set(), undefined, undefined,
     { preferPasture: true, plannedRoute: planned => { route = planned; } });
   const centre = [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length);
   const out = ([x, , z]) => Math.hypot(x - centre[0], z - centre[1]);

@@ -1209,7 +1209,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const trailGap = (x, z) => Math.min(2 * searchSteps, ...earlier.map(([tx, , tz]) => Math.hypot(x - tx, z - tz)));
   // MHPKkM: sheep show from much farther off than one walk reaches, so ten minutes of
   // fresh footing inside the same 180 x 140 patch found none. Keep heading out of it.
-  const searchedCentre = earlier.length && preferredGround === 'grass'
+  // rSsg6w: trees do too. A treeless desert scout kept turning back between its own sweeps.
+  const searchedCentre = earlier.length
     ? [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length) : null;
   const fromCentre = (x, z) => searchedCentre ? Math.hypot(x - searchedCentre[0], z - searchedCentre[1]) : 0;
   // ufx4Gn: avoid doubling back along a treeless ridge. Once clear, let safe climbs and straight walks win.
