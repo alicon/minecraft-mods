@@ -858,6 +858,28 @@ test('reclaiming End water aims at the reachable source after the current drifts
   assert.equal(selectedSlot, sword.slot);
 });
 
+test('an upstream hop that makes no progress gives control back to the fighter', async () => {
+  const { refillEndBucket } = await import('./expedition-end-water.mjs');
+  const bucket = { id: 'minecraft:bucket', slot: 0, count: 1 };
+  const stock = { mainHand: bucket, selectedSlot: 0, slots: [bucket] };
+  let hops = 0;
+  const action = async name => {
+    switch (name) {
+      case 'get_inventory': return stock;
+      case 'select_slot': return { mainHand: bucket };
+      case 'observe': return { inWorld: true, inWater: true, position: { x: 0.5, y: 58, z: 0.5 } };
+      case 'scan_blocks': return { waterSourcesOnly: true,
+        matches: [{ name: 'minecraft:water', positions: [[0, 58, 5]] }] };
+      case 'look': return {};
+      case 'use_item': return { success: false };
+      case 'move': hops++; return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await refillEndBucket(action, stock), false);
+  assert.equal(hops, 1);
+});
+
 test('a fighter in the flooded fountain swims to dry footing before staging', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   // ufnkMA was stuck in the bedrock lip at full health after the Enderman left.

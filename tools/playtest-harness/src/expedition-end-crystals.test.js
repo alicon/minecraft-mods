@@ -878,7 +878,8 @@ test('11wo6s: wait out the Enderman, then reclaim refuge water after drifting do
   let step = 0;
   const source = [-33, 58, 11];
   let aimedAt;
-  let upstream = false;
+  let strokes = 0;
+  let airborne = false;
   const action = async (name, args) => {
     switch (name) {
       case 'set_reflexes': return {};
@@ -892,9 +893,14 @@ test('11wo6s: wait out the Enderman, then reclaim refuge water after drifting do
         if (step === 1) return { inWorld: true, dimension: 'minecraft:the_end', onGround: false, inWater: false, health: 20, food: 20, gameTime: 100, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
         if (step === 2) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 17, food: 20, gameTime: 105, position: { x: 0.5, y: 60, z: 0.5 }, threats: [{ id: 12, type: 'minecraft:enderman', distance: 2 }] };
         if (step === 3) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true, health: 20, food: 20, gameTime: 106, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
+        // fWqv26: the first upstream hop briefly left the water, then landed just out of reach.
+        if (airborne) {
+          airborne = false;
+          return { inWorld: true, onGround: false, inWater: false, position: { x: -32.5, y: 59.01, z: 6.9 } };
+        }
         return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater, health: 20, food: 20,
           gameTime: step === 4 ? 300 : step === 5 ? 400 : 490,
-          position: { x: -32.5, y: 58, z: upstream ? 8.3 : 6.73 },
+          position: { x: -32.5, y: 58, z: [6.73, 7.3, 8.3][strokes] },
           threats: [
             ...(step === 4 ? [{ id: 12, type: 'minecraft:enderman', distance: 4 }] : []),
             { id: 99, type: 'minecraft:enderman', distance: 3 },
@@ -908,7 +914,7 @@ test('11wo6s: wait out the Enderman, then reclaim refuge water after drifting do
         return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
       case 'move':
         assert.ok(args.forward && args.jump && Math.abs(args.yaw) < 1);
-        upstream = true;
+        airborne = ++strokes === 1;
         return {};
       case 'use_item':
         if (!inWater) {
@@ -921,7 +927,7 @@ test('11wo6s: wait out the Enderman, then reclaim refuge water after drifting do
           assert.equal(step, 6, 'wait through the quiet period while ignoring the neutral Enderman');
           return { success: false };
         }
-        assert.ok(upstream);
+        assert.equal(strokes, 2);
         assert.deepEqual(aimedAt, source);
         throw reclaimed;
       default: assert.fail(`Unexpected action before reclaiming water: ${name}`);

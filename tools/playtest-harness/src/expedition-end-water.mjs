@@ -1,4 +1,4 @@
-import { hold } from './expedition-home.mjs';
+import { hold, observeAfterLanding } from './expedition-home.mjs';
 import { hasDrySupport, hazardClearance, waterExitWaypoint } from './expedition-navigation.mjs';
 
 const BUCKET = 'minecraft:bucket';
@@ -139,7 +139,7 @@ export async function refillEndBucket(action, inventory, water, { fillAdditional
 }
 
 async function reachNearbyEndWater(action) {
-  const player = await action('observe');
+  let player = await action('observe');
   if (!player?.inWorld || player.dead || !player.inWater) return;
   const scan = await action('scan_blocks', { blocks: ['water'], radius: 5, max: 32, waterSourcesOnly: true });
   if (!scan?.waterSourcesOnly) return;
@@ -147,18 +147,27 @@ async function reachNearbyEndWater(action) {
   const reachable = sources.find(source => endWaterInReach(source, player));
   if (reachable || !sources.length) return reachable;
 
-  // The current can carry us a few blocks away while we wait in a refuge.
-  const { x, y, z } = player.position;
-  const [sx, sy, sz] = sources[0];
-  if (Math.hypot(sx + 0.5 - x, sy + 0.5 - y - 1.62, sz + 0.5 - z) > 5.2) return;
-  const yaw = Math.atan2(x - sx - 0.5, sz + 0.5 - z) * 180 / Math.PI;
-  await action('look', { yaw, pitch: 0, fastAim: true });
-  await action('move', { yaw, forward: true, jump: true, ticks: 8 });
-  const closer = await action('observe');
-  return closer?.inWorld && !closer.dead && closer.inWater && endWaterInReach(sources[0], closer)
-    ? sources[0] : undefined;
+  // fWqv26: measure the upstream hop after landing. Take one more only if we're still closing.
+  const source = sources[0];
+  const [sx, , sz] = source;
+  for (let stroke = 0; stroke < 2; stroke++) {
+    const distance = endWaterDistance(source, player);
+    if (distance > 5.2) return;
+    const { x, z } = player.position;
+    const yaw = Math.atan2(x - sx - 0.5, sz + 0.5 - z) * 180 / Math.PI;
+    await action('look', { yaw, pitch: 0, fastAim: true });
+    await action('move', { yaw, forward: true, jump: true, ticks: 8 });
+    player = await observeAfterLanding(action);
+    if (!player?.inWorld || player.dead || !player.inWater) return;
+    if (endWaterInReach(source, player)) return source;
+    if (endWaterDistance(source, player) >= distance) return;
+  }
 }
 
-export function endWaterInReach([wx, wy, wz], { position: { x, y, z } }) {
-  return Math.hypot(wx + 0.5 - x, wy + 0.5 - y - 1.62, wz + 0.5 - z) <= 4.15;
+function endWaterDistance([wx, wy, wz], { position: { x, y, z } }) {
+  return Math.hypot(wx + 0.5 - x, wy + 0.5 - y - 1.62, wz + 0.5 - z);
+}
+
+export function endWaterInReach(source, player) {
+  return endWaterDistance(source, player) <= 4.15;
 }
