@@ -929,3 +929,29 @@ test('defendCompanion steps into melee reach and strikes when crosshair misses a
   assert.ok(approached.length >= 1, 'Expected defendCompanion to close the gap instead of freezing');
   assert.deepEqual(attacks, [77]);
 });
+
+test('FCBgFZ: after switching from food to a sword, finish the swing while the attacker stays in sight', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const piglin = { ...spider, type: 'minecraft:piglin', id: 232, distance: 1.7, pos: [1.7, 64, 0] };
+  for (const secondTarget of [piglin.id, dog.id]) {
+    const strikes = [];
+    let checks = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [dog, piglin] };
+        case 'get_inventory': return { slots: [{ slot: 3, id: 'minecraft:iron_sword' }], selectedSlot: 8 };
+        case 'select_slot': assert.equal(args.slot, 3); return {};
+        case 'stop':
+        case 'look': return {};
+        case 'observe':
+          return { ...player, attackStrength: [.28, .52, .76, 1][checks],
+            crosshair: { type: 'entity', id: checks++ ? secondTarget : piglin.id } };
+        case 'attack_entity': strikes.push([args.entityId, checks]); return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.ok(await defendCompanion(action, player, dog.uuid));
+    assert.deepEqual(strikes, secondTarget === dog.id ? [] : [[piglin.id, 4]]);
+    assert.equal(checks, secondTarget === dog.id ? 2 : 4);
+  }
+});

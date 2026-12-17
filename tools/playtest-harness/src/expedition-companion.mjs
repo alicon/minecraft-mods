@@ -132,9 +132,15 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   // At three health the next zombie hit can be fatal. Take a solid swing
   // while the actual pursuer is in reach and the crosshair is clear.
   const urgentStrike = target === attacker.id && dog.health <= 3 && ZOMBIE.test(attacker.type);
-  if ((target === attacker.id || blocker) && aimed.attackStrength >= (urgentStrike ? 0.75 : 0.88)) {
-    await action('attack_entity', { entityId: target });
+  if (target !== attacker.id && !blocker) return true;
+  // FCBgFZ: switching back to food between checks kept resetting the sword. Keep aiming
+  // through one cooldown, stopping as soon as anything comes between us and the attacker.
+  const charge = urgentStrike ? 0.75 : 0.88;
+  for (let check = 0; aimed.attackStrength < charge && check < 4; check++) {
+    aimed = await aimAtAttacker(action, target);
+    if (aimed?.crosshair?.id !== target || aimed.dead || aimed.health < 7) return true;
   }
+  if (aimed.attackStrength >= charge) await action('attack_entity', { entityId: target });
   return true;
 }
 
