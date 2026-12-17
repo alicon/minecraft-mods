@@ -1854,6 +1854,7 @@ test('7avQtN: clear the leaf at the waterline, look again, then climb onto the b
   const cells = [cell(-240, 66, 143, 'water'), cell(...opening, 'oak_leaves'), ...branch];
   const player = { inWorld: true, health: 20, air: 300, inWater: true,
     position: { x: -239.7, y: 66.19, z: 143.7 } };
+  let surfaced = false;
   let cleared = false;
   let fresh = false;
   let landed = false;
@@ -1865,7 +1866,7 @@ test('7avQtN: clear the leaf at the waterline, look again, then climb onto the b
     if (name === 'look') return assert.deepEqual(args.at, opening);
     if (name === 'observe') return landed
       ? { ...player, onGround: true, inWater: false, position: { x: -240.5, y: 67, z: 143.5 } }
-      : { ...player, crosshair: { type: 'block', block: 'minecraft:oak_leaves', pos: opening } };
+      : { ...player, crosshair: { type: 'block', block: 'minecraft:oak_leaves', pos: surfaced ? opening : [-241, 66, 143] } };
     if (name === 'break_block') {
       assert.deepEqual(args.pos, opening);
       assert.equal(cleared, false);
@@ -1873,6 +1874,11 @@ test('7avQtN: clear the leaf at the waterline, look again, then climb onto the b
       return { broken: true };
     }
     assert.equal(name, 'move');
+    if (!surfaced) {
+      assert.deepEqual(args, { jump: true, ticks: 18 });
+      surfaced = true;
+      return { completed: true };
+    }
     assert.ok(fresh && args.jump && args.forward && args.yaw > 90 && args.yaw < 115);
     landed = true;
     return { completed: true };
