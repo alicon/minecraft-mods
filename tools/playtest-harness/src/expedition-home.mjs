@@ -2668,7 +2668,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   const stalledStrokes = new Map();
-  let triedBranch = false;
+  let clearedBranch = false;
   const edge = (x, z, nextX, nextZ) => String([x, z, nextX, nextZ]);
   const skipEdge = (...positions) => (stalledStrokes.get(edge(...positions)) ?? 0) >= 2;
   let bank;
@@ -2742,12 +2742,15 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
           && !Number.isFinite(openWaterYaw) && player.air >= 270 && player.position.y >= route.surface - 0.6
           && !player.threats?.some(t => t.distance <= 12)) {
         const branch = waterlineBranch(cells, center, route.surface, skipEdge);
-        if (branch?.clear && !triedBranch) {
-          triedBranch = true;
+        if (branch?.clear && !clearedBranch) {
           const { x, y, z, b } = branch.clear;
-          await breakVisible(action, [x, y, z], undefined, { expectedBlock: b });
-          player = await action('observe');
-          continue;
+          // IoX86o: bobbing can drop the crosshair onto the support. Surface and aim again.
+          const cut = await breakVisible(action, [x, y, z], undefined, { expectedBlock: b });
+          if (cut?.broken) {
+            clearedBranch = true;
+            player = await action('observe');
+            continue;
+          }
         }
         if (branch?.waypoint) route = branch;
       }
