@@ -22834,3 +22834,20 @@ test('keep climbing a supported staircase toward the same sheep (ADcZ9O)', async
   }, trail), error => error === done);
   assert.deepEqual(steps, [[-15, 90, -53], [-16, 91, -53]]);
 });
+
+test('Aa6o9r: a hit as the player stops on the final stair does not undo the climb', async () => {
+  const { settleOnDryStep } = await import('./expedition-home.mjs');
+  const replay = async (health, finalX, finalStep = true) => {
+    const samples = [-12.645869, -12.450767, -12.419010, finalX];
+    const action = async () => {
+      const x = samples.shift();
+      return { inWorld: true, onGround: true, health: samples.length ? 20 : health,
+        position: { x, y: 72, z: -14.50002 } };
+    };
+    return settleOnDryStep(action, [-13, 72, -15], async () => {}, true, 20, undefined, { finalStep });
+  };
+  assert.equal(await replay(16, -12.419010), true);
+  assert.equal(await replay(16, -12.419010, false), false);
+  assert.equal(await replay(16, -11.99), false);
+  assert.equal(await replay(6, -12.419010), false);
+});
