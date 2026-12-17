@@ -197,6 +197,7 @@ test('TwHOl4: replan a retreat from the lower bank after a hit carries us past t
   const lower = { ...player, position: { x: -16.7, y: 81, z: -10.3 }, health: 11 };
   let escaped;
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_entities') return { entities: [attacker] };
     if (name === 'set_reflexes') return {};
     if (name === 'get_blocks') return { cells: [cell(-17, 83, -9), cell(-17, 82, -10), cell(-17, 80, -11)] };
@@ -317,6 +318,7 @@ test('VhKwmu: turn uphill after backing out of a dead end under fire', async () 
   const cells = [...alley, cell(16, 68, -92), cell(15, 69, -92), cell(14, 69, -92), cell(13, 70, -92)];
   const walks = [];
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_entities') return { entities: [attacker] };
     if (name === 'set_reflexes') return {};
     if (name === 'get_blocks') return { cells };
@@ -576,6 +578,33 @@ test('a starter scout takes a reachable plank before stepping down beside it (aP
   assert.ok(await stepOut(action, player, [], undefined, 'surface',
     undefined, undefined, undefined, 90, { volume, salvagePlanks: true }));
   assert.deepEqual(actions, [plank, 'plank-drop']);
+});
+
+test('8pbUtq: salvage a beam over a rail before walking away', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const plank = [132, 90, 203];
+  const player = {
+    inWorld: true, onGround: true, health: 20,
+    position: { x: 131.502, y: 88, z: 202.408 },
+    threats: [{ type: 'minecraft:creeper', distance: 12.2, lineOfSight: false }],
+  };
+  const volume = { cells: [
+    cell(131, 87, 202, 'terracotta'), cell(132, 87, 203, 'terracotta'),
+    cell(132, 88, 203, 'rail'), cell(...plank, 'dark_oak_planks'),
+  ] };
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: plank, block: 'minecraft:dark_oak_planks' } };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'break_block') {
+      cuts.push(args.pos);
+      return { broken: true };
+    }
+  };
+  await stepOut(action, player, [], [131, 79, 223], 'surface',
+    undefined, undefined, undefined, 90, { volume, salvagePlanks: true });
+  assert.deepEqual(cuts, [plank]);
 });
 
 test('rO2mL4: take the longer bank over a steeper dead end when both lead downhill', async () => {
@@ -2020,6 +2049,26 @@ test('a trapped swimmer follows rising water out of a hollow (7avQtN)', async ()
   assert.deepEqual(plan([...hollow, cell(-241, 66, 143, 'stone')]), [-241, 143]);
 });
 
+test('exploration skips a swim around a walkable sandbar (1R6tIr)', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const entry = [-329, 63, 228];
+  const bank = [-346, 63, 236];
+  const row = (z, block) => Array.from({ length: 18 }, (_, i) => cell(-329 - i, 62, z, block));
+  const sand = row(228, 'sand');
+  const cells = [
+    ...sand, ...row(227, 'water'),
+    ...[237, 238, 239].map(z => cell(-346, 62, z, 'sand')),
+    ...Array.from({ length: 8 }, (_, i) => cell(-346, 62, 229 + i, 'sand')),
+    ...Array.from({ length: 9 }, (_, i) => cell(-347, 62, 227 + i, 'water')),
+    cell(-347, 62, 236, 'water'),
+  ];
+  const plan = terrain => waterExitWaypoint(terrain, entry, 69, {
+    fromShore: true, acceptBank: tile => String(tile) === String(bank),
+  });
+  assert.equal(plan(cells).waypoint, null);
+  assert.deepEqual(plan(cells.filter(block => block !== sand[8])).bank, bank);
+});
+
 test('a scout skips a swim back to the bank it can walk along (utLUeg)', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const entry = [134, 63, 16];
@@ -2631,6 +2680,24 @@ test('a wool scout can finish a swim when surface bobs take extra observations',
   assert.equal(strokes, 26);
 });
 
+test('EDkJOq: finish stepping onto a dry lip even when there is no walk from it toward the bed', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const edge = { inWorld: true, onGround: true, inWater: false, air: 300, health: 20,
+    position: { x: 92.9338, y: 63, z: 105.4936 } };
+  const cells = [cell(92, 62, 105, 'water'), cell(93, 62, 105, 'stone')];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: args.size[0] === 1 ? cells.filter(c => c.x === args.center[0]) : cells };
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'observe') return { ...edge, position: { x: 93.5, y: 63, z: 105.5 } };
+    assert.fail(name);
+  };
+  assert.ok(await swimToDryGround(action, edge, false, [96, 66, 118]));
+  assert.equal(moves.length, 1);
+  assert.equal(moves[0].jump, false);
+  assert.ok(moves[0].forward && moves[0].ticks <= 4 && Math.abs(moves[0].yaw + 90) < 1);
+});
+
 test('7ZYvLv: step back onto the bank without walking through it into water', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const terrain = [cell(35, 62, 20, 'seagrass'), cell(35, 62, 21, 'water'),
@@ -3006,6 +3073,39 @@ test('climbing out of a scouting ledge keeps the reached elevation', async () =>
   const target = [3, 68, 0];
   assert.deepEqual(dryWaypoint(floor, start, [], target, 'elevation'), [3, 63, 0]);
   assert.deepEqual(dryWaypoint(floor, start, [], target, 'uphill'), [-1, 64, 0]);
+});
+
+test('CtQ042: walk around a bare wall even when the path starts away from the tree', async () => {
+  const { cutScoutingFoothold } = await import('./expedition-home.mjs');
+  const start = [151, 80, -201];
+  const cells = [
+    ...[80, 81, 82, 83].map(y => cell(151, y, -202, 'terracotta')),
+    ...[151, 152, 153].map(x => cell(x, 79, -201, 'terracotta')),
+    ...Array.from({ length: 10 }, (_, i) => cell(153, 79, -202 - i, 'terracotta')),
+  ];
+  const run = async danger => {
+    let here = start;
+    const walked = [];
+    const player = () => ({ inWorld: true, health: 20, onGround: true,
+      threats: danger && walked.length ? [{ distance: 4 }] : [],
+      position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } });
+    const action = async (name, args) => {
+      if (name === 'observe') return player();
+      if (name === 'get_blocks') return { cells };
+      assert.equal(name, 'go_to');
+      here = args.pos;
+      walked.push(here);
+      return { arrived: true, position: here };
+    };
+    assert.ok(await cutScoutingFoothold(action, player(), {
+      anchor: [122, 88, -243], allowCeiling: true, handCutBareRock: true, rejectedClimbs: new Set(),
+    }));
+    return walked;
+  };
+  const walks = await run(false);
+  assert.ok(walks[0][0] > start[0]);
+  assert.deepEqual(walks.at(-1), [153, 80, -211]);
+  assert.equal((await run(true)).length, 1, 'stop at the first threat');
 });
 
 for (const [type, start, landing, base = type, top = type] of [
@@ -3919,6 +4019,31 @@ test('the wool scout switches flocks after an unsuccessful hunt below a ledge', 
     }
   };
   assert.equal(await gatherWool(action, () => assert.fail('The player is on dry ground')), 'white');
+});
+
+test('ofhhdz: scout new ground after failing to descend to the only visible sheep', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 10, type: 'minecraft:sheep', pos: [145.54, 64, -377.26], distance: 5.33, color: 'white' };
+  let hunted = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18,
+        position: { x: 141.38, y: 67, z: -375.52 } };
+      case 'get_entities':
+        if (args.type === 'minecraft:sheep') hunted = true;
+        return { entities: args.type?.endsWith('sheep') ? [sheep] : [] };
+      case 'get_blocks': return { cells: [cell(141, 66, -376)] };
+      case 'look': return {};
+      default: assert.fail(name);
+    }
+  };
+  const decision = new Error('first scouting decision');
+  await assert.rejects(gatherWool(action, () => assert.fail('dry ground'), undefined, undefined, message => {
+    assert.ok(hunted);
+    assert.match(message, /Looking for another flock/);
+    throw decision;
+  }), decision);
 });
 
 test('an empty early-game food reserve can reroute the search toward a distant pig', async () => {
@@ -9604,6 +9729,7 @@ test('qV6gyL: the controller reassesses when native movement takes over a retrea
   const walks = [];
   let observations = 0;
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     switch (name) {
       case 'get_entities': return { entities: [pillager] };
       case 'get_blocks': return { cells: terrain };
@@ -22302,6 +22428,58 @@ test('harvestReachableLog stops chasing a permanently blocked dropped log instea
   assert.ok(dropWalks <= 3, `Expected blocked drop pursuit to stop quickly, got ${dropWalks} go_to calls`);
 });
 
+test('X86xDp: fight a lone archer at close range instead of leading it away from Mushroom', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const archer = { id: 215, type: 'minecraft:skeleton', hostile: true, health: 19, distance: 5.73,
+    lineOfSight: true, pos: [-1579.3, 66, 216.16] };
+  const player = { inWorld: true, onGround: true, health: 17.1, offhand: { id: 'minecraft:shield' },
+    position: { x: -1573.54, y: 66, z: 217.5 }, threats: [archer] };
+  const sword = { id: 'minecraft:iron_sword', slot: 3, count: 1 };
+  let holding, strikes = 0;
+  const movingAway = new Error('retreat');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: player.threats };
+      case 'get_inventory': return { slots: [sword] };
+      case 'select_slot': holding = args.slot; return { mainHand: sword };
+      case 'stop': case 'look': return {};
+      case 'observe': return player;
+      case 'go_to':
+        assert.equal(args.entityId, archer.id);
+        archer.distance = 2.91;
+        return { arrived: true };
+      case 'attack_entity':
+        assert.equal(holding, sword.slot);
+        assert.equal(args.entityId, archer.id);
+        strikes++;
+        archer.distance = 9;
+        return {};
+      case 'set_reflexes': case 'get_blocks': throw movingAway;
+      default: assert.fail(name);
+    }
+  };
+  const retreat = () => retreatFromNearbyMob(action, player, [], new Set());
+  assert.equal(await retreat(), true);
+  assert.equal(strikes, 1);
+  player.offhand = null;
+  archer.distance = 5.73;
+  holding = undefined;
+  assert.equal(await retreat(), true);
+  assert.equal(strikes, 2);
+  // No pursuit at bow range, through a wall, while wounded, or into a group.
+  await assert.rejects(retreat(), movingAway);
+  archer.distance = 5.73;
+  archer.lineOfSight = false;
+  await assert.rejects(retreat(), movingAway);
+  archer.lineOfSight = true;
+  player.health = 12;
+  await assert.rejects(retreat(), movingAway);
+  player.health = 20;
+  player.threats.push({ ...archer, id: 216 });
+  await assert.rejects(retreat(), movingAway);
+  assert.equal(strikes, 2);
+});
+
 test('a mounted spear zombie closing on an unarmored player triggers stand-and-fight instead of walking away (#648)', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   let riderHp = 20;
@@ -24068,35 +24246,32 @@ test('4XczcT: cut a single grass lip over stone to get out on the way home', asy
   assert.ok(await swimToDryGround(action, player, false, [22, 67, 140]));
   assert.ok(landed);
 });
-test('CtQ042: walk around a bare wall even when the path starts away from the tree', async () => {
-  const { cutScoutingFoothold } = await import('./expedition-home.mjs');
-  const start = [151, 80, -201];
-  const cells = [
-    ...[80, 81, 82, 83].map(y => cell(151, y, -202, 'terracotta')),
-    ...[151, 152, 153].map(x => cell(x, 79, -201, 'terracotta')),
-    ...Array.from({ length: 10 }, (_, i) => cell(153, 79, -202 - i, 'terracotta')),
-  ];
-  const run = async danger => {
-    let here = start;
-    const walked = [];
-    const player = () => ({ inWorld: true, health: 20, onGround: true,
-      threats: danger && walked.length ? [{ distance: 4 }] : [],
-      position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } });
-    const action = async (name, args) => {
-      if (name === 'observe') return player();
-      if (name === 'get_blocks') return { cells };
-      assert.equal(name, 'go_to');
-      here = args.pos;
-      walked.push(here);
-      return { arrived: true, position: here };
-    };
-    assert.ok(await cutScoutingFoothold(action, player(), {
-      anchor: [122, 88, -243], allowCeiling: true, handCutBareRock: true, rejectedClimbs: new Set(),
-    }));
-    return walked;
+
+test('wQXaBO: seeing sheep after a retreat does not send the scout back to the creeper', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const creeper = { id: 539, type: 'minecraft:creeper', pos: [44.71, 83, -179.19],
+    distance: 13.5, hostile: true, lineOfSight: false };
+  const sheep = { id: 145, type: 'minecraft:sheep', pos: [24.55, 89, -168.43], distance: 38.7, color: 'white' };
+  // Two paths from the 12:45:25.766 survey.
+  const cells = [82, 82, 82, 82, 83, 83, 83, 83, 84, 84, 84].map((y, i) => cell(50, y, -197 + i));
+  cells.push(...[82, 83, 83, 83, 83, 84, 84, 84, 84, 83].map((y, i) => cell(51 + i, y, -197)));
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: walks.length === 2 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 19,
+      position: walks.length ? { x: 50.5, y: 83, z: -196.5 } : { x: 50.5, y: 84, z: -191.5 },
+      threats: walks.length ? [] : [creeper] };
+    if (name === 'get_entities') return { entities: args.type === creeper.type ? [creeper] : args.type === 'sheep' ? [sheep] : [] };
+    if (name === 'get_blocks') return { cells: walks.length ? cells : cells.slice(0, 6) };
+    if (['set_reflexes', 'look', 'scan_blocks'].includes(name)) return {};
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      return { arrived: true, position: [x + 0.5, y, z + 0.5] };
+    }
+    assert.fail(name);
   };
-  const walks = await run(false);
-  assert.ok(walks[0][0] > start[0]);
-  assert.deepEqual(walks.at(-1), [153, 80, -211]);
-  assert.equal((await run(true)).length, 1, 'stop at the first threat');
+  await gatherWool(action, () => assert.fail('Walkable slope'));
+  assert.deepEqual(walks[0], [50, 83, -197]);
+  assert.equal(walks[1][2], -197, 'Take the side path away from the creeper');
 });

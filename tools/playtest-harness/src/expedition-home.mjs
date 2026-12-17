@@ -1185,7 +1185,8 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
   if (!planks.length) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
-  const clear = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
+  // 8pbUtq: rails leave room for both the player and a falling plank above the solid floor.
+  const clear = block => !block || /:(?:air|cave_air|void_air|(?:powered_|detector_|activator_)?rail)$/.test(block);
   const stances = [];
   for (const { x, y, z, b } of planks) {
     if (/:(?:sand|red_sand|gravel|water|lava|powder_snow)$/.test(at(x, y + 1, z))) continue;
@@ -1706,7 +1707,10 @@ export function mountedThreatTarget(candidate, entities = []) {
   return null;
 }
 
-async function engageMountedThreat(action, player, target) {
+const CLOSE_ARCHER_RANGE = 6;
+
+async function engageCloseThreat(action, player, target, { archer = false } = {}) {
+  const range = archer ? CLOSE_ARCHER_RANGE : 12;
   if (player.health < 7) return false;
   const inventory = await action('get_inventory');
   const sword = SWORDS.map(id => inventory?.slots?.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
@@ -1722,9 +1726,11 @@ async function engageMountedThreat(action, player, target) {
   for (let beat = 0; beat < 6; beat++) {
     const view = await action('get_entities', { radius: 14, max: 96 });
     const live = view?.entities?.find(entity => entity.id === target.id && (entity.health ?? 1) > 0);
-    if (!live || (live.distance ?? Infinity) > 12) return true;
+    if (!live || (live.distance ?? Infinity) > range) return true;
     const current = await action('observe');
     if (!current?.inWorld || current.dead || current.inWater || current.health < 7) return true;
+    if (archer && (current.health <= 14 || current.threats?.length !== 1
+        || current.threats[0].id !== target.id || !current.threats[0].lineOfSight)) return true;
     shield = shield || current.offhand?.id === SHIELD;
     await action('look', { entityId: live.id });
     const gap = Number.isFinite(live.distance)
@@ -1733,7 +1739,8 @@ async function engageMountedThreat(action, player, target) {
         ? Math.hypot(live.pos[0] - current.position.x, live.pos[1] - current.position.y, live.pos[2] - current.position.z)
         : Infinity;
     if (gap > 3.6) {
-      if (shield && gap <= 9) {
+      // Riders charge into reach. A bow user can keep shooting from the same spot.
+      if (!archer && shield && gap <= 9) {
         await action('use_item', { ticks: 10 });
       } else {
         await action('go_to', { entityId: live.id, stopDistance: 2.6, maxTicks: 14 });
@@ -1855,7 +1862,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     break;
   }
   if (!danger) return false;
-  if (mountedTarget && await engageMountedThreat(action, player, mountedTarget)) return true;
+  if (mountedTarget && await engageCloseThreat(action, player, mountedTarget)) return true;
+  // X86xDp: running from a lone skeleton at close range led it sixty blocks away from Mushroom.
+  if (!wounded && player.onGround && !player.inWater && hazards.length === 1 && threats.length === 1
+      && ARCHER.test(danger.type) && threats[0].lineOfSight && danger.distance <= CLOSE_ARCHER_RANGE
+      && await engageCloseThreat(action, player, danger, { archer: true })) return true;
   // xmmjU1: running from the nearest zombie also counts as fleeing every archer with a clear shot.
   if (wounded) {
     const fled = fledArchers.get(visited) ?? new Set();
@@ -2812,6 +2823,13 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
       if (width === 63 && route?.bank) widerCells = cells;
+      // EDkJOq: the swim can end with the player balancing on an isolated lip. Finish that last step.
+      if (overWater && !leaveShelf && !acceptBank && !route?.waypoint && cells) {
+        const lip = plan(cells);
+        const [x, z] = lip?.waypoint ?? [];
+        if (Math.hypot(x + 0.5 - player.position.x, z + 0.5 - player.position.z) < 1
+            && cells.some(b => b.x === x && b.z === z && b.y === lip.surface && hasDrySupport(b.b))) route = lip;
+      }
       if ((fromShore || overWater) && !route?.waypoint) {
         if (!acceptBank) return false;
         widerCells ??= await surveyOpenWater(action, center);
@@ -3306,8 +3324,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       pursuit = undefined;
       if (earned) continue;
       const heightGap = player.position.y - target.pos[1];
-      if (target === sheep && heightGap > 2
-          && nearby.entities.some(entity => entity.id !== sheep.id && canPursue(entity, 8))) {
+      // ofhhdz: after a failed descent, wait for a better approach even if this is the only sheep in sight.
+      if (target === sheep && heightGap > 2) {
         const afterHunt = await action('observe');
         if (afterHunt?.onGround && afterHunt.position.y > player.position.y - 2) {
           deferredAnimals.set(sheep.id, { pos: sheep.pos, distance: sheep.distance, heightGap });
@@ -3548,8 +3566,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const checkedDescent = here.health >= 8 && (downhillPursuit || beyondSurvey || stalls > 0 || revisiting);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
-    // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.
-    const avoid = !target && !lastSeen ? lastRetreat : undefined;
+    // 7jQkWy, wQXaBO: keep clear of the threat we just fled even when a target comes into view.
+    const avoid = lastRetreat;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
@@ -4195,7 +4213,7 @@ export async function observeAfterLanding(action, player) {
   return player;
 }
 
-async function cookAtCamp(action, craft, morningBed) {
+async function cookAtCamp(action, craft, { morningBed, readyFuelOnly = false } = {}) {
   const player = await observeAfterLanding(action);
   // 7wheaF: a furnace menu can keep the player exposed to a nearby pursuer.
   if (!safeCampCooking(player)) return;
@@ -4218,7 +4236,7 @@ async function cookAtCamp(action, craft, morningBed) {
     }
     return cookAtCamp(action, craft);
   }
-  const makePlanks = (fuel?.meals ?? 0) < batch && log;
+  const makePlanks = !readyFuelOnly && (fuel?.meals ?? 0) < batch && log;
   const meals = makePlanks ? batch : (fuel?.meals ?? 0);
   // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
   const cookingTicks = FIELD_CAMP_WORK_END - player.timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
@@ -4246,6 +4264,7 @@ async function cookAtCamp(action, craft, morningBed) {
       assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the camp furnace after cooking');
     }
   }
+  return true;
 }
 
 function canMakeCampKitchen(stock) {
@@ -4276,7 +4295,7 @@ async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, ho
       if (rawMeals > 1 && !count(inventory, 'minecraft:cooked_mutton') && safeCompanionWait(player)
           && !player.raining && player.timeOfDay < CAMP_DEPARTURE_CUTOFF) {
         if (table && canMakeCampKitchen(inventory)) await earnStoneKit(action, craft, camp, { beforeNight: true });
-        await cookAtCamp(action, craft, bed);
+        await cookAtCamp(action, craft, { morningBed: bed });
       }
       return;
     }
@@ -5921,6 +5940,12 @@ export async function adoptAtNight(action, camp, craft,
             if ((await action('observe'))?.health < 14) idleJobs.delete('stone-kit');
             continue;
           }
+        }
+        // STomoU: even at full hunger, cook a spare batch with ready fuel before waiting for bed.
+        if (craft && !fallen && player.food >= 18 && daylight < FIELD_CAMP_WORK_END
+            && !idleJobs.has('spare-meal') && safeCampCooking(player)) {
+          idleJobs.add('spare-meal');
+          if (await cookAtCamp(action, craft, { readyFuelOnly: true })) continue;
         }
         action.reportStationary?.('before-bed', player.gameTime);
       }

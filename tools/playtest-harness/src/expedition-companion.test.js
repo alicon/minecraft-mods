@@ -7,6 +7,38 @@ const spider = { id: 6300, type: 'minecraft:spider', pos: [3.5, 64, 0],
   distance: 3.5, hostile: true, health: 2 };
 const player = { inWorld: true, health: 20, position: { x: 0, y: 64, z: 0 }, attackStrength: 1 };
 
+test('RGj4lt: check on Mushroom between consecutive cuts before a second bite', async () => {
+  const { createCompanionWorkCheck, defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, gameTime: 2748, position: { x: -1586.5, y: 83, z: 281.4 } };
+  const mushroom = { ...dog, health: 12, distance: 3.6, recentlyHurt: false, pos: [-1586.6, 83, 277.8] };
+  const zombie = { ...spider, id: 830, type: 'minecraft:zombie', health: 19, distance: 11.5,
+    pos: [-1586.4, 83, 269.9] };
+  const interrupt = new Error('stop digging');
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [mushroom, zombie] };
+    if (name === 'stop') throw interrupt;
+    assert.fail(name);
+  };
+  let observations = 0;
+  const beforeWork = createCompanionWorkCheck(async () => {
+    observations++;
+    return { ...owner, gameTime: owner.gameTime + 21 };
+  }, current => {
+    if (mushroom.health < 12) assert.ok(current.gameTime > owner.gameTime);
+    return defendCompanion(action, current, dog.uuid);
+  });
+  assert.equal(await beforeWork('break_block', owner), false);
+  assert.equal(await beforeWork('get_blocks', owner), false);
+  assert.equal(observations, 0);
+  mushroom.health = 9.9;
+  zombie.pos = [-1586.5, 83, 275];
+  zombie.distance = 6.4;
+  await assert.rejects(beforeWork('break_block', owner), interrupt);
+  assert.equal(observations, 1);
+  assert.equal(await beforeWork('get_inventory', owner), false);
+  assert.equal(observations, 1);
+});
+
 test('an injured Mushroom beside a zombified piglin does not trigger an attack', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const piglin = { ...spider, type: 'minecraft:zombified_piglin', health: 20 };
