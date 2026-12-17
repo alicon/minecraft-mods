@@ -7741,6 +7741,25 @@ test('a wounded owner crosses an adjacent quarry step with the shield raised tow
   ]);
 });
 
+test('dgdmdl: finish a dugout stair over a boxed-in lip instead of pacing back down', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const cells = [];
+  for (let x = -1; x <= 4; x++) {
+    for (let z = -1; z <= 1; z++) {
+      for (let y = 60; y < 64; y++) cells.push(cell(x, y, z, 'dirt'));
+    }
+  }
+  // Only the north side can be opened with one cut. Keep the dirt under the new step.
+  for (const [x, z, top] of [[3, -1, 65], [4, 0, 67], [3, 1, 67]]) {
+    for (let y = 64; y <= top; y++) cells.push(cell(x, y, z, 'dirt'));
+  }
+  const start = [0, 64, 0];
+  const plan = extra => planEmergencyDugout([...cells, ...extra], start);
+  assert.deepEqual(plan([]).exit.at(-1), { landing: [3, 65, -1], clear: [[3, 65, -1]] });
+  assert.equal(plan([cell(3, 65, -2, 'water')]).exit.length, 3, 'keep the wall holding back water');
+  assert.equal(plan([cell(3, 66, -1, 'gravel')]).exit.length, 3, 'keep the support under gravel');
+});
+
 test('an emergency dugout requires solid ground and leaves a three-step exit after its cap is removed', async () => {
   const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
   const terrain = [];

@@ -544,6 +544,8 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
 
   const opened = new Set(dig.map(String));
   const exposedNeighbors = [[0, 0, 0], [0, 1, 0], ...CARDINAL.map(([dx, dz]) => [dx, 0, dz])];
+  const exposesHazard = ([bx, by, bz]) => exposedNeighbors
+    .some(([ox, oy, oz]) => isQuarryHazard(block([bx + ox, by + oy, bz + oz])));
   let coveredExit;
   for (const [dx, dz] of CARDINAL) {
     const exit = [];
@@ -558,12 +560,21 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
       if (!isShelterBlock(block(footprint[0]))
           || footprint.slice(1).some(pos => !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));
-      if (clear.some(([bx, by, bz]) => exposedNeighbors
-        .some(([ox, oy, oz]) => isQuarryHazard(block([bx + ox, by + oy, bz + oz]))))) break;
+      if (clear.some(exposesHazard)) break;
       exit.push({ landing, clear });
       previous = landing;
     }
-    if (exit.length !== 3 || (acceptExit && !acceptExit(exit))) continue;
+    if (exit.length !== 3) continue;
+    // dgdmdl: when every way off the stair is walled in, cut one more step onto the surface.
+    const [tx, , tz] = previous;
+    const rim = CARDINAL.filter(([sx, sz]) => sx !== -dx || sz !== -dz)
+      .map(([sx, sz]) => [tx + sx, y + 1, tz + sz]);
+    if (rim.every(([rx, ry, rz]) => isShelterBlock(block([rx, ry - 1, rz])) && isShelterBlock(block([rx, ry, rz])))) {
+      const step = rim.find(([rx, ry, rz]) => canClear(block([rx, ry, rz])) && !exposesHazard([rx, ry, rz])
+        && gap(block([rx, ry + 1, rz])) && gap(block([rx, ry + 2, rz])));
+      if (step) exit.push({ landing: step, clear: [step] });
+    }
+    if (acceptExit && !acceptExit(exit)) continue;
     const plan = { dig, floor: [x, y - 3, z], cap: dig[0], exit };
     const [exitX, exitY, exitZ] = exit.at(-1).landing;
     // A stair at the starting height can still end underneath a hillside.
