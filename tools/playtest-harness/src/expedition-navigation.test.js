@@ -11542,6 +11542,38 @@ test('quarry pickup waits for inventory after reaching a freshly mined drop', as
   assert.equal(pickupChecks, 2);
 });
 
+test('a mining pickup waits for touchdown before rechecking a closer drop (NLoX4f)', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [-29, 63, 47];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const drop = { id: 307, pos: [-28.55, 63.19, 47.52], item: { id: 'minecraft:raw_iron', count: 1 } };
+  let walks = 0;
+  let landingSamples = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const airborne = walks > 0 && ++landingSamples === 1;
+        return { inWorld: true, health: 20, onGround: !airborne,
+          position: walks ? { x: -29.3, y: airborne ? 63.1213 : 63, z: 48.15 } : { x: -29.49, y: 63, z: 44.49 },
+          crosshair: { pos: ore, block: 'minecraft:iron_ore' } };
+      }
+      case 'get_blocks': return { cells: [cell(...ore, 'iron_ore')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { ...drop.item, count: walks === 2 ? 3 : 2 }] };
+      case 'look': return {};
+      case 'break_block': return { broken: true };
+      case 'get_entities': return { entities: [{ ...drop, distance: walks ? 1.68 : 3.18 }] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        if (++walks === 1) return { arrived: false, reason: 'timed out 1.68 blocks away',
+          position: [-29.3, 64.18, 48.12], player: { onGround: false } };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [-33, 63, 55], new Set(),
+    new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron'])), true);
+});
+
 test('a mining pickup retries a timed-out approach only when the drop is still closer and the player is safe', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const stone = [-17, 70, -44];
@@ -13083,6 +13115,30 @@ test('the quarry exit wakes the original dog when a settled stair brings him int
   assert.deepEqual(pokes, [59, 59], 'Wake Mushroom on the first stair within safe Use range');
   assert.equal(dog.sleeping, false);
   assert.deepEqual(climbed, [...route].reverse());
+});
+
+test('A7jBKb: climb a surveyed flight one stair at a time after a drop warning', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const bottom = [-65, 74, -225], middle = [-65, 75, -224], exit = [-65, 76, -223];
+  const cells = [cell(-65, 73, -225, 'stone'), cell(-65, 74, -224, 'stone'), cell(-65, 75, -223, 'stone'),
+    cell(-65, 77, -225, 'dirt'), cell(-65, 78, -224, 'grass_block'), cell(-65, 73, -226, 'stone')];
+  let current = bottom;
+  const walked = [];
+  const action = async (name, args) => {
+    const [x, y, z] = current;
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      walked.push(args.pos);
+      if (args.pos[1] > y + 1) return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+      current = args.pos;
+      return { arrived: true, position: [x + 0.5, current[1], current[2] + 0.5] };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await climbQuarry(action, exit));
+  assert.deepEqual(walked, [exit, middle, exit]);
 });
 
 test('quarry exit follows the full dry detour around a blocked stair face', async () => {
@@ -23216,34 +23272,22 @@ test('ysgm6J: step onto the camp table on the way to bed when the jump is clear'
   }
 });
 
-test('a mining pickup waits for touchdown before rechecking a closer drop (NLoX4f)', async () => {
-  const { mineVisible } = await import('./expedition-home.mjs');
-  const ore = [-29, 63, 47];
-  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
-  const drop = { id: 307, pos: [-28.55, 63.19, 47.52], item: { id: 'minecraft:raw_iron', count: 1 } };
-  let walks = 0;
-  let landingSamples = 0;
-  const action = async (name, args) => {
-    switch (name) {
-      case 'observe': {
-        const airborne = walks > 0 && ++landingSamples === 1;
-        return { inWorld: true, health: 20, onGround: !airborne,
-          position: walks ? { x: -29.3, y: airborne ? 63.1213 : 63, z: 48.15 } : { x: -29.49, y: 63, z: 44.49 },
-          crosshair: { pos: ore, block: 'minecraft:iron_ore' } };
-      }
-      case 'get_blocks': return { cells: [cell(...ore, 'iron_ore')] };
-      case 'get_inventory': return { mainHand: pick, slots: [pick, { ...drop.item, count: walks === 2 ? 3 : 2 }] };
-      case 'look': return {};
-      case 'break_block': return { broken: true };
-      case 'get_entities': return { entities: [{ ...drop, distance: walks ? 1.68 : 3.18 }] };
-      case 'go_to':
-        assert.equal(args.entityId, drop.id);
-        if (++walks === 1) return { arrived: false, reason: 'timed out 1.68 blocks away',
-          position: [-29.3, 64.18, 48.12], player: { onGround: false } };
-        return { arrived: true };
-      default: assert.fail(name);
-    }
-  };
-  assert.equal(await mineVisible(action, [-33, 63, 55], new Set(),
-    new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron'])), true);
+test('a scout follows fresh footing instead of returning to a searched ceiling gap (zEoKyP)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-85, 43, -16];
+  const gap = [-85, 43, -15];
+  const cells = [cell(-85, 42, -15, 'gravel')];
+  for (const [x, z] of [[-85, -16], [-84, -16], [-84, -17], [-83, -17]]) {
+    cells.push(cell(x, 42, z, 'gravel'), cell(x, 45, z, 'stone'));
+  }
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -84.5, y: 43, z: -15.5 } };
+  const moves = [];
+  await stepOut(async (name, args) => {
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    moves.push(args.pos);
+    return { arrived: true, position: args.pos };
+  }, player, [start, gap, start], undefined, 'surface', new Set(), undefined, undefined, 90,
+    { volume: { cells }, avoidOverheadCover: true, preferPasture: true });
+  assert.deepEqual(moves, [[-84, 43, -16]]);
 });

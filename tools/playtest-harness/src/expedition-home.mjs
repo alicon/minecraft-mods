@@ -5667,6 +5667,10 @@ export async function adoptAtNight(action, camp, craft,
         // because no surveyed walk led out. Pacing is the cue to do what a player does: dig and pillar toward the bed.
         if (scoutingDetour(bedApproach)) {
           bedApproach.length = 0;
+          // DJmjsE: when circling on an island on the way home, wade to open ground before digging.
+          const shore = await action('get_blocks', { center: feet(player), size: [23, 15, 23], format: 'json' });
+          if (shore?.cells && !shore.stats?.unloadedChunks
+              && await wadeOut(action, player, shore.cells, feet, []) !== undefined) continue;
           const target = [bed[0] + 0.5, bed[1], bed[2] + 0.5];
           const reached = await tunnelTowardCompanion(action, async () => {
             const at = (await action('observe'))?.position;
@@ -6495,8 +6499,9 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   let returnedFromWater = false;
   let followingDryDetour = false;
   let clearedDetourHeadroom = false;
+  // A7jBKb: after a blocked climb, land on each surveyed rise before aiming for the next one.
   const followDryDetour = player => stepOut(action, player, visited, pos, undefined, rejectedSteps,
-    undefined, undefined, 35, { exactTargets: [pos] });
+    undefined, undefined, 35, { exactTargets: [pos], longDryRoute: true });
   const clearDetourHeadroom = async player => {
     const here = feet(player);
     const [x, y, z] = here;
@@ -6622,7 +6627,8 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
     // The direct approach can treat a sound stair's support as a wall.
     // Stay with a known dry route so the next direct attempt cannot undo its first step.
     // unzkYP: arriving below a landing also means the direct climb failed.
-    const blockedClimb = choice === 'walk_around' && ((result?.reason ?? '').includes(' (feet)')
+    const blockedClimb = choice === 'walk_around' && (result?.reason?.includes(' (feet)')
+      || result?.reason?.includes('drop of more than 3 blocks')
       || (result?.arrived && here[1] < pos[1]));
     if (blockedClimb && await followDryDetour(player)) {
       followingDryDetour = true;
