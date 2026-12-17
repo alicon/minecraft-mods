@@ -374,3 +374,35 @@ test('EMp7fp: reconsider lighting the field bed after gathering wood', async () 
     error => error === done);
   assert.deepEqual(surveys, [[4867, [9, 5, 9]]]);
 });
+
+test('dGYZTg: light the next strip of grass when the bed consumes the adjacent click', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const torch = { id: 'minecraft:torch', count: 4, slot: 1 };
+  const cells = [-3, -2].map(x => ({ x, y: 64, z: -53, b: 'minecraft:white_bed' }));
+  cells.push({ x: -3, y: 63, z: -52, b: 'minecraft:dirt' },
+    { x: -2, y: 63, z: -51, b: 'minecraft:grass_block' });
+  const clicks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+        dimension: 'minecraft:overworld', gameTime: 5100, timeOfDay: 5100,
+        position: { x: -0.50194, y: 64, z: -51.54917 } };
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': return { slots: [torch, { id: 'minecraft:mutton', count: 2 }] };
+      case 'get_blocks': return { cells };
+      case 'can_reach': return { ok: true };
+      case 'select_slot': return { mainHand: torch };
+      case 'place_block':
+        clicks.push(args.pos);
+        if (args.pos[0] === -3) return { placed: false, blockAtPos: 'minecraft:air', clicked: [-3, 64, -53] };
+        cells.push({ x: -2, y: 64, z: -51, b: torch.id });
+        return { placed: true, blockAtPos: torch.id };
+      case 'look': return {};
+      default: assert.fail(name);
+    }
+  };
+  const wait = new Error('bedtime wait');
+  action.idlePulse = async () => { throw wait; };
+  await assert.rejects(adoptAtNight(action, { bed: [-3, 64, -53] }, undefined, { prepareStoneKit: false }), wait);
+  assert.deepEqual(clicks, [[-3, 64, -52], [-2, 64, -51]]);
+});
