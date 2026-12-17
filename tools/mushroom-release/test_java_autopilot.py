@@ -603,10 +603,16 @@ class FollowLinuxScorerTest(unittest.TestCase):
             target = home / 'results.py'
             target.write_bytes(b'old_scorer = True\n')
             expected = b'new_scorer = True\n'
-            with patch.object(release, 'git', return_value=expected) as git_source, \
+            runner = home / 'linux_job.py'
+            runner.write_bytes(b'old_runner = True\n')
+            runner.chmod(0o755)
+            sources = {'results.py': expected, 'linux_job.py': b'new_runner = True\n'}
+            # A receipt written before runner installs must not skip the new file.
+            release.save(queue / 'linux-scorer.json', {'revision': revision, 'sha256': release.sha(target)})
+            with patch.object(release, 'git', side_effect=lambda _, path, timeout: sources[Path(path).name]) as git_source, \
                     patch.object(java_autopilot, 'LinuxBenchmark') as linux:
                 worker = linux.return_value
-                worker.runner = home / 'linux_job.py'
+                worker.runner = runner
                 worker.command.side_effect = lambda _, *args, payload, timeout: subprocess.check_output(
                     [sys.executable, *args], input=payload, timeout=timeout)
                 java_autopilot.follow_linux_scorer(home)
@@ -615,11 +621,15 @@ class FollowLinuxScorerTest(unittest.TestCase):
                 release.save(pool, fleet)
                 java_autopilot.follow_linux_scorer(home)
                 java_autopilot.follow_linux_scorer(home)
-                git_source.assert_called_once_with('show', f'{revision}:tools/mushroom-bench/results.py', timeout=15)
-                worker.command.assert_called_once()
+                self.assertEqual(git_source.call_count, 2)
+                for name in sources:
+                    git_source.assert_any_call('show', f'{revision}:tools/mushroom-bench/{name}', timeout=15)
+                self.assertEqual(worker.command.call_count, 2)
             self.assertEqual(target.read_bytes(), expected)
+            self.assertEqual(runner.read_bytes(), sources['linux_job.py'])
+            self.assertEqual(runner.stat().st_mode & 0o777, 0o755)
             self.assertEqual(release.load(queue / 'linux-scorer.json'),
-                             {'revision': revision, 'sha256': release.sha(target)})
+                             {'revision': revision, 'sha256': release.sha(target), 'runner_sha256': release.sha(runner)})
 
 
 class FixtureAdmissionTest(unittest.TestCase):
