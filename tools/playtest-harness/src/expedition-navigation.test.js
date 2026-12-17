@@ -23215,3 +23215,23 @@ test('ysgm6J: step onto the camp table on the way to bed when the jump is clear'
     assert.equal(broken.length > 0, ceiling);
   }
 });
+
+test('a scout follows fresh footing instead of returning to a searched ceiling gap (zEoKyP)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-85, 43, -16];
+  const gap = [-85, 43, -15];
+  const cells = [cell(-85, 42, -15, 'gravel')];
+  for (const [x, z] of [[-85, -16], [-84, -16], [-84, -17], [-83, -17]]) {
+    cells.push(cell(x, 42, z, 'gravel'), cell(x, 45, z, 'stone'));
+  }
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -84.5, y: 43, z: -15.5 } };
+  const moves = [];
+  await stepOut(async (name, args) => {
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    moves.push(args.pos);
+    return { arrived: true, position: args.pos };
+  }, player, [start, gap, start], undefined, 'surface', new Set(), undefined, undefined, 90,
+    { volume: { cells }, avoidOverheadCover: true, preferPasture: true });
+  assert.deepEqual(moves, [[-84, 43, -16]]);
+});
