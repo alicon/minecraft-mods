@@ -11928,6 +11928,38 @@ test('pEUPNA: leave buried stone alone on the surface when its drop would stay o
     new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true }), false);
 });
 
+test('mine around the dirt corner without cutting the return stair (cqmkaN)', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const position = { x: 599.500004, y: 64, z: 215.3 };
+  const target = [600, 64, 216], stair = [599, 64, 216], dirt = [600, 65, 215];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage: 6, maxDamage: 59 };
+  let hit = dirt, count = 6;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+        crosshair: { pos: hit, block: hit === dirt ? 'minecraft:dirt' : 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(...dirt, 'dirt'), cell(...target, 'stone'), cell(...stair, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { id: 'minecraft:cobblestone', count }] };
+      case 'look': {
+        if (args.at) { hit = dirt; return {}; }
+        const yaw = args.yaw * Math.PI / 180;
+        const distance = 0.62 / Math.tan(args.pitch * Math.PI / 180);
+        // Cross z=216 before x=600, then intersect the stone top at y=65.
+        assert.ok(position.x - 0.7 * Math.tan(yaw) < 600);
+        const x = position.x - distance * Math.sin(yaw), z = position.z + distance * Math.cos(yaw);
+        assert.ok(x > 600 && x < 601 && z > 216 && z < 217);
+        hit = target;
+        return {};
+      }
+      case 'break_block': assert.deepEqual(args.pos, target); count++; return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [599, 68, 228], new Set(), new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), new Set([String(stair)])), true);
+});
+
 test('stone mining leaves the wall holding back water and takes the dry face (BkjUbo)', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const position = { x: 207.7, y: 58, z: -817.65779 };

@@ -6601,6 +6601,17 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
           pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
       }
     }
+    // cqmkaN: when a corner hides the center, aim along it at the near edge of the open top.
+    if (!result && player.onGround && y <= py && hit?.pos?.[1] === y + 1
+        && Math.abs(hit.pos[0] - x) + Math.abs(hit.pos[2] - z) === 1
+        && !volume.cells.some(c => c.x === x && c.y === y + 1 && c.z === z)) {
+      const dx = x + 0.5 + (hit.pos[0] === x ? 0.4 * Math.sign(player.position.x - x - 0.5) : 0) - player.position.x;
+      const dz = z + 0.5 + (hit.pos[2] === z ? 0.4 * Math.sign(player.position.z - z - 0.5) : 0) - player.position.z;
+      minedAt = pos;
+      result = await breakVisible(action, pos, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+        pitch: Math.atan2(player.position.y + 1.62 - (y + 0.98), Math.hypot(dx, dz)) * 180 / Math.PI },
+      { expectedBlock: block });
+    }
     if (!result && uncoverShallowStone && block === 'minecraft:stone'
         && await uncoverObservedStone(action, player, bed, volume, pos, protectedGround)) {
       minedAt = pos;
