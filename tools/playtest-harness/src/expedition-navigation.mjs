@@ -81,6 +81,8 @@ const WALKABLE_COVER = /:(?:\w+_carpet|vine|bush|short_dry_grass|tall_dry_grass|
 // zm0774: Full moss blocks support a player just like dirt.
 const SUPPORT = /:(?:grass_block|(?:pale_)?moss_block|dirt|dirt_path|mud|(?:muddy_)?mangrove_roots|coarse_dirt|rooted_dirt|podzol|mycelium|clay|pumpkin|melon|hay_block|stone|granite|andesite|diorite|deepslate|tuff|dripstone_block|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|(?:mossy_)?cobblestone|cobbled_deepslate|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|(?:(?:chiseled_)?polished_|gilded_)?blackstone|(?:cracked_)?polished_blackstone_bricks|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|(?:[a-z_]+_)?terracotta|(?:red_)?sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_(?:leaves|log|wood|planks|wool))$/;
 const LEAVES = /_leaves$/;
+// q9GUsh: giant mushroom caps and stems are solid canopy a player can cut down through.
+const GIANT_MUSHROOM = /^minecraft:(?:(?:red|brown)_mushroom_block|mushroom_stem)$/;
 const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_leaves)$/;
 const QUARRY_BLOCK = /^minecraft:(?:grass_block|dirt|coarse_dirt|podzol|stone|andesite|diorite|granite|deepslate|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore)$/;
 // KnN2xq: a plant in the water still floods an exposed stair.
@@ -117,7 +119,7 @@ export function pickupNeighbors([x, y, z], pos, stopDistance = 0.3) {
 }
 
 export function hasDrySupport(id) {
-  return SUPPORT.test(id ?? '') || CHAMBER_MASONRY.test(id ?? '');
+  return SUPPORT.test(id ?? '') || CHAMBER_MASONRY.test(id ?? '') || GIANT_MUSHROOM.test(id);
 }
 
 export function hasStrongholdSupport(id) {
@@ -356,7 +358,7 @@ export function adjacentCanopyExit(cells, [x, y, z], rejected) {
 }
 
 // NjIPTc: a mangrove's exposed roots are part of the tree. Muddy roots are ground.
-export const canopyBlock = id => id === 'minecraft:mangrove_roots' || /_(?:leaves|log)$/.test(id ?? '');
+export const canopyBlock = id => id === 'minecraft:mangrove_roots' || GIANT_MUSHROOM.test(id) || /_(?:leaves|log)$/.test(id ?? '');
 
 // gDp1bm, kzZJ0B: a leaf can decay under us if a cut removes its last connection to the tree.
 export function isolatesLeaf(cells, [x, y, z], [cx, cy, cz]) {

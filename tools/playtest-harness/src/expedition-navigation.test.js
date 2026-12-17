@@ -3251,6 +3251,19 @@ test('yLgBmJ: a wool scout takes the checked step down a root before walking bac
   assert.equal(y, 68);
 });
 
+test('q9GUsh: step down a giant mushroom onto a surveyed landing', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const head = [0, 84, 0];
+  for (const block of ['red_mushroom_block', 'brown_mushroom_block', 'mushroom_stem']) {
+    const cap = cell(0, 83, 0, block);
+    const next = cell(0, 82, 0, block);
+    assert.deepEqual(canopyLanding([cap, next], head, 20), [0, 83, 0]);
+    assert.deepEqual(canopyLanding([cap, cell(0, 79, 0)], head, 20), [0, 80, 0]);
+    assert.equal(canopyLanding([cap], head, 20), null);
+    assert.equal(canopyLanding([cap, next, cell(1, 83, 0, 'water')], head, 20), null);
+  }
+});
+
 test('NjIPTc: step down solid mangrove roots and stop above the water', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const { finishStarterCanopyDescent } = await import('./expedition-home.mjs');
