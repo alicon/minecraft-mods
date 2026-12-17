@@ -466,6 +466,7 @@
         "minecraft:leashable": {
           "can_be_cut": false,
           "can_be_stolen": false,
+          "presets": [{ "soft_distance": 2 }],
           "unleash_on_removal": true
         }
       },
