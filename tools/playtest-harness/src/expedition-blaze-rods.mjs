@@ -415,7 +415,9 @@ export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScen
   if (initialReflexes?.chargeRanged) disable.chargeRanged = false;
   if (Object.keys(disable).length) await action('set_reflexes', disable);
   try {
-    const { shelter, trail } = await scoutNetherFortress(action, uuid, exit, readFortressScent);
+    // 1MSjww: following a bastion lead left us standing under fire on the portal platform.
+    const { shelter, trail } = await withScentTargets(['structure.mushroom_yorkie.fortress'], () =>
+      scoutNetherFortress(action, uuid, exit, readFortressScent));
     const { mat, dog: shelteredDog } = await parkCompanion(action, uuid, exit.opening, shelter);
     const visited = [];
     const rejected = new Set();
