@@ -2914,3 +2914,26 @@ test('cBVwQt: walk across the field camp to upgrade a wooden sword before sleep'
   await assert.rejects(adoptAtNight(action, camp, async id => crafts.push(id), { prepareStoneKit: false }), done);
   assert.deepEqual(crafts, ['minecraft:stone_sword']);
 });
+
+test('HPhaAS: collect a suspended log from beside its clear landing while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5434, { position: { x: 173.7, y: 66, z: -186.828 } });
+  const cells = [
+    ...[173, 174].flatMap(x => [-187, -186].map(z => ({ x, y: 65, z, b: 'minecraft:dirt' }))),
+    ...[67, 69, 70, 71, 72].map(y => ({ x: 174, y, z: -186,
+      b: y === 72 ? 'minecraft:birch_leaves' : 'minecraft:birch_log' })),
+  ];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return { ...player, crosshair: { pos: [174, 67, -186] } };
+    if (name === 'look') return;
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [174, 67, -186]);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [172.5, 66, -185.5],
+    due: 5797, tried: new Set(['look']) });
+  assert.equal(job?.broken, true);
+});
