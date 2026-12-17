@@ -71,13 +71,14 @@ const walkTicks = (from, to) => 30 + 8 * Math.ceil(range(from, to));
 
 // DoCzZO: plan camp walks with the canopy intact. A low branch can block a jump
 // even when the walker reports only the ledge at its feet.
-function walkLegs(cells, from, to, plannedRoute) {
+// ORJ0LN: require surveyed headroom on every leg of a camp errand, including the walk home.
+function walkLegs(survey, from, to, plannedRoute) {
   const legs = [];
   for (let here = from; String(here) !== String(to); legs.push(here)) {
     // 0OeSns: five minutes at the bed with the quarry just dug 6 blocks away, because the stair back to it
     // turned more than three times. The errand's distance limits the walk; the turns don't.
     // Twelve matches the steps dryWaypoint searches.
-    here = legs.length < 12 && dryWaypoint(cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1, plannedRoute });
+    here = legs.length < 12 && dryWaypoint(survey.cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1, plannedRoute, survey });
     if (!here) return;
   }
   return legs;
@@ -367,8 +368,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         < FIELD_CAMP_WORK_END) return fellTree(visit);
   }
   // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
-  function outboundLegs(cells, stance) {
-    const legs = walkLegs(cells, origin, stance);
+  function outboundLegs(view, stance) {
+    const legs = walkLegs(view, origin, stance);
     if (legs && !legs.some(leg => tried.has(`blocked:${leg}`))) return legs;
   }
   async function fetchOre(errand) {
@@ -402,13 +403,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // Each spot with no way there costs a path search, so try a few dozen.
     const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
     for (const stance of [...spots.values()].slice(0, stanceTries)) {
-      const legs = outboundLegs(view.cells, stance);
+      const legs = outboundLegs(view, stance);
       if (!legs) continue;
       // HWZq7H: leave every block under the walk home, including stairs between waypoints.
       const protectedGround = new Set();
       const keepFloor = ([x, y, z]) => protectedGround.add(String([x, y - 1, z]));
       keepFloor(stance);
-      if (!walkLegs(view.cells, stance, home, steps => steps.forEach(keepFloor))) continue;
+      if (!walkLegs(view, stance, home, steps => steps.forEach(keepFloor))) continue;
       for (const [index, leg] of legs.entries()) {
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
         const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });
@@ -489,12 +490,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .filter(visit => visit.targets.length > 0)
       .sort((a, b) => walkPerLog(a) - walkPerLog(b));
     for (const visit of visits) {
-      const legs = outboundLegs(view.cells, visit.stance);
-      if (!legs || !walkLegs(view.cells, visit.stance, home)) continue;
+      const legs = outboundLegs(view, visit.stance);
+      if (!legs || !walkLegs(view, visit.stance, home)) continue;
       const stock = await action('get_inventory');
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
         .reduce((sum, item) => sum + item.count, 0);
-      return { ...visit, legs, cells: view.cells, short: carried < woodReserve };
+      return { ...visit, legs, view, short: carried < woodReserve };
     }
     tried.add('no-tree');
   }
@@ -505,7 +506,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         && range([c.x + 0.5, c.y + 0.5, c.z + 0.5], eye) <= 4.5)
       .sort((a, c) => a.y - c.y || range([a.x, a.z], [x, z]) - range([c.x, c.z], [x, z]));
   }
-  async function fellTree({ log: { x, y, z, b }, foot, legs, cells, targets }) {
+  async function fellTree({ log: { x, y, z, b }, foot, legs, view, targets }) {
     tried.add(String([x, y, z]));
     if (!await selectBreakingTool(action, b)) return;
     const walked = [origin];
@@ -540,16 +541,16 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         columns.set(String([tile[0], tile[2]]), [tile[0], foot, tile[2]]);
       }
       // 4XczcT: a branch can hang over a pit. Take the dry route between pickups too.
-      cells = cells.filter(c => c.b !== b || !removed.has(String([c.x, c.y, c.z])));
+      view = { ...view, cells: view.cells.filter(c => c.b !== b || !removed.has(String([c.x, c.y, c.z]))) };
       for (const under of columns.values()) {
-        for (const leg of walkLegs(cells, walked.at(-1), under) ?? []) {
+        for (const leg of walkLegs(view, walked.at(-1), under) ?? []) {
           if (!await pushThrough(leg, 0.35, pickupTicks)) break;
           walked.push(leg);
         }
       }
     }
     // Head back to where we were waiting.
-    for (const leg of walkLegs(cells, walked.at(-1).map(Math.floor), home) ?? [home, ...walked.slice(1, -1)].reverse()) {
+    for (const leg of walkLegs(view, walked.at(-1).map(Math.floor), home) ?? [home, ...walked.slice(1, -1)].reverse()) {
       if (!await walk(leg)) break;
       walked.push(leg);
     }

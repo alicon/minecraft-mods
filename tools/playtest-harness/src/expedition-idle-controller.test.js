@@ -3078,3 +3078,22 @@ test('i2Kzwj: take needed stone on the same visit when the coal is obscured', as
     due: 12542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 });
   assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
 });
+
+test('ORJ0LN: a survey ending at Y98 cannot show a walk over the ridge at Y99', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(3739, { position: { x: 54.5, y: 94, z: 34.5 } });
+  const cells = [{ x: 54, y: 98, z: 49, b: 'minecraft:coal_ore' }];
+  for (let z = 34; z <= 48; z++) {
+    cells.push({ x: 54, y: Math.min(98, 93 + z - 34), z, b: 'minecraft:dirt' });
+  }
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, origin: [22, 84, 2], size: [65, 15, 65] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:wooden_pickaxe', count: 1, maxDamage: 59 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return player;
+    if (name === 'look') return;
+    assert.fail(name + JSON.stringify(args));
+  };
+  await doIdleWork(action, player, { activity: 'before-bed', anchor: [54.5, 94, 34.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'stone']), leash: 5 });
+});
