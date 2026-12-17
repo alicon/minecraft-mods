@@ -2716,7 +2716,7 @@ async function surveyOpenWater(action, [x, y, z]) {
   return [...cells.values()];
 }
 
-export async function swimToDryGround(playerAction, player, leaveShelf = false, toward, { openWaterYaw, acceptBank } = {}) {
+export async function swimToDryGround(playerAction, player, leaveShelf = false, toward, { openWaterYaw, acceptBank, tryOtherShore } = {}) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   const stalledStrokes = new Map();
@@ -2766,7 +2766,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         if (!acceptBank) return false;
         widerCells ??= await surveyOpenWater(action, center);
         route = plan(widerCells, { fromShore, toward, bank, acceptBank });
-        if (!route?.waypoint) return false;
+        if (!route?.waypoint) return fromShore && tryOtherShore ? tryOtherShore(player, widerCells) : false;
       }
       if (player.inWater && bank && !route?.waypoint && cells && !acceptBank) {
         route = plan(cells);
@@ -2912,7 +2912,10 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
   }
   const edge = approach.length ? await action('observe') : player;
   if (!edge?.onGround || edge.inWater || edge.air < 270 || edge.health < 12) return false;
-  return swimToDryGround(action, edge, true, toward, { acceptBank });
+  // A9tnqS: the nearest water can be a dead end. Use the wider chart once to find a connected shore.
+  const tryOtherShore = survey ? undefined : (here, cells) =>
+    leaveSearchedShore(action, here, acceptBank, toward, { cells });
+  return swimToDryGround(action, edge, true, toward, { acceptBank, tryOtherShore });
 }
 
 async function enterBedShelter(action, player, site) {
