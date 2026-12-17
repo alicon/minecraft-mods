@@ -1380,17 +1380,18 @@ export async function stepOut(action, player, visited, destination, preferredGro
       }
       // VhKwmu: after backing out of a dead end, take a safer turn before retracing the same escape.
       const turn = allowRetreatGap && recentScoutingReversal(visited);
+      const exits = turn ? new Set([...rejectedSteps, dryStepKey(center, turn)]) : rejectedSteps;
       if (turn) {
-        const exits = new Set([...rejectedSteps, dryStepKey(center, turn)]);
         pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, hazards, exactTargets, routeFooting);
       }
       // i7YnGx: when flanked, take a clear lane that opens distance from every pursuer on this walk.
-      if (!pos && allowRetreatGap && hazards.length > 1 && !volume.stats?.unloadedChunks) {
+      // RJ3IHh: after reversing, try a clear lane that gains distance before retracing the same dead end.
+      if (!pos && allowRetreatGap && (turn || hazards.length > 1) && !volume.stats?.unloadedChunks) {
         // t5kchV: inside five blocks, gain clearance on each step until the lane gets us clear.
         const clear = step => hazards.every(hazard => hazardClearance(hazard, blockCenter(step)) >= 5);
         const opensSpace = step => (step[0] === x || step[2] === z) && clear(step)
           && hazards.every(hazard => saferHazardStep([hazard], blockCenter(center), blockCenter(step)));
-        const lane = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, rejectedSteps, hazards,
+        const lane = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, exits, hazards,
           undefined, { ...routeFooting, stayOutsideHazards: clear(center), minimumHazardClearance: 5, acceptEndpoint: opensSpace });
         if (lane && opensSpace(lane)) pos = lane;
       }
