@@ -393,3 +393,27 @@ test('DJmjsE: wade off a small island after circling on the way back to bed', as
   await assert.rejects(adoptAtNight(action, { bed: [-3, 105, -21] }, undefined, { sleepStarted: true }),
     error => error === crossing);
 });
+
+test('STomoU: cook spare mutton with leaf litter before waiting at full hunger', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const slots = ['mutton', 'leaf_litter', 'dirt', 'furnace', 'cooked_mutton', 'wooden_sword',
+    'wooden_pickaxe', 'stick', 'stone_pickaxe'].map((id, slot) => ({
+    id: 'minecraft:' + id, slot, count: [4, 2, 13, 1, 2, 1, 1, 3, 1][slot],
+  }));
+  const ready = new Error('fetch furnace');
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, raining: false, timeOfDay: 5427, gameTime: 5427,
+      food: 20, position: { x: 88.3, y: 89, z: -17.39 } };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'look') return {};
+    if (name === 'select_slot') {
+      assert.equal(args.slot, 3);
+      throw ready;
+    }
+    assert.fail(name);
+  };
+  action.reportStationary = () => assert.fail('waiting with fuel and spare mutton');
+  await assert.rejects(adoptAtNight(action, { bed: [89, 90, -18] }, assert.fail,
+    { prepareStoneKit: false }), error => error === ready);
+});
