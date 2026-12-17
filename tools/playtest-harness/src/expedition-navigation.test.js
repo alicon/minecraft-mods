@@ -24933,3 +24933,29 @@ test('liGCTI: descend the trunk to collect loose logs beside it', async () => {
   });
   assert.deepEqual(cuts, [[0, 101, 0], [0, 100, 0]]);
 });
+
+test('r7tEwS: leave the soil cap alone when another column blocks the stone', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [190, 101, 137];
+  const cap = [190, 103, 137];
+  const blocker = [189, 102, 137];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, maxDamage: 59 };
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: 189.420179, y: 102, z: 136.500217 },
+        crosshair: { pos: String(aim) === String(cap) ? cap : blocker, block: 'minecraft:grass_block' } };
+      case 'get_blocks': return { cells: [cell(...stone, 'stone'), cell(190, 102, 137, 'dirt'),
+        cell(...cap, 'grass_block'), cell(...blocker, 'grass_block'), cell(190, 102, 136, 'grass_block')] };
+      case 'look': aim = args.at; return {};
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
+      case 'get_entities': return { entities: [] };
+      case 'select_slot': return { mainHand: pick };
+      case 'break_block': assert.fail('Unnecessary cut at ' + args.pos);
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [190, 104, 140], new Set(), new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true }), false);
+});
