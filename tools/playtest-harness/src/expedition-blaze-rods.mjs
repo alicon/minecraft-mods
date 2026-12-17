@@ -18,6 +18,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const COBBLESTONE = 'minecraft:cobblestone';
 const NETHER = 'minecraft:the_nether';
 const GHAST = 'minecraft:ghast';
+const FIREBALL = 'minecraft:fireball';
 const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
@@ -267,6 +268,14 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     assert.ok(player?.inWorld && !player.dead && player.health >= 10 && !player.onFire, 'Fortress scouting became unsafe');
     if (!player.onGround) {
       await setTimeout(125);
+      continue;
+    }
+    // ddtsGb: a fireball already in flight can hit before the bow finishes drawing.
+    const shots = await action('get_entities', { type: FIREBALL, radius: 24 });
+    const fireball = shots?.entities.find(e => e.type === FIREBALL && Number.isInteger(e.id));
+    if (fireball && await selectShieldUseSlot(action)
+        && await action('look', { entityId: fireball.id, fastAim: true })) {
+      await action('use_item', { ticks: 30 });
       continue;
     }
     const here = feet(player);
