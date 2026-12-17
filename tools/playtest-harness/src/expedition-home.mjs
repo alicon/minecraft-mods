@@ -1765,10 +1765,7 @@ export function mountedThreatTarget(candidate, entities = []) {
 
 const CLOSE_ARCHER_RANGE = 6;
 
-async function engageCloseThreat(action, player, target, { archer = false } = {}) {
-  const range = archer ? CLOSE_ARCHER_RANGE : 12;
-  if (player.health < 7) return false;
-  const inventory = await action('get_inventory');
+export async function readySword(action, inventory) {
   const sword = SWORDS.map(id => inventory?.slots?.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
   if (sword) {
     if (sword.slot !== inventory.selectedSlot) await action('select_slot', { slot: sword.slot });
@@ -1776,6 +1773,14 @@ async function engageCloseThreat(action, player, target, { archer = false } = {}
     const packed = SWORDS.find(id => inventory?.slots?.some(stack => stack.id === id));
     if (!packed || !await hold(action, packed)) return false;
   }
+  return true;
+}
+
+async function engageCloseThreat(action, player, target, { archer = false } = {}) {
+  const range = archer ? CLOSE_ARCHER_RANGE : 12;
+  if (player.health < 7) return false;
+  const inventory = await action('get_inventory');
+  if (!await readySword(action, inventory)) return false;
   await action('stop', { closeScreen: Boolean(player.screen) });
   let shield = player.offhand?.id === SHIELD || inventory?.offhand?.id === SHIELD
     || inventory?.slots?.some(stack => stack.id === SHIELD && stack.slot === 40);

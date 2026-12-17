@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
-import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt,
+import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
   settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
@@ -293,6 +293,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     }
     const meal = FOOD.find(item => hasItem(stock, item));
     if (meal && player.food < 18 && player.health < 16 && await eatExpeditionMeal(action, player, meal)) continue;
+    // JUibPu: after feeding Mushroom, put the sword back in hand before scouting onward.
+    await readySword(action, stock);
     const fortress = await observedFortress(action, here);
     if (fortress && distance(fortress, here) <= 17) {
       const ground = await action('get_blocks', { center: here, size: [19, 9, 19], format: 'json' });

@@ -560,3 +560,27 @@ test('restAtShelter disables chargeRanged during retreat and retries instead of 
     { interruptOnDamage: true, chargeRanged: true },
   ]);
 });
+
+test('JUibPu: put the meal away and ready a sword before scouting past a hoglin', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const walking = new Error('surveying the next step');
+  for (const [selectedSlot, sword] of [[8, true], [3, true], [8, false]]) {
+    const changes = [];
+    const slots = [{ slot: 8, id: 'minecraft:cooked_beef', count: 22 }];
+    if (sword) slots.push({ slot: 3, id: 'minecraft:iron_sword', count: 1 });
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: 31.5, y: 87, z: -7.5 }, gameTime: 1670 };
+      if (name === 'get_entities') return { entities: [
+        { uuid: original, health: 12, distance: 2, pos: [33.5, 87, -7.5] },
+      ] };
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'get_inventory') return { slots, selectedSlot };
+      if (name === 'select_slot') return changes.push(args.slot);
+      if (name === 'get_blocks') throw walking;
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: [28, 84, 24] }), error => error === walking);
+    assert.deepEqual(changes, sword && selectedSlot !== 3 ? [3] : []);
+  }
+});
