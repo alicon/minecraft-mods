@@ -193,7 +193,12 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
               })) continue;
           // Wi7ss9: before leaving shore to explore, check for a walk inland. A tiny island can still rescue a swimmer.
           if (dryWaypoint(cells, landing, [], undefined, 'surface', undefined, undefined, undefined,
-            { minimumRange: fromShore ? 3 : 0 })) {
+            {
+              minimumRange: fromShore ? 3 : 0,
+              // kMaSi6: an exploratory walk should reach inland, not just the opposite waterline.
+              acceptEndpoint: fromShore ? ([ax, ay, az]) => !CARDINAL.some(([dx, dz]) =>
+                isWaterColumnBlock(at(ax + dx, ay - 1, az + dz))) : undefined,
+            })) {
             return { surface, waypoint, bank: landing };
           }
         } else {
