@@ -17,6 +17,7 @@ import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
@@ -51,16 +52,27 @@ final class ExpeditionNoellePlayClientScenario {
 			var level = minecraft.overworld();
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var start = owner.blockPosition();
-			// Leave room for a companion on both sides of the 40-block walk. The first
-			// loop around Cupcake reaches eight blocks west before the sheep even moves.
-			int margin = 16;
-			var meadowMin = start.offset(-margin, 0, -margin);
-			var meadowMax = start.east(40).offset(margin, 0, margin);
-			int meadowY = start.getY() + 7;
+			// xFI2t8: leave room for the 40-block walk and a companion in any direction.
+			// A pillager can cut off the path east past the pond.
+			int radius = 56;
+			var meadowMin = start.offset(-radius, 0, -radius);
+			var meadowMax = start.offset(radius, 0, radius);
+			int bottom = start.getY() + 4;
 			// Pick the height before changing terrain. A fixed lift from a cave spawn can put the meadow below flowing water.
 			for (BlockPos column : BlockPos.betweenClosed(meadowMin.offset(-1, 0, -1), meadowMax.offset(1, 0, 1))) {
-				meadowY = Math.max(meadowY, level.getHeight(Heightmap.Types.WORLD_SURFACE, column.getX(), column.getZ()) + 1);
+				bottom = Math.max(bottom, level.getHeight(Heightmap.Types.WORLD_SURFACE, column.getX(), column.getZ()));
 			}
+			// uQ6axD and ne65sQ: a structure's spawn area can extend above its visible roof.
+			// Keep the entire meadow, including the pond floor, above the structures it spans.
+			for (var chunk : ChunkPos.rangeClosed(new ChunkPos(meadowMin), new ChunkPos(meadowMax)).toList()) {
+				for (var structure : level.structureManager().startsForStructure(chunk, ignored -> true)) {
+					var bounds = structure.getBoundingBox();
+					if (bounds.intersects(meadowMin.getX(), meadowMin.getZ(), meadowMax.getX(), meadowMax.getZ())) {
+						bottom = Math.max(bottom, bounds.maxY() + 1);
+					}
+				}
+			}
+			int meadowY = bottom + 3;
 			var home = start.atY(meadowY);
 			// A flat meadow with room for the 40-block wander and the run to the next spot.
 			for (BlockPos pos : BlockPos.betweenClosed(meadowMin.atY(meadowY - 1), meadowMax.atY(meadowY - 1))) {
