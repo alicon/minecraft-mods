@@ -13534,6 +13534,41 @@ test('4tleO7: clear snow at our feet before detouring past nearby prey', async (
   assert.ok(struck);
 });
 
+test('xES9fS: aim at prey already in reach before walking it off the crosshair', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  for (const clear of [true, false]) {
+    const prey = { id: 3559, type: 'minecraft:cow', pos: [2.8, 64, 0.5], distance: 2.3 };
+    const moves = [];
+    let struck = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: struck ? [] : [prey] };
+        case 'go_to':
+          assert.equal(args.entityId, prey.id);
+          moves.push('walk');
+          return { arrived: true };
+        case 'look':
+          assert.equal(args.entityId, prey.id);
+          moves.push('look');
+          return {};
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 8,
+          position: { x: 0.5, y: 64, z: 0.5 },
+          crosshair: moves.at(-1) === 'look' && (clear || moves.includes('walk'))
+            ? { type: 'entity', id: prey.id } : { type: 'entity', id: 3560 } };
+        case 'attack_entity':
+          assert.equal(args.entityId, prey.id);
+          moves.push('strike');
+          struck = true;
+          return {};
+        default: throw new Error('Unexpected action ' + name);
+      }
+    };
+    assert.ok(await hunt(action, prey, () => false));
+    assert.deepEqual(moves, clear ? ['look', 'strike'] : ['look', 'walk', 'look', 'strike']);
+  }
+});
+
 test('o8oEDS: after arrival a hunt aims again once before detouring past moving prey', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 4527, type: 'minecraft:rabbit', pos: [327.7, 66.34, 149.8], distance: 1.62 };
