@@ -1283,7 +1283,7 @@ async function takeTorchCoal(action, { ore, pos, ceiling }) {
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
-    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
+    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
     requireStoneFace, avoidNearbyMobs, scoutBears = [], allowRetreatGap, preferShelter, needTorchCoal,
@@ -1339,7 +1339,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     ? [player.position.x, player.position.z] : undefined;
   let planned;
   // yS6Y4E: even a short walk uphill needs surveyed headroom at every step.
-  const footing = { allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, stayNear, longDryRoute, preferInland, preferPasture, waterHorizon,
+  const footing = { allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, stayNear, longDryRoute, checkBranches, preferInland, preferPasture, waterHorizon,
     explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume, requireStoneFace };
   if (guardProgress) footing.plannedRoute = route => { planned = route; };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
@@ -2299,10 +2299,9 @@ export async function stepOffStarterCanopy(action, player, visited, toward, reje
     await action('move', { forward: true, sneak: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 6 });
     return settleOnDryStep(action, [support.x, y, support.z], setTimeout, true);
   }
-  // Ordinary surface scouting skips trees as footing. From an isolated branch,
-  // the next supported limb can get us closer to the trunk or a shorter drop.
+  // After chopping, check the next branch before leaving the current one.
   return stepOut(action, player, visited, toward, undefined, rejectedSteps, undefined, undefined, 80,
-    { volume, longDryRoute: true });
+    { volume, longDryRoute: true, checkBranches: true });
 }
 
 // Pbpw0G, gP8aAc: a creeper outside a sealed tunnel can run downhill alongside it.
