@@ -20587,6 +20587,29 @@ test('the shielded miner returns to the quarry that yielded iron before opening 
   }), error => error === returned);
 });
 
+test('NkZPeZ: look at the near exposed vein even when buried ore fills the start of the scan', async () => {
+  const { sightExposedIron } = await import('./expedition-home.mjs');
+  const buried = Array.from({ length: 24 }, (_, i) => [-22 + (i % 4), 112 - Math.floor(i / 12), -20 + (i % 3)]);
+  const visible = [-3, 112, -11];
+  const positions = [...buried, visible];
+  const attempts = [];
+  let lookingAt;
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') {
+      return { matches: [{ name: 'minecraft:iron_ore', positions: positions.slice(0, args.max), truncated: args.max < positions.length }] };
+    }
+    if (name === 'look') {
+      lookingAt = args.at;
+      return;
+    }
+    assert.equal(name, 'observe');
+    return { position: { x: -9.5, y: 112, z: -10.5 },
+      crosshair: { block: lookingAt === visible ? 'minecraft:iron_ore' : 'minecraft:grass_block' } };
+  };
+  assert.equal(await sightExposedIron(action, async pos => { attempts.push(pos); return true; }), true);
+  assert.deepEqual(attempts, [visible]);
+});
+
 test('the exposed iron drill tries the accessible level and requires a native iron hit', async () => {
   const { sightExposedIron } = await import('./expedition-home.mjs');
   const buried = [12, 63, 107];

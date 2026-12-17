@@ -6119,7 +6119,8 @@ export async function sightExposedIron(action, walk) {
   if (!player?.position) return false;
   const { x, y, z } = player.position;
   const iron = 'minecraft:iron_ore';
-  const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 12, max: 24 });
+  // NkZPeZ: the first 24 hits can all be buried. Rank a full scan before choosing where to walk.
+  const scan = await action('scan_blocks', { blocks: ['iron_ore'], radius: 12, max: 256 });
   const positions = scan?.matches?.find(match => match.name === iron)?.positions ?? [];
   const horizontalDistance = ([oreX, , oreZ]) => Math.hypot(oreX + 0.5 - x, oreZ + 0.5 - z);
   // A nearby vein below the floor may be visible to the scan but inaccessible from this level.
