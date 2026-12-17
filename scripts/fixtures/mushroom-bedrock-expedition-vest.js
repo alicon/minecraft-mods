@@ -219,8 +219,11 @@ world.afterEvents.worldLoad.subscribe(async () => {
       + JSON.stringify({ tick, guestUsed, ownerUsed, ownerHeld, guestHeld, vest }));
     await damage(dog, 10, EntityDamageCause.entityAttack, 7);
     await damage(dog, 5, EntityDamageCause.lava, 5);
+    const guestSpot = guest.location;
     await use(owner, dog, "minecraft:leather", guest);
     expect(!inventory(owner).getItem(0), "Padded wear should use one leather for repair");
+    // The repair deliberately puts the guest in the way. Step aside again before the next interaction.
+    guest.teleport(guestSpot);
     await damage(dog, 10, EntityDamageCause.projectile, 7);
     await use(owner, dog, "minecraft:armadillo_scute");
     expect(dog.getProperty(KIND) === "plated" && !inventory(owner).getItem(0), "One scute should add plates");
