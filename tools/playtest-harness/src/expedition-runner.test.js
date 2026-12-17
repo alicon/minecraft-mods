@@ -947,8 +947,8 @@ test('the timber scout gives a newly visible zombie room before walking downhill
   assert.ok(next[2] > 431, 'take the open slope south of the zombie');
 });
 
-for (const healthAfterLanding of [20, 7.5]) test(
-  `qXlYxC, OWiDH0: keep escaping pursuers after landing with ${healthAfterLanding} health before scouting for trees`,
+for (const [healthAfterLanding, airborneAfterWalk] of [[20, 0], [7.5, 0], [6, 2]]) test(
+  `qXlYxC, OWiDH0, h3cpBj: keep escaping pursuers after landing with ${healthAfterLanding} health before scouting for trees`,
   { timeout: 25_000 }, async t => {
     const scans = [];
     const pursuer = z => ({ id: 273, type: 'minecraft:pillager', hostile: true, lineOfSight: true,
@@ -957,7 +957,7 @@ for (const healthAfterLanding of [20, 7.5]) test(
     const next = await firstStarterScoutStep(t, {
       position: { x: -39.5, y: 85, z: 55.5 }, yaw: 0, food: 15, stage: 'stone',
       threats: [pursuer(45.1)], replayedLandings: [[-40, 85, 61]], threatsAfterLanding: [pursuer(51.1)],
-      cells, scans, healthAfterLanding,
+      cells, scans, healthAfterLanding, airborneAfterWalk,
     });
     assert.ok(next[2] > 61);
     assert.ok(!scans.includes(61), 'the pursuer is still in sight at the landing');
@@ -1450,7 +1450,7 @@ test('T3lv18: keep going after picking up a plank on the last scouting step', { 
 async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
   expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans,
-  healthAfterLanding = 20, finalCrosshair, slots = [] }) {
+  healthAfterLanding = 20, airborneAfterWalk = 0, finalCrosshair, slots = [] }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1508,6 +1508,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells,
       player.threats = threatsAfterLanding;
       if (!landings.length && finalCrosshair) player.crosshair = finalCrosshair;
       player.health = healthAfterLanding;
+      airborneSamples = airborneAfterWalk;
       player.position = { x: x + 0.5, y, z: z + 0.5 };
       reply.result.structuredContent = { arrived: true,
         position: [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5] };
