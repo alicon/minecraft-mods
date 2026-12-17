@@ -198,6 +198,33 @@ test('a player on fresh bridge footing extends it across the gap before stepping
   assert.equal(stack.count, 0);
 });
 
+test('SkLlIx: take the stairs across a lower room even when the portal is level with the ledge', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const cells = [...frame, cell(0, 64, 11, 'cobblestone'),
+    ...[10, 9, 8, 7].map(z => cell(0, 61, z, 'stone_bricks')),
+    cell(0, 62, 6, 'stone_brick_stairs'), cell(0, 63, 5, 'stone_brick_stairs'),
+    cell(0, 64, 4, 'stone_bricks'), cell(0, 64, 3, 'stone_bricks')];
+  const moved = new Error('Walking down to the dry aisle');
+  let surveys = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, health: 20, gameTime: 500, onGround: true,
+      dimension: 'minecraft:overworld', position: { x: 0.5, y: 65, z: 11.5 } };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') {
+      if (args.size[0] === 39) assert.equal(++surveys, 1, 'Still watching the room from the ledge');
+      return { cells, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [0, 62, 10]);
+      throw moved;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), moved);
+});
+
 test('7qU0oq starts a supported cut when the room is known and no corridor continues', async () => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   const cells = [...frame, ...dryFloor, cell(0, 63, 12, 'stone')];
