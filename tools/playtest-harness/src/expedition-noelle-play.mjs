@@ -478,7 +478,11 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   } else if (profile === 'feed-spam') {
     // Walking together cannot prove that the food or the empty-hand cues reached Mushroom.
     for (let round = 1; round <= 3; round++) {
-      if (!await feed()) throw new Error(`Mushroom missed his meal in round ${round}`);
+      const here = (await action('observe'))?.position;
+      const at = here ? [here.x, here.y, here.z].map(Math.floor) : home;
+      // GPbxiS: give Mushroom time to come for the food, then walk into reach if he stays away.
+      const fed = await feed(uuid, at, 12).catch(() => false);
+      if (!fed) throw new Error(`Mushroom missed his meal in round ${round}`);
       const cue = { inPlace: true, confirmSitChange: true };
       if (!await pet(cue)) throw new Error(`Mushroom missed his pat in round ${round}`);
       await wait(400);
