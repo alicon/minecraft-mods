@@ -24880,3 +24880,22 @@ test('KvX9y4: try nearby table spots from where we stand before walking around a
     assert.deepEqual(attempts, [[blind, true], [open, true], ...(reachable ? [] : [[blind, false]])]);
   }
 });
+
+test('liGCTI: descend the trunk to collect loose logs beside it', async () => {
+  const { collectLooseLogs } = await import('./expedition-home.mjs');
+  const drop = { id: 571, pos: [0.5, 100, -0.39], item: { id: 'minecraft:pale_oak_log', count: 3 } };
+  const cells = [99, 100, 101].map(y => cell(0, y, 0, 'pale_oak_log'));
+  cells.push(cell(0, 99, -1, 'pale_oak_log'), cell(1, 99, 0, 'pale_oak_log'));
+  let y = 102;
+  const cuts = [];
+  await collectLooseLogs(async (name, args) => {
+    if (name === 'observe') return { inWorld: true, health: 20, onGround: true, position: { x: 0.5, y, z: 0.5 } };
+    if (name === 'get_entities') return { entities: y > 100 ? [drop] : [] };
+    if (name === 'get_blocks') return { cells: cells.filter(c => c.y < y) };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    y--;
+    return { broken: true };
+  });
+  assert.deepEqual(cuts, [[0, 101, 0], [0, 100, 0]]);
+});

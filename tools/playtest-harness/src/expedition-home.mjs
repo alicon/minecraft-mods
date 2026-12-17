@@ -499,6 +499,13 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
       }
       if (solo && safeCompanionWait(player) && !canWalk()) {
         const next = pickupRidgeStep(volume, here, exactTargets, rejectedSteps, remaining);
+        // liGCTI: when no path reaches a drop beside the trunk, descend toward it one safe block at a time.
+        if (!next && y < here[1] && pickupNeighbors([x, here[1], z], item.pos).some(step => String(step) === String(here))
+            && await descendExpeditionCanopy(action, player, { maxDrop: 1 })) {
+          const drops = await action('get_entities', { type: 'item', radius: 12 });
+          item = drops?.entities.find(entity => entity.id === drop.id);
+          continue;
+        }
         if (next?.cap) {
           const { x: tx, y: ty, z: tz, b } = next.cap;
           // Don't dig out a neighboring block that's still supporting the edge of our feet.
