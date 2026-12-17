@@ -2922,11 +2922,18 @@ test('8YUaym: step back onto the exposed log within the native walking tolerance
   const action = async (name, args) => {
     if (name === 'observe') return player;
     if (name === 'get_blocks') return { cells };
-    assert.equal(name, 'go_to');
-    assert.deepEqual(args.pos, [567, 69, 764]);
-    assert.ok(args.stopDistance >= 0.3, 'The native bridge rejects smaller stopping distances');
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [567, 69, 764]);
+      assert.equal(args.stopDistance, 0.3);
+      // An accepted stop can still leave our heels on the rim.
+      player = { ...player, position: { x: 567.5, y: 70, z: 764.75 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'move');
+    assert.equal(args.forward, true);
+    assert.equal(Math.abs(args.yaw), 180);
     player = { ...player, position: { x: 567.55, y: 69, z: 764.55 } };
-    return { arrived: true };
+    return { completed: true };
   };
   const landed = await descendExpeditionCanopy(action, player);
   assert.equal(landed?.position.y, 69);
@@ -15657,7 +15664,7 @@ test('pqTWS3: step off the leaf edge onto a dropped log without cutting its supp
         position: stepped ? { x: 1.5, y: 168, z: -2.5 } : { x: 1.11, y: 169, z: -2.6 } };
       assert.equal(name, 'go_to');
       assert.deepEqual(args.pos, [1, 168, -3]);
-      assert.ok(args.stopDistance <= 0.2);
+      assert.equal(args.stopDistance, 0.3, 'Closest stop the bridge accepts');
       stepped = true;
       return { arrived: true };
     };
