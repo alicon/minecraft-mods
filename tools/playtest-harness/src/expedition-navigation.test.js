@@ -23440,6 +23440,48 @@ test('JVZFzu: a wounded player walls off an archer that still sees them after on
   assert.equal(walks, before, 'no further walk in view');
 });
 
+test('Rpqsv1: cut a visible bed niche with the pick and switch back to the bed before placement', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const bed = { id: 'minecraft:white_bed', count: 1, slot: 4 };
+  const pick = { id: 'minecraft:wooden_pickaxe', count: 1, slot: 6, maxDamage: 59, damage: 0 };
+  // The east shelf is behind the pit wall. West has grass in front of stone.
+  const cells = [cell(26, 107, 18), cell(27, 107, 18), cell(26, 108, 18, 'dirt'),
+    cell(21, 107, 17, 'dirt'), cell(20, 107, 17), cell(21, 108, 17, 'grass_block'),
+    cell(20, 108, 17, 'stone'), cell(20, 109, 17, 'dirt')];
+  let mainHand = bed, crosshair, placed = false;
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, crosshair,
+        position: { x: 23.26, y: 107, z: 17.05 } };
+      case 'get_inventory': return { slots: [bed, pick], mainHand };
+      case 'select_slot':
+        mainHand = [bed, pick].find(item => item.slot === args.slot);
+        return { mainHand };
+      case 'get_blocks': return { cells: placed
+        ? [cell(21, 108, 17, 'white_bed'), cell(20, 108, 17, 'white_bed')] : cells };
+      case 'look': {
+        const pos = args.at[0] > 23 ? [24, 108, 17] : args.at;
+        crosshair = { pos, block: cells.find(c => String([c.x, c.y, c.z]) === String(pos))?.b };
+        return {};
+      }
+      case 'break_block':
+        assert.deepEqual(args.pos, crosshair?.pos);
+        if (crosshair.block === 'minecraft:stone') assert.equal(mainHand.id, pick.id);
+        cuts.push(args.pos);
+        return { broken: true };
+      case 'interact_block':
+        assert.deepEqual(args.pos, [21, 107, 17]);
+        assert.equal(mainHand.id, bed.id);
+        placed = true;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, bed.id), [21, 108, 17]);
+  assert.deepEqual(cuts, [[21, 108, 17], [20, 108, 17], [20, 109, 17]]);
+});
+
 test('Zr3rFi: a hillside with no flat ground gets a notch dug for the bed', async () => {
   const { buildingSpotsWithGroundCover, nearbyBuildingSpots } = await import('./expedition-navigation.mjs');
   const position = { x: 0.5, y: 1, z: 0.5 };
