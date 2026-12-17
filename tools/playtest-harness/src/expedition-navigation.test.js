@@ -24399,3 +24399,22 @@ test('wQXaBO: seeing sheep after a retreat does not send the scout back to the c
   assert.deepEqual(walks[0], [50, 83, -197]);
   assert.equal(walks[1][2], -197, 'Take the side path away from the creeper');
 });
+
+test('VoCE8T: check the next leaf after the scout cuts the last link above it', async () => {
+  const { stepOffStarterCanopy } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -2.56, y: 86, z: -1.49 } };
+  const cells = [cell(-3, 85, -2, 'oak_leaves'), cell(-3, 84, -3, 'oak_leaves'), cell(-3, 76, -3)];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  const step = () => stepOffStarterCanopy(action, player, [[-3, 86, -2]], [-3, 84, -4], new Set());
+  assert.equal(await step(), false, 'the next leaf only touches the current one diagonally');
+  cells.push(cell(-3, 83, -3, 'oak_log'));
+  assert.equal(await step(), true);
+  assert.deepEqual(walks, [[-3, 85, -3]]);
+});

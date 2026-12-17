@@ -2837,3 +2837,43 @@ test('n3NFb7: clearing a leaf turns the camera away from the spruce log while co
     due: 5876, tried: new Set(['look']) });
   assert.deepEqual(cuts, [leaf, log]);
 });
+
+test('6vduwB: set down the carried table to replace a broken axe before more camp work', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [11, 69, -43] };
+  const table = 'minecraft:crafting_table';
+  const slots = ['crafting_table', 'stone_pickaxe', 'furnace', 'torch', 'cooked_mutton']
+    .map((item, slot) => ({ id: 'minecraft:' + item, count: 1, slot }));
+  slots.push({ id: 'minecraft:stick', count: 4 }, { id: 'minecraft:dark_oak_log', count: 64 },
+    { id: 'minecraft:dark_oak_log', count: 4 }, { id: 'minecraft:oak_log', count: 4 });
+  const cells = [{ x: 10, y: 68, z: -46, b: 'minecraft:grass_block' },
+    { x: 11, y: 69, z: -43, b: 'minecraft:white_bed' }];
+  const done = new Error('Next camp job');
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return pose(9441, { timeOfDay: 9441, food: 20,
+      position: { x: 11.45, y: 69, z: -44.32 } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'select_slot') return { mainHand: slots[args.slot] };
+    if (name === 'place_block') {
+      assert.deepEqual(args.pos, [10, 69, -46]);
+      slots[0].count--;
+      cells.push({ x: 10, y: 69, z: -46, b: table });
+      return { placed: true, blockAtPos: table };
+    }
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, [10, 69, -46]);
+      return { screenOpened: 'CraftingScreen' };
+    }
+    if (name === 'look' || name === 'stop') return {};
+    assert.fail(name);
+  };
+  action.idlePulse = async () => { throw done; };
+  await assert.rejects(adoptAtNight(action, camp, async (id, count) => {
+    crafts.push(id);
+    slots.push({ id, count });
+  }, { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:dark_oak_planks', 'minecraft:wooden_axe', table]);
+});
