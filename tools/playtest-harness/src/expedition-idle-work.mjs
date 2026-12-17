@@ -566,13 +566,16 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
           if (cleared?.broken) tried.delete(String([cover.x, cover.y, cover.z]));
           return cleared;
         }
-        const tile = String([soil.x, soil.y + 1, soil.z]);
-        tried.add(tile);
-        const job = sapling && await plantSapling(action, soil, sapling, due);
-        if (job?.planted) tried.add(`planted:${tile}`);
-        // 0bstBl: a failed placement rules out this site only. Try different soil next pulse.
-        if (job) return job;
-        tried.add('sapling');
+        // FPyuH2: an empty pack is no planting attempt. A sapling can drop later.
+        if (sapling) {
+          const tile = String([soil.x, soil.y + 1, soil.z]);
+          tried.add(tile);
+          const job = await plantSapling(action, soil, sapling, due);
+          if (job?.planted) tried.add(`planted:${tile}`);
+          // 0bstBl: a failed placement rules out this site only. Try different soil next pulse.
+          if (job) return job;
+          tried.add('sapling');
+        }
       }
     }
   }

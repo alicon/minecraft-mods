@@ -874,6 +874,30 @@ test('NBuMOl: clear short grass for a spare sapling and plant on the next safe t
   }
 });
 
+test('FPyuH2: plant on the same open soil when a sapling arrives during the wait', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const cells = [36, 37].map(z => ({ x: -8, y: 66, z, b: 'minecraft:red_bed' }));
+  cells.push({ x: -6, y: 64, z: 40, b: 'minecraft:grass_block' });
+  const tried = new Set(['look']);
+  const planted = [];
+  const sapling = { slot: 1, id: 'minecraft:oak_sapling', count: 1 };
+  for (const tick of [1335, 1925]) {
+    const player = pose(tick, { position: { x: -8.505, y: 66, z: 39.455 } });
+    await doIdleWork(async (name, args) => {
+      switch (name) {
+        case 'observe': return player;
+        case 'get_blocks': return { cells };
+        case 'get_entities': return { entities: [] };
+        case 'get_inventory': return { slots: tick === 1335 ? [] : [sapling], selectedSlot: 1 };
+        case 'select_slot': return { mainHand: sapling };
+        case 'place_block': planted.push([tick, args.pos]); return { blockAtPos: sapling.id };
+        default: assert.fail(name);
+      }
+    }, player, { activity: 'before-bed', anchor: [-7.5, 66, 37.5], leash: 5, due: 12542, tried });
+  }
+  assert.deepEqual(planted, [[1925, [-6, 65, 40]]]);
+});
+
 test('KZK0Qo: plant spare birch on clear ground one step below the field bed', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(7020, { position: { x: 50.508, y: 77, z: 8.5 } });
