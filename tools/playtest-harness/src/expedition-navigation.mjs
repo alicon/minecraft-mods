@@ -87,7 +87,7 @@ export function isQuarryHazard(id) {
   return isWaterColumnBlock(id) || /^minecraft:(?:lava|powder_snow|.*sand|gravel)$/.test(id ?? '');
 }
 export const SCOUTING_ROCK = /^minecraft:(?:stone|andesite|diorite|granite|deepslate)$/;
-const SHELTER_BLOCK = /^minecraft:(?:dirt|grass_block|stone|cobblestone|granite|diorite|andesite|deepslate|end_stone|end_stone_bricks|obsidian|netherrack|blackstone|nether_bricks|snow_block)$/;
+const SHELTER_BLOCK = /^minecraft:(?:dirt|mud|grass_block|stone|cobblestone|granite|diorite|andesite|deepslate|end_stone|end_stone_bricks|obsidian|netherrack|blackstone|nether_bricks|snow_block)$/;
 export const TERRACOTTA_OR_SANDSTONE = /^minecraft:(?:(?:[a-z_]+_)?terracotta|(?:red_)?sandstone)$/;
 export const MAX_WALK_SEGMENT = 10;
 export const SHORE_DEPTH = 6;
@@ -481,12 +481,17 @@ export function nearestCover(cells, start, { maxDrop = 2 } = {}) {
   return candidates.sort((a, b) => a.travel - b.travel)[0]?.pos ?? null;
 }
 
+// MCBDRk: dry mud holds the roof and can be dug by hand. Roots can be waterlogged.
+function dugoutBlock(id) {
+  return id === 'minecraft:mud' || quarryBlock(id);
+}
+
 export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
   // MVDePC, SDGcuZ: terracotta and sandstone can support a dugout and its exit just like stone.
   const solid = id => SHELTER_BLOCK.test(id) || TERRACOTTA_OR_SANDSTONE.test(id);
-  const canClear = id => quarryBlock(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow';
+  const canClear = id => dugoutBlock(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow';
   // j6UpN2: a falling wall block can shield the shaft if the solid block directly below it stays in place.
   const wallStaysSolid = (wx, wy, wz) => {
     const id = block([wx, wy, wz]) ?? '';
@@ -570,7 +575,7 @@ export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
         const head = py + 1;
         const cut = head === y + 1 ? [y, y + 1] : [y, y + 1, head];
         if (seen.has(key) || !solid(tx, y - 1, tz) || !solid(tx, head + 1, tz)
-            || !cut.every(h => quarryBlock(blocks.get(String([tx, h, tz])))
+            || !cut.every(h => dugoutBlock(blocks.get(String([tx, h, tz])))
               && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx)
               && solid(tx + dx, h, tz + dz))) continue;
         const tile = [tx, y, tz];
