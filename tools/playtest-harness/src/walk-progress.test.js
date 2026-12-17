@@ -212,13 +212,18 @@ test('the shared recovery chooses a gap or an openable door before a dry cut tow
   }
 });
 
-test('a confirmed flank can reuse a safe step rejected as an aimless revisit', async () => {
+async function tryStrongholdFlank(detour) {
   const { dryStepKey } = await import('./expedition-navigation.mjs');
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   const bricks = 'minecraft:stone_bricks';
   const cells = [[0, 21, 0], [-1, 21, 0], [0, 21, -1], [-1, 21, -1],
     [-1, 22, -1], [-1, 23, -1]].map(([x, y, z]) => ({ x, y, z, b: bricks }));
-  cells.push(...[22, 23].map(y => ({ x: -1, y, z: 0, b: 'minecraft:iron_door' })));
+  cells.push(...[22, 23].map(y => ({ x: -1, y, z: 0, b: detour ? bricks : 'minecraft:iron_door' })));
+  if (detour) {
+    cells.push({ x: -1, y: 24, z: 0, b: 'minecraft:water' });
+    cells.push(...[22, 23].map(y => ({ x: 0, y, z: -1, b: bricks })));
+    if (detour === 'flooded') cells.push({ x: -1, y: 24, z: -1, b: 'minecraft:water' });
+  }
   let position = { x: 0.5, y: 22, z: 0.5 };
   let aimed;
   const cuts = [];
@@ -249,10 +254,26 @@ test('a confirmed flank can reuse a safe step rejected as an aimless revisit', a
     assert.fail(name);
   };
   const rejected = new Set([dryStepKey([0, 22, 0], [0, 22, -1])]);
-  assert.equal(await recoverWalkRoute(action, [[-8, 22, 2]], [], rejected, 'stronghold'), true);
+  const advanced = await recoverWalkRoute(action, [[-8, 22, 2]], [], rejected, 'stronghold');
+  return { advanced, rejected, walks, cuts };
+}
+
+test('a confirmed flank can reuse a safe step rejected as an aimless revisit', async () => {
+  const { advanced, rejected, walks, cuts } = await tryStrongholdFlank();
+  assert.equal(advanced, true);
   assert.ok(rejected.has('flank:0,22,0>0,22,-1'));
   assert.deepEqual(walks, [[0, 22, -1], [-1, 22, -1]]);
   assert.deepEqual(cuts, [[-1, 23, -1], [-1, 22, -1]]);
+});
+
+test('8F8yO5: cut sideways around water only when the next dry column leads forward', async () => {
+  const { advanced, walks, cuts } = await tryStrongholdFlank('dry');
+  assert.equal(advanced, true);
+  assert.deepEqual(walks, [[0, 22, -1], [-1, 22, -1]]);
+  assert.deepEqual(cuts, [[0, 23, -1], [0, 22, -1], [-1, 23, -1], [-1, 22, -1]]);
+  const blocked = await tryStrongholdFlank('flooded');
+  assert.deepEqual(blocked.cuts, []);
+  assert.deepEqual(blocked.walks, []);
 });
 
 test('a surveyed stronghold opening stays verified on grounded half-block footing', async () => {

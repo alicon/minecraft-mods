@@ -1081,18 +1081,16 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       }
     }
     if (masonry && allowReposition) {
-      // Reposition only when an observed opening or safe cut will advance the leg.
-      // A nearby iron door can otherwise pin the search one tile from a usable route.
-      const stance = inspectLandings(sides).find(({ landing, clear }) => {
-        return !clear.length && !rejected.has(`flank:${center}>${landing}`)
-          && inspectLandings(adjacent(landing)).some(exit => distance(exit.landing) < distance(center)
-            && exit.clear.every(pos => terrain(blocks.get(String(pos)))));
-      });
+      // 8F8yO5: go around a blocked face if the next column leads forward. Prefer an open side.
+      const stance = inspectLandings(sides).sort((a, b) => a.clear.length - b.clear.length)
+        .find(side => !rejected.has(`flank:${center}>${side.landing}`) && usableCut(side)
+          && inspectLandings(adjacent(side.landing)).some(exit => distance(exit.landing) < distance(center)
+            && usableCut(exit)));
       if (stance) {
         // The walk guard may have rejected this safe tile as an aimless revisit.
         // Try it once as part of the newly verified route around the obstruction.
         rejected.add(`flank:${center}>${stance.landing}`);
-        if (await walkOpening(stance.landing)) {
+        if (stance.clear.length ? await traverseCut(stance, center) : await walkOpening(stance.landing)) {
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
             method: 'reposition', from: center, toward: stance.landing, traversed: true }));
           const back = dryStepKey(stance.landing, center);
