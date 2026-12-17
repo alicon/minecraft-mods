@@ -239,6 +239,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     await action('look', { at: tile });
     const aimed = await action('observe');
     if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && SOFT_VEGETATION.test(aimed.crosshair?.block)) {
+      // ZNJSaU: the walk can end on the canopy. Never clear the block supporting the player.
+      const [x, y, z] = coords(aimed).map(Math.floor);
+      if (String(aimed.crosshair.pos) === String([x, y - 1, z])) return aimed;
       await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
       return action('observe');
     }
