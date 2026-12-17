@@ -2489,13 +2489,37 @@ async function clearSnowLayer(action, pos) {
   return (await breakVisible(action, pos, aim, { expectedBlock: 'minecraft:snow' }))?.broken;
 }
 
+async function walkScoutingRoute(action, expected, route, searched) {
+  for (const tile of route) {
+    const current = await action('observe');
+    const drop = expected[1] - tile[1];
+    if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)
+        || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
+          { exactTargets: [tile], longDryRoute: true, maxDrop: Math.max(1, drop), checkDropExit: drop > 1 })) break;
+    // 51qdH2: remember the footing we walked off so scouting won't immediately retrace the climb.
+    searched?.push(expected);
+    expected = tile;
+  }
+  return expected;
+}
+
 export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [5, 9, 5], format: 'json' });
   // S1VApo: where there is soft ground, go around. Save hand-cut stone for bare cliffs.
   if (detour.handCutBareRock && volume?.cells && !volume.cells.some(cell => DIGGABLE.test(cell.b))) {
-    detour = { ...detour, allowHandRock: true };
+    // CtQ042: before tunneling by hand, follow a dry route around the wall even if it starts away from the tree.
+    const survey = await action('get_blocks', { center: here, size: [35, 21, 35], format: 'json' });
+    if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+    const [tx, ty, tz] = detour.anchor;
+    const range = ([x, , z]) => Math.hypot(tx - x, tz - z);
+    let route;
+    dryWaypoint(survey.cells, here, detour.visited ?? [], detour.anchor, 'surface', detour.rejectedSteps,
+      undefined, undefined, { survey, avoidOverheadCover: true, searchSteps: 48, maxDrop: 3, checkDropExit: true,
+        acceptEndpoint: tile => range(tile) <= range(here) - 4, plannedRoute: path => { route = path; } });
+    if (route) return await walkScoutingRoute(action, here, route, detour.visited) !== here;
+    detour = { ...detour, allowHandRock: here[1] < ty };
   }
   const step = volume && !volume.stats?.unloadedChunks
     && uphillScoutingStep(volume.cells, here, detour.anchor, detour.rejectedClimbs, detour);
@@ -2692,15 +2716,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     expected = landing;
   }
   if (walkRoute || (canopyRoute && expected === stairs.at(-1).landing)) {
-    for (const tile of walkRoute ?? canopyRoute) {
-      const current = await action('observe');
-      if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)
-          || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
-            { exactTargets: [tile], longDryRoute: true })) break;
-      // 51qdH2: remember the footing we walked off so scouting won't immediately retrace the climb.
-      searched?.push(expected);
-      expected = tile;
-    }
+    expected = await walkScoutingRoute(action, expected, walkRoute ?? canopyRoute, searched);
     if (canopyRoute && expected === canopyRoute.at(-1)) {
       const current = await action('observe');
       if (safeCompanionWait(current) && String(feet(current)) === String(expected)) {

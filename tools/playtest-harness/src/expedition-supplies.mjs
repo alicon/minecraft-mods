@@ -3371,7 +3371,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     const [tx, ty, tz] = climb.anchor;
     const { x, y, z } = player.position;
     return cutScoutingFoothold(action, player, {
-      ...climb, handCutBareRock: true, maxAnchorDistance: Math.hypot(tx - x, ty - y, tz - z),
+      ...climb, handCutBareRock: true, visited, rejectedSteps: rejected,
+      maxAnchorDistance: Math.hypot(tx - x, ty - y, tz - z),
     });
   };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
