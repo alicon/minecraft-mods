@@ -6113,8 +6113,8 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   if (![RAW_IRON, COBBLESTONE].includes(item.item.id)) return;
   // The first approach can use up its time budget while the player is still landing from a step.
   if (/^timed out /.test(outcome?.reason ?? '')) {
-    if (outcome.player?.onGround === false) await setTimeout(250);
-    if (safeCompanionWait(await action('observe'))) {
+    // NLoX4f: Judge pickup progress on settled footing, even when the walk times out mid-jump.
+    if (safeCompanionWait(await settledQuarryPlayer(action, await action('observe')))) {
       const nearby = await action('get_entities', { type: 'item', radius: 4 });
       const drop = nearby?.entities?.find(entity => entity.id === item.id && entity.item?.id === item.item.id);
       if (drop?.distance < Math.min(3.5, item.distance - 0.5)) outcome = await approach();
