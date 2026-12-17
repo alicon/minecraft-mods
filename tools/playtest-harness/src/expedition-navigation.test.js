@@ -9645,6 +9645,43 @@ test('aJY3eQ: walk out from under the hillside before returning to the village d
   assert.deepEqual(route.at(-1), entrance);
 });
 
+test('4AJgQ8: build one step out of the quarry to get home even with a pickaxe in hand', async () => {
+  const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
+  const entrance = [266, 95, 74];
+  const floor = [
+    cell(262, 91, 73, 'stone'), cell(261, 92, 73, 'dirt'), cell(261, 93, 73, 'dirt_path'),
+    ...Array.from({ length: 6 }, (_, dx) => cell(261 + dx, 94, 74)),
+  ];
+  const dirt = { id: 'minecraft:dirt', count: 9, slot: 1 };
+  const steps = [[262, 92, 73]];
+  const action = async (name, args) => {
+    const [x, y, z] = steps.at(-1);
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: x + 0.5, y, z: z + 0.5 } };
+      case 'get_blocks': return { cells: floor, size: args.size,
+        origin: args.center.map((n, i) => n - Math.floor(args.size[i] / 2)) };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:wooden_pickaxe', slot: 0, count: 1 }, dirt] };
+      case 'select_slot':
+        assert.equal(args.slot, 1);
+        return { mainHand: dirt };
+      case 'place_block':
+        assert.deepEqual(args.pos, [262, 92, 73]);
+        floor.push(cell(x, y, z, 'dirt'));
+        steps.push([x, y + 1, z]);
+        return { placed: true };
+      case 'look': return {};
+      case 'go_to':
+        steps.push(args.pos);
+        return { arrived: true, position: args.pos, player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await walkBackToShelterEntrance(action, entrance);
+  assert.deepEqual(steps.slice(1, 3), [[262, 93, 73], [261, 94, 73]]);
+  assert.deepEqual(steps.at(-1), entrance);
+});
+
 test('2lqNYW: take the long way out of a quarry even when the village is beyond the near survey', async () => {
   const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
   const entrance = [-540, 65, -311];
