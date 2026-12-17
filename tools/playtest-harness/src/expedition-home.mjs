@@ -4385,7 +4385,14 @@ async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, ho
       }
     }
     if (!prepareStoneKit) break;
-    if ((timber >= 32 && !needsHouseWood) || !await harvestReachableLog(action, bed, undefined, { optional: true })) break;
+    if (timber >= 32 && !needsHouseWood) break;
+    // KzdSPL: once the stone kit is paid for, make an affordable axe before cutting more camp timber.
+    const axe = craft && count(inventory, STONE_PICKAXE) && count(inventory, FURNACE)
+      && safeCompanionWait(player) && campAxe(inventory);
+    if (axe && await openNearbyExpeditionTable(action)) {
+      await finishCampUpgrade(action, craft, axe);
+    }
+    if (!await harvestReachableLog(action, bed, undefined, { optional: true })) break;
   }
   if (prepareStoneKit && !stocked) await cookAtCamp(action, craft);
 }
@@ -5999,14 +6006,7 @@ export async function adoptAtNight(action, camp, craft,
           if (upgrade && !kitPending
               && await openNearbyExpeditionTable(action, { fieldCamp: door ? undefined : camp, spareTableCamp: canReplaceTable ? camp : undefined })) {
             idleJobs.delete('quarry-kit');
-            try {
-              await craftCampTool(action, craft, upgrade);
-            } catch (error) {
-              if (error.code !== 'ERR_ASSERTION') throw error;
-              console.warn('Skipped the camp upgrade:', error.message);
-            } finally {
-              await action('stop', { closeScreen: true });
-            }
+            await finishCampUpgrade(action, craft, upgrade);
             continue;
           }
         }
@@ -8865,6 +8865,17 @@ function campAxe(stock, stone = count(stock, COBBLESTONE)) {
   if (stone >= 3) return 'minecraft:stone_axe';
   // 29gEVt: use three spare planks for a wooden axe and keep four for camp.
   if (!axe && carriedWoodInPlanks(stock) >= 7) return 'minecraft:wooden_axe';
+}
+
+async function finishCampUpgrade(action, craft, upgrade) {
+  try {
+    await craftCampTool(action, craft, upgrade);
+  } catch (error) {
+    if (error.code !== 'ERR_ASSERTION') throw error;
+    console.warn('Skipped the camp upgrade:', error.message);
+  } finally {
+    await action('stop', { closeScreen: true });
+  }
 }
 
 async function craftCampTool(action, craft, tool) {
