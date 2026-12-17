@@ -356,6 +356,8 @@ final class MushroomInvariantMonitor {
 			return;
 		}
 		if (stayPosition == null) {
+			// Dvl0f1: a retreat starts holding before the walk to shelter. Anchor only once he settles.
+			if (!dog.isOrderedToSit() && (dog.hurtTime > 0 || !dog.onGround() || !dog.getNavigation().isDone())) return;
 			stayPosition = dog.position();
 			stayDimension = dog.level().dimension();
 		}

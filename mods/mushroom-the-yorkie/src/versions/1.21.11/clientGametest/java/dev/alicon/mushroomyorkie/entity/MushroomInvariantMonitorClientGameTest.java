@@ -24,6 +24,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.pathfinder.Node;
 
 public final class MushroomInvariantMonitorClientGameTest implements FabricClientGameTest {
 	private static final BlockPos DOG = new BlockPos(0, 100, 0);
@@ -254,9 +255,51 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		});
 		context.waitTicks(25);
 		assertObserved(report, "M7-stay");
+		checkRetreat(context, server, report, dogId, ownerId);
 		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).discard());
 		context.waitTicks(150);
 		assertObserved(report, "M1-exists");
+	}
+
+	private static void checkRetreat(ClientGameTestContext context, TestServerContext server, Path report,
+			UUID dogId, UUID ownerId) throws IOException {
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.setMushroomOrderedToSit(false);
+			move(dog, DOG);
+		});
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			// As in a retreat, the hold begins before the walk to cover finishes.
+			dog.expeditionCamp.setHolding(true);
+			// This fixture disables AI, so supply the walk and landing explicitly.
+			dog.setOnGround(true);
+			var step = new Node(AWAY.getX(), AWAY.getY(), AWAY.getZ());
+			var route = new net.minecraft.world.level.pathfinder.Path(List.of(step), AWAY, true);
+			if (!dog.getNavigation().moveTo(route, 1)) {
+				throw new AssertionError("Expected a path to cover");
+			}
+			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
+		});
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			if (dog.getNavigation().isDone()) throw new AssertionError("Retreat ended before the monitor sampled it");
+			dog.getNavigation().stop();
+			move(dog, AWAY);
+			dog.setOnGround(true);
+			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
+		});
+		context.waitTicks(45);
+		assertObserved(report, "M7-stay", 1);
+		// After he settles, leaving that spot is still a violation.
+		server.runOnServer(minecraft -> {
+			move(dog(minecraft.overworld(), dogId), DOG);
+			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
+		});
+		context.waitTicks(20);
+		assertObserved(report, "M7-stay", 2);
 	}
 
 	private static MushroomYorkieEntity dog(ServerLevel level, UUID id) {
