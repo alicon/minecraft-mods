@@ -222,9 +222,19 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
       && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= top + 3);
   };
+  // ls4shL: mushrooms on an unbroken row of logs identify a fallen trunk without a crown.
+  const fallenTrunk = ({ x, y, z, b }) => naturalLog.test(b) && !tried.has(String([x, y, z]))
+    && area.cells.some(cap => {
+      if (cap.y !== y + 1 || (cap.x !== x && cap.z !== z) || !/^minecraft:(red|brown)_mushroom$/.test(cap.b)) return false;
+      const dx = Math.sign(cap.x - x), dz = Math.sign(cap.z - z);
+      for (let i = 1; i <= Math.abs(cap.x - x) + Math.abs(cap.z - z); i++) {
+        if (!area.cells.some(log => log.b === b && log.y === y && log.x === x + i * dx && log.z === z + i * dz)) return false;
+      }
+      return true;
+    });
   const tree = gatherSupplies && pose.gameTime + logTicks + 10 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
-    if (!inReach(x, y, z) || !standingTree(log)) return false;
+    if (!inReach(x, y, z) || !(standingTree(log) || fallenTrunk(log))) return false;
 
     // ijfNB1: Only chop during a wait when the drop can land on reachable footing.
     const [startX, footY, startZ] = origin;
