@@ -1445,7 +1445,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // PtRGDa: take a ground route out of the current patch before climbing back onto the canopy.
   if (!pos && preferredGround === 'grass' && !destination && !exactTargets) {
     // FNclhE: on recently revisited footing, let short dry turns compete with longer walks.
-    const revisiting = visited.slice(-8, -1).some(([vx, vy, vz]) => vx === x && vy === y && vz === z);
+    // vZKKFI: on a partial block the trail can record the player's feet a block below the route.
+    const revisiting = visited.slice(-8, -1).some(([vx, vy, vz]) =>
+      vx === x && vz === z && (vy === y || vy === origin[1]));
     const ground = { ...footing, avoidCanopy: true, minimumRange: revisiting ? 0 : SCOUT_GROUND_RANGE };
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, ground);
     if (pos) routeFooting = ground;
