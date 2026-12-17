@@ -256,6 +256,29 @@ test('c2jDcV: step off the stairs when the mob blocking the turn is six blocks b
   assert.deepEqual(escape(0).at(-1), [19, 70, -18]);
 });
 
+test('t5kchV: leave the shore inland between closing husks', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const positions = [[-39.06, 63.29, -245.02], [-39.68, 63, -244.87], [-40.37, 63, -244.73],
+    [-31.79, 63, -245.84], [-31.26, 63, -245.54]];
+  const threats = positions.map((pos, id) => ({ pos, id, type: 'minecraft:husk', hostile: true,
+    distance: [2.62, 3.24, 3.95, 4.73, 5.24][id], lineOfSight: true }));
+  const player = { inWorld: true, onGround: true, health: 17, food: 6, threats,
+    position: { x: -36.44, y: 63, z: -245.51 }, timeOfDay: 14977 };
+  const cells = [62, 62, 62, 62, 63, 63, 63, 62, 62, 63, 63, 63, 63]
+    .map((y, i) => cell(-37, y, -248 + i, 'sand'));
+  let goal;
+  await retreatFromNearbyMob(async (name, args) => {
+    if (name === 'get_entities') return { entities: args.type ? [] : threats };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes') return {};
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    goal = args.pos;
+    return { arrived: true, position: goal };
+  }, player, [[-32, 63, -246]], new Set());
+  assert.ok(goal[2] >= -240, `Expected a clear inland run, got ${goal}`);
+});
+
 test('i7YnGx: use the open lane between pursuers instead of turning back toward the group', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const flank = [[8.19, 79, 35.98], [26.75, 77, 30.51], [1.5, 81, 32.5], [29.82, 77, 29.17]];
@@ -323,6 +346,7 @@ test('sOJj3Q: sidestep a trunk to get farther from a lone pursuer on a narrow ba
     if (name === 'get_entities') return { entities: [attacker] };
     if (name === 'set_reflexes') return {};
     if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
     assert.equal(name, 'go_to');
     walks.push(args.pos);
     player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
@@ -442,7 +466,7 @@ test('a timber scout crosses clear level sand in one walk (hIKsI8)', async () =>
     }));
     return waypoint;
   };
-  const acrossSand = [-333, 63, -20];
+  const acrossSand = [-333, 63, -22]; // rSsg6w: the end farther from the searched patch.
   assert.deepEqual(await walk(floor), acrossSand);
   assert.notDeepEqual(await walk([...floor, cell(-328, 65, -21, 'sandstone')]), acrossSand);
 });
@@ -1487,6 +1511,23 @@ test('D4s8ns: a post across the ravine is out of reach even at the same height',
   assert.equal(columns.length, 2);
 });
 
+test('jc8jUy: an open mineshaft is wood when no tree is in the survey', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const player = { x: 163.5, y: 100, z: -654.5 };
+  const post = [247, 91, -645];
+  const buried = [276, 88, -610];
+  const tree = [300, 99, -645];
+  const action = async (name, { center: [cx, , cz] }) => ({ stats: { unloadedChunks: 0 }, cells: cx === post[0] ? [
+    ...[91, 92, 93].map(height => cell(cx, height, cz, 'dark_oak_log')),
+    cell(cx, 94, cz, 'dark_oak_planks'), cell(cx, 95, cz, 'cave_air'),
+  ] : cx === buried[0] ? [
+    cell(cx, 88, cz, 'dark_oak_log'), cell(cx, 89, cz, 'dark_oak_planks'), cell(cx, 95, cz, 'brown_terracotta'),
+  ] : [cell(cx, 99, cz, 'oak_log'), cell(cx, 100, cz, 'oak_leaves')] });
+  assert.deepEqual(await chooseDistantStarterLog(action, [buried, post], player, new Map()), post);
+  assert.deepEqual(await chooseDistantStarterLog(action, [post, tree], player, new Map()), tree);
+  assert.equal(await chooseDistantStarterLog(action, [buried], player, new Map()), undefined);
+});
+
 test('starter scouting skips a mineshaft support and keeps the lower hillside tree', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const player = { x: -469, y: 67, z: -114 };
@@ -1499,7 +1540,9 @@ test('starter scouting skips a mineshaft support and keeps the lower hillside tr
     surveys.push(center);
     const base = center[0] === post[0] ? post : tree;
     const cap = [base[0], base[1] + 1, base[2]];
-    return { cells: [cell(...base, 'oak_log'), cell(...cap, base === post ? 'oak_planks' : 'oak_leaves')],
+    // zbwjjU's post was underground, so the ground closes over its mineshaft.
+    const roof = base === post ? [cell(base[0], base[1] + 7, base[2], 'stone')] : [];
+    return { cells: [cell(...base, 'oak_log'), cell(...cap, base === post ? 'oak_planks' : 'oak_leaves'), ...roof],
       stats: { unloadedChunks: 0 } };
   };
   const surveyedCaps = new Map();
@@ -4876,6 +4919,33 @@ test('a watcher waits while a dry sheep approach gains ground (4ZA72r)', async t
   ]);
 });
 
+test('a stalled wool scout keeps cutting steps toward sheep four blocks up (u0UDEA)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const stop = new Error('Cut a step toward the sheep');
+  const position = { x: -26.5, y: 94, z: -37.5 };
+  const state = { inWorld: true, onGround: true, inWater: false, health: 20, food: 12, position };
+  const sheep = { id: 1983, type: 'minecraft:sheep', pos: [-29.35, 98, -37.06] };
+  // A hillside: the sheep's ledge is above and west, the next block west is a dirt wall.
+  const cells = Array.from({ length: 9 }, (_, i) => cell(-27, 93, -42 + i));
+  cells.push(cell(-28, 94, -38, 'dirt'), cell(-28, 95, -38, 'dirt'), cell(-28, 96, -38));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return state;
+      case 'get_entities':
+        return { entities: [{ ...sheep, distance: Math.hypot(...sheep.pos.map((v, i) => v - Object.values(position)[i])) }] };
+      case 'get_blocks': return { cells };
+      case 'look':
+        state.crosshair = { pos: args.at, block: args.at?.[1] === 96 ? 'minecraft:grass_block' : 'minecraft:dirt' };
+        return {};
+      case 'break_block': throw stop;
+      case 'go_to': return { arrived: false, position: Object.values(position), reason: 'no path' };
+      default: return {};
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false), error => error === stop);
+});
+
 test('a meal keeps a productive sheep approach through the next scan (xaUFFa)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const { controllerWheelReason } = await import('./expedition-wheel.mjs');
@@ -7508,6 +7578,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
         ascents.push(args.pos[1]);
         position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
         return { arrived: true };
+      case 'get_entities': return { entities: [] };
       default: assert.fail(name);
     }
   };
@@ -9119,6 +9190,132 @@ test('a village camp harvests a nearby crop before bedtime and returns through i
   assert.equal(open, false);
 });
 
+test('4rQjyM: with meals packed, work outside a village house instead of watching the window all day', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [9, 64, 69], door: [11, 64, 68], entrance: [13, 63, 68] };
+  const inside = [9, 64, 68];
+  const slots = [['bread', 4], ['wooden_sword', 1], ['wooden_pickaxe', 1], ['stick', 1], ['spruce_planks', 5],
+    // Stands in for the quarry trip, which other tests cover.
+    ['cobblestone', 11]].map(([item, count], slot) => ({ id: `minecraft:${item}`, slot: slot + 3, count }));
+  const stack = item => slots.find(found => found.id === `minecraft:${item}`);
+  const floor = Array.from({ length: 9 }, (_, dx) =>
+    Array.from({ length: 22 }, (_, dz) => cell(9 + dx, 62, 65 + dz, 'dirt'))).flat();
+  // The recorded spruce, 16 blocks from the door: six logs from y63 under its leaves.
+  const tree = [...Array.from({ length: 6 }, (_, dy) => cell(14, 63 + dy, 83, 'spruce_log')),
+    cell(13, 67, 83, 'spruce_leaves'), cell(15, 68, 83, 'spruce_leaves'), cell(14, 69, 83, 'spruce_leaves')];
+  const crafted = [];
+  let table;
+  const felled = new Set();
+  let logs = 0;
+  let at = inside;
+  let aim;
+  let open = false;
+  let tick = 1_000;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+        food: 20, threats: [], gameTime: tick += 10, timeOfDay: 2_100, yaw: 0, pitch: 4,
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+        crosshair: aim ? { type: 'block', pos: aim, block: 'minecraft:spruce_log' } : { type: 'miss' } };
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...floor, ...tree, ...(table ? [cell(...table, 'crafting_table')] : [])]
+        .filter(found => !felled.has(String([found.x, found.y, found.z]))) };
+      case 'go_to':
+        if (!open && String(at) === String(inside)) return { arrived: false };
+        at = args.pos;
+        return { arrived: true };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        felled.add(String(args.pos));
+        if (!logs++) slots.push({ id: 'minecraft:spruce_log', slot: 2, count: 0 });
+        stack('spruce_log').count++;
+        return { broken: true };
+      case 'interact_block':
+        if (args.pos[1] === 64 && String(args.pos) === String(camp.door)) open = !open;
+        return { success: true, screenOpened: 'CraftingScreen' };
+      case 'select_slot': return { mainHand: slots.find(found => found.slot === args.slot) };
+      case 'place_block':
+        table = args.pos;
+        return { placed: true, blockAtPos: 'minecraft:crafting_table' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  const craft = async id => {
+    crafted.push(id);
+    if (id === 'minecraft:spruce_planks') stack('spruce_planks').count += 4;
+    else if (id === 'minecraft:crafting_table') slots.push({ id, slot: 1, count: 1 });
+  };
+  await prepareShelteredCamp(action, craft, camp);
+  assert.equal(logs, 6);
+  assert.ok(crafted.includes('minecraft:crafting_table'));
+  assert.deepEqual(crafted.slice(-2), ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+  assert.deepEqual(at, inside);
+  assert.equal(open, false);
+});
+
+test('Ya9hjk: with no dog food to be found, still cut the nearby spruce before going back in', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [9, 64, 69], door: [11, 64, 68], entrance: [13, 63, 68] };
+  const inside = [9, 64, 68];
+  const slots = [['wooden_sword', 1], ['wooden_pickaxe', 1], ['stick', 1], ['spruce_planks', 5],].map(([item, count], slot) => ({ id: `minecraft:${item}`, slot: slot + 4, count }));
+  const stack = item => slots.find(found => found.id === `minecraft:${item}`);
+  const floor = Array.from({ length: 9 }, (_, dx) =>
+    Array.from({ length: 22 }, (_, dz) => cell(9 + dx, 62, 65 + dz, 'dirt'))).flat();
+  // The recorded spruce, 16 blocks from the door: six logs from y63 under its leaves.
+  const tree = [...Array.from({ length: 6 }, (_, dy) => cell(14, 63 + dy, 83, 'spruce_log')),
+    cell(13, 67, 83, 'spruce_leaves'), cell(15, 68, 83, 'spruce_leaves'), cell(14, 69, 83, 'spruce_leaves')];
+  const crafted = [];
+  let table;
+  const felled = new Set();
+  let logs = 0;
+  let at = inside;
+  let aim;
+  let open = false;
+  let tick = 1_000;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+        food: 20, threats: [], gameTime: tick += 10, timeOfDay: 2_100, yaw: 0, pitch: 4,
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+        crosshair: aim ? { type: 'block', pos: aim, block: 'minecraft:spruce_log' } : { type: 'miss' } };
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...floor, ...tree, ...(table ? [cell(...table, 'crafting_table')] : [])]
+        .filter(found => !felled.has(String([found.x, found.y, found.z]))) };
+      case 'go_to':
+        if (!open && String(at) === String(inside)) return { arrived: false };
+        at = args.pos;
+        return { arrived: true };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        felled.add(String(args.pos));
+        if (!logs++) slots.push({ id: 'minecraft:spruce_log', slot: 2, count: 0 });
+        stack('spruce_log').count++;
+        return { broken: true };
+      case 'interact_block':
+        if (args.pos[1] === 64 && String(args.pos) === String(camp.door)) open = !open;
+        return { success: true, screenOpened: 'CraftingScreen' };
+      case 'select_slot': return { mainHand: slots.find(found => found.slot === args.slot) };
+      case 'place_block':
+        table = args.pos;
+        return { placed: true, blockAtPos: 'minecraft:crafting_table' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  const craft = async id => {
+    crafted.push(id);
+    if (id === 'minecraft:spruce_planks') stack('spruce_planks').count += 4;
+    else if (id === 'minecraft:crafting_table') slots.push({ id, slot: 1, count: 1 });
+  };
+  await prepareShelteredCamp(action, craft, camp);
+  assert.equal(logs, 6);
+  assert.deepEqual(at, inside);
+  assert.equal(open, false);
+});
+
 test('O8qNI9: the first-meal trip leaves a village bed in daylight with no food', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [51, 96, 14], door: [53, 96, 13], entrance: [55, 95, 13] };
@@ -10537,6 +10734,24 @@ test('KSrHP6: keep the next stair intact until its stone is within pickup depth'
   assert.equal(await mine(), true);
 });
 
+test('pEUPNA: leave buried stone alone on the surface when its drop would stay out of reach', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [139, 69, 793];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 7, count: 1, maxDamage: 59 };
+  const action = async name => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: 139.50199277700517, y: 71, z: 792.6999999880791 } };
+      case 'get_blocks': return { cells: [cell(139, 71, 793, 'grass_block'), cell(139, 70, 793, 'dirt'),
+        cell(...stone, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick] };
+      default: assert.fail(`nothing to dig, but called ${name}`);
+    }
+  };
+  assert.equal(await mineVisible(action, [132, 72, 783], new Set(), new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true }), false);
+});
+
 test('stone mining leaves the wall holding back water and takes the dry face (BkjUbo)', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const position = { x: 207.7, y: 58, z: -817.65779 };
@@ -11024,7 +11239,8 @@ test('bvJmr6: aim at the soil above shallow stone when snow at the feet blocks t
         ...[cell(...turf, 'grass_block'), cell(...dirt, 'dirt'), cell(...stone, 'stone')].slice(cuts.length)] };
       case 'observe': {
         const clear = String(aim) === String(face);
-        return { inWorld: true, onGround: true, health: 20, position: { x: -28.57, y: 63, z: 2.49 },
+        return { inWorld: true, onGround: true, health: 20, // pEUPNA: one step down, so the stone's drop is within pickup reach.
+          position: { x: -28.57, y: 62, z: 2.49 },
           crosshair: clear ? { pos: face, block: ['minecraft:grass_block', 'minecraft:dirt', 'minecraft:stone'][cuts.length] }
             : { pos: snow, block: 'minecraft:snow' } };
       }
@@ -12507,6 +12723,49 @@ test('quarry exit clears verified headroom when the blocked direct path keeps un
   assert.deepEqual(walked.slice(0, 2), [ledge, firstStair]);
   assert.deepEqual(walked.at(-1), exit);
   assert.equal(blocked, 1);
+});
+
+test('quarry exit digs out the ceiling over a placed one-block step that go_to calls blocked at feet (YBa95H)', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const here = [-6, 71, 159];
+  const exit = [-6, 72, 158];
+  const ceiling = [-6, 73, 159];
+  let cells = [
+    cell(-6, 70, 159, 'stone'), cell(-6, 70, 158, 'stone'), cell(-6, 71, 158, 'dirt'),
+    cell(-7, 71, 159, 'stone'), cell(-5, 71, 159, 'stone'), cell(-6, 71, 160, 'stone'),
+    cell(-7, 72, 159, 'air'), cell(-5, 72, 159, 'coal_ore'), cell(-6, 72, 160, 'stone'),
+    cell(...ceiling, 'dirt'), cell(-6, 73, 160, 'dirt'), cell(-7, 73, 159, 'dirt'),
+  ];
+  let current = here;
+  let aim;
+  let tries = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const at = current === exit ? exit : [current[0] + 0.5, current[1], current[2] + 0.3];
+        return { inWorld: true, onGround: true, health: 20, position: { x: at[0], y: at[1], z: at[2] },
+          crosshair: aim ? { pos: aim, block: 'minecraft:dirt' } : null };
+      }
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, ceiling);
+        cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(ceiling));
+        return { broken: true };
+      case 'go_to':
+        if (cells.some(({ x, y, z }) => String([x, y, z]) === String(ceiling))) {
+          tries++;
+          return { arrived: false, reason: 'blocked by minecraft:dirt at -6,71,158 (feet); break it or go around' };
+        }
+        current = args.pos;
+        return { arrived: true, position: { x: -5.5, y: 72, z: 158.5 } };
+      default: return {};
+    }
+  };
+  assert.ok(await climbQuarry(action, exit));
+  assert.ok(tries >= 1 && tries < 4);
+  assert.equal(cells.some(({ x, y, z }) => String([x, y, z]) === String(ceiling)), false);
 });
 
 for (const [description, connected, surfaceY] of [
@@ -17561,6 +17820,24 @@ test('a soil-covered quarry has a dry descending step without undermining camp',
   assert.equal(quarryStep(blocks, start, bed, [[1, 5, 0]]), null);
 });
 
+test('after an empty quarry the stair may pass one block nearer the camp bed (wMBRpt)', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  // The trial's swamp island two stairs down: water north, the bed south at z=70, earlier stairs west.
+  const bed = [11, 63, 70];
+  const cells = [];
+  for (let x = 8; x <= 12; x++) {
+    for (let z = 65; z <= 69; z++) cells.push(cell(x, 59, z), cell(x, 60, z), cell(x, 61, z));
+    for (let z = 66; z <= 69; z++) cells.push(cell(x, 62, z, x === 12 && z < 68 ? 'water' : 'grass_block'));
+    cells.push(cell(x, 62, 65, 'water'));
+  }
+  const terrain = cells.filter(({ x, y, z }) => String([x, y, z]) !== '10,61,67' && String([x, y, z]) !== '9,62,67');
+  const stairs = [[9, 63, 66], [9, 62, 67]];
+  assert.equal(quarryStep(terrain, [10, 61, 67], bed, stairs), null);
+  assert.deepEqual(quarryStep(terrain, [10, 61, 67], bed, stairs, { bedRing: 1 })?.landing, [10, 60, 68]);
+  assert.equal(quarryStep(terrain, [10, 61, 68], bed, [...stairs, [9, 61, 68], [11, 61, 68], [10, 61, 67]],
+    { bedRing: 1 }), null, 'Never dig the block touching the bed');
+});
+
 test('a horizontal arrival still waits for the player to land one block lower', async () => {
   const { settleOnDryStep } = await import('./expedition-home.mjs');
   const landing = [410, 68, 235];
@@ -17634,6 +17911,22 @@ test('a player supported by the rim walks into the verified dugout opening (gHKu
     if (position.x >= 575.3) position.y = 91;
   };
   assert.equal(await settleOnDryStep(action, landing, async () => {}, false, 0), true);
+});
+
+test('a player still dropping into the dugout opening on the last poll gets time to land (1JasCc)', async () => {
+  const { settleOnDryStep } = await import('./expedition-home.mjs');
+  const landing = [-88, 65, 186];
+  let polls = 0;
+  const action = async name => {
+    assert.equal(name, 'observe');
+    polls++;
+    return polls < 8
+      ? { inWorld: true, onGround: true, health: 20, position: { x: -87.96, y: 66, z: 186.86 } }
+      : polls === 8
+        ? { inWorld: true, onGround: false, health: 20, position: { x: -87.67, y: 65.77, z: 186.64 } }
+        : { inWorld: true, onGround: true, health: 20, position: { x: -87.67, y: 65, z: 186.64 } };
+  };
+  assert.equal(await settleOnDryStep(action, landing, async () => {}, false, 0, undefined, { allowNudge: false }), true);
 });
 
 test('a grounded stair landing gets time for lateral drift to settle within its column', async () => {
@@ -21123,6 +21416,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
         player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
         return { arrived: true };
       }
+      if (name === 'get_entities') return { entities: [] };
       assert.fail(name);
     };
     const result = await shelterUnderRangedFire(action, player, { waitThroughNight: true, wait: async ms => {
@@ -21812,4 +22106,501 @@ test('1HiiuJ: call a nearby Mushroom with food before walking back to him', asyn
     };
     assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).distance, 1.1);
   }
+});
+
+test('a player who slipped under the quarry stairs builds back up to them (wsco4p)', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  // The cave floor, and the stone under the lowest stair four blocks above the player.
+  const blocks = new Map();
+  for (let x = -30; x <= -22; x++) {
+    for (let z = -231; z <= -221; z++) blocks.set(String([x, 91, z]), 'minecraft:stone');
+  }
+  blocks.set(String([-26, 95, -227]), 'minecraft:stone');
+  const stair = [-26, 96, -227];
+  let at = [-26, 92, -225];
+  const slots = [{ id: 'minecraft:dirt', count: 12, slot: 1 }, { id: 'minecraft:cobblestone', count: 11, slot: 3 },
+    { id: 'minecraft:wooden_pickaxe', count: 1, slot: 6, damage: 11, maxDamage: 59 }];
+  let mainHand = slots[2];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17, threats: [],
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+      case 'get_blocks': {
+        const cells = [...blocks].map(([key, b]) => {
+          const [x, y, z] = key.split(',').map(Number);
+          return { x, y, z, b };
+        }).filter(cell => [cell.x, cell.y, cell.z].every((value, axis) =>
+          Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2)));
+        return { cells, stats: { unloadedChunks: 0 } };
+      }
+      case 'get_inventory': return { selectedSlot: mainHand.slot, mainHand, slots };
+      case 'select_slot': mainHand = slots.find(stack => stack.slot === args.slot); return { selectedSlot: args.slot, mainHand };
+      case 'get_entities': return { entities: [] };
+      case 'place_block':
+        blocks.set(String(args.pos), mainHand.id);
+        if (String(args.pos) === String(at)) at = [at[0], at[1] + 1, at[2]];
+        return { placed: true, blockAtPos: mainHand.id };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        const step = Math.abs(x - at[0]) + Math.abs(z - at[2]) <= 1 && y - at[1] <= 1 && at[1] - y <= 3;
+        if (!step || !blocks.has(String([x, y - 1, z]))) return { arrived: false, reason: 'blocked' };
+        at = [x, y, z];
+        return { arrived: true };
+      }
+      case 'break_block': blocks.delete(String(args.pos)); return { broken: true };
+      default: return {};
+    }
+  };
+  await leaveQuarry(action, [stair]);
+  assert.deepEqual(at, stair);
+});
+
+test('jh5wzC: go back to the other flock once the sheep in view are gone', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const near = { id: 221, type: 'minecraft:sheep', pos: [-93.5, 113, 4.28], distance: 10 };
+  const other = { id: 1020, type: 'minecraft:sheep', pos: [-104, 111, 75], distance: 76 };
+  const remembered = new Error('Heading for the remembered flock');
+  let scans = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19,
+        position: scans ? { x: -94, y: 113, z: 4 } : { x: -88, y: 106, z: 0 } };
+      case 'get_entities':
+        if (args.type !== 'sheep') return { entities: [] };
+        return { entities: scans++ === 0 ? [near, other] : [] };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const report = message => {
+    if (message === 'Heading back toward the other sheep I saw.') throw remembered;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report),
+    error => error === remembered);
+});
+
+test('gAfiOk: back off from a creeper in view before cutting the next block', async () => {
+  const { creeperInTheWay, retreatFromCloseCreeper } = await import('./expedition-home.mjs');
+  const threat = { id: 4783, type: 'minecraft:creeper', distance: 2.7, lineOfSight: true, hissing: true };
+  const player = { onGround: true, health: 20, position: { x: 121.3, y: 63, z: 182.5 }, threats: [threat] };
+  assert.equal(creeperInTheWay('break_block', player), true);
+  assert.equal(creeperInTheWay('break_block', { threats: [{ ...threat, distance: 8.1 }] }), false);
+  assert.equal(creeperInTheWay('break_block', { threats: [{ ...threat, lineOfSight: false, hissing: false }] }), false,
+    'keep digging with the creeper behind the rock');
+  assert.equal(creeperInTheWay('go_to', { threats: [{ ...threat, lineOfSight: false, hissing: false }] }), true);
+  assert.equal(creeperInTheWay('look', player), false);
+  const calls = [];
+  await retreatFromCloseCreeper(async name => {
+    calls.push(name);
+    return name === 'get_entities' ? { entities: [{ ...threat, hostile: true, pos: [118.6, 63, 182.5] }] } : null;
+  }, player);
+  assert.ok(calls.includes('get_entities'), 'the dig gives way to a retreat');
+});
+
+test('a flight back on a fled tile takes the slope beside the cliff', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  // Fu7DbD: surveyed tops under the pillager's feet. The cliff is north and west; the slope falls east.
+  const rows = { '-18': { 46: 79, 47: 79, 48: 79, 49: 77, 50: 76, 51: 75 },
+    '-17': { 46: 79, 47: 77, 48: 76, 49: 75, 50: 74, 51: 72, 52: 71, 53: 71 },
+    '-16': { 46: 77, 47: 75, 48: 75, 49: 73, 50: 71 } };
+  const ground = Object.entries(rows).flatMap(([z, row]) => Object.entries(row).flatMap(([x, y]) =>
+    [cell(Number(x), y, Number(z)), cell(Number(x), y - 1, Number(z))]));
+  const pillager = { id: 163, type: 'minecraft:pillager', hostile: true, pos: [47.59, 73, -10.88],
+    distance: 7, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: 48.5, y: 77, z: -16.5 },
+    health: 10.3, timeOfDay: 1700, threats: [pillager] };
+  const flee = async visited => {
+    let walk;
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_entities') return { entities: [pillager] };
+      if (name === 'set_reflexes') return {};
+      if (name === 'get_blocks') return { cells: ground };
+      if (name === 'go_to') walk = args.pos;
+      return { arrived: true, position: walk };
+    };
+    await retreatFromNearbyMob(action, player, visited, new Set());
+    return walk;
+  };
+  assert.ok((await flee([[47, 78, -17], [48, 77, -17]]))[0] > 48, 'Run down the open slope');
+});
+
+test('a sheep scout leaves a searched patch instead of turning back to grass inside it (MHPKkM)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Logged positions while the player criss-crossed the same ground with no sheep in view.
+  const visited = [[-201, 64, -9], [-213, 63, 28], [-197, 63, 104], [-104, 63, 104], [-49, 63, 83],
+    [-80, 64, 93], [-109, 64, 43], [-193, 63, 43], [-164, 63, 85], [-117, 63, 134], [-29, 63, 132],
+    [-58, 63, 108], [-102, 64, 66], [-186, 63, 18], [-53, 63, 5]];
+  const start = visited.at(-1);
+  const cells = [];
+  for (let x = start[0] - 11; x <= start[0] + 11; x++) {
+    for (let z = start[2] - 11; z <= start[2] + 11; z++) {
+      // A little grass lies back toward the middle of the walk. The rest is snow.
+      const inward = x >= -64 && x <= -58 && z >= 10 && z <= 16;
+      cells.push({ x, y: 62, z, b: inward ? 'minecraft:grass_block' : 'minecraft:snow_block' });
+    }
+  }
+  let route;
+  dryWaypoint(cells, start, visited, undefined, 'grass', new Set(), undefined, undefined,
+    { preferPasture: true, plannedRoute: planned => { route = planned; } });
+  const centre = [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length);
+  const out = ([x, , z]) => Math.hypot(x - centre[0], z - centre[1]);
+  assert.ok(out(route.at(-1)) > out(start) + 5, `route ended at ${route.at(-1)}`);
+});
+
+test('a timber scout with no tree in sight leaves its searched patch (rSsg6w)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Logged stops on a treeless desert, from the spawn at 240,65,225 to the walk back west.
+  const visited = [[240, 65, 225], [240, 66, 265], [240, 66, 295], [207, 68, 305], [177, 66, 305],
+    [197, 69, 285], [217, 71, 275], [216, 64, 247], [226, 63, 263], [233, 66, 243], [216, 63, 241],
+    [248, 68, 229], [270, 69, 219], [293, 64, 208], [303, 70, 238], [300, 75, 249], [286, 68, 233]];
+  const start = visited.at(-1);
+  const cells = [];
+  for (let x = start[0] - 11; x <= start[0] + 11; x++) {
+    for (let z = start[2] - 11; z <= start[2] + 11; z++) cells.push({ x, y: 67, z, b: 'minecraft:sand' });
+  }
+  let route;
+  dryWaypoint(cells, start, visited, undefined, 'timber', new Set(), undefined, undefined,
+    { preferPasture: true, plannedRoute: planned => { route = planned; } });
+  const centre = [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length);
+  const out = ([x, , z]) => Math.hypot(x - centre[0], z - centre[1]);
+  assert.ok(out(route.at(-1)) > out(start) + 5, `route ended at ${route.at(-1)}`);
+});
+
+test('a far tree filling the scan cap does not hide the trunk underfoot (TpuVVE)', async () => {
+  const { harvestReachableLog } = await import('./expedition-home.mjs');
+  const underfoot = [-18, 71, -47];
+  const farTree = Array.from({ length: 8 }, (_, level) => [-19, 67 + level, -52]);
+  let stock = 0;
+  const broken = [];
+  const action = async (name, args) => {
+    const position = { x: -17.64, y: 72, z: -46.7 };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position,
+      crosshair: { type: 'block', pos: underfoot, block: 'minecraft:spruce_log' } };
+    // The bridge fills its cap in chunk order: the far tree's chunk comes first.
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:spruce_log',
+      positions: args.radius <= 6 ? [...farTree, underfoot] : farTree, truncated: args.radius > 6 }] };
+    if (name === 'get_inventory') return { slots: stock ? [{ id: 'minecraft:spruce_log', count: stock }] : [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') return args.pos.join() === underfoot.join() ? { arrived: true }
+      : { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+    if (name === 'break_block') { broken.push(args.pos); stock++; return { broken: true }; }
+    return {};
+  };
+  assert.equal(await harvestReachableLog(action, undefined, undefined, { attempts: 1 }), 'minecraft:spruce_log');
+  assert.deepEqual(broken, [underfoot]);
+});
+
+test('bPQHPG: a level flock is not approached by stepping down into a cleft', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // Sheep at Y=65, player at Y=64. A stair cut runs straight at the flock and
+  // bottoms out far below it; level ground leads away around it.
+  const start = [168, 64, -107];
+  const floor = ([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:stone' });
+  const stair = Array.from({ length: 9 }, (_, i) => [168 + i, 64 - i, -107]);
+  const level = Array.from({ length: 5 }, (_, i) => [168, 64, -106 + i]);
+  const step = dryWaypoint([...stair, ...level].map(floor), start, [], [199, 65, -148]);
+  assert.equal(step[1], 64, `walked down to ${step}`);
+});
+
+test('JVZFzu: a wounded player walls off an archer that still sees them after one sprint', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const skeleton = { id: 219, type: 'minecraft:skeleton', pos: [-36.3, 84, 33.4],
+    distance: 9.7, hostile: true, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: -29.5, y: 86, z: 25.5 },
+    health: 14, timeOfDay: 6500, threats: [skeleton] };
+  const placed = [];
+  let walks = 0;
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [skeleton] };
+    if (name === 'set_reflexes' || name === 'stop') return {};
+    if (name === 'get_blocks') return { cells: [cell(-30, 85, 25), cell(-31, 85, 25), cell(-30, 85, 26)] };
+    if (name === 'get_inventory') return { slots: [{ slot: 2, id: 'minecraft:cobblestone', count: 64 }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:cobblestone' } };
+    if (name === 'place_block') {
+      placed.push(args.pos);
+      return { placed: true, blockAtPos: 'minecraft:cobblestone' };
+    }
+    if (name === 'observe') return player;
+    if (name === 'go_to') walks++;
+    return { arrived: false, reason: 'took damage', position: [-29.5, 86, 25.5] };
+  };
+  const visited = [];
+  await retreatFromNearbyMob(action, player, visited, new Set());
+  assert.deepEqual(placed, [], 'the first hit gets a sprint');
+  const before = walks;
+  assert.equal(await retreatFromNearbyMob(action, player, visited, new Set()), true);
+  // The shot is diagonal, so both sides of the corner get a two-block wall.
+  assert.deepEqual(placed, [[-31, 86, 25], [-31, 87, 25], [-30, 86, 26], [-30, 87, 26]]);
+  assert.equal(walks, before, 'no further walk in view');
+});
+
+test('Zr3rFi: a hillside with no flat ground gets a notch dug for the bed', async () => {
+  const { buildingSpotsWithGroundCover, nearbyBuildingSpots } = await import('./expedition-navigation.mjs');
+  const position = { x: 0.5, y: 1, z: 0.5 };
+  const blocks = [cell(2, 0, 0), cell(3, 0, 0), cell(2, 1, 0, 'dirt'), cell(3, 1, 0, 'stone'),
+    cell(2, 2, 0, 'dirt'), cell(3, 2, 0, 'stone'), cell(2, 3, 0, 'stone'), cell(3, 3, 0, 'stone')];
+  assert.deepEqual(nearbyBuildingSpots(blocks, position, true), []);
+  const spots = buildingSpotsWithGroundCover(blocks, position, true);
+  const notch = spots.find(({ pos }) => String(pos) === '2,1,0');
+  assert.equal(notch.clear.length, 4);
+});
+
+test('a stone corner hiding the crafting table is dug out before the click (nRpzvT)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [197, 79, -219];
+  let stone = true, opened = false;
+  const crafts = [];
+  const player = { inWorld: true, onGround: true, health: 20, food: 9, timeOfDay: 2843,
+    position: { x: 199.7, y: 80, z: -217.5 } };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 5 }] };
+      case 'get_blocks': if (String(args.center) === String(table)) return { cells: [{ x: 197, y: 79, z: -219, b: 'minecraft:crafting_table' }], stats: {} };
+        return { cells: [{ x: 198, y: 80, z: -218, b: 'minecraft:stone' }], stats: {} };
+      case 'look': player.crosshair = { pos: args.at, block: 'minecraft:crafting_table' }; return {};
+      case 'can_reach': return stone ? { status: 'blocked', blockedAt: [198, 80, -218] } : { ok: true };
+      case 'break_block': assert.deepEqual(args.pos, [198, 80, -218]); stone = false; return { ok: true };
+      case 'interact_block': return stone ? { status: 'blocked', blockedAt: [198, 80, -218] } : { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      case 'go_to': return { arrived: true, position: Object.values(player.position) };
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, async item => crafts.push(item), { table, bed: [0, 63, 1] }, { beforeNight: true });
+  assert.equal(stone, false);
+});
+
+test('VARtbS: the pit pacing four blocks below the bed reads as a detour that triggers digging out', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  // Feet tiles from the quarry pit at 02:09:41-02:09:50, bed at 109,64,27.
+  const pit = [[106, 61, 28], [106, 61, 29], [106, 61, 28], [106, 61, 29], [105, 61, 29], [106, 61, 29],
+    [106, 61, 28], [106, 60, 27], [106, 61, 28], [106, 60, 27]];
+  assert.ok(scoutingDetour(pit));
+});
+
+test('TWN9uz: step down to the furnace when the walk ends on the lip above it', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = { id: 1657, item: { id: 'minecraft:furnace', count: 1 }, pos: [-11.26, 120, -32.85] };
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: steps.length ? [furnace.item] : [] };
+      case 'get_entities': return { entities: [furnace] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: -11.32, y: 121, z: -33.11 } };
+      case 'get_blocks': return { cells: [cell(-12, 120, -34, 'dirt'), cell(-12, 119, -33, 'dirt')] };
+      case 'go_to':
+        if (args.entityId === furnace.id) return { arrived: true, position: [-11.32, 121, -33.11] };
+        steps.push(args.pos);
+        return { arrived: true, position: [-11.5, 120, -32.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [-12, 120, -33], 0), true);
+  assert.deepEqual(steps, [[-12, 120, -33]]);
+});
+
+test('a dropped furnace below the bank never justifies a step into water', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [{ id: 4, item: { id: 'minecraft:furnace' }, pos: [1.2, 63, 0.5] }] };
+      case 'go_to':
+        assert.equal(args.entityId, 4);
+        return { arrived: true, position: [0.9, 64, 0.5] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.9, y: 64, z: 0.5 } };
+      case 'get_blocks': return { cells: [cell(0, 63, 0), cell(1, 62, 0), cell(1, 63, 0, 'water')] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [1, 63, 0], 0), false);
+});
+
+test('V2dfPY: a furnace drop three blocks overhead is not treated as picked up when go_to says arrived', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = [-34, 107, 41];
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [{ id: 1674, pos: [-34.26, 107, 42.57], item: { id: 'minecraft:furnace', count: 1 } }] };
+      case 'go_to': return { arrived: true, position: [-34.27, 104, 42.59] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: -34.27, y: 104, z: 42.59 } };
+      case 'break_block': return { broken: false };
+      case 'get_blocks': return { cells: [], stats: { unloadedChunks: 0 } };
+      default: return {};
+    }
+  };
+  assert.equal(await collectCampFurnace(action, furnace, 0), false);
+  assert.ok(calls.includes('get_blocks'), 'searched for a way up to the drop');
+});
+
+test('hGD09R: sunproof hostiles within 24 blocks keep the dugout roof closed at dawn', async () => {
+  const { sunproofHostilesNear } = await import('./expedition-home.mjs');
+  const action = async (name, args) => {
+    assert.equal(name, 'get_entities');
+    assert.equal(args.radius, 24);
+    return { entities: [
+      { id: 5046, type: 'minecraft:husk', distance: 18.77, hostile: true },
+      { id: 5047, type: 'minecraft:camel_husk', distance: 18.9 },
+      { id: 1, type: 'minecraft:zombie', distance: 20, hostile: true },
+      { id: 2, type: 'minecraft:parched', distance: 30, hostile: true },
+    ] };
+  };
+  assert.deepEqual((await sunproofHostilesNear(action)).map(entity => entity.id), [5046]);
+});
+
+test('SsRrVX: break the grass roof and drop in when Mushroom is 7 blocks straight below', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const events = [];
+  const cells = [cell(-299, 72, -106, 'grass_block')];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: -298.5, y: 73, z: -105.5 } };
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': return { slots: [] };
+      case 'break_block': events.push(['cut', args.pos]); return { broken: true };
+      case 'go_to': events.push(['walk', args.pos]); return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await tunnelTowardCompanion(action, async () => ({ pos: [-298.5, 66, -105.5], distance: 7 }), 1);
+  assert.deepEqual(events[0], ['cut', [-299, 72, -106]]);
+});
+
+test('0SlJb3: walk to flat ground when no surveyed spot on a mountain face takes the bed', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const bed = 'minecraft:black_bed';
+  const world = new Map();
+  const set = (x, y, z, b) => world.set(`${x},${y},${z}`, b);
+  // A narrow dirt spine at x=312..313 (one block wide strip, walls of air), then a flat stone shelf from x=318.
+  for (let x = 312; x <= 324; x++) for (let z = 130; z <= 140; z++) {
+    const flat = x >= 318;
+    const spine = x <= 314 && z >= 133 && z <= 134;
+    if (flat || spine) { set(x, 134, z, 'minecraft:dirt'); set(x, 133, z, 'minecraft:stone'); }
+  }
+  for (let x = 315; x <= 317; x++) { set(x, 134, 133, 'minecraft:dirt'); set(x, 133, 133, 'minecraft:stone'); }
+  let pos = { x: 313.5, y: 135, z: 133.5 };
+  let placed = false;
+  const action = async (name, args = {}) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, position: { ...pos }, onGround: true, health: 20, threats: [] };
+      case 'get_inventory': return { slots: [{ id: bed, slot: 3, count: placed ? 0 : 1 }] };
+      case 'select_slot': return { mainHand: { id: bed } };
+      case 'get_blocks': {
+        const [cx, cy, cz] = args.center;
+        const [sx, sy, sz] = args.size;
+        const cells = [];
+        for (const [key, b] of world) {
+          const [x, y, z] = key.split(',').map(Number);
+          if (Math.abs(x - cx) <= (sx - 1) / 2 && Math.abs(y - cy) <= (sy - 1) / 2 && Math.abs(z - cz) <= (sz - 1) / 2) cells.push({ x, y, z, b });
+        }
+        return { cells, stats: { unloadedChunks: 0 } };
+      }
+      case 'go_to': pos = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: [...args.pos], player: { position: pos, onGround: true } };
+      case 'look': case 'stop': return {};
+      case 'interact_block': {
+        const [x, y, z] = args.pos;
+        // Placement only works on the wide shelf.
+        if (x < 318) return { ok: false, status: 'blocked' };
+        set(x, y + 1, z, bed); set(x + 1, y + 1, z, bed); set(x, y + 1, z + 1, bed); placed = true;
+        return { success: true };
+      }
+      case 'get_entities': return { entities: [] };
+      default: return {};
+    }
+  };
+  const result = await placeBeside(action, bed);
+  assert.ok(result[0] >= 318, `bed placed on the shelf, got ${result}`);
+});
+
+test('a scout pacing two cave tiles with no timber digs up toward the sky (56IV7p)', async () => {
+  const { timberScoutingRecovery } = await import('./expedition-home.mjs');
+  const a = [-4, 30, 2];
+  const b = [-5, 29, 2];
+  const trail = [[2, 33, 1], a, b, a, b, a, b, a, b];
+  assert.deepEqual(timberScoutingRecovery(trail, undefined, 12)?.anchor, [-5, 39, 2]);
+  assert.equal(timberScoutingRecovery(trail, undefined, 11), null);
+});
+
+test('Rvu1fF: a meal hunt keeps going while Mushroom follows five blocks downhill', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 5.85, pos: [0.5, 62.75, 5.5] };
+  const seen = [];
+  const action = async (name, args) => {
+    seen.push(name);
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20, timeOfDay: 14000,
+          position: { x: 0.5, y: 67, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: args?.type === 'minecraft:sheep' ? [] : [dog] };
+      default: return { cells: [], arrived: false };
+    }
+  };
+  await forageExpeditionMeal(action, { companionUuid: dog.uuid, maxAttempts: 1 });
+  assert.ok(seen.includes('get_blocks') || seen.includes('go_to') || seen.includes('look'), seen.join());
+});
+
+test('a furnace under low leaves is picked up after cutting every head leaf on the way (bq7shh)', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = 'minecraft:furnace';
+  const leaves = new Set(['270,81,165', '271,81,165', '270,81,166', '271,81,166']);
+  let position = [270.79, 80, 167.3];
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: collected ? [{ id: furnace, count: 1 }] : [] };
+      case 'get_entities': return { entities: [{ id: 2373, item: { id: furnace }, pos: [270.93, 80, 165.65] }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_blocks': return { cells: [...leaves].map(key => {
+        const [x, y, z] = key.split(',').map(Number);
+        return { x, y, z, b: 'minecraft:spruce_leaves' };
+      }) };
+      case 'go_to':
+        if (leaves.has('270,81,166')) return { arrived: false, position,
+          reason: 'blocked by minecraft:spruce_leaves at 270,81,166 (head); break it or go around' };
+        if (leaves.has('271,81,166')) {
+          position = [270.9, 81.12, 167.3];
+          return { arrived: false, position,
+            reason: 'stuck 1.65 blocks away: blocked by minecraft:spruce_leaves at 270,83,167 (above head (blocks jumping)); break it or go around' };
+        }
+        collected = true;
+        return { arrived: true, position: [270.9, 80, 166.3] };
+      case 'break_block':
+        assert.ok(leaves.delete(String(args.pos)), `unexpected break ${args.pos}`);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [270, 80, 166], 0), true);
+});
+
+test('ym27nl collects nearby cobblestone without jumping off the quarry stair', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const drop = { id: 1863, pos: [-6.32, 60.28, -37.51], item: { id: 'minecraft:cobblestone', count: 1 } };
+  let scans = 0;
+  const action = async name => {
+    switch (name) {
+      case 'observe': return { inWorld: true, health: 20, onGround: true,
+        position: { x: -5.92, y: 59, z: -38.30 }, crosshair: { pos: [-7, 60, -38], block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(-7, 60, -38, 'stone'), cell(-7, 55, -39, 'water')] };
+      case 'get_inventory': return { slots: [pick, { ...drop.item, count: scans > 1 ? 11 : 10 }] };
+      case 'get_entities': return { entities: ++scans === 1 ? [drop] : [] };
+      case 'look': return {};
+      case 'select_slot': return { mainHand: pick };
+      case 'break_block': return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [5, 60, -42], new Set(), new Set(['minecraft:stone']),
+    new Set([drop.item.id])), true);
 });

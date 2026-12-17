@@ -479,11 +479,13 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   const safeFooting = owner => owner?.onGround && !owner.inWater && owner.health >= 16
     && !owner.threats?.some(threat => threat.distance <= 12);
   // Yscn6V: restore the empty hand after other actions, then keep it through the aimed Use.
-  const useCampCue = id => withControllerWheel('finish Mushroom’s camp cue', async () => {
+  const useCampCue = (id, options) => withControllerWheel('finish Mushroom’s camp cue', async () => {
     await selectEmptyHand(action);
     const owner = await action('observe');
     if (!safeFooting(owner) || owner.mainHand?.count || owner.crosshair?.id !== id) return;
-    return Boolean((await action('interact_entity', { entityId: id }))?.success);
+    const used = await action('interact_entity', { entityId: id }, options);
+    if (options?.stayPut && ['blocked', 'out_of_range'].includes(used?.status)) return;
+    return Boolean(used?.success);
   });
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 10 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health >= 9);
@@ -593,7 +595,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         || Number(second.margin) - Number(first.margin))
       .map(({ target }) => target);
   };
-  const walkStance = async (target, seatedPosition) => {
+  const walkStance = async (target, seatedPosition, canWalk = safeFooting) => {
     const walked = [];
     const rejected = new Set();
     const volume = seatedPosition ? walkingArea(seatedPosition) : area;
@@ -605,7 +607,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         await setTimeout(125);
         current = await action('observe');
       }
-      if (!safeFooting(current)) return false;
+      if (!canWalk(current)) return false;
       const at = feet(current);
       if (String(at) === String(target)) return true;
       if (attempt === 4) return false;
@@ -649,7 +651,9 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       if (!waiting || waiting.distance < 2.27 || waiting.distance > 3.2) continue;
       await verify('waiting-at-distance');
       // SF0IIN: call from the clear stance as soon as the crosshair confirms Mushroom.
-      const recalled = await useCampCue(dog.id);
+      // IDRUl8: call him from here or try the next stance. Stepping in to clear a block edge
+      // left the player 1 block from Mushroom, who then had nowhere to follow.
+      const recalled = await useCampCue(dog.id, { stayPut: true });
       if (recalled === undefined) continue;
       exercisedRecall = true;
       assert.ok(recalled, 'Mushroom did not accept the stay or recall interaction');
@@ -658,10 +662,17 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   } finally {
     if (!exercisedRecall) {
       if (triedWalk) {
+        const canReleaseHere = async () => {
+          const seated = await findDog();
+          return seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
+            && await visible(action, seated.id);
+        };
         const seated = await findDog();
-        const canReleaseHere = seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
-          && await visible(action, seated.id);
-        assert.ok(canReleaseHere || await walkStance(here, seated?.pos), 'Could not find a safe stance to release Mushroom from stay');
+        // B8PVT0: a threat can interrupt practice while it is still safe to walk back for Mushroom.
+        // zLmzzy: a walk back through leaves can fall short of the exact stance yet end beside him,
+        // so look again from wherever it ended before giving up.
+        assert.ok(await canReleaseHere() || await walkStance(here, seated?.pos, safeInteractionFooting)
+          || await canReleaseHere(), 'Could not find a safe stance to release Mushroom from stay');
       }
       await useEmptyHandOnCompanion(action, uuid);
     }

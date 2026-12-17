@@ -18,7 +18,19 @@ export function stockAmount(stock, item) {
 }
 
 export async function walkFlat(action, pos) {
+  return Boolean(await walkMineStep(action, pos));
+}
+
+export async function walkMineStep(action, pos, ahead = []) {
   const move = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 50 });
-  return (move?.arrived || /drop of more than|timed out/.test(move?.reason ?? ''))
-    && await settleOnDryStep(action, pos, setTimeout, true);
+  if ((move?.arrived || /drop of more than|timed out/.test(move?.reason ?? ''))
+      && await settleOnDryStep(action, pos, setTimeout, true)) return pos;
+
+  // U9LzKq, 8cykZW: a retreat can reach the requested step or even carry
+  // us farther along the same tunnel. Confirm the landing without moving again.
+  const player = await action('observe');
+  if (!player?.inWorld || !player.onGround || player.dead || player.onFire || player.inWater || player.health < 12) return;
+  const here = feet(player);
+  const reached = [pos, ...ahead].find(tile => sameTile(tile, here));
+  if (reached && await settleOnDryStep(action, reached, setTimeout, true, 12, feet, { allowNudge: false })) return reached;
 }

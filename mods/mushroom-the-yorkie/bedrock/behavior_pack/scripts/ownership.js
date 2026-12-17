@@ -1,7 +1,7 @@
 import { Direction, GameMode, Player, system, world } from "@minecraft/server";
 import { blockAt, distanceSquared, hasDrySupport } from "./home-blocks.js";
 import { updateStayWalk } from "./stay-walk.js";
-import { WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
+import { WALKING_AFTER_STAY, YORKIE, storage, waitingForExpeditionSafety } from "./yorkie.js";
 
 const PET_ID = storage("owned_yorkie_id");
 const PET_CHUNK = storage("owned_yorkie_chunk");
@@ -28,6 +28,10 @@ const waking = new Set();
 const spawning = new Set();
 const spawnOwnerByPet = new Map();
 let nextRecallArea = 0;
+const coming = new Set();
+// Chunks are still arriving for a moment after someone joins.
+const JOIN_SETTLE_TICKS = 100;
+const BESIDE_RADIUS_SQUARED = 16 ** 2;
 
 function loadedPetOf(owner) {
   for (const key of DIMENSIONS) {
@@ -88,23 +92,31 @@ function landingNear(owner) {
   return undefined;
 }
 
-function recoverAfterRest(owner, pet) {
-  if (!owner.isValid || owner.dimension.id !== "minecraft:overworld" || !pet?.isValid
+// A called dog comes even from a sit. Otherwise a stay order, a lead, or camp keeps him where he is.
+function bringBeside(owner, pet, called = false) {
+  if (!owner.isValid || !pet?.isValid
     || pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id
-    || pet.getProperty(storage("ordered_sit")) || pet.getProperty(WALKING_AFTER_STAY)
-    || pet.getComponent("minecraft:leashable")?.isLeashed) return;
+    || pet.getComponent("minecraft:leashable")?.isLeashed) return false;
+  const sitting = pet.getProperty(storage("ordered_sit"));
+  if (!called && (sitting || pet.getProperty(WALKING_AFTER_STAY))) return false;
 
   const spot = landingNear(owner);
-  if (spot && pet.tryTeleport(spot, { dimension: owner.dimension, checkForBlocks: true,
-    forceProvidedPositionOnDimensionChange: true })) {
-    pet.triggerEvent(storage("home_idle"));
-    rememberPetChunk(owner, pet);
-    owner.setDynamicProperty(LAST_CONTACT, world.getAbsoluteTime());
+  if (!spot || !pet.tryTeleport(spot, { dimension: owner.dimension, checkForBlocks: true,
+    forceProvidedPositionOnDimensionChange: true })) return false;
+  if (sitting) pet.triggerEvent(storage("leave_stay"));
+  pet.triggerEvent(storage("home_idle"));
+  rememberPetChunk(owner, pet);
+  owner.setDynamicProperty(LAST_CONTACT, world.getAbsoluteTime());
+  return true;
+}
+
+function recoverAfterRest(owner, pet) {
+  if (owner.isValid && owner.dimension.id === "minecraft:overworld" && bringBeside(owner, pet)) {
     owner.onScreenDisplay.setActionBar({ translate: "mushroom.owner.recovered" });
   }
 }
 
-async function recallUnloadedPet(owner, id) {
+async function recallUnloadedPet(owner, id, bring = recoverAfterRest) {
   const chunk = owner.getDynamicProperty(PET_CHUNK);
   if (typeof chunk !== "string") return;
   const [dimensionId, chunkX, chunkZ] = chunk.split("|");
@@ -124,7 +136,7 @@ async function recallUnloadedPet(owner, id) {
       if (!owner.isValid || owner.getDynamicProperty(PET_ID) !== id) return;
       const pet = world.getEntity(id);
       if (pet?.isValid) {
-        recoverAfterRest(owner, pet);
+        bring(owner, pet);
         return;
       }
       await system.waitTicks(2);
@@ -132,6 +144,36 @@ async function recallUnloadedPet(owner, id) {
   } finally {
     world.tickingAreaManager.removeTickingArea(key);
   }
+}
+
+// Bring this player's own dog, loading the ground he was last seen on if needed.
+export async function comeToOwner(owner, called = false) {
+  if (!owner.isValid || coming.has(owner.id)) return;
+  const id = ownedPetId(owner);
+  if (!id) return;
+  const bring = (player, pet) => {
+    // Joining only fetches a far dog. One already close may be mid-fetch, and camp or trail is deliberate.
+    if (!called && (waitingForExpeditionSafety(pet) || (pet.dimension.id === player.dimension.id
+      && distanceSquared(pet.location, player.location) <= BESIDE_RADIUS_SQUARED))) return;
+    if (bringBeside(player, pet, called)) {
+      player.onScreenDisplay.setActionBar({ translate: "mushroom.owner.came" });
+    }
+  };
+  coming.add(owner.id);
+  try {
+    const pet = world.getEntity(id);
+    if (pet?.isValid) bring(owner, pet);
+    else await recallUnloadedPet(owner, id, bring);
+  } finally {
+    coming.delete(owner.id);
+  }
+}
+
+function comeAfterJoin({ player, initialSpawn }) {
+  if (!initialSpawn) return;
+  system.runTimeout(() => {
+    comeToOwner(player).catch(error => console.warn("Mushroom join recall: " + String(error)));
+  }, JOIN_SETTLE_TICKS);
 }
 
 async function afterNightRest(owner) {
@@ -293,6 +335,7 @@ export function watchNightRest() {
 
 export function installOwnershipEvents() {
   installEggEvents();
+  world.afterEvents.playerSpawn.subscribe(comeAfterJoin);
   const filter = { entityFilter: { type: YORKIE }, tamingEntityFilter: { type: "minecraft:player" } };
 
   world.beforeEvents.entityTamed.subscribe((event) => {

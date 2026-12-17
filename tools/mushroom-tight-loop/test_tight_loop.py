@@ -1,6 +1,7 @@
 import time
 from datetime import datetime, timezone
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -569,6 +570,36 @@ class BedrockTightLoopTest(unittest.TestCase):
                 self.assertFalse(tl.trial_allowed(outside))
 
 
+class ClaudeWorker(unittest.TestCase):
+    def test_structured_answer_is_saved_and_errors_raise(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            fake = folder / 'claude'
+            fake.write_text('#!/bin/sh\ncat >/dev/null\necho "$REPLY_JSON"\n')
+            fake.chmod(0o755)
+            schema, out = folder / 'schema.json', folder / 'out'
+            schema.write_text('{"type":"object"}')
+            with patch.object(tl, 'CLAUDE', str(fake)):
+                env = dict(os.environ, REPLY_JSON='{"structured_output":{"a":1}}')
+                tl.run_claude('p', folder, out, read_only=True, schema=schema, env=env)
+                self.assertEqual(json.loads(out.read_text()), {'a': 1})
+                env['REPLY_JSON'] = '{"is_error":true,"result":"usage limit"}'
+                with self.assertRaisesRegex(RuntimeError, 'usage limit'):
+                    tl.run_claude('p', folder, out, read_only=False, env=env)
+
+
+class UsageLimitTest(unittest.TestCase):
+    def test_only_a_last_attempt_stopped_by_the_usage_limit_is_forgiven(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            self.assertFalse(tl.out_of_usage(folder))
+            log = folder / 'worker.log'
+            log.write_text("RuntimeError: Claude failed (1): You've hit your 5-hour limit · resets 7pm\n")
+            self.assertTrue(tl.out_of_usage(folder))
+            log.write_text(log.read_text() + 'RuntimeError: Claude failed (1): something else\n')
+            self.assertFalse(tl.out_of_usage(folder))
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -613,6 +644,36 @@ class CheckoutRecoveryTest(unittest.TestCase):
         self.assertEqual('keep', (occupied/'new').read_text())
         tree = tl.worker_checkout(dict(self.job, public_only=True, claim='other'))
         self.assertEqual('', tl.git(tree, 'branch', '--show-current'))
+
+    def test_weekly_limit_survives_restart_but_releases_on_provider_change(self):
+        loop = tl.Loop()
+        job = loop.put(dict(self.job, attempts=1, retry_after=0))
+        folder = self.root / 'workers/sheep'
+        folder.mkdir()
+        log = folder / 'worker.log'
+        log.write_text("RuntimeError: Claude failed (1): You've hit your weekly limit · resets Dec 20 at 4am")
+        with patch.object(tl, 'worker_harness', return_value='claude') as provider, \
+                patch.object(tl.subprocess, 'Popen') as run, patch.object(tl, 'live_telemetry', None):
+            loop.launch(job, allowed=True)
+            tl.Loop().launch(tl.Loop().jobs['sheep'], allowed=True)
+            run.assert_not_called()
+            provider.return_value = 'codex'
+            tl.Loop().launch(tl.Loop().jobs['sheep'], allowed=True)
+            run.assert_called_once()
+            self.assertEqual(1, tl.Loop().jobs['sheep']['attempts'])
+
+    def test_weekly_limit_retries_after_an_hour(self):
+        loop = tl.Loop()
+        job = loop.put(dict(self.job, attempts=1, retry_after=0))
+        folder = self.root / 'workers/sheep'
+        folder.mkdir()
+        log = folder / 'worker.log'
+        log.write_text("RuntimeError: Claude failed (1): You've hit your weekly limit")
+        os.utime(log, (time.time() - 3601,) * 2)
+        with patch.object(tl, 'worker_harness', return_value='claude'), \
+                patch.object(tl.subprocess, 'Popen') as run, patch.object(tl, 'live_telemetry', None):
+            loop.launch(job, allowed=True)
+            run.assert_called_once()
 
     def test_legacy_slot_gets_one_new_recovery_then_yields_to_chief(self):
         tl.git(self.repo, 'branch', 'tl/sheep')

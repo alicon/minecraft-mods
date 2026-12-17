@@ -67,7 +67,9 @@ final class ExpeditionNoellePlayClientScenario {
 				level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
 			}
 			// A two-deep pond 18-24 blocks east for the pond-swim profile (expedition-noelle-play.mjs POND).
-			for (BlockPos pos : BlockPos.betweenClosed(home.offset(18, -3, -3), home.offset(24, -3, 3))) {
+			// Water needs a floor and walls. uTgeqi: the one-layer meadow is raised, so the open sides poured
+			// down as waterfalls that carried Mushroom under it, and Noelle "lost" him at the finish.
+			for (BlockPos pos : BlockPos.betweenClosed(home.offset(17, -3, -4), home.offset(25, -2, 4))) {
 				level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState());
 			}
 			for (BlockPos pos : BlockPos.betweenClosed(home.offset(18, -2, -3), home.offset(24, -1, 3))) {

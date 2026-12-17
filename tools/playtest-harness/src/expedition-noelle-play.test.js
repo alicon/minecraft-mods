@@ -12,6 +12,10 @@ function world({ follows = true, leavesStay = false } = {}) {
       return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
     }
     if (name === 'get_inventory') return { slots: [] };
+    if (name === 'set_reflexes') {
+      Object.assign(state.reflexes ??= { autoDefend: true, chargeRanged: true }, args);
+      return state.reflexes;
+    }
     if (name === 'get_blocks') {
       const [cx, y, cz] = args.center;
       const cells = [];
@@ -53,6 +57,22 @@ test('every Noelle profile ends with Mushroom following to the next spot', async
     assert.equal(await playLikeNoelle(action, UUID, [0, 64, 0], profile, helpers), true, profile);
     assert.equal(state.sitting, false, `${profile} leaves Mushroom standing`);
   }
+});
+
+test('3paEV7: stop charging archers before the first zigzag leg, so play never leaves the grass for a skeleton', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [-432, 75, 144];
+  state.player = home;
+  state.dog = [-431, 75, 141];
+  const charging = [];
+  await playLikeNoelle((name, args) => {
+    if (name === 'go_to') charging.push(state.reflexes?.chargeRanged ?? true);
+    return action(name, args);
+  }, UUID, home, 'zigzag-run', helpers);
+  assert.ok(charging.length >= 6);
+  assert.ok(charging.every(on => on === false));
+  assert.equal(state.reflexes.autoDefend, true, 'still hits back at whatever reaches the player');
 });
 
 test('command spam presses ten times and stands Mushroom back up', async () => {
@@ -1368,4 +1388,46 @@ test('day out cannot count a running game with no reachable circle points', asyn
   await assert.rejects(playLikeNoelle(blocked, UUID, home, 'day-out', helpers), /no circle waypoint/);
   assert.equal(games, 3);
   assert.equal(state.pets, 1);
+});
+
+test('the meadow pond holds its water (uTgeqi)', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../mods/mushroom-the-yorkie/src/'
+    + 'versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionNoellePlayClientScenario.java'), 'utf8');
+  // Replay the fixture's fills in order. Heights are relative to home, so the one meadow layer is y=-1.
+  const fills = [...source.matchAll(
+    /betweenClosed\(home\.offset\(([-\d, ]+)\), home\.offset\(([-\d, ]+)\)\)\) \{\s*level\.setBlockAndUpdate\(pos, Blocks\.(\w+)/g)];
+  const blocks = new Map();
+  for (const [, from, to, block] of fills) {
+    const [a, b] = [from, to].map(text => text.split(',').map(Number));
+    for (let x = a[0]; x <= b[0]; x++) {
+      for (let y = a[1]; y <= b[1]; y++) {
+        for (let z = a[2]; z <= b[2]; z++) blocks.set(`${x},${y},${z}`, block);
+      }
+    }
+  }
+  const water = [...blocks].filter(([, block]) => block === 'WATER').map(([key]) => key.split(',').map(Number));
+  assert.equal(water.length, 7 * 7 * 2);
+  for (const [x, y, z] of water) {
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+      const key = `${x + dx},${y + dy},${z + dz}`;
+      assert.ok(blocks.has(key) || y + dy === -1, `water at ${x},${y},${z} leaks to ${key}`);
+    }
+  }
+});
+
+test('jLwUdU: resume the walk home after backing away from a creeper at the pond', async () => {
+  const { playLikeNoelle } = await load();
+  const home = [68, 108, 35];
+  const { action, helpers, state } = world();
+  state.player = home;
+  let backed = 0;
+  const swim = async (name, args) => {
+    if (name === 'go_to' && args.pos[0] === 68 && state.walks.some(([x]) => x >= 76) && !backed) {
+      backed++;
+      return { arrived: false, reason: 'backed away from a creeper', position: state.player };
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(swim, UUID, home, 'pond-swim', helpers), true);
+  assert.equal(backed, 1);
 });

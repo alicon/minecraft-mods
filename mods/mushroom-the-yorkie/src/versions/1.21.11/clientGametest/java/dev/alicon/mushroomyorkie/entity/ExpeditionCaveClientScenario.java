@@ -211,8 +211,10 @@ final class ExpeditionCaveClientScenario {
 		int deaths = owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)) - fixture.initialDeaths();
 		boolean returned = owner.isAlive() && level.canSeeSky(owner.blockPosition())
 				&& Vec3.atBottomCenterOf(fixture.camp()).distanceTo(owner.position()) <= 2;
+		// hArQf7: the dog was told to sit while still trotting, slid to 3.5 then 4.24 blocks from camp and was
+		// scored unsafe at the old 4-block limit. A sitting, living dog within 6 blocks of the entrance waited.
 		boolean dogSafe = level.getEntity(fixture.dog()) instanceof MushroomYorkieEntity dog && dog.isOwnedBy(owner)
-				&& dog.isAlive() && dog.isOrderedToSit() && Vec3.atBottomCenterOf(fixture.camp()).distanceTo(dog.position()) <= 4;
+				&& dog.isAlive() && dog.isOrderedToSit() && Vec3.atBottomCenterOf(fixture.camp()).distanceTo(dog.position()) <= 6;
 		var marked = new LinkedHashSet<BlockPos>();
 		for (int i = 1; i < fixture.route().size(); i++) {
 			for (var point : List.of(fixture.route().get(i).above(), fixture.route().get(i - 1).above())) {

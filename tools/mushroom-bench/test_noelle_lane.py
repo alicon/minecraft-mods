@@ -32,6 +32,15 @@ class NoelleLaneTests(unittest.TestCase):
             noelle_lane.prepare(REV, lane=qa / 'lane', qa=qa, checkout=Path('/src'))
             self.assertEqual(json.loads((folder / 'plan.json').read_text()), {'kept': True})
 
+    def test_follows_the_newest_pin_on_either_host(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            releases = Path(temporary) / 'releases'
+            releases.mkdir()
+            for host, revision, at in (('mac', 'a' * 40, '2026-12-13T19:00:00'),
+                                       ('linux', 'b' * 40, '2026-12-14T07:00:00')):
+                (releases / f'production-{host}-java.json').write_text(json.dumps({'revision': revision, 'at': at}))
+            self.assertEqual(noelle_lane.live_pin(Path(temporary)), 'b' * 40)
+
     def test_switches_pins_only_after_the_minimum_stay(self):
         self.assertFalse(noelle_lane.should_switch('a', 'b', started=0, now=600))
         self.assertTrue(noelle_lane.should_switch('a', 'b', started=0, now=2 * 3600))

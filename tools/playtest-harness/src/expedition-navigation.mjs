@@ -102,7 +102,7 @@ const INFESTED_STONE_BRICKS = /^minecraft:infested_(?:(?:mossy_|cracked_|chisele
 
 const air = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
 
-function gap(id) {
+export function gap(id) {
   return id === undefined || HEADROOM.test(id) || WALKABLE_PLANTS.test(id);
 }
 
@@ -222,6 +222,44 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
     return exit ? { surface, waypoint: exit.waypoint, bank: exit.landing } : { surface, waypoint: null };
   }
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
+}
+
+// bYGnM8: the scout paced seven dry tiles of a river terrace for 96 seconds, with shallow water on the way off.
+// A player walled into a small patch of dry ground wades out. Water may step down the slope; keep the head above it.
+export function wadeExit(cells, start) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
+  const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const dry = ([x, y, z]) => hasDrySupport(at(x, y - 1, z)) && gap(at(x, y, z)) && gap(at(x, y + 1, z));
+  const wet = ([x, y, z]) => isWaterColumnBlock(at(x, y, z)) && gap(at(x, y + 1, z))
+    && (hasDrySupport(at(x, y - 1, z)) || isWaterColumnBlock(at(x, y - 1, z)));
+  const lava = ([x, y, z]) => [[0, 0], ...CARDINAL].some(([dx, dz]) => [-1, 0, 1]
+    .some(dy => at(x + dx, y + dy, z + dz) === 'minecraft:lava'));
+  const search = (from, open, found) => {
+    const queue = [{ tile: from, path: [] }];
+    const seen = new Set([String(from)]);
+    for (const { tile: [x, y, z], path } of queue) {
+      for (const [dx, dz] of CARDINAL) {
+        for (const ny of [y + 1, y, y - 1, y - 2, y - 3]) {
+          const next = [x + dx, ny, z + dz];
+          if (seen.has(String(next)) || !open(next) || lava(next)) continue;
+          if (ny > y && !gap(at(x, y + 2, z))) continue;
+          // The body has to fit through the whole drop.
+          let clear = true;
+          for (let above = ny + 2; above <= y + 1; above++) clear &&= gap(at(next[0], above, next[2]));
+          if (!clear) continue;
+          seen.add(String(next));
+          const route = [...path, next];
+          if (found(next)) return route;
+          queue.push({ tile: next, path: route });
+        }
+      }
+    }
+  };
+  const roomy = from => search(from, dry, ([x, , z]) => Math.hypot(x - from[0], z - from[2]) >= 8);
+  if (roomy(start)) return;
+  const patch = new Set([String(start)]);
+  search(start, dry, tile => { patch.add(String(tile)); return false; });
+  return search(start, tile => dry(tile) || wet(tile), tile => dry(tile) && !patch.has(String(tile)) && roomy(tile));
 }
 
 export function shoreDropEntries(cells, [x, y, z]) {
@@ -359,13 +397,20 @@ export function nearbyBuildingSpots(cells, player, bed, allowAdjacent = false) {
 
 export function buildingSpotsWithGroundCover(cells, player, bed, allowAdjacent = false) {
   const coverType = bed ? HEADROOM : TABLE_COVER;
-  const clearable = id => !air(id) && (id === 'minecraft:snow' || coverType.test(id));
+  const soft = id => !air(id) && (id === 'minecraft:snow' || coverType.test(id));
+  // Zr3rFi: on a hillside a player digs a notch into the dirt or stone for the bed instead of giving up.
+  const diggable = id => bed && !air(id) && !soft(id) && quarryBlock(id);
+  const clearable = id => soft(id) || diggable(id);
   const cover = new Set(cells.filter(({ b }) => clearable(b)).map(({ x, y, z }) => `${x},${y},${z}`));
+  const dug = new Set(cells.filter(({ b }) => diggable(b)).map(({ x, y, z }) => `${x},${y},${z}`));
   return buildingSpots(cells, player, bed, id => air(id) || clearable(id), allowAdjacent).flatMap(({ pos, head, adjacent }) => {
     const space = bed ? [pos, head, ...adjacent].flatMap(([x, y, z]) => [[x, y, z], [x, y + 1, z]]) : [pos];
     const covered = new Map(space.filter(point => cover.has(point.join(','))).map(point => [point.join(','), point]));
+    // Only the bed's own two cells are dug; spare orientations stay untouched.
+    const own = new Set([pos, head].flatMap(([x, y, z]) => [[x, y, z], [x, y + 1, z]]).map(point => point.join(',')));
+    for (const key of [...covered.keys()]) if (dug.has(key) && !own.has(key)) covered.delete(key);
     return covered.size ? [{ pos, clear: [...covered.values()] }] : [];
-  });
+  }).sort((a, b) => a.clear.length - b.clear.length);
 }
 
 export function exitObstruction(cells, [x, y, z], destination, { toward, rejectedSteps } = {}) {
@@ -533,7 +578,7 @@ export function quarryBlock(id, masonry = false) {
 
 export function quarryStep(cells, [x, y, z], bed, walked,
   { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false, preferIron = false,
-    wantedBlocks } = {}) {
+    wantedBlocks, bedRing = 2 } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
   const candidates = [];
@@ -541,7 +586,7 @@ export function quarryStep(cells, [x, y, z], bed, walked,
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
     const tz = z + dz;
-    if ((bed && Math.max(Math.abs(tx - bed[0]), Math.abs(tz - bed[2])) <= 2)
+    if ((bed && Math.max(Math.abs(tx - bed[0]), Math.abs(tz - bed[2])) <= bedRing)
         || walked.some(([px, , pz]) => px === tx && pz === tz)) continue;
     for (const drop of drops) {
       const landing = [tx, y - drop, tz];
@@ -1159,9 +1204,16 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   if (rejoined) crossed.forEach(([x, , z]) => visit(`${x},${z}`));
   const trail = [...visited, ...crossed];
   // sRcOuP, U0uS1b, 6wGARq: carry the same trail over the ridge when scouting for open ground.
-  const earlier = preferPasture && !destination && !exactTargets
+  // XHGu0y: a deliberate change of bearing can require retracing the climbable shelf.
+  const earlier = preferPasture && !explorationSector && !destination && !exactTargets
     ? visited.filter(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= searchSteps) : [];
   const trailGap = (x, z) => Math.min(2 * searchSteps, ...earlier.map(([tx, , tz]) => Math.hypot(x - tx, z - tz)));
+  // MHPKkM: sheep show from much farther off than one walk reaches, so ten minutes of
+  // fresh footing inside the same 180 x 140 patch found none. Keep heading out of it.
+  // rSsg6w: trees do too. A treeless desert scout kept turning back between its own sweeps.
+  const searchedCentre = earlier.length
+    ? [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length) : null;
+  const fromCentre = (x, z) => searchedCentre ? Math.hypot(x - searchedCentre[0], z - searchedCentre[1]) : 0;
   // ufx4Gn: off the grass, stop rewarding distance once clear of the old trail. Let the terrain decide.
   const reachLimit = preferredGround === 'grass' ? 2 * searchSteps : trailGap(start[0], start[2]);
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
@@ -1304,6 +1356,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
         const gapFromTrail = earlier.length ? trailGap(tx, tz) : 0;
         const reach = earlier.length ? Math.min(reachLimit, gapFromTrail) - searchSteps : 0;
+        const outward = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
@@ -1332,10 +1385,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
               * Math.abs(destination[1] - climbHeight))
             - route.length * 0.25 + fresh * 0.1
+            // bPQHPG: on a plain walk, footing below the goal gets us no closer. Stepping down toward
+            // a sheep at Y=65 led from Y=68 to Y=29 underground and cost five minutes.
+            - (preferredGround || hazards.length ? 0 : 2 * Math.max(0, destination[1] - ty))
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
-          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus + reach
+          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus + reach + outward
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             // vkKJV5, rO2mL4: favor the new ground a descent reaches. Extra depth can lead straight into a ravine.
             + (preferredGround === 'downhill' && ty < lowestScoutedY ? fresh : 0)

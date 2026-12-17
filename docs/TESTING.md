@@ -778,10 +778,15 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-target-reach.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-ranged-commitment.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-water-landing.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-pressure-escape.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-quiet-cover.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-water-sidestep.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-sheep-color.patch"
 ```
 
-When a patch changes, build the development JAR with `./gradlew jar` after
-applying the stack. Record the Git tree ID of `tools/playtest-harness/patches`
+When a patch changes, build the development JAR with
+`./gradlew jar -Ploom_version=1.17.21` after applying the stack (the pinned
+Loom 1.18.4 needs Java 25). Record the Git tree ID of `tools/playtest-harness/patches`
 as `patch_tree` and the JAR's SHA-256 as `jar_sha256` in
 `tools/playtest-harness/bridge.json`. Use the patch tree from the same revision
 as the build. Stage `mc-agent-mcp-<sha256>.jar` under `mac-runtime/staged` on the
