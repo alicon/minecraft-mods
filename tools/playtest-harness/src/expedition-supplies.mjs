@@ -3727,9 +3727,10 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   }
   assert.ok(chopped, 'Could not reach and chop a tree safely during the Survival scout');
 
+  // dM8FSW: a surveyed swim uses ordinary forward strokes, even when hunger prevents sprinting.
   function canCrossBank(player) {
     return !companion && player?.inWorld && player.onGround && !player.inWater && !player.onFire && !player.dead
-      && player.health >= 12 && player.food > 6 && player.air >= 270
+      && player.health >= 12 && player.food > 0 && player.air >= 270
       && !isBedtime(player) && !player.threats?.some(threat => threat.distance <= 12);
   }
 
