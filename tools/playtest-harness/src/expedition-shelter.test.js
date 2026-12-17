@@ -989,3 +989,19 @@ test('x8urJE: try the village again from fresh ground around a ravine', async ()
   };
   await assert.rejects(gatherWool(action, async () => false, undefined, async () => {}), error => error === retry);
 });
+
+test('iUzpFU: short grass on both sides of the village door leaves the bed accessible', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const cells = [
+    ...[177, 178].flatMap(x => [cell(x, 67, 82, 'acacia_wood'), cell(x, 68, 82, 'orange_bed')]),
+    cell(177, 72, 82, 'acacia_planks'), cell(179, 72, 81, 'acacia_planks'),
+    cell(179, 67, 81, 'acacia_wood'), cell(179, 68, 81, 'short_grass'),
+    cell(180, 67, 81, 'acacia_wood'), cell(180, 68, 81, 'acacia_door'), cell(180, 69, 81, 'acacia_door'),
+    cell(181, 67, 81, 'dirt_path'), cell(181, 68, 81, 'short_grass'),
+  ];
+  const target = [177, 68, 82];
+  assert.deepEqual(shelteredBed(cells, target), {
+    bed: target, door: [180, 68, 81], entrance: [181, 68, 81], inside: [179, 68, 81],
+  });
+  assert.equal(shelteredBed([...cells, cell(181, 69, 81, 'stone')], target), undefined);
+});
