@@ -123,12 +123,22 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const dogStart = pup.location;
     const squirrelStart = squirrel.location;
     const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+    // #2343: by timeout the chase can be over and the dog already back at the owner.
+    const started = system.currentTick;
+    const startGap = distance(dogStart, squirrelStart);
+    let best, lastActive;
     await waitFor(() => {
+      if (!pup.getProperty(CHASE)) return false;
       const away = distance(dogStart, squirrel.location);
-      return pup.getProperty(CHASE) && away > distance(dogStart, squirrelStart) + 0.4
-        && distance(pup.location, squirrel.location) < away - 0.4;
+      const gap = distance(pup.location, squirrel.location);
+      const progress = Math.min(away - startGap, away - gap);
+      lastActive = { tick: system.currentTick - started, pup: pup.location, squirrel: squirrel.location,
+        onGround: pup.isOnGround, progress };
+      if (!best || progress > best.progress) best = lastActive;
+      return away > startGap + 0.4 && gap < away - 0.4;
     }, () => "Dog and squirrel failed to move along the chase " + JSON.stringify({
-      dogStart, squirrelStart, pup: pup.location, squirrel: squirrel.location, chasing: pup.getProperty(CHASE),
+      dogStart, squirrelStart, best, lastActive, owner: owner.location,
+      pup: pup.location, squirrel: squirrel.location, chasing: pup.getProperty(CHASE),
     }));
     expect(squirrel.getComponent("minecraft:health").currentValue === squirrelHealth, "Play chase hurt the squirrel");
     owner.teleport(at(71.5));

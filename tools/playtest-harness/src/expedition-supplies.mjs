@@ -26,12 +26,12 @@ import {
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
-  giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
+  ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
+import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES,
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
@@ -3355,6 +3355,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const rejectedTrunks = new Map();
   // iTdkfL: keep the first scouting walk clear of the mob we just fled, even when a tree comes into view.
   let escapedThreat;
+  let watchingArchers = false;
   const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
   const retreat = () => retreatFromNearbyMob(action, positionAtStart, visited, rejected,
     undefined, undefined, undefined, rememberEscape);
@@ -3414,8 +3415,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     }
     // Wait for footing before scouting. Terrain can take several seconds to
     // arrive after a teleport, even though the player is already in-world.
+    // h3cpBj: even a wounded scout needs to land before choosing the next escape step.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
-      && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 40; settle++) {
+      && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health > 0 && settle < 40; settle++) {
       // A timed-out walk can still hold jump and keep the scout airborne (kiCox5).
       if (settle === 0 && positionAtStart.agent?.goTo) await action('stop');
       await setTimeout(125);
@@ -3435,6 +3437,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       })) {
         ascent = undefined;
         escapedThreat = undefined;
+        watchingArchers = false;
         await narrate('Decision', 'Daylight is back. Look for a tree on safe ground.');
       }
       positionAtStart = await action('observe');
@@ -3486,8 +3489,16 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         }
       }
     }
-    const lastRetreat = escapedThreat;
+    // tl0XY8: one short step can leave a pursuing archer just outside the threat list.
+    // Keep it in view while the next walk could put us back in range.
+    let lastRetreat = escapedThreat;
     escapedThreat = undefined;
+    if (lastRetreat || watchingArchers) {
+      const nearby = await action('get_entities', { radius: ARCHER_WARNING_DISTANCE + MAX_WALK_SEGMENT, max: 96 });
+      const archers = nearby?.entities?.filter(mob => mob.hostile && ARCHER.test(mob.type)).map(mob => mob.pos);
+      watchingArchers = Boolean(archers?.length);
+      if (watchingArchers) lastRetreat = [...(lastRetreat ?? []), ...archers];
+    }
     if (trunk?.distance <= 6 && !ascent) {
       if (!await retreat()) {
         const approach = await approachStarterTrunk(action, positionAtStart, trunk.logs, visited, rejected,
