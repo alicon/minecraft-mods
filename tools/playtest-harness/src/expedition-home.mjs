@@ -1961,6 +1961,15 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   // No step away from a creeper that is still far off (mVQxgP froze ~480 times in a dirt hole for a creeper 11-14
   // blocks away, then lost Mushroom): a player keeps working and only holds still once it is within 7 blocks.
   if (danger.type !== 'minecraft:creeper' || danger.distance > 7) return false;
+  // 18lgqM: cornered with no walk out, put a solid block between our feet and the blast.
+  if (player.onGround && !player.inWater && (dx || dz) && Math.abs(danger.pos[1] - player.position.y) < 2
+      && threats.some(t => t.id === danger.id && (t.lineOfSight || t.hissing))) {
+    const [x, y, z] = here;
+    const pos = Math.abs(dx) > Math.abs(dz) ? [x - Math.sign(dx), y, z] : [x, y, z - Math.sign(dz)];
+    const site = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+    if (site?.cells && !site.stats?.unloadedChunks && gap(site.cells[0]?.b) && await holdBuildingBlock(action)
+        && (await action('place_block', { pos }))?.placed) return true;
+  }
   await action('stop');
   await setTimeout(250);
   return true;
