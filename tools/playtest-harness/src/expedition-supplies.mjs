@@ -38,7 +38,7 @@ import {
   isRewindableFailure, readExpeditionDeath, retoolOverworldCheckpoint,
 } from './expedition-checkpoint.mjs';
 import { packCampTableForForage, recoverOrReplaceWorkbench, recoverWorkbench, upgradeScoutingPickaxe } from './expedition-workbench.mjs';
-import { defendCompanion } from './expedition-companion.mjs';
+import { createCompanionWorkCheck, defendCompanion } from './expedition-companion.mjs';
 import { createCompanionTether } from './expedition-companion-tether.mjs';
 import { createScentFollower, isFollowingScent, withScentTargets } from './expedition-scent-follow.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
@@ -220,8 +220,7 @@ let savedCampaignMilestone;
 let campaignSavedAt = 0;
 let attemptedCampaignMilestone;
 let retryCampaignSaveAt = 0;
-const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
-let lastRulesTravelObservation;
+const beforeCompanionWork = createCompanionWorkCheck(() => playerAction('observe'), checkCompanion);
 const companionTether = createCompanionTether(
   (name, args) => playerAction(name, args),
   (uuid, position, trail) => regroupExpeditionCompanion(action, uuid, position, trail, { confirmWalkable: true }),
@@ -413,11 +412,9 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
   stayPut = false } = {}) {
   const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
     && (name === 'go_to' || name === 'move');
-  if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
-  if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
+  if (companion && await beforeCompanionWork(name, lastPlayer)) return null;
   if (rulesTravel) {
     const interrupted = await companionTether.beforeTravel(lastPlayer, companion, name === 'go_to' ? args.pos : undefined);
-    lastRulesTravelObservation = lastPlayer;
     if (interrupted) return interrupted;
   }
   // Stronghold bricks can hide silverfish (E6wFZh: a mined infested brick let out a swarm that killed Mushroom).
