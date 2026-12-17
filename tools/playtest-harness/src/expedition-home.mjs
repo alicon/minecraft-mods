@@ -2124,12 +2124,31 @@ export async function descendExpeditionCanopy(action, player, {
   const allowLongDrop = starterRecovery && !(player.timeOfDay >= 11500);
   const start = feet(player);
   const [x, y, z] = start;
-  const volume = await action('get_blocks', { center: [x, y - (allowLongDrop ? 3 : 2), z],
+  const survey = () => action('get_blocks', { center: [x, y - (allowLongDrop ? 3 : 2), z],
     size: [3, allowLongDrop ? 11 : 7, 3], format: 'json' });
+  let volume = await survey();
   // pqTWS3: our feet may still rest on a neighboring leaf after reaching the item column.
   const openStep = !volume?.cells?.some(cell => cell.x === x && cell.z === z && cell.y === y - 1);
-  const landing = !volume?.stats?.unloadedChunks
-    && canopyLanding(volume?.cells ?? [], start, player.health, { starterRecovery: allowLongDrop, openStep });
+  const check = cells => canopyLanding(cells, start, player.health, { starterRecovery: allowLongDrop, openStep });
+  let landing = !volume?.stats?.unloadedChunks && check(volume?.cells ?? []);
+  // IX8PBf: open a way out at head height before chopping down through a ring of leaves.
+  const onTrunk = cells => [y - 1, y - 2].every(height => cells.some(c =>
+    c.x === x && c.y === height && c.z === z && /_log$/.test(c.b)));
+  if (!landing && maxDrop >= 1 && volume?.cells && !volume.stats?.unloadedChunks && onTrunk(volume.cells)
+      && !player.threats?.some(threat => threat.distance <= 12)) {
+    const leaf = volume.cells.find(c => c.y === y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1
+      && /_leaves$/.test(c.b));
+    if (leaf && check(volume.cells.filter(c => c !== leaf))) {
+      const cleared = await action('break_block', { pos: [leaf.x, y, leaf.z], maxTicks: 30 });
+      if (!cleared?.broken) return null;
+      player = await action('observe');
+      if (!safe(player) || !player.onGround || String(feet(player)) !== String(start)
+          || player.threats?.some(threat => threat.distance <= 12)) return null;
+      volume = await survey();
+      if (!volume?.cells || volume.stats?.unloadedChunks || !onTrunk(volume.cells)) return null;
+      landing = check(volume.cells);
+    }
+  }
   if (!landing) {
     return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
       ? action('observe') : null;
