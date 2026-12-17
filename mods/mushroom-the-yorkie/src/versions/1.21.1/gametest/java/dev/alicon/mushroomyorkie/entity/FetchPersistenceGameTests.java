@@ -198,6 +198,11 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 180)
+	public void expeditionLandsClearOfLava(GameTestHelper helper) {
+		ExpeditionFootingScenarios.landsClearOfLava(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 180)
 	public void expeditionBrakesAtCliffBend(GameTestHelper helper) {
 		ExpeditionFootingScenarios.cliffMomentumStopsOnFooting(helper);
 	}

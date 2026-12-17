@@ -197,6 +197,35 @@ final class ExpeditionFootingScenarios {
 				});
 	}
 
+	static void landsClearOfLava(GameTestHelper helper) {
+		// dfEg8L: a three-block drop onto soul sand put a paw just below the neighboring lava surface.
+		helper.setBlock(2, 5, 3, Blocks.SOUL_SAND);
+		helper.setBlock(3, 2, 3, Blocks.SOUL_SAND);
+		helper.setBlock(4, 2, 3, Blocks.LAVA);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(2.5, 5.875, 3.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 2, 6, 3);
+		dog.claimFor(owner);
+		dog.setNoAi(true);
+		var brink = helper.absoluteVec(new Vec3(3.68, 5.64, 3.5));
+		var edge = helper.absoluteVec(new Vec3(3.94, 5.39, 3.5));
+		helper.startSequence().thenExecute(() -> {
+			dog.setPos(brink);
+			dog.setOnGround(false);
+			dog.move(MoverType.SELF, edge.subtract(brink));
+			helper.assertTrue(dog.position().subtract(brink).horizontalDistanceSqr() < 0.001D,
+					"Mushroom stepped over lava while descending to soul sand at " + dog.position());
+			helper.setBlock(4, 2, 3, Blocks.STONE);
+			dog.setPos(brink);
+			dog.setOnGround(false);
+			dog.move(MoverType.SELF, edge.subtract(brink));
+			helper.assertTrue(dog.position().distanceToSqr(edge) < 0.001D, "Mushroom refused the dry landing");
+			dog.discard();
+			helper.getLevel().getServer().getPlayerList().remove(owner);
+			helper.succeed();
+		});
+	}
+
 	static void cliffMomentumStopsOnFooting(GameTestHelper helper) {
 		for (int x = 1; x <= 7; x++) {
 			for (int z = 2; z <= 6; z++) {
