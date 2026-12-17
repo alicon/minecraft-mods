@@ -1225,6 +1225,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const hazards = Array.isArray(avoid?.[0]) || avoid?.[0]?.pos ? avoid : avoid ? [avoid] : [];
   const hazardPoint = ([x, y, z]) => hazardsUseBlockCenters ? [x + 0.5, y, z + 0.5] : [x, y, z];
   const previous = !destination && !exactTargets && visited.findLast(([x, , z]) => x !== start[0] || z !== start[2]);
+  // zvVFAH: a timber route that starts by retracing the last walk earns no outward bonus.
+  const backStep = preferredGround === 'timber' && previous && dryStepKey(start, previous);
   // 0ef55E: a distant route is replanned after the first straight leg. Lead with the stronger bearing.
   let heading = CARDINAL;
   const startRange = destination ? distance(start, destination) : 0;
@@ -1468,7 +1470,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const reach = earlier.length ? Math.min(reachLimit, gapFromTrail) - searchSteps : 0;
         // NEgeNS: reward outward timber scouting without penalizing a fresh detour back along the bank.
         const radialGain = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
-        const outward = preferredGround === 'timber' ? Math.max(0, radialGain) : radialGain;
+        const retracing = backStep && dryStepKey(start, route[0]) === backStep;
+        const outward = preferredGround === 'timber' ? (retracing ? 0 : Math.max(0, radialGain)) : radialGain;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;

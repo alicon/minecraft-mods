@@ -23776,3 +23776,16 @@ test('Fy3XZN: take exposed stone on a quiet wool scout only until the kit is cov
     assert.deepEqual(cuts, expected);
   }
 });
+
+test('zvVFAH: keep climbing instead of walking ten blocks back for one new bank tile', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const heights = [66, 67, 68, 69, ...Array(16).fill(70), 71, 71, 71];
+  const cells = heights.map((y, i) => cell(i - 161, y - 1, 50, 'red_sand'));
+  cells.push(cell(-140, 71, 49, 'red_sand'), cell(-140, 72, 48, 'red_sand'));
+  const start = [-150, 70, 50];
+  const visited = [[0, 70, 0], [-127, 71, 60], [-137, 70, 60], [-147, 66, 60], [-154, 68, 60],
+    [-154, 68, 59], [-154, 68, 58], [-155, 67, 58], [-157, 67, 58], [-157, 67, 57],
+    [-157, 67, 51], [-159, 66, 51], [-160, 66, 51], [-160, 67, 50], start];
+  assert.deepEqual(dryWaypoint(cells, start, visited, undefined, 'timber', new Set(), undefined, undefined,
+    { preferPasture: true, explorationSector: 1, avoidOverheadCover: true, checkDropExit: true }), [-140, 71, 50]);
+});
