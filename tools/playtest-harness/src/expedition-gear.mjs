@@ -1,7 +1,7 @@
 import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { aimAtEntity, companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
+import { aimAtEntity, canYieldDrops, companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
   possibleCompanionObstruction, regroupExpeditionCompanion, retreatFromNearbyMob, routeFeet, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
@@ -110,7 +110,8 @@ async function gatherGearSupplies(action, uuid, equipped) {
       && (wanted.leather && entity.item.id === LEATHER || wanted.string && entity.item.id === STRING
         || wanted.wool && WOOL.test(entity.item.id) || wanted.ink && entity.item.id === INK));
     if (loose && (await action('go_to', { entityId: loose.id, stopDistance: 0.3, maxTicks: 22 }))?.arrived) continue;
-    const animal = area?.entities.find(entity => sources[entity.type] && (tried.get(entity.id) ?? -10) < round - 3
+    const animal = area?.entities.find(entity => sources[entity.type] && canYieldDrops(entity)
+      && (tried.get(entity.id) ?? -10) < round - 3
       && Math.abs(entity.pos[1] - player.position.y) <= 2.5
       && (entity.type !== 'minecraft:squid' || entity.distance <= 8));
     if (animal?.distance <= 6) {
@@ -162,7 +163,8 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
   const tried = new Set();
   for (let attempt = 0; !color && attempt < 3; attempt++) {
     const sheep = await action('get_entities', { type: 'minecraft:sheep', radius: 8 });
-    const target = sheep?.entities.find(entity => entity.distance <= 5 && !tried.has(entity.id) && nearCamp(entity.pos));
+    const target = sheep?.entities.find(entity => canYieldDrops(entity) && !entity.sheared
+      && entity.distance <= 5 && !tried.has(entity.id) && nearCamp(entity.pos));
     if (!target) break;
     tried.add(target.id);
     await hunt(action, target, item => WOOL.test(item) || item === 'minecraft:mutton', safeToGather);
