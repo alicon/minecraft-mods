@@ -10665,20 +10665,31 @@ test('ZbX4Jp: put the recovered bed down before waiting for night', async () => 
   assert.deepEqual(camp.bed, replacement);
 });
 
-test('2oVF9Y: pick up the missing camp bed and put it down again before sleeping', async () => {
+for (const delayed of [false, true]) test(delayed
+  ? '026zEc: finish stepping down to the bed before checking the pickup'
+  : '2oVF9Y: pick up the missing camp bed and put it down again before sleeping', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
-  const oldBed = [-124, 71, -162];
+  const oldBed = delayed ? [-657, 82, -1321] : [-124, 71, -162];
   const camp = { bed: oldBed };
   const bedItem = { id: 'minecraft:white_bed', count: 1, slot: 4 };
-  const drop = { id: 3042, item: bedItem, pos: [-121.55, 71, -161.44] };
-  let position = { x: -123.85, y: 71, z: -161.58 };
-  const ground = Array.from({ length: 7 }, (_, index) => cell(-122, 70, -164 + index));
+  const drop = delayed
+    ? { id: 987, item: bedItem, pos: [-657.32, 81, -1320.65] }
+    : { id: 3042, item: bedItem, pos: [-121.55, 71, -161.44] };
+  let position = delayed ? { x: -654.62, y: 82, z: -1319.48 } : { x: -123.85, y: 71, z: -161.58 };
+  const ground = Array.from({ length: 7 }, (_, index) => delayed
+    ? cell(-658, 80, -1324 + index) : cell(-122, 70, -164 + index));
   let pickedUp = false;
+  let landingChecks = 0;
   let placed;
   let slept = false;
   const action = async (name, args) => {
     switch (name) {
-      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+      case 'observe':
+        if (landingChecks && --landingChecks === 0) {
+          position = { x: -657.55, y: 81, z: -1320.70 };
+          pickedUp = true;
+        }
+        return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
         health: 20, position, timeOfDay: slept ? 20 : 13_000, threats: [] };
       case 'get_inventory': return { slots: slept ? [{ id: 'mushroom_yorkie:field_guide', count: 1 }]
         : pickedUp && !placed ? [bedItem] : [] };
@@ -10688,12 +10699,17 @@ test('2oVF9Y: pick up the missing camp bed and put it down again before sleeping
         ? [...ground, cell(...placed, 'white_bed'), cell(placed[0], placed[1], placed[2] - 1, 'white_bed')]
         : ground };
       case 'look':
-        position = { x: -121.54, y: 71, z: -160.50 };
+        position = delayed ? { x: -657.55, y: 81, z: -1319.50 } : { x: -121.54, y: 71, z: -160.50 };
         return {};
       case 'select_slot': return { mainHand: bedItem };
       case 'go_to':
         if (args.entityId === undefined) return { arrived: false };
         assert.equal(args.entityId, drop.id);
+        if (delayed) {
+          landingChecks = 2;
+          position = { x: -657.2, y: 82, z: -1320.49 };
+          return { arrived: true, position: Object.values(position) };
+        }
         pickedUp = true;
         return { arrived: true };
       case 'interact_block':
@@ -10703,7 +10719,7 @@ test('2oVF9Y: pick up the missing camp bed and put it down again before sleeping
           placed = [x, y + 1, z];
           return { success: true };
         }
-        if (String(args.pos) === String(oldBed)) return { error: 'there is no block at -124, 71, -162' };
+        if (String(args.pos) === String(oldBed)) return { error: `there is no block at ${oldBed.join(', ')}` };
         assert.deepEqual(args.pos, placed);
         slept = true;
         return { screenOpened: 'InBedChatScreen' };

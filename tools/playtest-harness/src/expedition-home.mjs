@@ -5464,6 +5464,10 @@ async function recoverMissingFieldBed(action, camp, player, triedDrops) {
     triedDrops.add(drop.id);
     await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 40 });
     bedItem = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
+    // 026zEc: horizontal arrival can precede the last step down and the pickup.
+    if (!bedItem && await settleOnDryStep(action, [dx, dy, dz])) {
+      bedItem = (await action('get_inventory'))?.slots.find(stack => VANILLA_BED.test(stack.id));
+    }
     if (!bedItem || !safeCompanionWait(await action('observe'))) return;
   }
   const replacement = await placeBeside(action, bedItem.id, { required: false });
