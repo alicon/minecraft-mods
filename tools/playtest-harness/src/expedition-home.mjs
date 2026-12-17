@@ -5842,8 +5842,9 @@ export async function collectCampFurnace(action, furnace, before) {
     if (drop) {
       // Stay on the way around instead of turning straight back into the trunk.
       const pickup = !underCanopy && await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
-      // V2dfPY: go_to can report "arrived" 3 blocks below a drop resting in the canopy. Nothing was picked up, so treat it as blocked.
-      const stranded = pickup?.arrived && pickup.position && drop.pos[1] - pickup.position[1] > 1.5;
+      // A walk can end directly above the item or under its branch. Get onto its level to collect it.
+      const rise = drop.pos[1] - pickup?.position?.[1];
+      const stranded = pickup?.arrived && (rise < -0.5 || rise > 1.5);
       if (underCanopy || stranded || (!pickup?.arrived && /(?:^|: )blocked by /.test(pickup?.reason ?? ''))) {
         const player = await action('observe');
         if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 14

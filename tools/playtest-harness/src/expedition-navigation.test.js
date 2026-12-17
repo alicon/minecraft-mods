@@ -22340,6 +22340,44 @@ test('VARtbS: the pit pacing four blocks below the bed reads as a detour that tr
   assert.ok(scoutingDetour(pit));
 });
 
+test('TWN9uz: step down to the furnace when the walk ends on the lip above it', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = { id: 1657, item: { id: 'minecraft:furnace', count: 1 }, pos: [-11.26, 120, -32.85] };
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: steps.length ? [furnace.item] : [] };
+      case 'get_entities': return { entities: [furnace] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: -11.32, y: 121, z: -33.11 } };
+      case 'get_blocks': return { cells: [cell(-12, 120, -34, 'dirt'), cell(-12, 119, -33, 'dirt')] };
+      case 'go_to':
+        if (args.entityId === furnace.id) return { arrived: true, position: [-11.32, 121, -33.11] };
+        steps.push(args.pos);
+        return { arrived: true, position: [-11.5, 120, -32.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [-12, 120, -33], 0), true);
+  assert.deepEqual(steps, [[-12, 120, -33]]);
+});
+
+test('a dropped furnace below the bank never justifies a step into water', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [{ id: 4, item: { id: 'minecraft:furnace' }, pos: [1.2, 63, 0.5] }] };
+      case 'go_to':
+        assert.equal(args.entityId, 4);
+        return { arrived: true, position: [0.9, 64, 0.5] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.9, y: 64, z: 0.5 } };
+      case 'get_blocks': return { cells: [cell(0, 63, 0), cell(1, 62, 0), cell(1, 63, 0, 'water')] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [1, 63, 0], 0), false);
+});
+
 test('V2dfPY: a furnace drop three blocks overhead is not treated as picked up when go_to says arrived', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
   const furnace = [-34, 107, 41];
