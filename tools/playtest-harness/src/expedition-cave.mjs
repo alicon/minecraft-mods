@@ -64,6 +64,8 @@ function caveThreats(player) {
   return (player.threats ?? []).filter(mob => mob.lineOfSight !== false || mob.hissing || mob.type === 'minecraft:warden');
 }
 
+const withinSwordReach = mob => mob.distance <= 3.4 && mob.health !== 0;
+
 export async function defendCavePassage(action, player) {
   let target;
   let hits = 0;
@@ -72,7 +74,7 @@ export async function defendCavePassage(action, player) {
     if (threats.some(mob => mob.type === 'minecraft:warden' && mob.distance <= 10)) return 'Warden nearby';
     if (threats.some(mob => mob.type === 'minecraft:creeper' && mob.distance <= 10)) return 'creeper nearby';
     if (target && player.health < 12) return 'low health during cave combat';
-    const nearby = threats.find(mob => mob.distance <= 3.4 && mob.health !== 0 && (!target || mob.id === target.id));
+    const nearby = threats.find(mob => withinSwordReach(mob) && (!target || mob.id === target.id));
     if (!nearby) return '';
     if (player.health < 12) return 'low health with hostile mobs nearby';
     if (!target) {
@@ -104,6 +106,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   const visited = new Set([String(camp)]);
   const mined = new Set();
   const interruptedDigs = new Set();
+  const interruptedSteps = new Set();
   const protectedGround = new Set([String(offset(camp, 0, -1, 0))]);
   let lastGoal;
   let lastTorchAt = -12;
@@ -250,6 +253,13 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       if (next) {
         if (await move(current, next)) {
           current = next;
+          continue;
+        }
+        // FAnVCM: a hit stopped us on the mark. Deal with the mob and survey again before ruling out the step.
+        const stopped = await action('observe');
+        if (stopped?.onGround && sameTile(feet(stopped), current) && !interruptedSteps.has(String(next))
+            && caveThreats(stopped).some(withinSwordReach)) {
+          interruptedSteps.add(String(next));
           continue;
         }
         visited.add(String(next));
