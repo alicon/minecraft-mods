@@ -7,7 +7,7 @@ import {
   regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, tunnelTowardCompanion, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
-import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
+import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, isQuarryHazard, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 import { watchThrownEye } from './expedition-eye-route.mjs';
 import { creditScentTravel, observeWalk, resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
@@ -230,7 +230,7 @@ export async function descendToStronghold(action, uuid, toward, report = async (
   throw new Error('Could not find a dry descent into masonry below the Eye bearings');
 }
 
-export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls, opened, visited = []) {
+export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedWalls, opened, visited = [], descent) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = (x, y, z) => blocks.get(String([x, y, z]));
   const supported = (x, y, z) => hasStrongholdSupport(block(x, y - 1, z));
@@ -271,6 +271,20 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
     if (targets.some(target => String(target) === String(candidate.far)) || route(candidate.far, targets)) {
       return { ...candidate, segment };
     }
+  }
+  // V5NHoB: cut a stair beside us only if it opens a complete dry route with drops Mushroom can follow.
+  if (descent && !opened) for (const [dx, dz] of SIDES) {
+    const [x, y, z] = [here[0] + dx, here[1] - 1, here[2] + dz];
+    const wall = [x, y, z];
+    if (rejectedWalls.has(String(wall)) || !supported(x, y, z)
+        || !STRONGHOLD_MASONRY.test(block(x, y, z)) || isQuarryHazard(block(x, y + 3, z))) continue;
+    const column = [y + 2, y + 1, y];
+    if (column.some(h => !(free(block(x, h, z)) || STRONGHOLD_MASONRY.test(block(x, h, z)))
+        || SIDES.some(([sx, sz]) => isQuarryHazard(block(x + sx, h, z + sz))))) continue;
+    const cut = cells.filter(c => c.x !== x || c.z !== z || !column.includes(c.y));
+    const first = dryWaypoint(cut, here, visited, undefined, 'stronghold', rejectedSteps, undefined, targets, descent);
+    if (String(first) === String(wall)) return { wall, far: targets[0],
+      clear: column.filter(h => !free(block(x, h, z))).map(h => [x, h, z]) };
   }
   return null;
 }
@@ -538,17 +552,17 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
     }
     // SkLlIx: a level portal can be across a lower aisle. Prefer a level route, then check the way back up.
+    const descent = player.health >= 16 && !room.stats?.unloadedChunks
+      && { survey: room, maxDrop: 3, checkDropExit: true };
     const segment = goals && (dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, goals)
-      || (player.health >= 16 && !room.stats?.unloadedChunks
-        && dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, goals,
-          { survey: room, maxDrop: 3, checkDropExit: true })));
+      || (descent && dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, goals, descent)));
     if (segment) {
       if (await advance(segment)) continue;
     }
     const alignedStair = !segment && goals?.some(goal => needsVerticalStair(here, goal));
     if (alignedStair && !continuingRoute
         && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
-    const passage = goals && strongholdPassage(room.cells, here, goals, rejected, rejectedWalls, undefined, visited);
+    const passage = goals && strongholdPassage(room.cells, here, goals, rejected, rejectedWalls, undefined, visited, descent);
     if (passage?.segment) {
       if (await advance(passage.segment)) continue;
     } else if (passage) {

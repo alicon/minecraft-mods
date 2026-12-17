@@ -225,6 +225,27 @@ test('SkLlIx: take the stairs across a lower room even when the portal is level 
   await assert.rejects(findStrongholdPortalRoom(action, 'original'), moved);
 });
 
+test('V5NHoB: cut one stair beside a high ledge only if Mushroom can follow all the way to the portal', async () => {
+  const { strongholdPassage } = await import('./expedition-end-entry.mjs');
+  const here = [0, 66, 11];
+  const wall = [1, 65, 11];
+  const cells = [cell(0, 65, 11, 'stone_bricks'), cell(1, 65, 11, 'stone_bricks'),
+    cell(1, 67, 11, 'mossy_stone_bricks'), cell(1, 64, 11, 'cracked_stone_bricks'),
+    ...[10, 9, 8, 7].map(z => cell(1, 61, z, 'stone_bricks')),
+    cell(1, 62, 6, 'stone_brick_stairs'), cell(1, 63, 5, 'stone_brick_stairs'),
+    cell(1, 64, 4, 'stone_brick_stairs'), cell(1, 64, 3, 'stone_bricks')];
+  const plan = (view, rejected = new Set(), descent = { maxDrop: 3, checkDropExit: true }) =>
+    strongholdPassage(view, here, [[1, 65, 3]], new Set(), rejected, undefined, [], descent);
+  assert.deepEqual(plan(cells)?.clear, [[1, 67, 11], wall]);
+  assert.equal(plan(cells, new Set([String(wall)])), null);
+  assert.equal(plan(cells, new Set(), null), null);
+  assert.equal(plan(cells.filter(c => c.z !== 7)), null);
+  assert.equal(plan(cells.filter(c => c.z !== 11 || c.y !== 64)), null);
+  assert.equal(plan([...cells, cell(2, 65, 11, 'lava')]), null);
+  assert.equal(plan([...cells, cell(1, 68, 11, 'gravel')]), null);
+  assert.equal(plan([...cells, cell(1, 66, 11, 'infested_stone_bricks')]), null);
+});
+
 test('7qU0oq starts a supported cut when the room is known and no corridor continues', async () => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   const cells = [...frame, ...dryFloor, cell(0, 63, 12, 'stone')];
