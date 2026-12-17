@@ -22586,3 +22586,15 @@ test('ym27nl collects nearby cobblestone without jumping off the quarry stair', 
   assert.equal(await mineVisible(action, [5, 60, -42], new Set(), new Set(['minecraft:stone']),
     new Set([drop.item.id])), true);
 });
+
+test('a timber scout follows the level rim past a deep opening (1vS2Qv)', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const here = [63, 80, -121];
+  const visited = [[51, 73, -38], [63, 80, -98], [63, 80, -108], [63, 80, -118], here];
+  const rim = Array.from({ length: 12 }, (_, i) => cell(63 + i, 79, -121, 'sand'));
+  const slope = [78, 77, 77, 76, 76, 75, 75, 75, 75, 76].map((y, i) =>
+    cell(62, y - 1, -121 - i, 'sandstone'));
+  const step = dryWaypoint([...rim, ...slope], here, visited, undefined, 'timber', new Set(),
+    undefined, undefined, { preferPasture: true, allowTwoBlockDrop: true, checkDropExit: true });
+  assert.ok(step[0] > here[0] && step[1] === here[1], String(step));
+});
