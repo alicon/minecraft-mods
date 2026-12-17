@@ -5848,8 +5848,8 @@ export async function adoptAtNight(action, camp, craft,
       leash: door ? 0 : BED_REACH + 2, lookOnly: Boolean(door),
       due: player.gameTime + Math.max(0, EARLIEST_NATIVE_BEDTIME - player.timeOfDay), tried: idleJobs,
     });
-    // TfWiGt, EMp7fp: new supplies can make both the field kit and camp lighting affordable.
-    if ((job?.job === 'gather-wood' && job.broken) || job?.gathered > 0 || job?.mined > 0) {
+    // TfWiGt, EMp7fp, tJRaKZ: retry camp work after gaining supplies or clearing a blocked sightline.
+    if (job?.broken || job?.gathered > 0 || job?.mined > 0) {
       idleJobs.delete('quarry-kit');
       idleJobs.delete('camp-upgrade');
       idleJobs.delete('camp-light');
