@@ -20,7 +20,7 @@ BOT_ERROR = re.compile(
 NATIVE_ERROR = re.compile(r'(?:java\.lang\.(?:AssertionError|IllegalStateException)|Caused by:|^Error:)')
 TRANSPORT = re.compile(
     r'ECONNREFUSED|ECONNRESET|ETIMEDOUT|EADDRINUSE|ENOTFOUND|socket hang up|'
-    r'fetch failed|bridge .*unavailable|could not connect|connect.*refused',
+    r'Local controller returned HTTP (?:401|403)\b|fetch failed|bridge .*unavailable|could not connect|connect.*refused',
     re.IGNORECASE,
 )
 NATIVE_DEADLINES = (

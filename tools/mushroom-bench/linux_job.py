@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import suppress
+import errno
 import json
 import os
 from pathlib import Path
@@ -78,6 +79,28 @@ def wait_for_launcher(command, work, env, log, timeout):
                 return process.wait(), True
 
 
+def bridge_ports(slot, count):
+    # ZDn2s7: the JVM starts long after the probes close. Keep both listeners in the
+    # leased slot's own range, below the Linux worker's ephemeral ports.
+    width = 32
+    first = 20000 + slot * width
+    if slot < 0 or first + width > 32768:
+        raise ValueError('Invalid Linux benchmark bridge slot')
+    ports = []
+    for port in range(first, first + width):
+        with socket.socket() as probe:
+            try:
+                probe.bind(('127.0.0.1', port))
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+                continue
+        ports.append(port)
+        if len(ports) == count:
+            return ports
+    raise RuntimeError(f'No free bridge ports for Linux benchmark slot {slot}')
+
+
 def run_job(bench, job_id):
     if JOB_ID.fullmatch(job_id) is None:
         raise ValueError('Invalid Linux benchmark job ID')
@@ -134,19 +157,16 @@ def run_job(bench, job_id):
         restore = prepare_restore(fixture, reports)
         env.update(MUSHROOM_EXPEDITION_RESTORE_MANIFEST=str(restore),
                    MUSHROOM_EXPEDITION_CHECKPOINTS='1', MUSHROOM_EXPEDITION_CHECKPOINT_CHILD='1')
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        env['MUSHROOM_EXPEDITION_BRIDGE_PORT'] = str(probe.getsockname()[1])
-        if baritone := manifest.get('baritone'):
-            if sha256(Path(baritone)) != manifest.get('baritone_sha256'):
-                raise ValueError('Linux Baritone artifact differs from the pinned runtime')
-            with socket.socket() as path_probe:
-                path_probe.bind(('127.0.0.1', 0))
-                path_port = str(path_probe.getsockname()[1])
-            env.update(MUSHROOM_EXPEDITION_BARITONE_JAR=baritone,
-                       MUSHROOM_EXPEDITION_BARITONE_PORT=path_port,
-                       MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='1',
-                       MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
+    baritone = manifest.get('baritone')
+    ports = bridge_ports(request['slot'], 2 if baritone else 1)
+    env['MUSHROOM_EXPEDITION_BRIDGE_PORT'] = str(ports[0])
+    if baritone:
+        if sha256(Path(baritone)) != manifest.get('baritone_sha256'):
+            raise ValueError('Linux Baritone artifact differs from the pinned runtime')
+        env.update(MUSHROOM_EXPEDITION_BARITONE_JAR=baritone,
+                   MUSHROOM_EXPEDITION_BARITONE_PORT=str(ports[1]),
+                   MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='1',
+                   MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
     command = ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', manifest['bridge']]
     if display == 'xvfb':
         command = ['/usr/bin/xvfb-run', '-a', '-s', '-screen 0 1280x720x24 -nolisten tcp', *command]

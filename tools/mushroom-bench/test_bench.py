@@ -360,6 +360,11 @@ class ClassifierTests(unittest.TestCase):
         self.write(status='failed', controller_log='Error: socket hang up, port 28500\n')
         self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', 'Error: socket hang up, port N'))
 
+    def test_controller_turned_away_after_a_bridge_port_collision_is_a_harness_failure(self):
+        self.write(status='failed', game_log='java.net.BindException: Address already in use\n',
+                   controller_log='AssertionError [ERR_ASSERTION]: Local controller returned HTTP 401\n')
+        self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')
+
     def test_baritone_port_configuration_failure_is_not_gameplay(self):
         message = 'AssertionError [ERR_ASSERTION]: Set MUSHROOM_EXPEDITION_BARITONE_PORT to the path bridge port'
         (self.report / 'status').write_text('failed')

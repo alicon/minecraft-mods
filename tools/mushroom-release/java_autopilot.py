@@ -630,7 +630,7 @@ def follow_live_pin(home):
 
 
 def follow_linux_scorer(home):
-    """Keep the shared Linux scoring code on the verified Linux production revision."""
+    """Keep the shared Linux launcher and scorer on the verified Linux production revision."""
     if application_paused(home):
         return
     queue = home / 'releases'
@@ -642,11 +642,10 @@ def follow_linux_scorer(home):
     if fleet.get('fleet_campaign_rollout', {}).get('linux', {}).get('exact_revision') != revision:
         return
     receipt = queue / 'linux-scorer.json'
-    if release.load(receipt, {}).get('revision') == revision:
+    installed = release.load(receipt, {})
+    if installed.get('revision') == revision and installed.get('runner_sha256'):
         return
-    source = release.git('show', f'{revision}:tools/mushroom-bench/results.py', timeout=15)
     worker = LinuxBenchmark(fleet['linux_benchmark'])
-    target = worker.runner.with_name('results.py')
     installer = """import hashlib, os, pathlib, sys, tempfile
 target = pathlib.Path(sys.argv[1])
 source = sys.stdin.buffer.read()
@@ -664,10 +663,16 @@ if target.read_bytes() != source:
             staged.unlink(missing_ok=True)
 print(hashlib.sha256(target.read_bytes()).hexdigest())
 """
-    actual = worker.command('/usr/bin/python3', '-B', '-c', installer, target, payload=source, timeout=20).decode().strip()
-    if actual != hashlib.sha256(source).hexdigest():
-        raise RuntimeError('The Linux scorer did not match the live Git source')
-    release.save(receipt, {'revision': revision, 'sha256': actual})
+    checked = {'revision': revision}
+    for name, key in [('results.py', 'sha256'), ('linux_job.py', 'runner_sha256')]:
+        source = release.git('show', f'{revision}:tools/mushroom-bench/{name}', timeout=15)
+        target = worker.runner.with_name(name)
+        actual = worker.command('/usr/bin/python3', '-B', '-c', installer, target,
+                                payload=source, timeout=20).decode().strip()
+        if actual != hashlib.sha256(source).hexdigest():
+            raise RuntimeError(f'Linux {name} did not match the live Git source')
+        checked[key] = actual
+    release.save(receipt, checked)
 
 
 def idle_mac_install(home, path, revision):
