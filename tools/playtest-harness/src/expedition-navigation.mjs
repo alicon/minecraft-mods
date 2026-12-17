@@ -229,6 +229,26 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
 }
 
+// 7avQtN: stranded in a flooded tree, step onto a branch with room to walk on.
+export function waterlineBranch(cells, [x, , z], surface, skipEdge) {
+  let blocked;
+  for (const leaf of cells) {
+    const { x: a, y, z: b } = leaf;
+    if (y !== surface || Math.abs(a - x) + Math.abs(b - z) !== 1 || !LEAVES.test(leaf.b)
+        || skipEdge(x, z, a, b)) continue;
+    const at = h => cells.find(t => t.x === a && t.y === h && t.z === b);
+    const low = at(y + 1);
+    if (!gap(at(y + 2)?.b) || (!gap(low?.b) && !LEAVES.test(low.b))) continue;
+    const headroom = LEAVES.test(low?.b) ? low : undefined;
+    const landing = [a, y + 1, b];
+    if (isolatesLeaf(cells, [a, y, b], landing)
+        || !dryWaypoint(headroom ? cells.filter(t => t !== headroom) : cells, landing, [])) continue;
+    if (!headroom) return { waypoint: [a, b], surface };
+    blocked ??= headroom;
+  }
+  if (blocked) return { clear: blocked };
+}
+
 // bYGnM8: the scout paced seven dry tiles of a river terrace for 96 seconds, with shallow water on the way off.
 // A player walled into a small patch of dry ground wades out. Water may step down the slope; keep the head above it.
 export function wadeExit(cells, start, searched = []) {

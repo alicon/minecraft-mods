@@ -13,7 +13,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots,
   dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  hazardClearance, saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
+  hazardClearance, saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -2663,6 +2663,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   const stalledStrokes = new Map();
+  let triedBranch = false;
   const edge = (x, z, nextX, nextZ) => String([x, z, nextX, nextZ]);
   const skipEdge = (...positions) => (stalledStrokes.get(edge(...positions)) ?? 0) >= 2;
   let bank;
@@ -2731,6 +2732,19 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
           if (acceptBank && !chart?.waypoint) return false;
           route = chart?.waypoint || crossing ? chart ?? route : plan(widerCells) ?? route;
         }
+      }
+      if (player.inWater && cells && route && !route.waypoint && !toward && !leaveShelf && !acceptBank
+          && !Number.isFinite(openWaterYaw) && player.air >= 270 && player.position.y >= route.surface - 0.6
+          && !player.threats?.some(t => t.distance <= 12)) {
+        const branch = waterlineBranch(cells, center, route.surface, skipEdge);
+        if (branch?.clear && !triedBranch) {
+          triedBranch = true;
+          const { x, y, z, b } = branch.clear;
+          await breakVisible(action, [x, y, z], undefined, { expectedBlock: b });
+          player = await action('observe');
+          continue;
+        }
+        if (branch?.waypoint) route = branch;
       }
       if (route?.bank) bank = route.bank;
       const waypoint = route?.waypoint && player.air >= 270 && player.position.y >= route.surface - 0.6
