@@ -27,6 +27,7 @@ from java_priority import ROOT, JavaEvidence, gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
 from ladders import available_roster, baseline_scores, rung_specs
 from plateau import LAST_REVIEW, SEGMENTS, utc
+from visual_review import public_trial
 
 
 def reference(root, path):
@@ -186,6 +187,61 @@ def latest_pairs(qa_home, since, until):
         return row
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
         return None
+
+
+def weekly_exploration(qa_home, since, until):
+    """Count public fresh starts across revisions, separately from the frozen suite."""
+    bench = qa_home / 'bench'
+    fresh = {row['id'] for row in read_json(SEGMENTS) if row['start']['kind'] == 'fresh'}
+    rows = {}
+    for path in (bench / 'results').glob('*/*-standing-*.json'):
+        if path.is_symlink() or path.parent.is_symlink() or not REVISION.fullmatch(path.parent.name):
+            continue
+        try:
+            receipt = read_json(path)
+            host, = receipt['hosts']
+            if (host not in ('linux', 'mac') or receipt['run_id'] != path.stem
+                    or not path.stem.endswith(f'-standing-{host}') or receipt['revision'] != path.parent.name
+                    or receipt['standing_backlog'] != 'world-exploration' or receipt.get('scenario')
+                    or receipt['launcher_policy'] != 'rules' or receipt['tick_rate'] != 20
+                    or receipt.get('observer_handoff') or not since <= utc(receipt['finished_at']) <= until):
+                continue
+            (segment, section), = receipt['segments'].items()
+            trial, = section['runs']
+            outcome = trial['outcome']
+            if (segment not in fresh or trial['host'] != host
+                    or trial.get('segment', segment) != segment or section['k'] != 1
+                    or outcome not in ('pass', 'fail-bot', 'fail-mushroom', 'timeout', 'fail-harness')
+                    or section[outcome] != 1 or not re.fullmatch(r'seed--?[0-9]+', trial['fixture'])):
+                continue
+            report = Path(trial['report'])
+            root = bench / 'runs' / receipt['revision'] / segment / trial['fixture'] / path.stem
+            expected = root / 'reports' if host == 'linux' else root
+            if report.parent != expected or not report.is_dir() or not public_trial(bench / 'runs', report):
+                continue
+        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+            continue
+        counts = rows.setdefault(host, {}).setdefault(segment, {})
+        counts[outcome] = counts.get(outcome, 0) + 1
+    return rows
+
+
+def exploration_lines(rows):
+    for host in ('mac', 'linux'):
+        if host not in rows:
+            continue
+        parts = []
+        for name, counts in sorted(rows[host].items()):
+            scored = sum(counts.values()) - counts.get('fail-harness', 0)
+            if scored:
+                parts.append(f'{name.split("-", 1)[0]} {counts.get("pass", 0)}/{scored}')
+        for outcome, label in [('fail-bot', 'bot failure'), ('fail-mushroom', 'Mushroom failure'),
+                               ('timeout', 'timeout'), ('fail-harness', 'harness failure')]:
+            count = sum(row.get(outcome, 0) for row in rows[host].values())
+            if count:
+                parts.append(f'{count} {label}' + ('s' if count != 1 else '')
+                             + (' excluded' if outcome == 'fail-harness' else ''))
+        yield f'**{host.title()} exploration this week** ' + ' · '.join(parts) + ' · all builds'
 
 
 def knowledge_facts(database, pin, since, until, *, confirmed=()):
@@ -416,7 +472,12 @@ def render(qa_home, facts):
                          f'{improvement["world_scenarios_per_hour"]} scenarios')
     lines.extend(f'- {preview(row["kind"], 95)} · {row["count"]} · '
                  f'{"patching" if row["patching"] else "triage"}' for row in facts['failures'])
-    if not facts['failures']:
+    if 'exploration' in facts:
+        if not facts['failures']:
+            lines.append('No frozen-suite failure categories recorded for the current Mac pin this week.')
+        lines.extend(exploration_lines(facts['exploration']))
+    elif not facts['failures']:
+        # Keep the original wording when rendering an archived receipt.
         lines.append('No scored production failures recorded for the week.')
     if facts.get('stall_signals'):
         lines.append('Stall signals ' + ', '.join(facts['stall_signals']) + '.')
@@ -456,7 +517,7 @@ def render(qa_home, facts):
     if not facts['highlights']:
         lines.append('No live observer examples this week.')
     lines += ['', '**Decision needed** None.']
-    if len(lines) == 41 and improvement and improvement.get('dojo_focus'):
+    while len(lines) > 40 and '' in lines:
         lines.remove('')
     if len(lines) > 40:
         raise ValueError('Memo exceeds the one-screen line budget')
@@ -491,6 +552,7 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                      'previous_score': read_json(prior)['score'] if prior.is_file() else None,
                      'promotion': mac, 'forward_promotions': forwarded,
                      'main_deployments': main, 'latest_pairs': latest_pairs(qa_home, since, at),
+                     'exploration': weekly_exploration(qa_home, since, at),
                      'dojo_highlights': [{key: row[key] for key in ('drill', 'day', 'kind')}
                                          for row in dojo_reel(qa_home / 'dojo', at.date())],
                      'java_weights': weekly_java_weights(qa_home, pin, at),

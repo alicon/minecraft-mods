@@ -61,6 +61,58 @@ class MemoTests(unittest.TestCase):
                         name: {'k': 10, 'pass': wins, 'fail-harness': 1} for name in NAMES
                     }})
 
+    def test_public_world_runs_have_separate_weekly_counts_even_without_a_frozen_score(self):
+        with writer(self.database) as db:
+            db.execute("DELETE FROM run")
+        (self.qa / 'bench/results' / f'{PIN}.json').unlink()
+
+        def settled(index, outcome, host='linux', name='S0-adopt', days=0, **edits):
+            run = f'20261204T220000.{index:06d}Z-standing-{host}'
+            revision = 'b' * 40 if index % 2 else PIN
+            fixture = f'seed-{index}'
+            root = self.qa / 'bench/runs' / revision / name / fixture / run
+            report = (root / 'reports' if host == 'linux' else root) / 'expedition-survival.test'
+            report.mkdir(parents=True)
+            trial = dict(host=host, fixture=fixture, report=str(report), outcome=outcome)
+            if host == 'linux':
+                trial.update(revision=revision, segment=name)
+            receipt = dict(revision=revision, run_id=run, hosts=[host], tick_rate=20,
+                           launcher_policy='rules', standing_backlog='world-exploration',
+                           finished_at=(AT + timedelta(days=days)).isoformat(),
+                           segments={name: {'k': 1, outcome: 1, 'runs': [trial]}})
+            write_json(self.qa / 'bench/results' / revision / f'{run}.json', dict(receipt, **edits))
+            return report
+
+        settled(1, 'pass')
+        settled(2, 'fail-bot')
+        settled(3, 'timeout', name='S1-stone')
+        settled(4, 'fail-harness')
+        settled(5, 'pass', 'mac')
+        settled(6, 'fail-mushroom', 'mac')
+        settled(7, 'pass', days=-7)
+        settled(8, 'pass', days=1)
+        settled(9, 'pass', observer_handoff=True)
+        settled(10, 'pass', standing_backlog='creative-scout')
+        settled(11, 'pass', name='held-out')
+        settled(12, 'pass', run_id='copied')
+        (settled(13, 'pass') / '.mushroom-private-benchmark').touch()
+        settled(14, 'pass').parent.joinpath('.mushroom-text-only').touch()
+        settled(15, 'pass', hosts=['mac'])
+        settled(16, 'pass', segments={})
+        settled(17, 'pass', launcher_policy='observer')
+        settled(18, 'pass', tick_rate=60)
+        settled(19, 'pass', name='S2-iron')
+        memo, _ = owner_memo(self.qa, at=AT)
+        first = memo.read_text()
+        self.assertIn('S0 unavailable', first)
+        self.assertIn('Mac exploration this week** S0 1/2 · 1 Mushroom failure', first)
+        self.assertIn('Linux exploration this week** S0 1/2 · S1 0/1 · 1 bot failure · 1 timeout · 1 harness failure excluded', first)
+        self.assertNotIn('No scored production failures', first)
+        self.assertIn('all builds', first)
+        self.assertLessEqual(len(first.splitlines()), 40)
+        settled(20, 'pass')
+        self.assertEqual(owner_memo(self.qa, at=AT)[0].read_text(), first)
+
     def test_one_screen_uses_scored_denominators_and_single_publication(self):
         first, receipt = owner_memo(self.qa, at=AT, publish=True)
         text = first.read_text()
