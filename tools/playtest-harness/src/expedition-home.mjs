@@ -1361,6 +1361,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
     const hazards = avoid ?? (await scoutHazards(action, player)).concat(scoutBears);
     if (hazards.length) {
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
+      // Iz60p2: run down a two-block ledge when the landing has a surveyed way out.
+      if (allowRetreatGap && !volume.stats?.unloadedChunks) {
+        routeFooting.allowTwoBlockDrop = true;
+        routeFooting.checkDropExit = true;
+      }
       // VhKwmu: after backing out of a dead end, take a safer turn before retracing the same escape.
       const turn = allowRetreatGap && recentScoutingReversal(visited);
       if (turn) {
@@ -8375,6 +8380,15 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       const laid = await placeBridgeFloor(action, floorAt).catch(() => null);
       if (!laid || laid.error || laid.ok === false || laid.placed === false) return null;
       placed.add(String(floorAt));
+    } else if (!climb && !failures && player.onGround && lean.some(Boolean)) {
+      // ysgm6J: step onto a lone block before cutting through it when both sides have jump clearance.
+      const at = ([x, y, z], height) => volume.cells.find(c => c.x === x && c.y === y + height && c.z === z)?.b;
+      const step = at(next, 0);
+      if ((hasDrySupport(step) || /:(?:crafting_table|furnace)$/.test(step))
+          && !at(here, 2) && !at(next, 1) && !at(next, 2)) {
+        next[1]++;
+        clear = [];
+      }
     }
     if (!pillar && clear.length) await cutTunnel(action, clear, placed);
     let moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });

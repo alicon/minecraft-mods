@@ -6979,6 +6979,33 @@ test('an unarmored scout runs away from a close skeleton along native dry waypoi
   assert.ok(stepped);
 });
 
+test('Iz60p2: flee down a dry ledge only when there is room to keep running', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const witch = { id: 41, type: 'minecraft:witch', distance: 13.5, hostile: true,
+    lineOfSight: true, pos: [65.5, 90, 29.71] };
+  const player = { position: { x: 65.5, y: 94, z: 42.35 }, onGround: true, health: 20, threats: [witch] };
+  const cells = [cell(65, 93, 42), cell(64, 94, 42), cell(65, 91, 43)];
+  const stats = { unloadedChunks: 0 };
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [witch] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells, stats };
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  const flee = () => retreatFromNearbyMob(action, player, [], new Set());
+  assert.equal(await flee(), true);
+  assert.deepEqual(walks.pop(), [64, 95, 42], 'stay on the ridge above a pit');
+  cells.push(cell(66, 91, 43), cell(67, 91, 43), cell(67, 92, 44), cell(67, 93, 45), cell(67, 93, 46));
+  assert.equal(await flee(), true);
+  assert.deepEqual(walks.pop(), [65, 92, 43], 'drop to the path that opens away from the witch');
+  stats.unloadedChunks = 1;
+  assert.equal(await flee(), true);
+  assert.deepEqual(walks.pop(), [64, 95, 42], 'no drop through a partial survey');
+});
+
 test('a wounded scout retreats from a witch before entering melee range', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const witch = { id: 42, type: 'minecraft:witch', distance: 11.4, hostile: true, pos: [11.9, 63, 0.5] };
@@ -22874,6 +22901,14 @@ test('0SlJb3: walk to flat ground when no surveyed spot on a mountain face takes
   assert.ok(result[0] >= 318, `bed placed on the shelf, got ${result}`);
 });
 
+test('a failed climb over the pit floor stays rejected one step away (GS11z5)', async () => {
+  const { timberScoutingRecovery } = await import('./expedition-home.mjs');
+  const trail = [[0, 117, -1], [-1, 117, -1], [-1, 117, 0], [-1, 117, 0],
+    [-1, 117, 1], [0, 117, 1], [-1, 117, 1], [-1, 117, 1]];
+  assert.deepEqual(timberScoutingRecovery(trail, undefined, 12)?.anchor, [-1, 127, 1]);
+  assert.equal(timberScoutingRecovery(trail, undefined, 12, new Set(['-1,127,0'])), null);
+});
+
 test('a scout pacing two cave tiles with no timber digs up toward the sky (56IV7p)', async () => {
   const { timberScoutingRecovery } = await import('./expedition-home.mjs');
   const a = [-4, 30, 2];
@@ -23046,10 +23081,24 @@ test('h1OU3j: abandon optional timber at a dangerous drop beside the bed', async
   assert.deepEqual(walks, [[163, 75, -682]]);
 });
 
-test('a failed climb over the pit floor stays rejected one step away (GS11z5)', async () => {
-  const { timberScoutingRecovery } = await import('./expedition-home.mjs');
-  const trail = [[0, 117, -1], [-1, 117, -1], [-1, 117, 0], [-1, 117, 0],
-    [-1, 117, 1], [0, 117, 1], [-1, 117, 1], [-1, 117, 1]];
-  assert.deepEqual(timberScoutingRecovery(trail, undefined, 12)?.anchor, [-1, 127, 1]);
-  assert.equal(timberScoutingRecovery(trail, undefined, 12, new Set(['-1,127,0'])), null);
+test('ysgm6J: step onto the camp table on the way to bed when the jump is clear', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  for (const ceiling of [false, true]) {
+    const cells = [{ x: -9, y: 70, z: -25, b: 'minecraft:dirt' },
+      { x: -9, y: 71, z: -25, b: 'minecraft:crafting_table' }];
+    if (ceiling) cells.push({ x: -9, y: 73, z: -24, b: 'minecraft:stone' });
+    const broken = [];
+    const steps = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, position: { x: -8.675, y: 71, z: -23.497 } };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'break_block') return broken.push(args.pos);
+      if (name === 'go_to') { steps.push(args.pos); return { arrived: true }; }
+      assert.fail(name);
+    };
+    await tunnelTowardCompanion(action, async () => ({ pos: [-6.5, 71, -26.5], distance: 3.71 }), 1);
+    assert.deepEqual(steps, [[-9, ceiling ? 71 : 72, -25]]);
+    assert.equal(broken.length > 0, ceiling);
+  }
 });
