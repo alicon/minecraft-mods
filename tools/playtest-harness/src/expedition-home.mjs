@@ -1501,12 +1501,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
   const previous = avoidReversal ?? visited.at(-2);
   const turnsBack = pos && previous && dryStepKey(center, pos) === dryStepKey(center, previous);
+  const distance = tile => Math.hypot(...tile.map((value, axis) => value - destination[axis]));
   // AA40uI: before doubling back on a pursuit, swim to a surveyed bank closer to the goal.
   if (turnsBack && destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
       && player.onGround && !player.inWater && player.air >= 270 && player.health >= 12 && player.food > 6
       && !isBedtime(player) && !scoutHazardPositions.length && !player.threats?.some(t => t.distance <= 12)
       && !volume.stats?.unloadedChunks) {
-    const distance = tile => Math.hypot(...tile.map((value, axis) => value - destination[axis]));
     const acceptBank = tile => distance(tile) < distance(center) && !visited.some(step => String(step) === String(tile));
     if (waterExitWaypoint(volume.cells, center, y + 6, { fromShore: true, toward: destination, acceptBank })?.waypoint) {
       return swimToDryGround(action, player, true, destination, { acceptBank });
@@ -1525,7 +1525,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   // J8zW0P: stepping back up to the ledge that just led us here repeats the same loop.
   const repeatingStep = pos && String(pos) === String(visited.at(-2)) && String(center) === String(visited.at(-3));
-  if (rejectedClimbs && (retracing || repeatingStep || (!pos && avoidReversal)) && !player.onFire && destination?.[1] > y + 1) {
+  // U5FcCv: try a supported stair before descending farther from an uphill goal.
+  const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
+  const dropsAway = pos && pos[1] < y && destination && distance(pos) > distance(center);
+  if (rejectedClimbs && !player.onFire && destination?.[1] > y + 1
+      && (returningToLedge || dropsAway)) {
     if (await cutScoutingFoothold(action, player, {
       // dgPjnn: clear safe headroom for the next uphill step before retracing the climb.
       anchor: destination, rejectedClimbs, approachSurvey: volume, allowCeiling: true,
@@ -1533,7 +1537,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
         destination[1] - player.position.y, destination[2] - player.position.z),
     })) return true;
     // n36L2I: if the wall resists the cut, build up before retracing the bank.
-    if (!avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
+    if (returningToLedge && !avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
   }
   if (!pos && requireStoneFace) return false;
   if (!pos && onCanopy && crossCanopy && await dropCanopy(player)) return true;

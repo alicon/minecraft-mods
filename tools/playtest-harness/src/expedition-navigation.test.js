@@ -25169,3 +25169,30 @@ test('O5iAtf skips an already attempted quarry drop across camp errands but walk
   }
   assert.deepEqual(walks, [1721, 2084]);
 });
+
+test('U5FcCv: cut a step toward the flock before dropping farther away', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 92.32, y: 91, z: 1.47 } };
+  const cells = [cell(92, 90, 1), cell(93, 91, 1, 'dirt'), cell(93, 92, 1, 'dirt'), cell(93, 93, 1),
+    ...Array.from({ length: 5 }, (_, i) => cell(92, 88, -i))];
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return player;
+      case 'look':
+        player.crosshair = { pos: args.at, block: args.at?.[1] === 93 ? 'minecraft:grass_block' : 'minecraft:dirt' };
+        return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, [93, 92, 1]);
+        player.position = { x: 93.5, y: 92, z: 1.5 };
+        return { arrived: true, position: Object.values(player.position), player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await stepOut(action, player, [[89, 88, 1], [92, 91, 1]], [123.7, 105, -13.45],
+    'elevation', new Set(), undefined, undefined, 90, { maxDrop: 3, checkDropExit: true, rejectedClimbs: new Set() }));
+  assert.deepEqual(cuts, [[93, 93, 1], [93, 92, 1]]);
+});
