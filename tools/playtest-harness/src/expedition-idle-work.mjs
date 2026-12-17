@@ -366,6 +366,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const b = blocks.get(String([x, ground, z])) ?? '';
       return hasDrySupport(b) && !naturalLog.test(b) && !b.endsWith('_leaves') ? ground + 1 : undefined;
     };
+    // Zxcb95: prefer the shortest walk per reachable log while gathering around camp.
+    const walkPerLog = visit => range(tileCenter(visit.stance), coords(pose)) / visit.targets.length;
     const visits = view.cells.filter(log => standingTree(log, view.cells, origin[1] + 8))
       .map(log => ({ log, foot: footing(log) }))
       .filter(({ log, foot }) => foot !== undefined && log.y - foot <= groundReach)
@@ -373,9 +375,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         .map(([dx, dz]) => ({ log, stance: [log.x + dx, foot, log.z + dz] })))
       .filter(({ stance }) => range(tileCenter(stance), anchor) <= supplyWalk)
       .map(visit => ({ ...visit, targets: reachableFrom(view.cells, visit) }))
-      // Stand where the most of the tree is in reach, then take the shorter walk.
-      .sort((a, b) => b.targets.length - a.targets.length
-        || range(tileCenter(a.stance), coords(pose)) - range(tileCenter(b.stance), coords(pose)));
+      .filter(visit => visit.targets.length > 0)
+      .sort((a, b) => walkPerLog(a) - walkPerLog(b));
     for (const visit of visits) {
       const legs = walkLegs(view.cells, origin, visit.stance);
       if (!legs || !walkLegs(view.cells, visit.stance, home)) continue;
@@ -436,7 +437,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (walked?.arrived) return true;
       const leaf = /blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/.exec(walked?.reason);
       if (!leaf) return false;
-      await action('break_block', { pos: leaf.slice(1).map(Number), maxTicks: 60 });
+      // lwKQdm: retry the same walk only after clearing the obstruction.
+      if (!(await action('break_block', { pos: leaf.slice(1).map(Number), maxTicks: 60 }))?.broken) return false;
     }
     return false;
   }

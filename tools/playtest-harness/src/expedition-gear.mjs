@@ -595,7 +595,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         || Number(second.margin) - Number(first.margin))
       .map(({ target }) => target);
   };
-  const walkStance = async (target, seatedPosition, canWalk = safeFooting) => {
+  const walkStance = async (target, seatedPosition, canWalk = safeFooting, canStop) => {
     const walked = [];
     const rejected = new Set();
     const volume = seatedPosition ? walkingArea(seatedPosition) : area;
@@ -609,7 +609,8 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       }
       if (!canWalk(current)) return false;
       const at = feet(current);
-      if (String(at) === String(target)) return true;
+      // WbUI4S: as soon as the dog is in reach on the walk back, release him before danger closes in.
+      if (String(at) === String(target) || await canStop?.(current)) return true;
       if (attempt === 4) return false;
       walked.push(at);
       const stayNear = seatedPosition && { pos: seatedPosition, distance: 5 };
@@ -662,16 +663,16 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   } finally {
     if (!exercisedRecall) {
       if (triedWalk) {
-        const canReleaseHere = async () => {
+        const canReleaseHere = async current => {
           const seated = await findDog();
-          return seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
+          return seated?.distance <= 3 && safeInteractionFooting(current ?? await action('observe'))
             && await visible(action, seated.id);
         };
         const seated = await findDog();
         // B8PVT0: a threat can interrupt practice while it is still safe to walk back for Mushroom.
         // zLmzzy: a walk back through leaves can fall short of the exact stance yet end beside him,
         // so look again from wherever it ended before giving up.
-        assert.ok(await canReleaseHere() || await walkStance(here, seated?.pos, safeInteractionFooting)
+        assert.ok(await walkStance(here, seated?.pos, safeInteractionFooting, canReleaseHere)
           || await canReleaseHere(), 'Could not find a safe stance to release Mushroom from stay');
       }
       await useEmptyHandOnCompanion(action, uuid);
