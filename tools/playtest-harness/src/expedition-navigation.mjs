@@ -629,9 +629,16 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
     const rim = CARDINAL.filter(([sx, sz]) => sx !== -dx || sz !== -dz)
       .map(([sx, sz]) => [tx + sx, y + 1, tz + sz]);
     if (rim.every(([rx, ry, rz]) => isShelterBlock(block([rx, ry - 1, rz])) && isShelterBlock(block([rx, ry, rz])))) {
-      const step = rim.find(([rx, ry, rz]) => canClear(block([rx, ry, rz])) && !exposesHazard([rx, ry, rz])
-        && gap(block([rx, ry + 1, rz])) && gap(block([rx, ry + 2, rz])));
-      if (step) exit.push({ landing: step, clear: [step] });
+      // iYADkA: open the whole doorway, including the head block, before walking back down.
+      const step = rim.flatMap(landing => {
+        const [rx, ry, rz] = landing;
+        if (!gap(block([rx, ry + 2, rz]))) return [];
+        const clear = [landing, [rx, ry + 1, rz]].filter(pos => !gap(block(pos)));
+        if (allowSand) clear.reverse();
+        if (clear.some((pos, index) => !canClear(block(pos)) || exposesHazard(pos, clear.slice(0, index)))) return [];
+        return [{ landing, clear }];
+      }).sort((a, b) => a.clear.length - b.clear.length)[0];
+      if (step) exit.push(step);
     }
     if (acceptExit && !acceptExit(exit)) continue;
     const plan = { dig, floor: [x, y - 3, z], cap: dig[0], exit };
