@@ -2493,6 +2493,10 @@ export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [5, 9, 5], format: 'json' });
+  // S1VApo: where there is soft ground, go around. Save hand-cut stone for bare cliffs.
+  if (detour.handCutBareRock && volume?.cells && !volume.cells.some(cell => DIGGABLE.test(cell.b))) {
+    detour = { ...detour, allowHandRock: true };
+  }
   const step = volume && !volume.stats?.unloadedChunks
     && uphillScoutingStep(volume.cells, here, detour.anchor, detour.rejectedClimbs, detour);
   if (!step || detour.landing && String(step.landing) !== String(detour.landing)) return false;

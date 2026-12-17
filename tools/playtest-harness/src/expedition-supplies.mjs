@@ -3363,6 +3363,15 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     undefined, undefined, undefined, rememberEscape);
   const rejectedAscents = new Set();
   const rejectedClimbs = new Set();
+  // s9TOKJ: a stalled climb and a stalled approach can face the same wall before we have a pick.
+  const cutTowardTimber = (player, climb) => {
+    if (climb.returning) return cutScoutingFoothold(action, player, climb);
+    const [tx, ty, tz] = climb.anchor;
+    const { x, y, z } = player.position;
+    return cutScoutingFoothold(action, player, {
+      ...climb, handCutBareRock: true, maxAnchorDistance: Math.hypot(tx - x, ty - y, tz - z),
+    });
+  };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const trunkRange = ([tx, , tz], { x, z }) => Math.hypot(tx + 0.5 - x, tz + 0.5 - z);
   const widerRadius = 32;
@@ -3574,10 +3583,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (target && !ascent) timberApproach.trail.push(here);
       if (target && !ascent && scoutApproachStalled(timberApproach.trail.slice(-8), target, positionAtStart.position)) {
         // bKsrh9, LxebC5: when pacing below a tree, cut a safe step closer even before finding wood.
-        if (!companion && target[1] > y && await cutScoutingFoothold(action, positionAtStart, {
-          anchor: target, allowCeiling: true, allowHandRock: true, rejectedClimbs,
-          maxAnchorDistance: Math.hypot(target[0] - x, target[1] - y, target[2] - z),
-        })) {
+        if (!companion && target[1] > y && await cutTowardTimber(positionAtStart,
+          { anchor: target, allowCeiling: true, rejectedClimbs })) {
           positionAtStart = await action('observe');
           continue;
         }
@@ -3634,7 +3641,6 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             continue;
           }
         }
-        // Leave hand-cut stone to the surveyed escape planner when no walkable route remains.
         ascent = { anchor: ascentAnchor, returning: Boolean(higherTrail), allowCeiling: true,
           abandonTarget: Boolean(higherTrail && target), height: y, stalled: 0, rejectedClimbs: new Set() };
         await narrate('Decision', higherTrail ? 'The timber scout keeps returning to the same low ground. Retrace the higher route.'
@@ -3642,13 +3648,13 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       }
       if (ascent) {
         ascent.stalled = y > ascent.height ? 0 : ascent.stalled + 1;
-        const climbed = ascent.stalled >= 3 && await cutScoutingFoothold(action, positionAtStart, ascent);
+        const climbed = ascent.stalled >= 3 && await cutTowardTimber(positionAtStart, ascent);
         // CVhfgC: return to open scouting when an uphill route retraces level ground without a foothold.
         const retraced = ascent.stalled >= 3 && recent.slice(0, -1).some(tile => String(tile) === String(here));
         if (!climbed && (retraced || !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected,
           undefined, lastRetreat, 90, { avoidNearbyMobs: true }))) {
           // cs4xNN: when neither walking nor cutting gets us up, try the blocks in hand.
-          const advanced = (!retraced && await cutScoutingFoothold(action, await action('observe'), ascent))
+          const advanced = (!retraced && await cutTowardTimber(await action('observe'), ascent))
             || await climbWithEarth(action, await action('observe'));
           if (!advanced && ascent.stalled >= 3) {
             // xBFx7v: before abandoning an uphill tree, check for a walkable bank closer to it.
