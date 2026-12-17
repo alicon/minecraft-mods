@@ -8818,6 +8818,17 @@ async function quarryStoneKit(playerAction, craft, camp,
     }
     if (makePickaxe) await craft(STONE_PICKAXE, 1);
     if (!count(materials, FURNACE)) await craft(FURNACE, 1);
+    // CfEoES: spend only the daylight kit's surplus on an axe for camp timber.
+    if (beforeNight && !carriedTool(materials, 'axe')
+        && count(materials, COBBLESTONE) >= cobblestoneNeeded(materials) + 3
+        && count(materials, 'minecraft:stick') >= (makePickaxe ? 4 : 2)) {
+      try {
+        await craft('minecraft:stone_axe', 1);
+      } catch (error) {
+        if (error.code !== 'ERR_ASSERTION') throw error;
+        console.warn('Skipped the camp axe:', error.message);
+      }
+    }
     await action('stop', { closeScreen: true });
     if (fieldTable || nearbyTable) await reportScouting?.('Crafted the stone kit on safe ground near the quarry.');
   });
