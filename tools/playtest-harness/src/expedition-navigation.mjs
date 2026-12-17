@@ -196,6 +196,8 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           // Wi7ss9: before leaving shore to explore, check for a walk inland. A tiny island can still rescue a swimmer.
           if (dryWaypoint(cells, landing, [], undefined, 'surface', undefined, undefined, undefined,
             {
+              // A9tnqS: explore banks with a walk into the open. A swimmer can still take cover.
+              avoidOverheadCover: fromShore,
               minimumRange: fromShore ? 3 : 0,
               // kMaSi6: an exploratory walk should reach inland, not just the opposite waterline.
               acceptEndpoint: fromShore ? ([ax, ay, az]) => !CARDINAL.some(([dx, dz]) =>
