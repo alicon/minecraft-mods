@@ -1162,7 +1162,7 @@ export function saferHazardStep(hazards, from, to) {
 
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, maxDrop = allowTwoBlockDrop ? 2 : 1, avoidOverheadCover = false, avoidCanopy = false,
-      stayNear, longDryRoute = false, preferInland = false,
+      stayNear, longDryRoute = false, preferInland = false, checkBranches = false,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
       stayOutsideHazards = false, smoothFrom,
       searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
@@ -1435,8 +1435,12 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty <= y - 2 && !gap(block(tx, y, tz)))
             || (ty === y - 3 && (!gap(block(tx, y - 1, tz))
               || knownAir && (!knownAir.has(String([tx, y, tz])) || !knownAir.has(String([tx, y - 1, tz])))))) continue;
-        // When harvesting timber, keep the stable log underfoot until we can trust the next branch.
-        if (LEAVES.test(support) && WOOD.test(block(x, y - 1, z)) && !attachedLeaf(block, tx, ty - 1, tz)) continue;
+        // VoCE8T: level leaves touch. A higher or lower branch needs its own link to wood.
+        if (LEAVES.test(support)) {
+          const from = block(x, y - 1, z);
+          const changingBranch = checkBranches && ty !== y && LEAVES.test(from);
+          if ((WOOD.test(from) || changingBranch) && !attachedLeaf(block, tx, ty - 1, tz)) continue;
+        }
         if (checkDropExit && ty <= y - 2 && !hasDropExit(step)) continue;
         const covered = avoidOverheadCover && hasOverheadCover(tx, ty, tz);
         if (covered && !leavingCover) continue;
