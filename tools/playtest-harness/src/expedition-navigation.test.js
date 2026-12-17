@@ -21531,6 +21531,25 @@ for (const { title, beforeNight } of [
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 
+test('CfEoES: use surplus stone for an axe before leaving the camp workbench', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const camp = { table: [16, 70, 215], bed: [15, 70, 217] };
+  const crafts = [];
+  const action = async name => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5900,
+      position: { x: 15.5, y: 70, z: 215.5 } };
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:cobblestone', count: 8 }, { id: 'minecraft:stick', count: 9 },
+      { id: 'minecraft:furnace', count: 1 },
+    ] };
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    if (name === 'stop' || name === 'go_to') return {};
+    assert.fail(name);
+  };
+  await earnStoneKit(action, async item => crafts.push(item), camp, { beforeNight: true });
+  assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:stone_axe']);
+});
+
 test('7aYcYp: use the workbench visible above the bed from the far side of the quarry', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const table = [-85, 68, 239], bed = [-87, 67, 237];
