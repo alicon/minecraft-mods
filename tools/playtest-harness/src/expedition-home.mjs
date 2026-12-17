@@ -1893,6 +1893,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let allowRetreatGap;
   // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
   const threats = [...(player.threats ?? [])].sort((a, b) => Number(isCloseCreeper(b)) - Number(isCloseCreeper(a)));
+  const fled = fledArchers.get(visited) ?? new Set();
+  // JaD80V: losing sight behind a ridge does not finish a retreat from the same archer.
+  for (const id of fled) {
+    if (!threats.some(t => t.id === id && t.distance <= EXTENDED_RETREAT_DISTANCE)) fled.delete(id);
+  }
   for (const threat of threats) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = isRangedThreat(threat);
@@ -1902,7 +1907,8 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const woundedUnderFire = ranged && wounded;
     // rq48Lm: leave an exposed ranged threat before the first hit. Arrow cover only applies to archers.
     const archer = ARCHER.test(threat.type);
-    const exposed = ranged && threat.lineOfSight === true && !(archer && player.offhand?.id === SHIELD);
+    const exposed = ranged && (threat.lineOfSight === true || archer && fled.has(threat.id))
+      && !(archer && player.offhand?.id === SHIELD);
     const rangedWarning = exposed ? Math.max(warningDistance, EXTENDED_RETREAT_DISTANCE) : warningDistance;
     const normalWarning = archer ? skeletonWarning ?? rangedWarning : rangedWarning;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
@@ -1935,15 +1941,12 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
       && ARCHER.test(danger.type) && threats[0].lineOfSight && danger.distance <= CLOSE_ARCHER_RANGE
       && await engageCloseThreat(action, player, danger, { archer: true })) return true;
   // xmmjU1: running from the nearest zombie also counts as fleeing every archer with a clear shot.
-  if (wounded) {
-    const fled = fledArchers.get(visited) ?? new Set();
-    if (exposedToRangedThreat && ARCHER.test(danger.type) && fled.has(danger.id)
-        && threats.every(threat => threat.distance > 5) && await wallOffArcher(action, player, danger)) return true;
-    for (const threat of threats) {
-      if (threat.lineOfSight && ARCHER.test(threat.type)) fled.add(threat.id);
-    }
-    if (fled.size) fledArchers.set(visited, fled);
+  if (exposedToRangedThreat && ARCHER.test(danger.type) && fled.has(danger.id)
+      && threats.every(threat => threat.distance > 5) && await wallOffArcher(action, player, danger)) return true;
+  for (const threat of threats) {
+    if (threat.lineOfSight && ARCHER.test(threat.type)) fled.add(threat.id);
   }
+  if (fled.size) fledArchers.set(visited, fled);
   const here = feet(player);
   // ei9Zqh: a pursuer just off the path shouldn't turn a straight escape into a diagonal.
   const dx = player.position.x - danger.pos[0];
@@ -1974,7 +1977,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     // NGKY9G: drop the escape bearing if it would leave us closer to another threat.
     const bearing = !stalled && saferHazardStep(hazards, blockCenter(here), blockCenter(away)) ? away : undefined;
     // z794Xz: when the wall breaks sight, use that cover to dig before stepping back into the same archer's view.
-    const underFire = exposedToRangedThreat || (wounded && fledArchers.get(visited)?.has(danger.id));
+    const underFire = exposedToRangedThreat || (wounded && fled.has(danger.id));
     const preferShelter = underFire && allowRetreatGap && threats.every(t => t.distance > 7);
     const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, gaps,
       pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, preferShelter, onBlocked: reason => {
