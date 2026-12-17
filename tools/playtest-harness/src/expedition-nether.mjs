@@ -1128,19 +1128,20 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
   const { autoDefend, chargeRanged } = await action('set_reflexes');
   await action('set_reflexes', { autoDefend: false, chargeRanged: false });
   // Keep both crossings focused, but let the separate Nether objective choose its own scents.
-  const exit = await withScentTargets([], async () => {
+  const { exit, returnAt } = await withScentTargets([], async () => {
     if (entrance) await walk(action, entrance);
     await withCompanion(action, NETHER, uuid);
     const frame = await waitForPortalLanding(action, NETHER, 'Could not find the return portal with a dry landing');
     await walkToPortalLanding(action, frame.landing);
     const { gameTime } = await action('observe');
-    await waitFor(action, player => player.dimension === NETHER && player.gameTime >= gameTime + 320,
-      'The Nether portal cooldown did not clear on dry ground');
-    return frame;
+    // GL6RKj: the cooldown limits re-entry. Start scouting instead of waiting in the open.
+    return { exit: frame, returnAt: gameTime + 320 };
   });
   if (workInNether) await workInNether(exit);
   await withScentTargets([], async () => {
     if (workInNether) await walkToPortalLanding(action, exit.landing);
+    await waitFor(action, player => player.dimension === NETHER && player.gameTime >= returnAt,
+      'The Nether portal cooldown did not clear on dry ground');
     // A lavafall can reach the dog during cooldown even when the arrival survey was dry (#891).
     const bank = await action('get_blocks', { center: exit.opening, size: [9, 7, 9], format: 'json' });
     if (!bank?.cells?.length || bank.stats?.unloadedChunks) throw new Error('Unobserved portal return corridor');

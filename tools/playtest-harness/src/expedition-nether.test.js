@@ -1215,6 +1215,8 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     const settled = { x: 0.5, y: 0, z: 3.5 };
     let position = settled;
     let recoveredFromOvershoot = false;
+    let landedAt;
+    let worked = false;
     let crossedHome = false;
     let settledAtHome = false;
     let reunionChecks = 0;
@@ -1222,7 +1224,7 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     const action = async (name, args) => {
       switch (name) {
         case 'observe':
-          gameTime += 400;
+          gameTime += dimension === NETHER && !worked ? 20 : 400;
           return { inWorld: true, onGround: true, health: 20, dimension, gameTime, position };
         case 'get_entities': {
           const distance = settledAtHome && ++reunionChecks === 1 ? 9.83 : 2;
@@ -1247,11 +1249,14 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
           if (String(args.pos) === String(opening)) {
             assert.ok(recoveredFromOvershoot);
             assert.deepEqual(reflexes, { autoDefend: false, chargeRanged: false });
+            if (dimension === NETHER) assert.ok(gameTime >= landedAt + 320, 'Wait before using the portal again');
             dimension = dimension === OVERWORLD ? NETHER : OVERWORLD;
             crossedHome = dimension === OVERWORLD;
             if (crossedHome) position = { x: 0.5, y: 0, z: 0.5 };
           } else if (!recoveredFromOvershoot) {
             position = { x: 0.5, y: 0, z: 4.22 };
+          } else if (dimension === NETHER) {
+            landedAt ??= gameTime;
           } else if (crossedHome) {
             assert.deepEqual([args.pos[0], args.pos[1], Math.abs(args.pos[2])], landing);
             position = { x: 0.5, y: 0, z: args.pos[2] + 0.5 };
@@ -1264,6 +1269,9 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     const trip = netherRoundTrip(action, 'mushroom', () => assert.fail('The portal is lit'), async () => ({ frame }),
       OVERWORLD, async () => {
         assert.deepEqual(reflexes, { autoDefend: false, chargeRanged: false });
+        // GL6RKj: two ghast shots knocked a waiting player into lava before the cooldown expired.
+        assert.ok(gameTime - landedAt < 80, 'Start scouting as soon as the landing is safe');
+        worked = true;
         if (interrupted) throw retreat;
       });
     if (interrupted) await assert.rejects(trip, error => error === retreat);
