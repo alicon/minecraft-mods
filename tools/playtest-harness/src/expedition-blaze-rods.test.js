@@ -615,8 +615,13 @@ test('JUibPu: put the meal away and ready a sword before scouting past a hoglin'
 test('VQ94dt: shoot back from solid ground before walking into the archer on the slope', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };
-  for (const [threats, clear, expected] of [
+  for (const [threats, clear, expected, shield, blocks = 0] of [
     [[archer], true, 1],
+    // vbcdyL: the shield was in the hotbar as both skeletons fired back.
+    [[archer], true, 1, 3, 1],
+    [[archer], true, 1, 40, 1],
+    [[{ ...archer, distance: 4 }], true, 1, 3],
+    [[archer], false, 0, 3],
     [[{ ...archer, type: 'minecraft:ghast' }], true, 2],
     [[archer], false, 0],
     [[archer, { type: 'minecraft:piglin', distance: 2 }], true, 0],
@@ -624,6 +629,8 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     [[{ ...archer, distance: 2.7 }], true, 0],
   ]) {
     const slots = ['iron_sword', 'bow', 'arrow'].map((id, slot) => ({ id: 'minecraft:' + id, count: 1, slot }));
+    if (shield !== undefined) slots.push({ id: 'minecraft:shield', slot: shield, count: 1, maxDamage: 336 });
+    let guards = 0;
     let selectedSlot = 0;
     let shots = 0;
     const walking = new Error('resumed scouting');
@@ -644,6 +651,13 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
         assert.equal(args.entityId, archer.id);
         return { ok: clear, status: clear ? 'ok' : 'blocked' };
       }
+      if (name === 'use_item' && args.entityId === undefined) {
+        assert.equal(shots, 1);
+        assert.equal(selectedSlot, shield === 40 ? 0 : shield);
+        assert.ok(args.ticks > 5 && args.ticks <= 20);
+        guards++;
+        return { completed: true };
+      }
       if (name === 'use_item') {
         assert.equal(args.entityId, archer.id);
         assert.equal(selectedSlot, 1);
@@ -657,6 +671,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     };
     await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === walking);
     assert.equal(shots, expected);
+    assert.equal(guards, blocks);
     assert.equal(selectedSlot, 0);
   }
 });
