@@ -13085,6 +13085,30 @@ test('the quarry exit wakes the original dog when a settled stair brings him int
   assert.deepEqual(climbed, [...route].reverse());
 });
 
+test('A7jBKb: climb a surveyed flight one stair at a time after a drop warning', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const bottom = [-65, 74, -225], middle = [-65, 75, -224], exit = [-65, 76, -223];
+  const cells = [cell(-65, 73, -225, 'stone'), cell(-65, 74, -224, 'stone'), cell(-65, 75, -223, 'stone'),
+    cell(-65, 77, -225, 'dirt'), cell(-65, 78, -224, 'grass_block'), cell(-65, 73, -226, 'stone')];
+  let current = bottom;
+  const walked = [];
+  const action = async (name, args) => {
+    const [x, y, z] = current;
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      walked.push(args.pos);
+      if (args.pos[1] > y + 1) return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+      current = args.pos;
+      return { arrived: true, position: [x + 0.5, current[1], current[2] + 0.5] };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await climbQuarry(action, exit));
+  assert.deepEqual(walked, [exit, middle, exit]);
+});
+
 test('quarry exit follows the full dry detour around a blocked stair face', async () => {
   const { climbQuarry } = await import('./expedition-home.mjs');
   const shelf = [-60, 65, 58];
