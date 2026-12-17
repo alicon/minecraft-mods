@@ -5982,8 +5982,13 @@ export async function adoptAtNight(action, camp, craft,
       idleJobs.add('quarry-kit');
       const stock = await action('get_inventory');
       // qY1OyJ: a stone pick can also wear out away from the camp workbench.
-      if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && quarryCraftingSupplies(stock).planksNeeded
-          && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) continue;
+      const { planksNeeded, needsSticks } = quarryCraftingSupplies(stock);
+      if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && planksNeeded
+          && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) {
+        // a9mW3M: reconsider tool upgrades when we make more sticks.
+        if (needsSticks) idleJobs.delete('camp-upgrade');
+        continue;
+      }
     }
     if (canUseBed) {
       // Return to the placed bed while the route is still dry and light (xnuGEQ).

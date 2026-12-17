@@ -2960,3 +2960,35 @@ test('5tjz8X: leave surplus birch standing at dusk and clear the bedside instead
     due: 12_542, tried: new Set(['look', 'sapling']), leash: 5 });
   assert.equal(job?.job, 'clear-grass');
 });
+
+test('a9mW3M: use replenished sticks for an axe after making a sword before bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [50, 64, 30], door: [48, 64, 31], table: [49, 64, 30] };
+  const stock = { cobblestone: 50, oak_log: 16, oak_planks: 1, crafting_table: 1,
+    wooden_sword: 1, wooden_pickaxe: 1, stick: 2 };
+  const crafts = [];
+  const action = async name => {
+    if (name === 'observe') return pose(8846, { timeOfDay: 8846, food: 17,
+      position: { x: 50.42, y: 64, z: 31.48 }, crosshair: { pos: camp.table } });
+    if (name === 'get_inventory') return { slots: Object.entries(stock).map(([item, count]) => ({
+      id: 'minecraft:' + item, count, ...(item === 'stone_sword' && { damage: 0, maxDamage: 131 }),
+    })) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [{ x: 49, y: 64, z: 30, b: 'minecraft:crafting_table' }] };
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    assert.fail(name);
+  };
+  const done = new Error('Waiting for bedtime');
+  action.idlePulse = async () => { throw done; };
+  await assert.rejects(adoptAtNight(action, camp, async (id, count) => {
+    const item = id.slice(10);
+    crafts.push(item);
+    if (item === 'stone_sword') {
+      stock.cobblestone -= 2;
+      stock.stick--;
+    }
+    stock[item] = (stock[item] ?? 0) + count;
+  }, { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['stone_sword', 'oak_planks', 'stick', 'stone_axe']);
+});
