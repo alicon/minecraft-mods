@@ -615,7 +615,12 @@ test('JUibPu: put the meal away and ready a sword before scouting past a hoglin'
 test('VQ94dt: shoot back from solid ground before walking into the archer on the slope', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };
-  for (const [threats, clear, expected, shield, blocks = 0] of [
+  const distant = { id: archer.id, type: 'minecraft:ghast', distance: 20.2, health: 10 };
+  for (const [threats, clear, expected, shield, blocks = 0, beyond] of [
+    // 7BPtry: fireballs reached the landing from beyond the nearby threat list.
+    [[], true, 1, undefined, 0, distant],
+    [[], false, 0, undefined, 0, distant],
+    [[{ type: 'minecraft:hoglin', distance: 2 }], true, 0, undefined, 0, distant],
     [[archer], true, 1],
     // vbcdyL: the shield was in the hotbar as both skeletons fired back.
     [[archer], true, 1, 3, 1],
@@ -638,6 +643,9 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
       if (name === 'scan_blocks') return { matches: [] };
       if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, threats,
         position: { x: 65.7, y: 34.875, z: -6.8 }, gameTime: 820 };
+      if (name === 'get_entities' && args.type === 'minecraft:ghast') {
+        return { entities: beyond && beyond.distance <= args.radius ? [beyond] : [] };
+      }
       if (name === 'get_entities') return { entities: [
         { uuid: original, health: 9.2, distance: 1.8, pos: [65.56, 34.88, -5.03] },
       ] };
