@@ -2014,3 +2014,37 @@ test('DoCzZO: take the clear birch instead of jumping into leaves for a taller o
   assert.equal(work?.block, 'minecraft:birch_log');
   assert.equal(work.logs, 5);
 });
+
+test('fOqBUe: harvest a sapling that grows after the camp tree search ran out', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(7028, { position: { x: -56.647, y: 111, z: 91.5 } });
+  const tried = new Set(['look', 'no-tree', 'coal', 'stone']);
+  const sapling = { slot: 4, id: 'minecraft:oak_sapling', count: 1 };
+  const cells = [-60, -59].map(x => ({ x, y: 111, z: 92, b: 'minecraft:white_bed' }));
+  for (let x = -56; x >= -58; x--) {
+    for (let z = 92; z <= 94; z++) cells.push({ x, y: z < 94 ? 110 : 109, z, b: 'minecraft:grass_block' });
+  }
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [sapling], selectedSlot: 4 };
+    if (name === 'select_slot') return { mainHand: sapling };
+    if (name === 'place_block') {
+      assert.deepEqual(args.pos, [-56, 110, 94]);
+      return { blockAtPos: sapling.id };
+    }
+    if (name === 'go_to') return { arrived: true };
+    if (name === 'look') aimed = args.at;
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'break_block') return { broken: true };
+  };
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', tried,
+    anchor: [-58.5, 111, 92.5], leash: 5, due: 12542 });
+  assert.equal((await pulse())?.planted, true);
+  player.gameTime = 8113;
+  player.position = { x: -57.485, y: 111, z: 92.464 };
+  for (let y = 110; y <= 115; y++) cells.push({ x: -56, y, z: 94, b: 'minecraft:oak_log' });
+  cells.push({ x: -56, y: 116, z: 94, b: 'minecraft:oak_leaves' });
+  assert.equal((await pulse())?.job, 'gather-wood');
+});
