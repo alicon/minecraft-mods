@@ -241,6 +241,16 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? upstream ?? null };
 }
 
+// 4XczcT: when boxed in, cut one dirt lip only if it exposes a solid step with headroom.
+export function waterlineStep(cells, [x, , z], surface, skipEdge) {
+  return cells.find(({ x: a, y, z: b, b: block }) => {
+    if (y !== surface + 1 || Math.abs(a - x) + Math.abs(b - z) !== 1
+        || !/^minecraft:(dirt|grass_block)$/.test(block) || skipEdge(x, z, a, b)) return false;
+    const at = height => cells.find(t => t.x === a && t.y === height && t.z === b)?.b;
+    return hasDrySupport(at(surface)) && gap(at(y + 1));
+  });
+}
+
 // 7avQtN: stranded in a flooded tree, step onto a branch with room to walk on.
 export function waterlineBranch(cells, [x, , z], surface, skipEdge) {
   let blocked;

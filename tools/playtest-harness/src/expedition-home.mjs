@@ -13,7 +13,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
   dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  hazardClearance, saferHazardStep, scoutingDescent, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch,
+  hazardClearance, saferHazardStep, scoutingDescent, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -2748,7 +2748,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   const stalledStrokes = new Map();
-  let clearedBranch = false;
+  let clearedStep = false;
   const edge = (x, z, nextX, nextZ) => String([x, z, nextX, nextZ]);
   const skipEdge = (...positions) => (stalledStrokes.get(edge(...positions)) ?? 0) >= 2;
   let bank;
@@ -2818,16 +2818,18 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
           route = chart?.waypoint || crossing ? chart ?? route : plan(widerCells) ?? route;
         }
       }
-      if (player.inWater && cells && route && !route.waypoint && !toward && !leaveShelf && !acceptBank
+      if (player.inWater && cells && route && !route.waypoint && !leaveShelf && !acceptBank
           && !Number.isFinite(openWaterYaw) && player.air >= 270 && player.position.y >= route.surface - 0.6
           && !player.threats?.some(t => t.distance <= 12)) {
-        const branch = waterlineBranch(cells, center, route.surface, skipEdge);
-        if (branch?.clear && !clearedBranch) {
-          const { x, y, z, b } = branch.clear;
+        const branch = !toward && waterlineBranch(cells, center, route.surface, skipEdge);
+        const clear = !clearedStep && !branch?.waypoint
+          && (branch?.clear ?? waterlineStep(cells, center, route.surface, skipEdge));
+        if (clear) {
+          const { x, y, z, b } = clear;
           // IoX86o: bobbing can drop the crosshair onto the support. Surface and aim again.
           const cut = await breakVisible(action, [x, y, z], undefined, { expectedBlock: b });
           if (cut?.broken) {
-            clearedBranch = true;
+            clearedStep = true;
             player = await action('observe');
             continue;
           }
