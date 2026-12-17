@@ -458,7 +458,7 @@ function pickupRidgeStep(volume, here, targets, rejected, remaining) {
   return { step, cap };
 }
 
-export async function collectLivestockDrop(action, drop, canContinue, maxTicks,
+export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
     { safeToCollect = player => player.health >= 8, solo = false } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -632,7 +632,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       for (const drop of drops.entities.filter(drop => dropMatches(drop.item?.id))) {
         if (paired && !await canContinue()) return false;
         if (livestock) {
-          await collectLivestockDrop(action, drop, canContinue, paired ? 22 : 65, { solo: !paired });
+          await collectItemOnFoot(action, drop, canContinue, paired ? 22 : 65, { solo: !paired });
         } else {
           await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: paired ? 22 : 65 });
         }
@@ -3859,6 +3859,14 @@ async function headroomLeaf(action, result, triedLeaves, drop) {
   return null;
 }
 
+export async function collectLooseLogs(action) {
+  const loose = await action('get_entities', { type: 'item', radius: 6 });
+  for (const entity of loose?.entities.filter(item => WOOD_LOGS.includes(item.item?.id.replace(/^minecraft:/, ''))) ?? []) {
+    // wHXK4d: a dropped log can be on a different tree across a canopy gap.
+    await collectItemOnFoot(action, entity, undefined, 40, { solo: true });
+  }
+}
+
 export async function collectDroppedLog(action, log, maxTicks = 55) {
   const approach = { entityId: log.id, stopDistance: 0.3, maxTicks };
   const triedLeaves = new Set();
@@ -4620,7 +4628,7 @@ async function gatherDaylightFood(action, attempted = new Set()) {
       && Math.hypot(...entity.pos.map((axis, index) => axis - origin[index])) <= 5);
     if (item) {
       attempted.add(item.id);
-      await collectLivestockDrop(action, item, undefined, 22, { safeToCollect: nearAndSafe });
+      await collectItemOnFoot(action, item, undefined, 22, { safeToCollect: nearAndSafe });
     } else if (!await forageBlocks(action, player, [], new Set(), attempted, {
       stayNearby: async () => nearAndSafe(await action('observe')), safeToHarvest: nearAndSafe,
     })) break;
