@@ -574,26 +574,32 @@ function dugoutBlock(id) {
   return id === 'minecraft:mud' || quarryBlock(id);
 }
 
-export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
+export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
-  const canClear = id => dugoutBlock(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow';
-  // j6UpN2: a falling wall block can shield the shaft if the solid block directly below it stays in place.
-  const wallStaysSolid = (wx, wy, wz) => {
-    const id = block([wx, wy, wz]) ?? '';
-    return isShelterBlock(id)
-      || (/^minecraft:(?:sand|red_sand|gravel)$/.test(id)
-        && isShelterBlock(block([wx, wy - 1, wz])));
+  // ahncgQ: follow sand down to a solid base. Unknown ground, gaps and liquids stop the column.
+  const sand = id => allowSand && /^minecraft:(?:red_)?sand$/.test(id);
+  const supported = ([bx, by, bz]) => {
+    while (sand(block([bx, by, bz]))) by--;
+    return isShelterBlock(block([bx, by, bz]));
   };
+  const canClear = id => dugoutBlock(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow' || sand(id);
+  // j6UpN2: a falling wall block can shield the shaft if the solid block directly below it stays in place.
+  const wallStaysSolid = (wx, wy, wz) => supported([wx, wy, wz])
+    || (/^minecraft:(?:sand|red_sand|gravel)$/.test(block([wx, wy, wz])) && isShelterBlock(block([wx, wy - 1, wz])));
   const dig = [1, 2, 3].map(depth => [x, y - depth, z]);
   if (!dig.every(pos => canClear(block(pos)))
-      || !isShelterBlock(block([x, y - 4, z]))
+      || !supported([x, y - 4, z])
       || !CARDINAL.every(([dx, dz]) => dig.every(([, height]) => wallStaysSolid(x + dx, height, z + dz)))) return null;
 
   const opened = new Set(dig.map(String));
   const exposedNeighbors = [[0, 0, 0], [0, 1, 0], ...CARDINAL.map(([dx, dz]) => [dx, 0, dz])];
-  const exposesHazard = ([bx, by, bz]) => exposedNeighbors
-    .some(([ox, oy, oz]) => isQuarryHazard(block([bx + ox, by + oy, bz + oz])));
+  const exposesHazard = ([bx, by, bz], cleared = []) => exposedNeighbors.some(([ox, oy, oz]) => {
+    const pos = [bx + ox, by + oy, bz + oz];
+    const id = block(pos);
+    if (!sand(id)) return isQuarryHazard(id);
+    return oy ? !cleared.some(cut => String(cut) === String(pos)) : !supported(pos);
+  });
   let coveredExit;
   for (const [dx, dz] of CARDINAL) {
     const exit = [];
@@ -605,10 +611,12 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
       const footprint = [[lx, ly - 1, lz], [previous[0], ly + 1, previous[2]], landing, [lx, ly + 1, lz]];
       // k7v0Rh: leave room to jump from the last stair onto the surrounding ground.
       if (step === 3) footprint.push([lx, ly + 2, lz]);
-      if (!isShelterBlock(block(footprint[0]))
+      if (!supported(footprint[0])
           || footprint.slice(1).some(pos => !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));
-      if (clear.some(exposesHazard)) break;
+      // Remove upper sand before its support. Never leave a falling block above an opened step.
+      if (allowSand) clear.sort((a, b) => b[1] - a[1]);
+      if (clear.some((pos, index) => exposesHazard(pos, clear.slice(0, index)))) break;
       exit.push({ landing, clear });
       previous = landing;
     }

@@ -7547,6 +7547,8 @@ export async function shelterUnderRangedFire(action, player, {
       break;
     }
   }
+  // ahncgQ: in open desert, use supported sand only after looking for a firmer site.
+  if (!plan && waitThroughNight) plan = planEmergencyDugout(volume.cells, here, undefined, { allowSand: true });
   if (!plan) return false;
   const stock = await action('get_inventory');
   const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)
