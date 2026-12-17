@@ -611,3 +611,52 @@ test('JUibPu: put the meal away and ready a sword before scouting past a hoglin'
     assert.deepEqual(changes, sword && selectedSlot !== 3 ? [3] : []);
   }
 });
+
+test('VQ94dt: shoot back from solid ground before walking into the archer on the slope', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };
+  for (const [threats, clear, expected] of [
+    [[archer], true, 1],
+    [[{ ...archer, type: 'minecraft:ghast' }], true, 2],
+    [[archer], false, 0],
+    [[archer, { type: 'minecraft:piglin', distance: 2 }], true, 0],
+    [[{ ...archer, lineOfSight: false }], true, 0],
+    [[{ ...archer, distance: 2.7 }], true, 0],
+  ]) {
+    const slots = ['iron_sword', 'bow', 'arrow'].map((id, slot) => ({ id: 'minecraft:' + id, count: 1, slot }));
+    let selectedSlot = 0;
+    let shots = 0;
+    const walking = new Error('resumed scouting');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, threats,
+        position: { x: 65.7, y: 34.875, z: -6.8 }, gameTime: 820 };
+      if (name === 'get_entities') return { entities: [
+        { uuid: original, health: 9.2, distance: 1.8, pos: [65.56, 34.88, -5.03] },
+      ] };
+      if (name === 'get_inventory') return { slots, selectedSlot };
+      if (name === 'select_slot') {
+        selectedSlot = args.slot;
+        return { mainHand: slots[selectedSlot] };
+      }
+      if (name === 'can_reach') {
+        assert.equal(args.suggest, false);
+        assert.equal(args.entityId, archer.id);
+        return { ok: clear, status: clear ? 'ok' : 'blocked' };
+      }
+      if (name === 'use_item') {
+        assert.equal(args.entityId, archer.id);
+        assert.equal(selectedSlot, 1);
+        shots++;
+        assert.ok(shots <= expected, 'do not empty the quiver when a shot misses');
+        if (shots === 1 && expected === 2) threats[0] = { ...threats[0], health: 5 };
+        return { completed: true };
+      }
+      if (name === 'get_blocks') throw walking;
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === walking);
+    assert.equal(shots, expected);
+    assert.equal(selectedSlot, 0);
+  }
+});
