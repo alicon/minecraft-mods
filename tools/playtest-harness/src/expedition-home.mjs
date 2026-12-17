@@ -7314,8 +7314,10 @@ export async function shelterUnderRangedFire(action, player, {
     const [x, y, z] = here;
     const distance = ([x, y, z], threat) => Math.hypot(x - threat.pos[0], y - threat.pos[1], z - threat.pos[2]);
     const from = [player.position.x, player.position.y, player.position.z];
-    const stances = [1, 2, 3].flatMap(length => [[x - length, y, z], [x + length, y, z],
-      [x, y, z - length], [x, y, z + length]]);
+    // iapHIE: the nearest firm ground can be one step above or below the sand.
+    const stances = [y, y + 1, y - 1].flatMap(h => [1, 2, 3].flatMap(length => [
+      [x - length, h, z], [x + length, h, z], [x, h, z - length], [x, h, z + length],
+    ]));
     for (const next of stances) {
       const step = [x + Math.sign(next[0] - x) + 0.5, y, z + Math.sign(next[2] - z) + 0.5];
       const candidate = planEmergencyDugout(volume.cells, next);
