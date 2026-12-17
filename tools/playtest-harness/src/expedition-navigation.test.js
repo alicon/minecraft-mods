@@ -23215,3 +23215,35 @@ test('ysgm6J: step onto the camp table on the way to bed when the jump is clear'
     assert.equal(broken.length > 0, ceiling);
   }
 });
+
+test('a mining pickup waits for touchdown before rechecking a closer drop (NLoX4f)', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [-29, 63, 47];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const drop = { id: 307, pos: [-28.55, 63.19, 47.52], item: { id: 'minecraft:raw_iron', count: 1 } };
+  let walks = 0;
+  let landingSamples = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const airborne = walks > 0 && ++landingSamples === 1;
+        return { inWorld: true, health: 20, onGround: !airborne,
+          position: walks ? { x: -29.3, y: airborne ? 63.1213 : 63, z: 48.15 } : { x: -29.49, y: 63, z: 44.49 },
+          crosshair: { pos: ore, block: 'minecraft:iron_ore' } };
+      }
+      case 'get_blocks': return { cells: [cell(...ore, 'iron_ore')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { ...drop.item, count: walks === 2 ? 3 : 2 }] };
+      case 'look': return {};
+      case 'break_block': return { broken: true };
+      case 'get_entities': return { entities: [{ ...drop, distance: walks ? 1.68 : 3.18 }] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        if (++walks === 1) return { arrived: false, reason: 'timed out 1.68 blocks away',
+          position: [-29.3, 64.18, 48.12], player: { onGround: false } };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [-33, 63, 55], new Set(),
+    new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron'])), true);
+});
