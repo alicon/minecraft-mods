@@ -26,34 +26,39 @@ export async function mineScentDigCue(action, dog, { maxDistance = 6.5, noticedS
   const head = [x, y + 1, z];
   // snAcS7: keep the low block in place until the last falling block has landed and been cleared.
   // Mushroom can walk into the gap before the gravel does.
+  let expectLanding = false;
   for (let layer = 0; layer < 12; layer++) {
-    const blocks = await surveyWall(action, spot, layer > 0);
+    const blocks = await surveyWall(action, spot, layer > 0, expectLanding);
     if (!blocks) return false;
     const targets = [head, spot].filter(pos => {
       const id = blocks.get(String(pos));
       return id && !AIR.test(id);
     });
-    if (!targets.length || !safeWall(blocks, targets)) return false;
-    const falling = GRAVITY_BLOCK.test(blocks.get(String([x, y + 2, z])));
-    if (falling && !targets.includes(head)) return false;
+    if (!targets.length) return layer > 0;
+    if (!safeWall(blocks, targets)) return false;
+    expectLanding = GRAVITY_BLOCK.test(blocks.get(String([x, y + 2, z])));
+    if (expectLanding && !targets.includes(head)) return false;
+    const loose = expectLanding || GRAVITY_BLOCK.test(blocks.get(String(head)));
     for (const pos of targets) {
       const cut = await breakVisible(action, pos, { at: pos }, { expectedBlock: blocks.get(String(pos)) });
       if (!cut?.broken) return false;
-      if (falling) break;
+      if (loose) break;
     }
-    if (!falling) return true;
+    if (!loose) return true;
   }
   return false;
 }
 
-async function surveyWall(action, spot, expectLanding) {
+async function surveyWall(action, spot, settling, expectLanding) {
   const [x, y, z] = spot;
-  for (let check = 0; check < 10; check++) {
-    if (expectLanding) await setTimeout(100);
+  // rZ4zDH: air above a fresh cut can be a falling entity. Watch for a refill or sustained clearance.
+  for (let check = 0; check < 15; check++) {
+    if (settling) await setTimeout(100);
     const survey = await action('get_blocks', { center: spot, size: [3, 5, 3], format: 'json' });
     if (!survey?.cells || survey.stats?.unloadedChunks) return;
     const blocks = new Map(survey.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
-    if (!expectLanding || GRAVITY_BLOCK.test(blocks.get(String([x, y + 1, z])))) return blocks;
+    const head = blocks.get(String([x, y + 1, z]));
+    if (!settling || (head && !AIR.test(head)) || (!expectLanding && check >= 6)) return blocks;
   }
 }
 

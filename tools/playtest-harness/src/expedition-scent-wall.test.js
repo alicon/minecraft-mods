@@ -99,7 +99,8 @@ test('snAcS7: hold the low block until the last gravel above Mushroom has landed
           const cells = [cell(...spot, 'deepslate')];
           if (!falling) {
             if (loose) cells.push(cell(...head, 'gravel'));
-            cells.push(cell(-328, -31, 1902, loose > 1 ? 'gravel' : roof));
+            // rZ4zDH: the next falling block was still in the air as its predecessor landed.
+            if (loose !== 2) cells.push(cell(-328, -31, 1902, loose > 1 ? 'gravel' : roof));
           }
           falling = false;
           return { cells };
