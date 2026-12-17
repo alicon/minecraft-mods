@@ -47,7 +47,7 @@ final class MushroomFireEscapeGoal extends Goal {
 		if (this.dog.isOnFire()) {
 			return true;
 		}
-		List<BlockPos> fires = scanFires(level, this.dog.blockPosition(), false);
+		List<BlockPos> fires = scanHazards(level, this.dog.blockPosition(), false);
 		if (fires.isEmpty()) {
 			return false;
 		}
@@ -68,7 +68,7 @@ final class MushroomFireEscapeGoal extends Goal {
 		if (this.dog.isOnFire()) {
 			return true;
 		}
-		List<BlockPos> hazards = scanFires(level, this.dog.blockPosition(), true);
+		List<BlockPos> hazards = scanHazards(level, this.dog.blockPosition(), true);
 		if (hazards.isEmpty()) {
 			return false;
 		}
@@ -103,7 +103,7 @@ final class MushroomFireEscapeGoal extends Goal {
 		if (!(this.dog.level() instanceof ServerLevel level)) {
 			return;
 		}
-		List<BlockPos> hazards = scanFires(level, this.dog.blockPosition(), true);
+		List<BlockPos> hazards = scanHazards(level, this.dog.blockPosition(), true);
 		boolean burning = this.dog.isOnFire();
 		double currentClearance = nearestHorizontalDistance(this.dog.position(), hazards);
 		if (!burning && this.onClearTile(hazards)
@@ -257,7 +257,7 @@ final class MushroomFireEscapeGoal extends Goal {
 		return state.is(BlockTags.FIRE) || state.getFluidState().is(FluidTags.LAVA);
 	}
 
-	private static List<BlockPos> scanFires(ServerLevel level, BlockPos center, boolean includeLava) {
+	private static List<BlockPos> scanHazards(ServerLevel level, BlockPos center, boolean includeAllLava) {
 		List<BlockPos> found = new ArrayList<>();
 		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-HAZARD_SCAN_RADIUS, -2, -HAZARD_SCAN_RADIUS),
 				center.offset(HAZARD_SCAN_RADIUS, 3, HAZARD_SCAN_RADIUS))) {
@@ -265,7 +265,11 @@ final class MushroomFireEscapeGoal extends Goal {
 				continue;
 			}
 			var state = level.getBlockState(pos);
-			if (state.is(BlockTags.FIRE) || includeLava && state.getFluidState().is(FluidTags.LAVA)) {
+			// FCBgFZ: a flow at paw height can reach a stationary dog before the next step.
+			// Flee it like spreading fire. Account for every lava tile when choosing a refuge.
+			var fluid = state.getFluidState();
+			boolean flowingAtFeet = pos.getY() == center.getY() && !fluid.isSource();
+			if (state.is(BlockTags.FIRE) || fluid.is(FluidTags.LAVA) && (includeAllLava || flowingAtFeet)) {
 				found.add(pos.immutable());
 			}
 		}
