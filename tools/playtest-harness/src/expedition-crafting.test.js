@@ -114,3 +114,27 @@ test('lobirZ puts the table back before making four spruce planks', async () => 
   assert.deepEqual(await recoverBlockedCraft(action, recipe, blocked), crafted);
   assert.deepEqual(slots.at(-1), { slot: 44, section: 'player', invSlot: 8, ...table });
 });
+
+test('prXiyA: use an exposed workbench face when the bed hides the center', async () => {
+  const { openNearbyExpeditionTable } = await import('./expedition-home.mjs');
+  const pos = [89, 83, 109];
+  for (const ok of [true, false]) {
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { position: { x: 86.5, y: 82, z: 110.526 },
+          crosshair: { pos: [88, 83, 110], block: 'minecraft:white_bed' } };
+        case 'get_blocks': return { cells: [{ x: 89, y: 83, z: 109, b: 'minecraft:crafting_table' }] };
+        case 'look': return { success: true };
+        case 'can_reach':
+          assert.deepEqual(args, { pos, operation: 'block' });
+          return { ok };
+        case 'interact_block':
+          assert.ok(ok);
+          assert.deepEqual(args.pos, pos);
+          return { screenOpened: 'CraftingScreen' };
+        default: assert.fail(`Unexpected action ${name}`);
+      }
+    };
+    assert.deepEqual(await openNearbyExpeditionTable(action), ok ? pos : undefined);
+  }
+});

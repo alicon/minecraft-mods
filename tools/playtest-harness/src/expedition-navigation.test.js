@@ -20102,6 +20102,7 @@ for (const shelterDoor of [false, true]) test(`a field workbench ${shelterDoor ?
         cell(11, 75, 166, 'grass_block'), cell(11, 75, 164, 'grass_block'), cell(11, 78, 163, 'cobblestone'),
         cell(10, 76, 165, 'cobblestone'),
       ] : [])] };
+      case 'can_reach': return { ok: outside };
       case 'look':
         aimedAt = args.at;
         return {};
