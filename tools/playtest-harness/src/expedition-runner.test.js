@@ -1594,6 +1594,9 @@ async function replayBlockedTimberClimb(t, { solidFace = false } = {}) {
 test('a timber scout that stalls on the coast swims to a new bank nearer the known trees (XCnvcp)', { timeout: 25_000 }, t =>
   assertStarterTimberCrossing(t, [[13, 63, 0]]));
 
+test('dM8FSW: swim to surveyed dry ground for wood even when too hungry to sprint', { timeout: 25_000 }, t =>
+  assertStarterTimberCrossing(t, [[13, 63, 0]], 6));
+
 test('a timber scout leaves a searched shore for a surveyed new bank without a known tree', { timeout: 25_000 }, t =>
   assertStarterTimberCrossing(t, []));
 
@@ -1603,14 +1606,14 @@ test('IkMr1Q: leave a stranded shore when abandoning a high tree, before scannin
   assert.equal(scans, 8);
 });
 
-async function assertStarterTimberCrossing(t, logs) {
+async function assertStarterTimberCrossing(t, logs, food = 14) {
   let scans = 0;
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-crossing-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
   const status = join(root, 'status');
   const player = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
-    health: 20, food: 14, air: 300, gameTime: 3000, timeOfDay: 3000, position: { x: 0.5, y: 63, z: 0.5 } };
+    health: 20, food, air: 300, gameTime: 3000, timeOfDay: 3000, position: { x: 0.5, y: 63, z: 0.5 } };
   const cells = Array.from({ length: 17 }, (_, index) => {
     const x = index - 2;
     return { x, y: 62, z: 0, b: x > 0 && x < 10 ? 'minecraft:water' : 'minecraft:grass_block' };
