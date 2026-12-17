@@ -28,6 +28,9 @@ def main():
     with TemporaryDirectory(prefix="narwhal-bedrock-smoke-") as directory:
         server_dir = Path(directory)
         prepare_server(args.server_zip, server_dir, WORLD)
+        # This world floods the Nether regroup pad with lava if the room is open.
+        with (server_dir / "server.properties").open("a", encoding="utf-8") as settings:
+            settings.write("level-seed=50094846574\n")
         install_probe(server_dir, WORLD, PROBE)
         install_addon(args.upgrade_from or args.addon, server_dir, WORLD)
         install_companion_addons(args.with_addon, server_dir, WORLD)
