@@ -8373,6 +8373,15 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       const laid = await placeBridgeFloor(action, floorAt).catch(() => null);
       if (!laid || laid.error || laid.ok === false || laid.placed === false) return null;
       placed.add(String(floorAt));
+    } else if (!climb && !failures && player.onGround && lean.some(Boolean)) {
+      // ysgm6J: step onto a lone block before cutting through it when both sides have jump clearance.
+      const at = ([x, y, z], height) => volume.cells.find(c => c.x === x && c.y === y + height && c.z === z)?.b;
+      const step = at(next, 0);
+      if ((hasDrySupport(step) || /:(?:crafting_table|furnace)$/.test(step))
+          && !at(here, 2) && !at(next, 1) && !at(next, 2)) {
+        next[1]++;
+        clear = [];
+      }
     }
     if (!pillar && clear.length) await cutTunnel(action, clear, placed);
     let moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
