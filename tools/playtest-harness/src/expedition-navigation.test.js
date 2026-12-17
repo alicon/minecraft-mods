@@ -21550,6 +21550,35 @@ test('CfEoES: use surplus stone for an axe before leaving the camp workbench', a
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:stone_axe']);
 });
 
+test('29gEVt: turn one spare oak log into a camp axe after spending the last stone', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const camp = { table: [233, 83, -57], bed: [223, 81, -65] };
+  const slots = [{ id: 'minecraft:cobblestone', count: 11 },
+    { id: 'minecraft:stick', count: 1 }, { id: 'minecraft:oak_log', count: 5 },
+    { id: 'minecraft:oak_planks', count: 2 }];
+  const crafts = [];
+  const action = async name => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      timeOfDay: 5221, position: { x: 232.419, y: 83, z: -57.5 } };
+    if (name === 'get_inventory') return { slots: structuredClone(slots) };
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    if (name === 'stop' || name === 'go_to') return {};
+    assert.fail(name);
+  };
+  await earnStoneKit(action, async item => {
+    crafts.push(item);
+    if (item === 'minecraft:stick') {
+      slots[1].count += 4;
+      slots.pop();
+    }
+    if (item === 'minecraft:stone_pickaxe') slots[1].count -= 2;
+    if (item === 'minecraft:furnace') slots[0].count = 0;
+    if (item === 'minecraft:oak_planks') slots.push({ id: item, count: 4 });
+  }, camp, { beforeNight: true });
+  assert.deepEqual(crafts, ['minecraft:stick', 'minecraft:stone_pickaxe', 'minecraft:furnace',
+    'minecraft:oak_planks', 'minecraft:wooden_axe']);
+});
+
 test('7aYcYp: use the workbench visible above the bed from the far side of the quarry', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const table = [-85, 68, 239], bed = [-87, 67, 237];

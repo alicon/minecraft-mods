@@ -2083,40 +2083,6 @@ test('8eW2j8: walk to a tree and back from a village path just below ground leve
   assert.deepEqual(route.at(-1), [44, 63, -3]);
 });
 
-for (const rise of [-1, 1]) test(`tTHCWc: chop from the step beside a tree and collect at its base (rise ${rise})`, async () => {
-  const { doIdleWork } = await import('./expedition-idle-work.mjs');
-  const player = pose(2400, { position: { x: 0.5, y: 65, z: 0.5 } });
-  const cells = Array.from({ length: 9 }, (_, x) => ({ x, y: 64, z: 0, b: 'minecraft:grass_block' }));
-  cells.push({ x: 9, y: 64 + rise, z: 0, b: 'minecraft:dirt' },
-    { x: 9, y: 65 + rise, z: 0, b: 'minecraft:oak_log' },
-    { x: 9, y: 67 + rise, z: 0, b: 'minecraft:oak_leaves' });
-  const route = [];
-  let target;
-  const action = async (name, args) => {
-    switch (name) {
-      case 'get_blocks': return { cells: args.size[0] > 9 ? cells : cells.slice(0, 5) };
-      case 'get_inventory': return { slots: [] };
-      case 'get_entities': return { entities: [] };
-      case 'go_to':
-        route.push(args.pos);
-        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: 0.5 };
-        return { arrived: true };
-      case 'observe': return { ...player, crosshair: { pos: target } };
-      case 'look': target = args.at; return {};
-      case 'break_block':
-        assert.deepEqual(args.pos, [9, 65 + rise, 0]);
-        cells.splice(cells.findIndex(c => c.b === 'minecraft:oak_log'), 1);
-        return { broken: true };
-      default: assert.fail(name);
-    }
-  };
-  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor: [0.5, 65, 0.5],
-    due: 12542, tried: new Set(['look']) });
-  assert.equal(work?.logs, 1);
-  assert.deepEqual(route.slice(0, 2), [[8, 65, 0], [9, 65 + rise, 0]]);
-  assert.deepEqual(route.at(-1), [0, 65, 0]);
-});
-
 test('Zxcb95: cut the nearby birch before walking across the forest for a larger oak', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(9429, { position: { x: -68.76, y: 69, z: -81.5 } });
@@ -2506,4 +2472,37 @@ test('dS3JZv: a step down during the turn needs a fresh aim at the birch', async
   const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [52.5, 87, 30.5],
     due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
   assert.equal(job?.logs, 1);
+});
+
+for (const foot of [68, 66]) test(`tTHCWc: chop the oak at height ${foot} from the adjacent grass step`, async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(2080, { position: { x: 11.52, y: 65, z: -14.5 } });
+  const cells = Array.from({ length: 6 }, (_, i) => ({ x: 8, y: foot + i, z: -45, b: 'minecraft:oak_log' }));
+  cells.push({ x: 8, y: foot - 1, z: -45, b: 'minecraft:dirt' },
+    { x: 8, y: foot + 6, z: -45, b: 'minecraft:oak_leaves' });
+  for (let z = -44; z <= -12; z++) {
+    for (let x = 8; x <= 11; x++) cells.push({ x, y: z < -35 ? 66 : z < -25 ? 65 : 64, z, b: 'minecraft:grass_block' });
+  }
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(c => [c.x, c.y, c.z]
+      .every((v, i) => Math.abs(v - args.center[i]) <= args.size[i] / 2)) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    if (name === 'go_to') {
+      steps.push(args.pos);
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    if (name === 'look') player.crosshair = { pos: args.at };
+    if (name === 'break_block') return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [9.5, 65, -12.5],
+    due: 12542, tried: new Set(['look', 'sapling']), leash: 4 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.ok(steps.some(pos => String(pos) === '8,67,-44'));
+  assert.ok(steps.some(pos => String(pos) === `8,${foot},-45`), 'collect at the trunk base');
+  assert.deepEqual(steps.at(-1), [11, 65, -15]);
 });

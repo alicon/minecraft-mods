@@ -435,10 +435,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .map(log => ({ log, foot: footing(log) }))
       .filter(({ log, foot }) => foot !== undefined && log.y - foot <= groundReach)
       .flatMap(({ log, foot }) => [[1, 0], [-1, 0], [0, 1], [0, -1]]
-        // tTHCWc: stand on the slope beside the trunk, then collect the drops at the trunk's own height.
+        // tTHCWc: a safe step beside the trunk can be above or below its base.
         .flatMap(([dx, dz]) => [foot, foot - 1, foot + 1]
-          .filter(y => hasDrySupport(blocks.get(String([log.x + dx, y - 1, log.z + dz])) ?? ''))
           .map(y => ({ log, foot, stance: [log.x + dx, y, log.z + dz] }))))
+      .filter(({ stance: [x, y, z] }) => hasDrySupport(blocks.get(String([x, y - 1, z])))
+        && !hasDrySupport(blocks.get(String([x, y, z]))))
       .filter(({ stance }) => range(tileCenter(stance), anchor) <= supplyWalk)
       .map(visit => ({ ...visit, targets: reachableFrom(view.cells, visit) }))
       .filter(visit => visit.targets.length > 0)
@@ -460,7 +461,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         && range([c.x + 0.5, c.y + 0.5, c.z + 0.5], eye) <= 4.5)
       .sort((a, c) => a.y - c.y || range([a.x, a.z], [x, z]) - range([c.x, c.z], [x, z]));
   }
-  async function fellTree({ log: { x, y, z, b }, foot, stance, legs, cells, targets }) {
+  async function fellTree({ log: { x, y, z, b }, foot, legs, cells, targets }) {
     tried.add(String([x, y, z]));
     if (!await selectBreakingTool(action, b)) return;
     const walked = [origin];
@@ -486,8 +487,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         tried.add(String(tile));
         if (!(await action('break_block', { pos: tile, maxTicks: logTicks }))?.broken) continue;
         logs++;
-        const landing = target.x === x && target.z === z ? foot : stance[1];
-        columns.set(String([target.x, target.z]), [target.x, landing, target.z]);
+        columns.set(String([target.x, target.z]), [target.x, foot, target.z]);
       }
       // Step under each cut to sweep up what fell there.
       for (const under of columns.values()) {
