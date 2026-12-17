@@ -1568,6 +1568,42 @@ test('L6jcG5: with no wood and time to kill, walk back to the half-chopped oak 1
   assert.ok(walks.some(walk => walk.maxTicks >= 100), 'long legs get time to finish');
 });
 
+test('6zM2n8: with 65 acacia logs and no cobblestone, mine exposed stone before another tree', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const anchor = [129.5, 64, 402.5];
+  let player = pose(8990, { timeOfDay: 8990, position: { x: 128.5, y: 65, z: 404.5 } });
+  const cells = [];
+  for (let z = 402; z <= 433; z++) {
+    for (let x = 126; x <= 129; x++) cells.push({ x, y: z < 404 ? 63 : 64, z, b: 'minecraft:grass_block' });
+  }
+  cells.push({ x: 127, y: 68, z: 423, b: 'minecraft:acacia_log' },
+    { x: 127, y: 69, z: 423, b: 'minecraft:acacia_leaves' },
+    { x: 126, y: 66, z: 433, b: 'minecraft:stone' });
+  const slots = [{ id: 'minecraft:stone_pickaxe', slot: 6, count: 1, maxDamage: 131 },
+    { id: 'minecraft:acacia_log', slot: 14, count: 64 }, { id: 'minecraft:acacia_log', slot: 18, count: 1 }];
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots, mainHand: slots[0], selectedSlot: 6 };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed,
+      block: aimed?.[2] === 423 ? 'minecraft:acacia_log' : 'minecraft:stone' } };
+    if (name === 'select_slot') return { mainHand: slots[0] };
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [126, 66, 433]);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor,
+    due: 12542, tried: new Set(['look', 'sapling', 'coal']), leash: 5 });
+  assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
+});
+
 test('hHr1jk: with enough wood and coal and minutes left before bed, fell the next tree anyway', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   let player = pose(7478, { timeOfDay: 7478, position: { x: -6.5, y: 103, z: -7.5 } });
