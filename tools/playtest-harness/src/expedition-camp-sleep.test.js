@@ -321,3 +321,21 @@ test('VXEsRf: a sheltered bed 3.2 blocks past the door tile is walked to before 
   const stuck = async name => ({ inWorld: true, position: { x: 130.7, y: 66, z: -154.3 }, arrived: false, name });
   assert.equal(await walkIntoBedReach(stuck, shelteredBed), false);
 });
+
+test('EdeMKX: step back through the shelter entrance before walking to the bed', async () => {
+  const { walkIntoBedReach } = await import('./expedition-home.mjs');
+  const camp = { door: [-376, 64, 152], entrance: [-376, 64, 151] };
+  const outside = { position: { x: -375.565, y: 64, z: 151.124 } };
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      steps.push(args.pos);
+      return { arrived: true };
+    }
+    if (name === 'interact_block') return { success: true };
+    assert.equal(name, 'observe');
+    return { inWorld: true, position: { x: -375.5, y: 64, z: 153.5 }, crosshair: { pos: camp.door } };
+  };
+  assert.ok(await walkIntoBedReach(action, [-377, 64, 155], camp, outside));
+  assert.deepEqual(steps, [[-376, 64, 153]]);
+});
