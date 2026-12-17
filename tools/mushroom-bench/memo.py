@@ -128,10 +128,11 @@ def frozen_score(qa_home, pin, at, host='mac'):
     return {'segments': dict.fromkeys(names), 'measurement_at': None, 'cohort': None, 'result': None}
 
 
-def forward_promotions(qa_home, since, until):
-    """Follow the measured candidate through the live release even after a later cutover."""
+def weekly_releases(qa_home, since, until):
+    """Separate automatic main deployments from forward promotions of measured candidates."""
     releases = qa_home / 'releases'
     results = []
+    main = {'mac': 0, 'linux': 0}
     for path in releases.glob('*-java-*/qualification.json'):
         match = re.fullmatch(r'(linux|mac)-java-([0-9a-f]{40})', path.parent.name)
         if not match:
@@ -144,22 +145,47 @@ def forward_promotions(qa_home, since, until):
             proof = read_json(path)
             gate = proof.get('forwarded_gate')
             receipt = path.with_name('release.json')
-            if not gate or receipt.is_symlink():
+            if receipt.is_symlink():
                 continue
             release = read_json(receipt)
             if (release['status'] != 'live' or release['id'] != path.parent.name
                     or release['target'] != target or proof['target'] != target
                     or release['revision'] != revision or proof['revision'] != revision
-                    or release['based_on'] != gate['live_base']
-                    or not all(REVISION.fullmatch(gate[key]) for key in ('candidate', 'base', 'live_base'))
-                    or not re.fullmatch(r'[a-f0-9]{64}', gate['receipt_sha256'])
                     or not since <= utc(release['updated_at']) <= until):
+                continue
+            if not gate:
+                if (proof.get('source') == 'main' and REVISION.fullmatch(release['based_on'])
+                        and proof['smoke']['exit_code'] == 0 and re.fullmatch(r'[a-f0-9]{64}', proof['smoke']['sha256'])):
+                    main[host] += 1
+                continue
+            if (release['based_on'] != gate['live_base']
+                    or not all(REVISION.fullmatch(gate[key]) for key in ('candidate', 'base', 'live_base'))
+                    or not re.fullmatch(r'[a-f0-9]{64}', gate['receipt_sha256'])):
                 continue
             results.append(dict(host=host, candidate=gate['candidate'], revision=revision,
                                 at=release['updated_at'], receipt_sha256=gate['receipt_sha256']))
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
             continue
-    return sorted(results, key=lambda item: utc(item['at']))
+    return sorted(results, key=lambda item: utc(item['at'])), main
+
+
+def latest_pairs(qa_home, since, until):
+    """Freeze the measure loop's verified comparison separately from the production scoreboard."""
+    path = qa_home / 'meta-supervisor/owner-digest.json'
+    try:
+        if path.resolve() != qa_home.resolve() / path.relative_to(qa_home):
+            return None
+        row = read_json(path)['latest_completed_ship_comparison']
+        if (row['host'] != 'linux' or not since <= utc(row['at']) <= until
+                or not all(REVISION.fullmatch(row[key]) for key in ('base', 'candidate')) or not row['stages']):
+            return None
+        for stage, scores in row['stages'].items():
+            if (not re.fullmatch(r'[a-z0-9-]+', stage) or scores['pairs'] != 8
+                    or not all(type(v) is int and 0 <= v <= 8 for v in (scores['base_passes'], scores['candidate_passes']))):
+                return None
+        return row
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        return None
 
 
 def knowledge_facts(database, pin, since, until, *, confirmed=()):
@@ -348,6 +374,13 @@ def render(qa_home, facts):
     for row in facts.get('forward_promotions', []):
         host = 'Linux' if row['host'] == 'linux' else 'Mac'
         shipped.append(f'{host} `{row["candidate"][:12]}` → `{row["revision"][:12]}`')
+    if (main := facts.get('main_deployments')) and any(main.values()):
+        shipped.append(f'Main deployments this week · Mac {main["mac"]} · Linux {main["linux"]}')
+    paired = []
+    if row := facts.get('latest_pairs'):
+        results = ' · '.join(f'{stage} {score["base_passes"]}/8 → {score["candidate_passes"]}/8'
+                             for stage, score in row['stages'].items())
+        paired.append(f'**Latest Linux pairs** `{row["base"][:8]}` → `{row["candidate"][:8]}` · {results}')
     title = 'Mushroom QA stall memo' if facts['stall'] else 'Mushroom QA'
     lines = [f'# {title}, week of {facts["week"]}', '', f'**Bottom line** {bottom}', '',
              f'**Scoreboard** Mac production `{facts["pin"][:12]}`'
@@ -357,7 +390,7 @@ def render(qa_home, facts):
               if product is not None else 'Headline product unavailable'),
              *(ladder_line(host, rows) for host, rows in facts.get('ladders', {}).items()), '',
              '**What shipped** ' + (' · '.join(shipped) or 'No matching gated release receipt this week.'),
-             '', '**What’s stuck**']
+             *(paired or ['']), '**What’s stuck**']
     if linux := facts.get('linux_score'):
         score = linux['score']
         displayed, before = score_lines(score, facts.get('previous_linux_score'))
@@ -449,7 +482,7 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                     raise ValueError('Stall memo requires evidence for the matching convergence request')
                 signals = list(dict.fromkeys(item['kind'] for item in document['request']['triggers']))
             mac = promotion(qa_home, pin, since, at)
-            forwarded = forward_promotions(qa_home, since, at)
+            forwarded, main = weekly_releases(qa_home, since, at)
             confirmed = {(row['host'], row['candidate']) for row in forwarded}
             if mac:
                 confirmed.add(('mac', mac['revision']))
@@ -457,6 +490,7 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                      'score': frozen_score(qa_home, pin, at),
                      'previous_score': read_json(prior)['score'] if prior.is_file() else None,
                      'promotion': mac, 'forward_promotions': forwarded,
+                     'main_deployments': main, 'latest_pairs': latest_pairs(qa_home, since, at),
                      'dojo_highlights': [{key: row[key] for key in ('drill', 'day', 'kind')}
                                          for row in dojo_reel(qa_home / 'dojo', at.date())],
                      'java_weights': weekly_java_weights(qa_home, pin, at),
