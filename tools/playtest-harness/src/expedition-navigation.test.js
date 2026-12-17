@@ -8043,6 +8043,17 @@ test('z3Du5E: leave a guarded roof intact and check the new opening from inside'
   assert.deepEqual(tunnel.opened, []);
 });
 
+test('MCBDRk: tunnel through a solid mud bank when a skeleton guards the roof', async () => {
+  const tunnel = { mud: true, opened: [], walks: [] };
+  const mob = { id: 321, type: 'minecraft:skeleton', lineOfSight: false };
+  await verifyDugoutOpening([23_569, 24_021, 24_423],
+    () => [{ ...mob, distance: tunnel.walks.length ? 8.6 : 3.4 }],
+    () => [{ ...mob, pos: [52.53, 70, 2.78] }], { tunnel });
+  assert.ok(tunnel.walks.some(([x]) => x >= 58));
+  assert.equal(tunnel.opened.length, 1);
+  assert.ok(tunnel.opened[0][0] >= 58);
+});
+
 test('MgbwrA: take one step down to keep the roof as the hillside drops away', async () => {
   const tunnel = { lower: true, opened: [], walks: [] };
   const creeper = { id: 5248, type: 'minecraft:creeper', lineOfSight: false };
@@ -8147,6 +8158,12 @@ test('the covered exit needs a continuous roof, floor and dry walls, and clear s
   }
   const plan = (cells, ...others) => planCoveredExit(cells, [0, 63, 0], [[0.5, 66, 0.5], ...others]);
   assert.deepEqual(plan(terrain).floor, [8, 63, 0]);
+  const mud = terrain.map(({ x, y, z }) => cell(x, y, z, 'mud'));
+  assert.deepEqual(plan(mud).floor, [8, 63, 0]);
+  for (const block of ['water', 'mangrove_roots', 'muddy_mangrove_roots']) {
+    const wall = mud.map(c => c.x === 3 && c.y === 64 && c.z === 1 ? cell(3, 64, 1, block) : c);
+    assert.equal(plan(wall), null, block);
+  }
   assert.equal(planCoveredExit(terrain, [0, 63, 0], [[0.5, 66, 0.5]], 1), null,
     'A mob following the player does not reset the eight-step limit');
   for (const [x, y, z] of [[2, 65, 0], [4, 62, 0], [6, 64, 1], [5, 63, -1]]) {
@@ -8172,6 +8189,9 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
     for (let x = 58; x <= 65; x++) for (let z = 0; z <= 2; z++) {
       for (let y = 65; y < 70; y++) terrain.set(String([x, y, z]), cell(x, y, z, 'dirt'));
     }
+  }
+  if (tunnel?.mud) {
+    for (const c of terrain.values()) if (c.x >= 56 && c.y < 69) c.b = 'minecraft:mud';
   }
   if (tunnel?.lower) {
     for (const [key, c] of terrain) if (c.x >= 56 && c.y === 69) terrain.delete(key);
@@ -8263,7 +8283,9 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
         return { blockAtPos: mainHand.id };
       case 'go_to':
         if (sealed) tunnel.walks.push(args.pos);
-        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        const [x, y, z] = args.pos;
+        const mud = terrain.get(String([x, y - 1, z]))?.b === 'minecraft:mud';
+        player.position = { x: x + 0.5, y: mud ? y - 0.125 : y, z: z + 0.5 };
         return { arrived: true };
       default: assert.fail(name);
     }

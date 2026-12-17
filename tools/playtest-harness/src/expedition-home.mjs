@@ -35,7 +35,7 @@ export const NEUTRAL_ATTACKER = /polar_bear|wolf|iron_golem|bee|llama|panda|pigl
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
-const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
+const DIGGABLE = /^minecraft:(?:grass_block|dirt|mud|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
 const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|iron_door|iron_bars|spawner|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/;
 const requiresPickaxe = block => MINEABLE.test(block) || TERRACOTTA_OR_SANDSTONE.test(block);
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
@@ -7152,11 +7152,18 @@ export function canShelterTimberScout(player) {
     && Array.isArray(player.threats) && !player.threats.some(isImmediateShelterThreat));
 }
 
+// Shelter plans name the air block above the floor. On mud the player's feet sink one eighth of a block.
+function dugoutFeet(player) {
+  const tile = feet(player);
+  if (player.onGround && player.position.y - tile[1] === FRACTIONAL_ROUTE_SUPPORT.get('minecraft:mud')) tile[1]++;
+  return tile;
+}
+
 export async function shelterUnderRangedFire(action, player, {
   report, waitThroughNight = false, allowNearbySite = false, tendShelter, wait = setTimeout, volume: observed,
 } = {}) {
   if (!player.onGround || player.inWater) return false;
-  let here = feet(player);
+  let here = dugoutFeet(player);
   let volume = observed ?? await action('get_blocks', { center: here,
     size: allowNearbySite && !waitThroughNight ? [15, 11, 15] : [9, 11, 9], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
@@ -7181,9 +7188,9 @@ export async function shelterUnderRangedFire(action, player, {
       if (!candidate || hazards.some(threat => distance(step, threat) < distance(from, threat))
           || String(dryWaypoint(volume.cells, here, [], undefined, 'surface', new Set(), undefined, [next])) !== String(next)) continue;
       const moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 25 });
-      if (!moved?.arrived || !await settleOnDryStep(action, next, setTimeout, true, player.health)) return false;
+      if (!moved?.arrived || !await settleOnDryStep(action, next, setTimeout, true, player.health, dugoutFeet)) return false;
       player = await action('observe');
-      if (!player.onGround || player.inWater || String(feet(player)) !== String(next)) return false;
+      if (!player.onGround || player.inWater || String(dugoutFeet(player)) !== String(next)) return false;
       here = next;
       plan = candidate;
       break;
@@ -7221,7 +7228,7 @@ async function quietDugoutFooting(action, footing, wait, minimumHealth) {
   for (let poll = 0; poll <= 32; poll++) {
     const player = await action('observe');
     if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.onFire
-        || !(player.health >= minimumHealth) || String(feet(player)) !== String(footing)) return false;
+        || !(player.health >= minimumHealth) || String(dugoutFeet(player)) !== String(footing)) return false;
     quiet = player.threats?.some(threat => threat.distance <= 4 && threat.lineOfSight !== false) ? 0 : quiet + 1;
     if (quiet >= 3) return true;
     if (poll < 32) await wait(250);
@@ -7235,7 +7242,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   const [x, , z] = here;
   let aligned = player;
   for (let adjustment = 0; ; adjustment++) {
-    if (!aligned?.inWorld || aligned.dead || aligned.health < player.health || String(feet(aligned)) !== String(here)) return false;
+    if (!aligned?.inWorld || aligned.dead || aligned.health < player.health || String(dugoutFeet(aligned)) !== String(here)) return false;
     const dx = x + 0.5 - aligned.position.x;
     const dz = z + 0.5 - aligned.position.z;
     if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.15) break;
@@ -7259,10 +7266,10 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     // sRHafN: while the floor is intact an interrupted scout can still retreat.
     if (footing === here && !removed?.broken && removed?.reason?.startsWith('interrupted:')) return false;
     if (!removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) {
-      if (await settleOnDryStep(action, footing, wait, false, 0, feet, { allowNudge: false })
+      if (await settleOnDryStep(action, footing, wait, false, 0, dugoutFeet, { allowNudge: false })
           && await quietDugoutFooting(action, footing, wait, 0)) removed = await breakVisible(action, block);
     }
-    assert.ok(removed?.broken && await settleOnDryStep(action, block, wait, false, 0, feet, { stepOffRim: footing === here }),
+    assert.ok(removed?.broken && await settleOnDryStep(action, block, wait, false, 0, dugoutFeet, { stepOffRim: footing === here }),
       'Could not reach verified footing in the emergency dugout');
     footing = block;
     if (!material) {
@@ -7329,7 +7336,7 @@ async function moveUnderCover(action, player, plan, threats, wait) {
       assert.ok((await breakVisible(action, block))?.broken, 'Could not clear the covered passage');
     }
     await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
-    assert.ok(await settleOnDryStep(action, landing, wait, true, player.health, feet, { allowNudge: false }),
+    assert.ok(await settleOnDryStep(action, landing, wait, true, player.health, dugoutFeet, { allowNudge: false }),
       'Could not reach the next step under cover');
     previous = landing;
   }
@@ -7353,7 +7360,7 @@ async function quarryShelterWalls(action, plan, report) {
   if (walls.length) await report?.('Gathering stone for tomorrow without opening the shelter.');
   for (const pos of walls.slice(0, cuts)) {
     const player = await action('observe');
-    if (!safeToLightShelter(player) || player.timeOfDay >= 23_800 || String(feet(player)) !== String(plan.floor)) break;
+    if (!safeToLightShelter(player) || player.timeOfDay >= 23_800 || String(dugoutFeet(player)) !== String(plan.floor)) break;
     await breakVisible(action, pos, undefined, { expectedBlock: 'minecraft:stone' });
   }
 }
@@ -7382,7 +7389,7 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     if (hidden?.inWorld === false && !hidden.dead) throw new Error('The world closed while waiting in the dugout');
     assert.ok(hidden?.inWorld && !hidden.dead && Number.isFinite(hidden.health)
       && (coveredHealth === undefined || hidden.health >= coveredHealth)
-      && String(feet(hidden)) === String(plan.floor), 'The dugout did not keep the player safe');
+      && String(dugoutFeet(hidden)) === String(plan.floor), 'The dugout did not keep the player safe');
     coveredHealth ??= hidden.health;
     if (hidden.timeOfDay >= 12_000) sawNight = true;
     // Q1VXqi: after sunrise, resume scouting when only distant mobs behind terrain remain.
@@ -7493,7 +7500,7 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
       let removed = await breakVisible(action, block);
       if (!removed || (!removed.broken && /^interrupted: (?:defending against|took damage from) minecraft:/.test(removed.reason ?? ''))) {
         // FymM0x: a hop can lift the crosshair past the next stair. Re-aim once from verified footing.
-        if (await settleOnDryStep(action, footing, wait, true, 8, feet, { allowNudge: false })) {
+        if (await settleOnDryStep(action, footing, wait, true, 8, dugoutFeet, { allowNudge: false })) {
           if (await quietDugoutFooting(action, footing, wait, 8)) removed = await breakVisible(action, block);
         }
       }
@@ -7529,7 +7536,7 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
     if (!moved?.arrived && moved?.reason?.includes(` at ${lx},${ly - 1},${lz} (feet)`)) {
       const current = await action('observe');
       if (current?.inWorld && current.onGround && !current.dead && !current.inWater && !current.onFire
-          && current.health >= stepHealth && String(feet(current)) === String(footing)) {
+          && current.health >= stepHealth && String(dugoutFeet(current)) === String(footing)) {
         const fresh = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
         if (fresh?.cells && !fresh.stats?.unloadedChunks
             && String(dryWaypoint(fresh.cells, footing, [], undefined, 'surface', new Set(), undefined, [landing])) === String(landing)) {
@@ -7552,7 +7559,7 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
       if (!reached && canRetreat && await retreatToDugoutFloor(action, plan, stepHealth, wait)) return 'retreated';
       assert.ok(reached, 'Could not climb the emergency exit stair');
     } else {
-      assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth, feet,
+      assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth, dugoutFeet,
         { finalStep: last && moved?.arrived }), 'Could not climb the emergency exit stair');
     }
     footing = landing;
@@ -7564,9 +7571,9 @@ async function retreatToDugoutFloor(action, plan, minimum, wait) {
   const player = await action('observe');
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || !(player.health >= minimum)
       || !player.threats?.some(threat => threat.distance <= 8)) return false;
-  if (String(feet(player)) === String(plan.floor)) return true;
+  if (String(dugoutFeet(player)) === String(plan.floor)) return true;
   await action('go_to', { pos: plan.floor, stopDistance: 0.3, maxTicks: 90 }, { nativeWalkOnly: true });
-  return settleOnDryStep(action, plan.floor, wait, true, player.health, feet, { allowNudge: false });
+  return settleOnDryStep(action, plan.floor, wait, true, player.health, dugoutFeet, { allowNudge: false });
 }
 
 async function settledDugoutRetreat(action, landing, health, last) {
@@ -7576,10 +7583,10 @@ async function settledDugoutRetreat(action, landing, health, last) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.inWater || player.onFire || !(player.health >= health)) return false;
     const { x, y, z } = player.position;
-    const settled = player.onGround && !(player.agent?.moveTicksLeft > 0) && y >= landing[1]
+    const settled = player.onGround && !(player.agent?.moveTicksLeft > 0) && dugoutFeet(player)[1] >= landing[1]
       && !player.threats?.some(threat => threat.distance <= 6 && !isDistantDaylightSpider(player, threat));
     if (settled && previous && Math.hypot(x - previous.x, y - previous.y, z - previous.z) < 0.025) {
-      const actual = feet(player);
+      const actual = dugoutFeet(player);
       if (!last && String(actual) === String(landing)) return 'stair';
       const [bx, by, bz] = actual;
       const survey = await action('get_blocks', { center: [bx, by + 1, bz], size: [3, 5, 3], format: 'json' });
