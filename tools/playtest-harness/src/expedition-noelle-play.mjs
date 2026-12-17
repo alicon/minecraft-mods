@@ -417,6 +417,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     },
   });
   let playTrail;
+  let incompleteLaps = false;
   const repeatPats = async (target, minimumPause, randomPause) => {
     const retries = 4;
     let accepted = 0;
@@ -538,20 +539,23 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     log('Played hide and seek in zigzags');
   } else if (profile === 'circle-run') {
     const waypoints = circlePoints(home);
-    let waypointsReached = 0;
+    const turns = [];
     for (const [index, pos] of waypoints.entries()) {
       if (await reachPlayDestination(action, uuid, pos, wait, { exact: true })) {
-        waypointsReached++;
-        action.reportObjectiveProgress?.(profile, waypointsReached);
+        turns.push(index);
+        action.reportObjectiveProgress?.(profile, turns.length);
         // pwiM9x: look back for Mushroom at the finish line before running off again.
         if (index > 0 && index % POINTS_PER_LAP === 0) {
           await waitAtFinish(3);
         }
       }
     }
-    if (waypointsReached === 0) throw new Error('Reached no circle waypoint while running around Mushroom');
-    log(waypointsReached === waypoints.length ? 'Ran two laps around Mushroom'
-      : `Reached ${waypointsReached} of ${waypoints.length} circle waypoints`);
+    if (!turns.length) throw new Error('Reached no circle waypoint while running around Mushroom');
+    // A missed turn can still trace a circle. Skipping half a lap cuts through the middle.
+    incompleteLaps = turns[0] !== 0 || turns.at(-1) !== waypoints.length - 1
+      || turns.some((turn, i) => i > 0 && turn - turns[i - 1] >= POINTS_PER_LAP / 2);
+    log(incompleteLaps ? `Reached ${turns.length} of ${waypoints.length} circle waypoints`
+      : 'Ran two laps around Mushroom');
   } else if (profile === 'sheep-chase') {
     // Cupcake wanders during the chase. Aim each leg around the sheep we can actually see.
     const legs = circlePoints([0, 0, 0], 3, 6, 1);
@@ -585,6 +589,8 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   if (!await arriveTogether(action, uuid, next, { wait, regroup, log, playTrail })) {
     throw new Error('Mushroom did not follow Noelle to the next spot');
   }
+  // Still check the walk out together when a regroup takes us off the course.
+  if (incompleteLaps) throw new Error('Noelle did not finish two laps around Mushroom');
   return true;
 }
 

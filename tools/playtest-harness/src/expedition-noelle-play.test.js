@@ -1040,7 +1040,21 @@ test('circle run records only waypoints reached on its planned laps', async () =
   assert.deepEqual(events, Array.from({ length: circlePoints(home).length - 1 }, (_, i) => ['circle-run', i + 1]));
 });
 
-test('UEvWpT: after regrouping below the laps, Noelle leaves by the surveyed play route', async () => {
+test('running across the middle and back cannot stand in for circling Mushroom', async () => {
+  const { circlePoints, playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [0, 64, 0];
+  const turns = circlePoints(home);
+  let index = 0;
+  const diameters = async (name, args) => {
+    if (name === 'go_to' && index < turns.length && turns[index++][2] !== home[2]) return { arrived: false };
+    return action(name, args);
+  };
+  await assert.rejects(playLikeNoelle(diameters, UUID, home, 'circle-run', helpers), /two laps/);
+  assert.deepEqual(state.walks.at(-1), [12, 64, -6]);
+});
+
+test('UEvWpT: after regrouping below the laps, leave by the surveyed play route without awarding two laps', async () => {
   const { circlePoints, playLikeNoelle } = await load();
   const { action, state, helpers } = world();
   const home = [64, 71, 48];
@@ -1071,7 +1085,7 @@ test('UEvWpT: after regrouping below the laps, Noelle leaves by the surveyed pla
     return action(name, args);
   };
   play.reportObjectiveProgress = (...event) => scored.push(event);
-  assert.equal(await playLikeNoelle(play, UUID, home, 'circle-run', helpers), true);
+  await assert.rejects(playLikeNoelle(play, UUID, home, 'circle-run', helpers), /two laps/);
   assert.deepEqual(state.player, corridor.at(-1));
   assert.deepEqual(scored, [1, 2, 3].map(count => ['circle-run', count]));
 });
