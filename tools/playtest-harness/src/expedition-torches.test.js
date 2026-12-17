@@ -154,3 +154,20 @@ test('a verified wall torch lights the route without spending another torch (UqT
   assert.deepEqual(placements, [[2, 31, 0]]);
   assert.deepEqual(lit, placements[0]);
 });
+
+test('U9LzKq: a torch two blocks across and two back is four steps from the junction', async () => {
+  const { lightPassage } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+    position: { x: -5.5, y: -48, z: -47.5 }, threats: [] };
+  const spot = [-7, -48, -48];
+  for (const [x, expected] of [[-7, undefined], [-8, spot]]) {
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:torch', count: 29 }] };
+      if (name === 'get_blocks') return { cells: [args.center === spot
+        ? { x: -7, y: -48, z: -48, b: 'minecraft:torch' } : { x, y: -48, z: -50, b: 'minecraft:torch' }] };
+      assert.fail(name);
+    };
+    assert.deepEqual(await lightPassage(action, { reserve: 8, placeTorch: () => spot }), expected);
+  }
+});

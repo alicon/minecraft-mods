@@ -6875,8 +6875,9 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ x, y, z, b }) =>
     /:(?:lava|fire|soul_fire)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 2)) return;
-  const nearby = area.cells.some(({ x, y, z, b }) =>
-    /:(?:torch|wall_torch|lantern)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 3);
+  // U9LzKq: light travels between block faces, not diagonally across a corner.
+  const nearby = area.cells.some(({ x, y, z, b }) => /:(?:torch|wall_torch|lantern)$/.test(b)
+    && Math.abs(x - here[0]) + Math.abs(y - here[1]) + Math.abs(z - here[2]) <= 3);
 
   let stock = await action('get_inventory');
   if (!hasShelterLightingSupplies(stock)) return;
