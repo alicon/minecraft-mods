@@ -1002,6 +1002,19 @@ test('e20hIA: take a log within reach before scouting for a taller trunk', { tim
   assert.deepEqual(next, { break: [126, 94, -64] });
 });
 
+test('6Oa7ck: cross the crown before chopping logs below our feet', { timeout: 25_000 }, async t => {
+  const positions = [114, 115, 116, 117].map(y => [13, y, 32]);
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 16.5, y: 119, z: 32.5 }, yaw: 0, food: 20, stage: 'stone',
+    timber: [{ name: 'minecraft:jungle_log', positions }],
+    cells: [...[13, 14, 15, 16].map(x => ({ x, y: 118, z: 32, b: 'minecraft:jungle_leaves' })),
+      ...[14, 15, 16].map(x => ({ x, y: 117, z: 32, b: 'minecraft:jungle_leaves' })),
+      ...positions.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:jungle_log' }))],
+    recordCut: true,
+  });
+  assert.deepEqual(next, [13, 119, 32]);
+});
+
 test('a capped forest scan still finds the adjacent starter trunk (O0TC9x)', { timeout: 25_000 }, async t => {
   // The first 48 jungle logs in scan 7, followed by the adjacent column from survey 18.
   const positions = [

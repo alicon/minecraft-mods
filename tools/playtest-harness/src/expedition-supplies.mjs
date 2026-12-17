@@ -31,7 +31,7 @@ import {
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
   hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
+import { canopyBlock, configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES,
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
@@ -769,6 +769,29 @@ function treeColumns([x, , z], spread = 3) {
     for (let dz = -spread; dz <= spread; dz++) columns.push(`${x + dx},${z + dz}`);
   }
   return columns;
+}
+
+// 6Oa7ck: harvest downward from the top of a trunk so the drops land at our feet.
+async function descendStarterTrunk(action, player, matches, visited, rejected) {
+  if (player.threats?.some(threat => threat.distance <= 12)) return false;
+  const { x, y, z } = player.position;
+  const here = [x, y, z].map(Math.floor);
+  const logs = matches.flatMap(match => match.positions);
+  const timber = new Set(logs.map(String));
+  const tops = logs.filter(([a, h, b]) => h < here[1] && h >= here[1] - 2
+    && !timber.has(String([a, h + 1, b])) && timber.has(String([a, h - 1, b]))
+    && Math.abs(a - here[0]) <= 6 && Math.abs(b - here[2]) <= 6);
+  if (!tops.length) return false;
+  if (tops.some(([a, , b]) => a === here[0] && b === here[2])) {
+    return descendExpeditionCanopy(action, player, { maxDrop: 1 });
+  }
+  const volume = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const crown = (a, b) => volume.cells.some(c => c.x === a && c.y === here[1] - 1 && c.z === b && canopyBlock(c.b));
+  if (!crown(here[0], here[2])) return false;
+  const targets = tops.filter(([a, , b]) => crown(a, b)).map(([a, , b]) => [a, here[1], b]);
+  return targets.length > 0 && stepOut(action, player, visited, targets[0], undefined, rejected, undefined, undefined, 90,
+    { volume, exactTargets: targets, avoidNearbyMobs: true });
 }
 
 function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, productiveColumn) {
@@ -3474,7 +3497,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     // O0TC9x: a capped forest scan can omit the tree beside us. Check chopping range before scouting farther.
     const nearby = matches.some(match => match.truncated)
       ? (await action('scan_blocks', { ...scanArgs, radius: 6, max: 192 })).matches : [];
-    trunk = nearbyTrunk([...nearby, ...matches], positionAtStart.position, rejectedTrunks, interruptedLog, productiveColumn);
+    const trees = [...nearby, ...matches];
+    trunk = nearbyTrunk(trees, positionAtStart.position, rejectedTrunks, interruptedLog, productiveColumn);
     const { x, y, z } = positionAtStart.position;
     if (ascent && (trunk?.distance <= 6 || y >= ascent.anchor[1] - (ascent.returning ? 0 : 3))
         && (await underRock(x, y, z)) === false) {
@@ -3500,6 +3524,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       const archers = nearby?.entities?.filter(mob => mob.hostile && ARCHER.test(mob.type)).map(mob => mob.pos);
       watchingArchers = Boolean(archers?.length);
       if (watchingArchers) lastRetreat = [...(lastRetreat ?? []), ...archers];
+    }
+    if (!ascent && !lastRetreat && !trunk?.logs.some(([, h]) => h >= Math.floor(y))
+        && await descendStarterTrunk(action, positionAtStart, trees, visited, rejected)) {
+      positionAtStart = await action('observe');
+      continue;
     }
     if (trunk?.distance <= 6 && !ascent) {
       if (!await retreat()) {
