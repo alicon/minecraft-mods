@@ -1484,6 +1484,16 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!exactTargets && (!pos || repeated || repeatsDeadEnd || openExit)) {
     let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined,
       openExit ? { toward: destination, rejectedSteps } : undefined);
+    // GQHykP: cut a cactus at the base only if losing that column opens a safe walk.
+    if (!pos && !obstruction && player.onGround && !player.inWater && !player.onFire && !volume.stats?.unloadedChunks) {
+      for (const plant of volume.cells) {
+        if (plant.b !== 'minecraft:cactus' || plant.y !== y || Math.abs(plant.x - x) > 1 || Math.abs(plant.z - z) > 1) continue;
+        const cleared = volume.cells.filter(cell => cell.x !== plant.x || cell.z !== plant.z
+          || cell.y < y || !/^minecraft:cactus(_flower)?$/.test(cell.b));
+        if (!dryWaypoint(cleared, center, visited, destination, preferredGround, rejectedSteps, avoid, undefined, footing)) continue;
+        if ((await breakVisible(action, [plant.x, y, plant.z], undefined, { expectedBlock: plant.b }))?.broken) return true;
+      }
+    }
     // aCSOjN: clear foliage over a drop only if the walk planner verifies the landing and a way onward.
     if (!pos && !obstruction && checkDropExit && !volume.stats?.unloadedChunks) {
       for (const plant of volume.cells) {
