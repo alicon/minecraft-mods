@@ -5933,7 +5933,9 @@ export async function adoptAtNight(action, camp, craft,
           const sword = count(stock, 'minecraft:wooden_sword') && !durableExpeditionSword(stock)
             && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick');
           const upgrade = sword ? STONE_SWORD : campAxe(stock);
-          if (upgrade && count(stock, STONE_PICKAXE) && count(stock, FURNACE)
+          // cmmTbN: reserve supplies for the stone kit only when we plan to build it.
+          const kitPending = prepareStoneKit && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE));
+          if (upgrade && !kitPending
               && await openNearbyExpeditionTable(action)) {
             try {
               await craftCampTool(action, craft, upgrade);
