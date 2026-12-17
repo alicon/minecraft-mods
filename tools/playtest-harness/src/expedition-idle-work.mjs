@@ -295,6 +295,22 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   // hHr1jk: the reserve decides what comes first, never whether to stand still. With minutes left before
   // bed, a player who has enough wood and coal goes on chopping.
   if (gatherSupplies && activity === 'before-bed' && !dog && pose.gameTime + 600 < due) {
+    // PQKyLg: take iron already within reach before heading out or waiting for bedtime.
+    const ironHere = `iron:${origin}`;
+    const iron = new Set(['minecraft:iron_ore', 'minecraft:deepslate_iron_ore']);
+    if (!tried.has(ironHere) && area.cells.some(cell => iron.has(cell.b) && eyeDistance(cell) <= 4.15)) {
+      tried.add(ironHere);
+      const inventory = await action('get_inventory');
+      if (inventory?.slots && campMiningPick(inventory)) {
+        const mined = new Set();
+        await mineVisible(action, anchor.map(Math.floor), mined, iron, new Set(['minecraft:raw_iron']),
+          new Set(), { guardExposures: true });
+        if (mined.size) {
+          tried.delete(ironHere);
+          return { job: 'mine-iron', mined: mined.size };
+        }
+      }
+    }
     const visit = await findTree();
     if (visit?.short) return fellTree(visit);
     // hlIMKt: five minutes at the bed with coal showing in a ledge 5 blocks away. Go and take it.

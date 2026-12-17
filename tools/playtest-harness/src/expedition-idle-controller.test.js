@@ -2397,3 +2397,26 @@ test('rUPOJf: another spruce beyond the same unsafe step does not send us back t
   await pulse();
   assert.equal(stops, 1);
 });
+
+test('PQKyLg: take exposed iron within reach during the wait for bedtime', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(2679, { timeOfDay: 2679, position: { x: 54.581, y: 123, z: 818.499 } });
+  const ore = [53, 122, 816];
+  const cells = [{ x: 53, y: 122, z: 816, b: 'minecraft:iron_ore' },
+    { x: 54, y: 122, z: 818, b: 'minecraft:stone' }];
+  const pick = { id: 'minecraft:stone_pickaxe', count: 1, slot: 5, maxDamage: 131, damage: 0 };
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 5 };
+    if (name === 'look') return assert.deepEqual(args.at, ore);
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: ore, block: cells[0].b } };
+    assert.equal(name, 'break_block');
+    broken.push(args.pos);
+    return { broken: true };
+  };
+  await doIdleWork(action, player, { activity: 'before-bed', anchor: [56.5, 124, 818.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal', 'stone']) });
+  assert.deepEqual(broken, [ore]);
+});
