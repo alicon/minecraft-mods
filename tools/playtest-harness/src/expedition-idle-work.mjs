@@ -353,8 +353,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const job = await fetchOre(stoneErrand);
       if (job) return job;
     }
-    // 5tjz8X: once field work ends, keep stocked players near the bed instead of starting another timber trip.
-    if (visit && pose.timeOfDay < FIELD_CAMP_WORK_END) return fellTree(visit);
+    // 5tjz8X, 4ywcBS: only leave for surplus wood with time to walk out and back before dusk.
+    if (visit && pose.timeOfDay + walkTicks(origin, visit.stance) + walkTicks(visit.stance, home)
+        < FIELD_CAMP_WORK_END) return fellTree(visit);
   }
   // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
   function outboundLegs(cells, stance) {
