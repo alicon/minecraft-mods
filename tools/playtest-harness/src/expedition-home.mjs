@@ -8663,10 +8663,12 @@ export function earnStoneKit(action, craft, camp, policy) {
 }
 
 function campAxe(stock, stone = count(stock, COBBLESTONE)) {
-  if (carriedTool(stock, 'axe') || count(stock, 'minecraft:stick') < 2) return;
+  // dXrucx: spend spare stone to upgrade a wooden axe, keeping any better axe.
+  const axe = carriedTool(stock, 'axe');
+  if (count(stock, 'minecraft:stick') < 2 || (axe && axe !== 'minecraft:wooden_axe')) return;
   if (stone >= 3) return 'minecraft:stone_axe';
   // 29gEVt: use three spare planks for a wooden axe and keep four for camp.
-  if (carriedWoodInPlanks(stock) >= 7) return 'minecraft:wooden_axe';
+  if (!axe && carriedWoodInPlanks(stock) >= 7) return 'minecraft:wooden_axe';
 }
 
 async function craftCampTool(action, craft, tool) {
