@@ -5617,6 +5617,20 @@ export async function adoptAtNight(action, camp, craft,
           // qY1OyJ: a stone pick can also wear out away from the camp workbench.
           if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && quarryCraftingSupplies(stock).planksNeeded
               && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) continue;
+          // 0sUYdf: once the stone kit is complete, upgrade a wooden sword with spare stone at a reachable table.
+          if (count(stock, STONE_PICKAXE) && count(stock, FURNACE) && count(stock, 'minecraft:wooden_sword')
+              && !durableExpeditionSword(stock) && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick')
+              && await openNearbyExpeditionTable(action)) {
+            try {
+              await craft(STONE_SWORD, 1);
+            } catch (error) {
+              if (error.code !== 'ERR_ASSERTION') throw error;
+              console.warn('Skipped the sword upgrade:', error.message);
+            } finally {
+              await action('stop', { closeScreen: true });
+            }
+            continue;
+          }
         }
         // Z7L3qH: a zombie hit (8 HP) ended the daylight quarry after two seconds, and the healed player
         // stood by the bed for nine minutes, then ran out of time making the same stone kit after sleeping.
@@ -5645,7 +5659,7 @@ export async function adoptAtNight(action, camp, craft,
       due: player.gameTime + Math.max(0, EARLIEST_NATIVE_BEDTIME - player.timeOfDay), tried: idleJobs,
     });
     // TfWiGt: new supplies can make a previously unaffordable field kit craftable.
-    if ((job?.job === 'gather-wood' && job.broken) || job?.gathered > 0) idleJobs.delete('quarry-kit');
+    if ((job?.job === 'gather-wood' && job.broken) || job?.gathered > 0 || job?.mined > 0) idleJobs.delete('quarry-kit');
     if (job) continue;
     // The next observation still owns sleeping or reacting to Mushroom.
     await setTimeout(player.timeOfDay >= 23_460 || !dogs ? 500 : 4500);
