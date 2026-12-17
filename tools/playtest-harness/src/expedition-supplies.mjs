@@ -3414,8 +3414,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     }
     // Wait for footing before scouting. Terrain can take several seconds to
     // arrive after a teleport, even though the player is already in-world.
+    // h3cpBj: even a wounded scout needs to land before choosing the next escape step.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
-      && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 40; settle++) {
+      && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health > 0 && settle < 40; settle++) {
       // A timed-out walk can still hold jump and keep the scout airborne (kiCox5).
       if (settle === 0 && positionAtStart.agent?.goTo) await action('stop');
       await setTimeout(125);
