@@ -231,9 +231,19 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       tried.delete('no-tree');
     }
   }
+  // ls4shL: mushrooms on an unbroken row of logs identify a fallen trunk without a crown.
+  const fallenTrunk = ({ x, y, z, b }) => naturalLog.test(b) && !tried.has(String([x, y, z]))
+    && area.cells.some(cap => {
+      if (cap.y !== y + 1 || (cap.x !== x && cap.z !== z) || !/^minecraft:(red|brown)_mushroom$/.test(cap.b)) return false;
+      const dx = Math.sign(cap.x - x), dz = Math.sign(cap.z - z);
+      for (let i = 1; i <= Math.abs(cap.x - x) + Math.abs(cap.z - z); i++) {
+        if (!area.cells.some(log => log.b === b && log.y === y && log.x === x + i * dx && log.z === z + i * dz)) return false;
+      }
+      return true;
+    });
   const tree = gatherSupplies && pose.gameTime + logTicks + 10 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
-    if (!inReach(x, y, z) || !standingTree(log)) return false;
+    if (!inReach(x, y, z) || !(standingTree(log) || fallenTrunk(log))) return false;
 
     // ijfNB1: Only chop during a wait when the drop can land on reachable footing.
     const [startX, footY, startZ] = origin;
@@ -441,7 +451,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (walked?.arrived) return true;
       const leaf = /blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/.exec(walked?.reason);
       if (!leaf) return false;
-      await action('break_block', { pos: leaf.slice(1).map(Number), maxTicks: 60 });
+      // lwKQdm: retry the same walk only after clearing the obstruction.
+      if (!(await action('break_block', { pos: leaf.slice(1).map(Number), maxTicks: 60 }))?.broken) return false;
     }
     return false;
   }

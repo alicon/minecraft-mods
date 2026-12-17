@@ -319,6 +319,14 @@ export function adjacentCanopyExit(cells, [x, y, z], rejected) {
 // NjIPTc: a mangrove's exposed roots are part of the tree. Muddy roots are ground.
 export const canopyBlock = id => id === 'minecraft:mangrove_roots' || /_(?:leaves|log)$/.test(id ?? '');
 
+// gDp1bm, kzZJ0B: a leaf can decay under us if a cut removes its last connection to the tree.
+export function isolatesLeaf(cells, [x, y, z], [cx, cy, cz]) {
+  if (!cells.some(cell => cell.x === x && cell.y === y && cell.z === z && LEAVES.test(cell.b))) return false;
+  const links = cells.filter(cell => Math.abs(cell.x - x) + Math.abs(cell.y - y) + Math.abs(cell.z - z) === 1
+    && /_(?:leaves|log|wood)$/.test(cell.b));
+  return links.length === 1 && links[0].x === cx && links[0].y === cy && links[0].z === cz;
+}
+
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false, openStep = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
@@ -335,6 +343,7 @@ export function canopyLanding(cells, [x, y, z], health, { starterRecovery = fals
   // A stranded scout can cut the top of a bamboo stalk and land on the next intact segment.
   const nextSegment = bamboo && floor?.b === support.b && floor.y === y - 2;
   if (!floor || (!hasDrySupport(floor.b) && !nextSegment)) return null;
+  if (support && LEAVES.test(floor.b) && isolatesLeaf(cells, [x, floor.y, z], [x, y - 1, z])) return null;
   const landingY = floor.y + 1;
   // r67aTY: keep our footing instead of cutting into a shaft with no headroom to step out.
   if (CARDINAL.every(([dx, dz]) => cells.some(cell => cell.y === landingY + 1

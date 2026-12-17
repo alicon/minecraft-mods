@@ -2952,6 +2952,36 @@ test('iySSqQ: descend a stalk one verified bamboo segment at a time', async () =
   assert.equal(canopyLanding([cell(-48, 70, -16, 'lava'), bamboo[2]], start, 20), null);
 });
 
+test('kzZJ0B: keep the leaf above a dangling landing until it has another connection to the tree', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const start = [-190, 84, 547];
+  const perch = [cell(-190, 83, 547, 'mangrove_leaves'), cell(-190, 82, 547, 'mangrove_leaves'),
+    cell(-190, 81, 547, 'mangrove_propagule'), cell(-190, 82, 548, 'vine')];
+  assert.equal(canopyLanding(perch, start, 20), null);
+  assert.deepEqual(canopyLanding([...perch, cell(-191, 82, 547, 'mangrove_log')], start, 20), [-190, 83, 547]);
+});
+
+test('gDp1bm: walk onto the leaves holding up the perch instead of cutting them away', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -190.7, y: 83, z: 548.5 } };
+  const cells = [cell(-191, 82, 548, 'mangrove_leaves'), cell(-192, 82, 548, 'mangrove_leaves'),
+    cell(-192, 81, 548, 'mangrove_leaves'), cell(-193, 82, 548, 'mangrove_log')];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    moves.push([name, args.pos]);
+    return { arrived: true, position: args.pos };
+  };
+  const scout = () => stepOut(action, player, [], undefined, 'timber', new Set(), undefined, undefined, 90,
+    { volume: { cells } });
+  assert.ok(await scout());
+  assert.deepEqual(moves, [['go_to', [-192, 83, 548]]]);
+  moves.length = 0;
+  cells.push(cell(-192, 84, 548, 'stone'));
+  assert.equal(await scout(), false);
+  assert.deepEqual(moves, []);
+});
+
 test('yLgBmJ: a wool scout takes the checked step down a root before walking back across the canopy', async () => {
   const { stepOut, descendExpeditionCanopy } = await import('./expedition-home.mjs');
   const cells = [cell(-193, 68, 546, 'mangrove_roots'), cell(-192, 68, 546, 'mangrove_roots'),
