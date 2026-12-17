@@ -5799,18 +5799,20 @@ export async function adoptAtNight(action, camp, craft,
             console.warn('Skipped a camp torch:', error.message);
           }
         }
-        if (craft && !fallen && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('sword-upgrade')) {
-          idleJobs.add('sword-upgrade');
+        if (craft && !fallen && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('camp-upgrade')) {
+          idleJobs.add('camp-upgrade');
           const stock = await action('get_inventory');
-          // 0sUYdf: once the stone kit is complete, upgrade a wooden sword with spare stone at a reachable table.
-          if (count(stock, STONE_PICKAXE) && count(stock, FURNACE) && count(stock, 'minecraft:wooden_sword')
-              && !durableExpeditionSword(stock) && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick')
+          // zAan8G: new supplies can fund an axe after the stone kit is complete.
+          const sword = count(stock, 'minecraft:wooden_sword') && !durableExpeditionSword(stock)
+            && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick');
+          const upgrade = sword ? STONE_SWORD : campAxe(stock);
+          if (upgrade && count(stock, STONE_PICKAXE) && count(stock, FURNACE)
               && await openNearbyExpeditionTable(action)) {
             try {
-              await craft(STONE_SWORD, 1);
+              await craftCampTool(action, craft, upgrade);
             } catch (error) {
               if (error.code !== 'ERR_ASSERTION') throw error;
-              console.warn('Skipped the sword upgrade:', error.message);
+              console.warn('Skipped the camp upgrade:', error.message);
             } finally {
               await action('stop', { closeScreen: true });
             }
@@ -5846,7 +5848,7 @@ export async function adoptAtNight(action, camp, craft,
     // TfWiGt, EMp7fp: new supplies can make both the field kit and camp lighting affordable.
     if ((job?.job === 'gather-wood' && job.broken) || job?.gathered > 0 || job?.mined > 0) {
       idleJobs.delete('quarry-kit');
-      idleJobs.delete('sword-upgrade');
+      idleJobs.delete('camp-upgrade');
       idleJobs.delete('camp-light');
     }
     if (job) continue;
@@ -8648,6 +8650,18 @@ export function earnStoneKit(action, craft, camp, policy) {
   return withScentTargets([], () => quarryStoneKit(action, craft, camp, policy));
 }
 
+function campAxe(stock, stone = count(stock, COBBLESTONE)) {
+  if (carriedTool(stock, 'axe') || count(stock, 'minecraft:stick') < 2) return;
+  if (stone >= 3) return 'minecraft:stone_axe';
+  // 29gEVt: use three spare planks for a wooden axe and keep four for camp.
+  if (carriedWoodInPlanks(stock) >= 7) return 'minecraft:wooden_axe';
+}
+
+async function craftCampTool(action, craft, tool) {
+  if (tool === 'minecraft:wooden_axe') await ensurePlanks(action, craft, 3);
+  await craft(tool, 1);
+}
+
 async function quarryStoneKit(playerAction, craft, camp,
     { beforeNight = false, surfaceOnly = false, returnPoint = camp.bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
       forIron = false, reportScouting, timberSite } = {}) {
@@ -8832,15 +8846,10 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (!count(materials, FURNACE)) await craft(FURNACE, 1);
     // CfEoES: spend only the daylight kit's surplus on an axe for camp timber.
     const spare = beforeNight && await action('get_inventory');
-    if (spare && !carriedTool(spare, 'axe') && count(spare, 'minecraft:stick') >= 2) {
+    const axe = spare && campAxe(spare, count(materials, COBBLESTONE) - cobblestoneNeeded(materials));
+    if (axe) {
       try {
-        if (count(materials, COBBLESTONE) >= cobblestoneNeeded(materials) + 3) {
-          await craft('minecraft:stone_axe', 1);
-        } else if (carriedWoodInPlanks(spare) >= 7) {
-          // 29gEVt: use three spare planks for a wooden axe and keep four for camp.
-          await ensurePlanks(action, craft, 3);
-          await craft('minecraft:wooden_axe', 1);
-        }
+        await craftCampTool(action, craft, axe);
       } catch (error) {
         if (error.code !== 'ERR_ASSERTION') throw error;
         console.warn('Skipped the camp axe:', error.message);
