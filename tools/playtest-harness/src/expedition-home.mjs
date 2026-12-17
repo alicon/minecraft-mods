@@ -2166,7 +2166,7 @@ export async function descendExpeditionCanopy(action, player, {
   }
   if (y - landing[1] > maxDrop) return null;
   if (openStep) {
-    await action('go_to', { pos: landing, stopDistance: 0.15, maxTicks: 18 });
+    await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 18 });
     return await settleOnDryStep(action, landing) ? action('observe') : null;
   }
   // The player is wider than a point. Center over the checked column so
