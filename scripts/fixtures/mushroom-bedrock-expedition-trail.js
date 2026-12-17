@@ -39,7 +39,8 @@ async function verifyNarrowCrossing(dimension, dog, handler, leashed) {
   handler.teleport(OTHER_SIDE);
   await waitFor(() => dog.getProperty(HOME) === "trail",
     () => "Mushroom did not warn before the narrow crossing: " + describe(dog));
-  for (let tick = 0; tick < 24; tick += 2) {
+  // A taut lead keeps pulling after the initial warning. Wait two full seconds before widening the path.
+  for (let tick = 0; tick < 40; tick += 2) {
     if (dog.location.x >= WAITING_EDGE || dog.location.y < START.y
       || dog.getProperty(HOME) !== "trail"
       || (leashed && lead.leashHolder?.id !== handler.id)) {
