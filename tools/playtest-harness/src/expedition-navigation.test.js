@@ -25196,3 +25196,34 @@ test('U5FcCv: cut a step toward the flock before dropping farther away', async (
     'elevation', new Set(), undefined, undefined, 90, { maxDrop: 3, checkDropExit: true, rejectedClimbs: new Set() }));
   assert.deepEqual(cuts, [[93, 93, 1], [93, 92, 1]]);
 });
+
+test('BQsJ9w: clear the head leaf and retry a dropped meal on the next scan', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const apple = { id: 'minecraft:apple', count: 1 };
+  const slots = [];
+  const cuts = [];
+  let walks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 1625,
+        position: walks ? { x: 22.3, y: 80, z: 265.3 } : { x: 23.58, y: 80, z: 268.95 } };
+      case 'get_entities': return { entities: args.type
+        ? [{ uuid: 'dog', health: 12, distance: 2, pos: [22, 80, 267] }]
+        : [{ id: 660, item: apple, distance: walks ? 2.18 : 5.83, pos: [22.23, 80, 263.13] }] };
+      case 'go_to':
+        assert.equal(args.entityId, 660);
+        walks++;
+        if (!cuts.length) return { arrived: false, position: [22.3, 80, 265.3],
+          reason: 'blocked by minecraft:oak_leaves at 22,81,264 (head); break it or go around' };
+        slots.push(apple);
+        return { arrived: true };
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const fed = await forageExpeditionMeal(action, { nearbyCompanion: 'dog', maxAttempts: 2 });
+  assert.deepEqual(cuts, [[22, 81, 264]]);
+  assert.equal(fed, true);
+});
