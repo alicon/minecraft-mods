@@ -584,15 +584,19 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       return hasDrySupport(b) && Math.abs(y + 1 - here[1]) <= 2
         && fromDog >= 2.35 && fromDog <= 3.2 && fromOwner >= 2 && fromOwner <= 5;
     }).map(({ x, y, z }) => [x, y + 1, z]);
-    return targets.filter(target => dryWaypoint(walkable, here, [], target, 'surface',
-      undefined, undefined, [target]))
-      .map(target => ({
-        target,
-        ...recallView(target, [dx, dy, dz]),
-        margin: Math.abs(target[1] - here[1]) <= 1
-          && Math.hypot(target[0] + 0.5 - dx, target[1] - dy, target[2] + 0.5 - dz) >= 2.55,
-      }))
-      .sort((first, second) => Number(second.open) - Number(first.open) || first.beyondReach - second.beyondReach
+    // 17PSa0: step straight back when possible instead of circling behind the bed and torch.
+    return targets.flatMap(target => {
+      const step = dryWaypoint(walkable, here, [], target, 'surface', undefined, undefined, [target]);
+      if (!step) return [];
+      const view = recallView(target, [dx, dy, dz]);
+      // The near face of the adult's hitbox is up to 0.21 blocks closer than its center.
+      const direct = view.beyondReach <= 0.21 && String(step) === String(target);
+      const margin = Math.abs(target[1] - here[1]) <= 1
+        && Math.hypot(target[0] + 0.5 - dx, target[1] - dy, target[2] + 0.5 - dz) >= 2.55;
+      return [{ target, ...view, direct, margin }];
+    })
+      .sort((first, second) => Number(second.open) - Number(first.open) || Number(second.direct) - Number(first.direct)
+        || first.beyondReach - second.beyondReach
         || Number(second.margin) - Number(first.margin))
       .map(({ target }) => target);
   };

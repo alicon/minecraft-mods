@@ -671,6 +671,8 @@ test('a confirmed cue catches up to a dog that moves beyond reach during the cli
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [
+    { name: '17PSa0: step back into reach without circling around the seated dog', size: [6, 3], originX: -3,
+      dogX: -0.19, seatedX: -0.19, walk: [[2, 64, 0]] },
     { name: 'dvBkAn: pass up a farther tile where the cue falls short', size: [5, 2],
       dogX: 2.01, seatedX: 2.01, walk: [[0, 64, 1], [4, 64, 1], [4, 64, 0]] },
     { name: 'dog moves before sitting', size: [6, 1], ownerX: 3, dogX: 2.9, seatedX: 4.11, walk: [[1, 64, 0]] },
