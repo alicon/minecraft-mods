@@ -2567,3 +2567,31 @@ test('zAan8G: make an axe when timber arrives after the stone kit', async () => 
   }, { prepareStoneKit: false }), done);
   assert.deepEqual(crafts, ['minecraft:birch_planks', 'minecraft:wooden_axe']);
 });
+
+test('tJRaKZ: retry the camp sword once grass stops blocking the table', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [-42, 69, -82], table: [-45, 69, -82] };
+  const slots = ['stone_pickaxe', 'wooden_sword', 'stick', 'furnace', 'mutton']
+    .map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  slots.push({ id: 'minecraft:cobblestone', count: 64 });
+  const done = new Error('Next camp job');
+  const crafts = [];
+  let cleared = false;
+  const action = async name => {
+    if (name === 'observe') return pose(9805, { timeOfDay: 9805, food: 20,
+      position: { x: -42.5, y: 68, z: -80.58 }, crosshair: { pos: cleared ? camp.table : [-44, 69, -81] } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [{ x: -45, y: 69, z: -82, b: 'minecraft:crafting_table' }] };
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    assert.fail(name);
+  };
+  action.idlePulse = async () => {
+    if (cleared) throw done;
+    cleared = true;
+    return { job: 'clear-grass', block: 'minecraft:short_grass', broken: true };
+  };
+  await assert.rejects(adoptAtNight(action, camp, async id => crafts.push(id), { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:stone_sword']);
+});
