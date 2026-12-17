@@ -38,10 +38,17 @@ function assertRegrouped(player, target) {
   }
 }
 
-async function buildPlatform(dimension, name, from, to) {
+async function buildPlatform(dimension, name, from, to, { enclosed = false } = {}) {
   await world.tickingAreaManager.createTickingArea(name, { dimension, from, to });
-  dimension.fillBlocks(new BlockVolume({ ...from, y: from.y + 1 }, { ...to, y: from.y + 4 }), "minecraft:air");
-  dimension.fillBlocks(new BlockVolume(from, { ...to, y: from.y }), "minecraft:stone");
+  // A cave can drain lava into the landing area long after the room was cleared.
+  // Fill the shell first so the air we carve out never connects to a source.
+  const headroom = 4;
+  const inset = enclosed ? 1 : 0;
+  dimension.fillBlocks(new BlockVolume(from, { ...to, y: enclosed ? from.y + headroom + 1 : from.y }), "minecraft:stone");
+  dimension.fillBlocks(new BlockVolume(
+    { x: from.x + inset, y: from.y + 1, z: from.z + inset },
+    { x: to.x - inset, y: from.y + headroom, z: to.z - inset },
+  ), "minecraft:air");
 }
 
 async function verifyMountedAndFalling(indigo, birch, casey) {
@@ -82,7 +89,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const overworld = world.getDimension("overworld");
     const nether = world.getDimension("nether");
     await buildPlatform(overworld, "narwhal_regroup_overworld", { x: 0, y: 234, z: 0 }, { x: 55, y: 245, z: 38 });
-    await buildPlatform(nether, "narwhal_regroup_nether", { x: 0, y: 100, z: 0 }, { x: 22, y: 106, z: 22 });
+    await buildPlatform(nether, "narwhal_regroup_nether", { x: 0, y: 100, z: 0 }, { x: 22, y: 106, z: 22 }, { enclosed: true });
     world.gameRules.doMobSpawning = false;
     world.gameRules.doWeatherCycle = false;
     overworld.setWeather(WeatherType.Clear);
