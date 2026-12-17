@@ -3863,7 +3863,16 @@ export async function collectLooseLogs(action) {
   const loose = await action('get_entities', { type: 'item', radius: 6 });
   for (const entity of loose?.entities.filter(item => WOOD_LOGS.includes(item.item?.id.replace(/^minecraft:/, ''))) ?? []) {
     // wHXK4d: a dropped log can be on a different tree across a canopy gap.
-    await collectItemOnFoot(action, entity, undefined, 40, { solo: true });
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || !player.onGround || player.inWater) return;
+    const [x, y, z] = feet(player);
+    const floor = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
+    if (!floor?.cells || floor.stats?.unloadedChunks) return;
+    if (!floor.cells.length || floor.cells.some(cell => canopyBlock(cell.b))) {
+      await collectItemOnFoot(action, entity, undefined, 40, { solo: true });
+    } else {
+      await collectDroppedLog(action, entity, 40);
+    }
   }
 }
 
