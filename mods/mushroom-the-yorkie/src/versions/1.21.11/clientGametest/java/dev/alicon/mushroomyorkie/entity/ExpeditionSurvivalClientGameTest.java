@@ -19,6 +19,7 @@ import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
@@ -333,7 +334,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 							return null;
 						}
 						if (owner.isSleeping() || dogs.size() != 1 || !hasGuide
-								|| !owner.getInventory().contains(stack -> stack.is(Items.WOODEN_PICKAXE))
+								|| !hasStarterPickOrUpgrade(owner)
 								|| minecraft.overworld().getDayTime() < 24_000L) {
 							throw new AssertionError("Expected to wake the next day with one living owned dog, the guide, and the pickaxe");
 						}
@@ -448,6 +449,13 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				throw new UncheckedIOException(failure);
 			}
 		}
+	}
+
+	private static boolean hasStarterPickOrUpgrade(ServerPlayer owner) {
+		// fR1tC3: after crafting a replacement, the player can use the wooden pick as furnace fuel.
+		return owner.getInventory().contains(stack -> stack.is(Items.WOODEN_PICKAXE))
+				|| (owner.getStats().getValue(Stats.ITEM_CRAFTED.get(Items.WOODEN_PICKAXE)) > 0
+					&& owner.getInventory().contains(stack -> stack.is(ItemTags.PICKAXES)));
 	}
 
 	private static boolean equipped(MushroomYorkieEntity dog) {
