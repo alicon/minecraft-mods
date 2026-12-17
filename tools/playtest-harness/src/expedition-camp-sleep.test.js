@@ -446,10 +446,13 @@ test('bWLI8F: step down from the stump toward bed before waiting again', async (
     error => error === step);
 });
 
-test('VHAbxO: reconsider spare cooking after gathering fuel before bed', async () => {
+test('VHAbxO: cook immediately with a retired pick', () => checkSpareCooking('wooden_pickaxe', 4051));
+test('VHAbxO: reconsider spare cooking after gathering fuel before bed', () => checkSpareCooking('wooden_axe', 4820));
+
+async function checkSpareCooking(woodenTool, expectedTick) {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const slots = ['dirt', 'mutton', 'furnace', 'crafting_table', 'cooked_mutton', 'wooden_sword',
-    'wooden_pickaxe', 'stick', 'stone_pickaxe'].map((id, slot) => ({
+    woodenTool, 'stick', 'stone_pickaxe'].map((id, slot) => ({
     id: 'minecraft:' + id, slot, count: [15, 4, 1, 1, 1, 1, 1, 1, 1][slot],
   }));
   let tick = 4051;
@@ -461,7 +464,7 @@ test('VHAbxO: reconsider spare cooking after gathering fuel before bed', async (
     if (name === 'get_entities') return { entities: [] };
     if (name === 'look') return {};
     if (name === 'select_slot') {
-      assert.equal(tick, 4820);
+      assert.equal(tick, expectedTick);
       assert.equal(args.slot, 2);
       throw ready;
     }
@@ -476,4 +479,4 @@ test('VHAbxO: reconsider spare cooking after gathering fuel before bed', async (
   };
   await assert.rejects(adoptAtNight(action, { bed: [-80, 88, -1] }, assert.fail,
     { prepareStoneKit: false }), error => error === ready);
-});
+}
