@@ -231,6 +231,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     let top = y;
     while (cells.some(log => log.b === b && log.x === x && log.z === z && log.y === top + 1)) top++;
     if (top >= ceiling && top - y >= 5) return true;
+    // xlwq5D: follow matching logs across air to find the crown above a half-cut stump.
+    const above = cells.filter(c => c.x === x && c.z === z && c.y > top).sort((a, b) => a.y - b.y);
+    for (const cell of above) {
+      if (cell.b !== b) break;
+      top = cell.y;
+    }
     return cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
       && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= top + 3);
   };

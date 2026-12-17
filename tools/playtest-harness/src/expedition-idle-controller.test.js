@@ -2682,3 +2682,28 @@ test('TThgP7: before-bed mining checks passage light before swinging', async () 
   await idle.pulse('before-bed', player, { due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']) });
   assert.deepEqual(events.slice(0, 2), ['light', [74, 58, -50]]);
 });
+
+test('xlwq5D: finish a birch stump under its separated crown while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5321, { position: { x: -95.591, y: 82, z: -4.455 } });
+  const stump = [-97, 82, -4];
+  const cells = [
+    [-96, 81, -5, 'grass_block'], [-96, 81, -4, 'grass_block'], [-97, 81, -4, 'dirt'],
+    [-97, 82, -6, 'furnace'], [...stump, 'birch_log'], [-96, 89, -4, 'birch_leaves'],
+    ...[86, 87, 88, 89].map(y => [-97, y, -4, 'birch_log']),
+  ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') { aimed = args.at; return; }
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, stump);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-96.5, 82, -5.5],
+    due: 5841, tried: new Set(['look']) });
+  assert.equal(job?.broken, true);
+});
