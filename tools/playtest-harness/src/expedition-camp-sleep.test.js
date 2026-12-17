@@ -445,3 +445,35 @@ test('bWLI8F: step down from the stump toward bed before waiting again', async (
   await assert.rejects(adoptAtNight(action, { bed: [-82, 64, -4] }, undefined, { sleepStarted: true }),
     error => error === step);
 });
+
+test('VHAbxO: reconsider spare cooking after gathering fuel before bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const slots = ['dirt', 'mutton', 'furnace', 'crafting_table', 'cooked_mutton', 'wooden_sword',
+    'wooden_pickaxe', 'stick', 'stone_pickaxe'].map((id, slot) => ({
+    id: 'minecraft:' + id, slot, count: [15, 4, 1, 1, 1, 1, 1, 1, 1][slot],
+  }));
+  let tick = 4051;
+  const ready = new Error('fetch furnace');
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, raining: false, food: 20, timeOfDay: tick, gameTime: tick,
+      position: { x: -78.38, y: 88, z: 2.05 } };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'look') return {};
+    if (name === 'select_slot') {
+      assert.equal(tick, 4820);
+      assert.equal(args.slot, 2);
+      throw ready;
+    }
+    assert.fail(name);
+  };
+  action.idlePulse = () => {
+    assert.equal(tick, 4051, 'waited again with fuel and spare mutton');
+    tick = 4820;
+    slots[7].count = 5;
+    slots.push({ id: 'minecraft:birch_planks', slot: 35, count: 2 });
+    return { job: 'gather-wood', broken: true, logs: 2 };
+  };
+  await assert.rejects(adoptAtNight(action, { bed: [-80, 88, -1] }, assert.fail,
+    { prepareStoneKit: false }), error => error === ready);
+});

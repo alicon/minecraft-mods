@@ -5985,6 +5985,8 @@ export async function adoptAtNight(action, camp, craft,
       idleJobs.delete('quarry-kit');
       idleJobs.delete('camp-upgrade');
       idleJobs.delete('camp-light');
+      // VHAbxO: fresh supplies can fuel a batch that was impossible before the errand.
+      idleJobs.delete('spare-meal');
     }
     if (job) continue;
     // The next observation still owns sleeping or reacting to Mushroom.
