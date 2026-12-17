@@ -251,6 +251,7 @@ final class ExpeditionCampScenarios {
 		owner.setPos(helper.absoluteVec(new Vec3(12.5, 2, 4.5)));
 		var dog = startOnBank ? helper.spawn(ModEntities.MUSHROOM_YORKIE, 10, 2, 7)
 				: helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 1, 4);
+		GameTestSeeds.apply(dog, startOnBank ? "arrow-from-bank" : "arrow-from-water");
 		dog.claimFor(owner);
 		var original = dog.getUUID();
 		var skeleton = helper.spawn(EntityType.SKELETON, 10, 2, 4);
@@ -281,8 +282,11 @@ final class ExpeditionCampScenarios {
 								+ ", grounded=" + dog.onGround() + ", path=" + dog.getNavigation().getPath()))
 				.thenExecuteAfter(10, () -> {
 					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(original) && dog.isOwnedBy(owner)
-							&& dog.isHoldingExpeditionShelter() && !dog.isInWater() && dog.distanceToSqr(skeleton) >= 25,
-							"The original dog did not stay on dry footing after retreating");
+							&& dog.isHoldingExpeditionShelter() && dog.onGround() && !dog.isInWater()
+							&& dog.distanceToSqr(skeleton) >= 25,
+							"The original dog did not stay on dry footing after retreating: dog=" + dog.position()
+									+ ", grounded=" + dog.onGround() + ", wet=" + dog.isInWater()
+									+ ", separation=" + Math.sqrt(dog.distanceToSqr(skeleton)));
 					dog.discard();
 					skeleton.discard();
 					level.getServer().getPlayerList().remove(owner);
