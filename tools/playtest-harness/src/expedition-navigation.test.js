@@ -21476,6 +21476,28 @@ for (const { title, beforeNight } of [
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 
+test('7aYcYp: use the workbench visible above the bed from the far side of the quarry', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [-85, 68, 239], bed = [-87, 67, 237];
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5970,
+      position: { x: -87.73, y: 67, z: 237.5 } };
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 5 },
+    ] };
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, table);
+      return { screenOpened: 'CraftingScreen' };
+    }
+    if (name === 'stop') return {};
+    if (crafts.length && name === 'go_to') return { arrived: true };
+    assert.fail(`The table is already in reach before ${name}`);
+  };
+  await earnStoneKit(action, async item => crafts.push(item), { table, bed }, { beforeNight: true });
+  assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+});
+
 test('bvJmr6: keep following a long route that is closing on the quarry workbench', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const table = [0, 63, 0];

@@ -25,7 +25,7 @@ import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalk
 
 const WOOD_TYPES = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove'];
 export const WOOD_LOGS = WOOD_TYPES.map(wood => `${wood}_log`);
-const STARTER_LOG_REACH = 4.1;
+const BLOCK_REACH = 4.1;
 const WOOL = /^minecraft:(.+)_wool$/;
 const VANILLA_BED = /^minecraft:\w+_bed$/;
 const MUTTON = 'minecraft:mutton';
@@ -1958,9 +1958,12 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
   return openPost;
 }
 
-export function canReachStarterWood(position, [x, y, z]) {
-  return !isBelowFootprint(position, x, y, z)
-    && Math.hypot(x + 0.5 - position.x, y + 0.5 - (position.y + 1.62), z + 0.5 - position.z) <= STARTER_LOG_REACH;
+function blockReachDistance(position, [x, y, z]) {
+  return Math.hypot(x + 0.5 - position.x, y + 0.5 - (position.y + 1.62), z + 0.5 - position.z);
+}
+
+export function canReachStarterWood(position, pos) {
+  return !isBelowFootprint(position, ...pos) && blockReachDistance(position, pos) <= BLOCK_REACH;
 }
 
 export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, { nearby = false, canCross } = {}) {
@@ -6857,9 +6860,9 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
   let detours = 0;
   while (true) {
     const player = await action('observe');
-    const distance = Math.hypot(player.position.x - table[0] - 0.5, player.position.y - table[1],
-      player.position.z - table[2] - 0.5);
-    if (distance < 3.6) {
+    // 7aYcYp: a table across the cut can be within reach at eye level.
+    const distance = blockReachDistance(player.position, table);
+    if (distance <= BLOCK_REACH) {
       if (await openWorkbench(action, table)) return true;
       if (allowMissing) {
         const view = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
