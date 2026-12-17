@@ -3026,6 +3026,37 @@ test('NjIPTc: step down solid mangrove roots and stop above the water', async ()
   assert.equal(canopyLanding([roots[1], cell(143, 66, -65, 'muddy_mangrove_roots')], [143, 67, -65], 20), null);
 });
 
+test('IX8PBf opens a leaf exit before stepping down a trunk and checks the landing again', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  for (const change of ['none', 'water', 'lost floor', 'blocked', 'no exit', 'pursuer']) {
+    const floor = cell(79, 101, 334, 'spruce_log');
+    const support = cell(79, 102, 334, 'spruce_log');
+    const exit = [79, 103, 335];
+    const leaves = [cell(...exit, 'spruce_leaves'), cell(78, 103, 334, 'spruce_leaves'),
+      cell(80, 103, 334, 'spruce_leaves'), cell(79, 103, 333, 'spruce_leaves')];
+    let column = [floor, support, ...leaves];
+    if (change === 'no exit') column = column.map(b => leaves.includes(b) ? { ...b, b: 'minecraft:stone' } : b);
+    const cuts = [];
+    const pose = () => ({ inWorld: true, onGround: true, health: 20,
+      position: { x: 79.42, y: column.includes(support) ? 103 : 102, z: 334.48 },
+      threats: change === 'pursuer' && cuts.length ? [{ distance: 2 }] : [] });
+    const action = async (name, args) => {
+      if (name === 'observe') return pose();
+      if (name === 'get_blocks') return { cells: column };
+      assert.equal(name, 'break_block');
+      cuts.push(args.pos);
+      if (change === 'blocked') return { broken: false };
+      column = column.filter(b => String([b.x, b.y, b.z]) !== String(args.pos));
+      if (change === 'water') column.push(cell(79, 102, 335, 'water'));
+      if (change === 'lost floor') column = column.filter(b => b !== floor);
+      return { broken: true };
+    };
+    const lower = await descendExpeditionCanopy(action, pose());
+    assert.deepEqual(cuts, change === 'none' ? [exit, [79, 102, 334]] : change === 'no exit' ? [] : [exit], change);
+    assert.equal(lower?.position.y, change === 'none' ? 102 : undefined, change);
+  }
+});
+
 test('r67aTY keeps the last leaf when every exit at head height is blocked', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [-634, 69, -84];
