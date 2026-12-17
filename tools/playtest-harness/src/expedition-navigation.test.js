@@ -8380,11 +8380,14 @@ test('the covered exit needs a continuous roof, floor and dry walls, and clear s
   }
   const plan = (cells, ...others) => planCoveredExit(cells, [0, 63, 0], [[0.5, 66, 0.5], ...others]);
   assert.deepEqual(plan(terrain).floor, [8, 63, 0]);
-  const mud = terrain.map(({ x, y, z }) => cell(x, y, z, 'mud'));
-  assert.deepEqual(plan(mud).floor, [8, 63, 0]);
-  for (const block of ['water', 'mangrove_roots', 'muddy_mangrove_roots']) {
-    const wall = mud.map(c => c.x === 3 && c.y === 64 && c.z === 1 ? cell(3, 64, 1, block) : c);
-    assert.equal(plan(wall), null, block);
+  // 2OPDPl: the same badlands rock that seals the first shaft also holds a covered way out.
+  for (const ground of ['mud', 'terracotta', 'yellow_terracotta', 'sandstone', 'red_sandstone']) {
+    const bank = terrain.map(({ x, y, z }) => cell(x, y, z, ground));
+    assert.deepEqual(plan(bank)?.floor, [8, 63, 0], ground);
+    for (const block of ['water', 'mangrove_roots', 'muddy_mangrove_roots', 'red_sand', 'gravel']) {
+      const wall = bank.map(c => c.x === 3 && c.y === 64 && c.z === 1 ? cell(3, 64, 1, block) : c);
+      assert.equal(plan(wall), null, block);
+    }
   }
   assert.equal(planCoveredExit(terrain, [0, 63, 0], [[0.5, 66, 0.5]], 1), null,
     'A mob following the player does not reset the eight-step limit');
