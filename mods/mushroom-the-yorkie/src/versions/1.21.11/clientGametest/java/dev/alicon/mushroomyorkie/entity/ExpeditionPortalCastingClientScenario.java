@@ -251,6 +251,16 @@ final class ExpeditionPortalCastingClientScenario {
 		}
 		try (var reopened = save.open()) {
 			reopened.getClientWorld().waitForChunksRender();
+			// NT8scO: rendering can finish while the same dog is walking back (6.57 to
+			// 5.94 blocks in two ticks). Allow one second to regroup after a reload.
+			for (int tick = 0; tick < 20; tick++) {
+				if (reopened.getServer().computeOnServer(minecraft -> {
+					var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+					return owner.level().getEntity(start.dogId()) instanceof MushroomYorkieEntity dog
+							&& dog.distanceToSqr(owner) <= 36;
+				})) break;
+				ctx.waitTicks(1);
+			}
 			verifyOpenBankArrival(reopened.getServer(), ownerId, start, Level.OVERWORLD, true);
 			if (lavaReplay.get() != null) lavaReplay.get().verifyReunion(reopened.getServer());
 			System.out.printf("Native cast portal round trip reopened: dog=%s owner=%s%n", start.dogId(), ownerId);
