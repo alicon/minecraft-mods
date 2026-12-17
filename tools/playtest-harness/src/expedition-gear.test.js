@@ -1319,3 +1319,35 @@ test('zJ6X6a: use the current sighting and empty the selected slot before the do
   assert.deepEqual(calls.slice(0, 7), ['get_inventory', 'click_slot', 'get_inventory', 'get_entities',
     'look', 'observe', 'interact_entity']);
 });
+
+test('67uzPr: step around a sheep that blocks the empty-hand follow cue', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const dog = { id: 430, uuid: 'original', health: 12, sitting: true, sleeping: false,
+    pos: [-34.45, 84, -0.46], distance: 2.05 };
+  let position = { x: -32.6376, y: 84, z: 0.50004 };
+  let blocked = false;
+  let clicks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { selectedSlot: 0, slots: [] };
+      case 'get_entities': return { entities: [{ ...dog }] };
+      case 'look': blocked = args.fastAim && position.x > -33; return {};
+      case 'observe': return { inWorld: true, health: 20, onGround: true, position,
+        crosshair: { type: 'entity', id: blocked ? 431 : 430 } };
+      case 'get_blocks': return { cells: [-33, -34].map(x => ({ x, y: 83, z: 0, b: 'minecraft:grass_block' })) };
+      case 'go_to':
+        assert.deepEqual(args.pos, [-34, 84, 0]);
+        position = { x: -33.5, y: 84, z: 0.5 };
+        return { arrived: true };
+      case 'interact_entity':
+        assert.equal(blocked, false);
+        assert.equal(args.entityId, 430);
+        clicks++;
+        dog.sitting = false;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, { confirmSitChange: true }), true);
+  assert.equal(clicks, 1);
+});

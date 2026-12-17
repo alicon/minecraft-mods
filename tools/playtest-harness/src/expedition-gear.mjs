@@ -257,16 +257,12 @@ export async function recallNearbySeatedCompanion(action, uuid, { coveredStep = 
   const dog = await findOriginal();
   if (!awakeAndSeated(dog) || !dog.pos) return false;
   const here = feet(player);
-  const [x, y, z] = here;
   const volume = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const roof = ([x, y, z]) => volume.cells.some(cell => cell.x === x && cell.z === z
     && cell.y >= y + 2 && cell.y <= y + 3 && hasDrySupport(cell.b));
   if (!roof(here)) return false;
-  const targets = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]].filter(pos => {
-    const range = Math.hypot(pos[0] + 0.5 - dog.pos[0], pos[1] - dog.pos[1], pos[2] + 0.5 - dog.pos[2]);
-    return roof(pos) && range >= 1.1 && range <= 3.2;
-  });
+  const targets = adjacentCueSpots(here, dog).filter(roof);
   if (!targets.length || !await stepOut(action, player, [], dog.pos, 'surface', new Set(),
     undefined, undefined, 24, { volume, exactTargets: targets })) return false;
   const landed = await action('observe');
@@ -294,6 +290,13 @@ export async function releaseSeatedCompanion(action, uuid, findOriginal, { inPla
   return false;
 }
 
+function adjacentCueSpots([x, y, z], dog) {
+  return [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]].filter(pos => {
+    const range = Math.hypot(pos[0] + 0.5 - dog.pos[0], pos[1] - dog.pos[1], pos[2] + 0.5 - dog.pos[2]);
+    return range >= 1.1 && range <= 3.2;
+  });
+}
+
 async function aimAtDogInPlace(action, uuid, { sleeping = false, inPlace = true } = {}) {
   const useRange = sleeping ? 3 : COMPANION_USE_RANGE;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -305,6 +308,15 @@ async function aimAtDogInPlace(action, uuid, { sleeping = false, inPlace = true 
     const owner = await action('observe');
     if (!safeInteractionFooting(owner, { inPlace })) return;
     if (owner.crosshair?.id === dog.id) return { dog, owner };
+    // 67uzPr: when another entity blocks the cue, step to a neighboring dry spot and recheck the target.
+    if (!inPlace && !owner.onFire && attempt === 0 && owner.crosshair?.type === 'entity') {
+      const here = feet(owner);
+      const volume = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
+      const exactTargets = adjacentCueSpots(here, dog);
+      if (volume?.cells && !volume.stats?.unloadedChunks && exactTargets.length) {
+        await stepOut(action, owner, [], dog.pos, 'surface', new Set(), undefined, undefined, 24, { volume, exactTargets });
+      }
+    }
     // Retarget a dog that moved across the crosshair while the camera turned.
     await setTimeout(35);
   }
