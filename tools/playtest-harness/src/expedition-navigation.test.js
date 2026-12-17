@@ -17819,6 +17819,33 @@ test('caught fish can feed Mushroom and supply a spare player ration', async () 
   assert.equal(dogMealCount(stock), 1);
 });
 
+test('GPbxiS: hold out the meal while Mushroom turns back from beyond eight blocks', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const meat = { id: 'minecraft:mutton', count: 6, slot: 3 };
+  const dog = { id: 278, uuid: 'original', health: 12 };
+  const ranges = [8.27, 5.5, 2];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { mainHand: meat, slots: [meat] };
+      case 'observe': return { onGround: true, health: 20, position: { x: 0, y: 70, z: 0 },
+        crosshair: ranges.length ? { type: 'miss' } : { id: dog.id } };
+      case 'get_entities': {
+        const distance = ranges.shift();
+        return { entities: [{ ...dog, distance, pos: [0, 70, distance] }] };
+      }
+      case 'look': return {};
+      case 'interact_entity':
+        assert.equal(ranges.length, 0);
+        assert.equal(args.entityId, dog.id);
+        meat.count--;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 70, 0], 6, { inPlace: true }), true);
+  assert.equal(meat.count, 5);
+});
+
 test('golden carrots from a Nether expedition can feed the original Mushroom', async () => {
   const { dogMealCount, feedAdoptedDog, spareExpeditionMeal } = await import('./expedition-home.mjs');
   const carrot = { id: 'minecraft:golden_carrot', count: 2, slot: 4 };
