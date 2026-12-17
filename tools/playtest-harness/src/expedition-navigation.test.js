@@ -23851,3 +23851,38 @@ test('zvVFAH: keep climbing instead of walking ten blocks back for one new bank 
   assert.deepEqual(dryWaypoint(cells, start, visited, undefined, 'timber', new Set(), undefined, undefined,
     { preferPasture: true, explorationSector: 1, avoidOverheadCover: true, checkDropExit: true }), [-140, 71, 50]);
 });
+
+test('EdWRa2: aim low at the snow on a scouting stair before giving up the climb', async () => {
+  const { cutScoutingFoothold } = await import('./expedition-home.mjs');
+  const landing = [88, 72, 276];
+  const beyond = [91, 72, 276];
+  for (const hit of ['snow', 'grass_block']) {
+    const player = { inWorld: true, onGround: true, health: 20, food: 6, position: { x: 87.5, y: 71, z: 276.54 } };
+    const cells = [cell(87, 70, 276, 'grass_block'), cell(88, 71, 276, 'grass_block'), cell(...landing, 'snow')];
+    const cuts = [];
+    let low = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells };
+        case 'observe': return { ...player, crosshair: low
+          ? { type: 'block', pos: landing, block: 'minecraft:' + hit }
+          : { type: 'block', pos: beyond, block: 'minecraft:snow' } };
+        case 'look':
+          if (args.yaw !== undefined && args.pitch > 25 && args.pitch < 32 && Math.abs(args.yaw + 90) < 4) low = true;
+          return {};
+        case 'get_inventory': return { slots: [] };
+        case 'break_block': cuts.push(args.pos); return { broken: true };
+        case 'go_to':
+          assert.deepEqual(args.pos, landing);
+          player.position = { x: 88.5, y: 72, z: 276.5 };
+          return { arrived: true, position: [88.5, 72, 276.5] };
+        default: assert.fail(name);
+      }
+    };
+    const climbed = await cutScoutingFoothold(action, player, {
+      landing, anchor: landing, levelApproach: true, allowCeiling: true, rejectedClimbs: new Set(),
+    });
+    assert.equal(climbed, hit === 'snow');
+    assert.deepEqual(cuts, hit === 'snow' ? [landing] : []);
+  }
+});

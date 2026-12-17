@@ -2463,6 +2463,19 @@ export async function descendScoutingLedge(action, player, toward, rejected) {
     && await reachQuarryLanding(action, landing, step[1] - landing[1]);
 }
 
+// eKkBje, EdWRa2: the center ray can pass over a snow layer and hit the hillside beyond.
+async function clearSnowLayer(action, pos) {
+  const stance = (await action('observe'))?.position;
+  if (!stance) return false;
+  const [x, y, z] = pos;
+  const dx = x + 0.5 - stance.x;
+  const dz = z + 0.5 - stance.z;
+  const dy = y + 0.0625 - (stance.y + 1.62);
+  const aim = { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+    pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI };
+  return (await breakVisible(action, pos, aim, { expectedBlock: 'minecraft:snow' }))?.broken;
+}
+
 export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);
@@ -2492,8 +2505,11 @@ export async function cutScoutingFoothold(action, player, detour) {
       if (hidden.length === remaining.length) {
         // 09EZBf: the snow above a stair can fall away when its support is cut.
         const fresh = await action('get_blocks', { center: here, size: [5, 9, 5], format: 'json' });
-        if (!fresh?.cells || fresh.stats?.unloadedChunks || fresh.cells.some(({ x, y, z }) =>
-          hidden.some(pos => x === pos[0] && y === pos[1] && z === pos[2]))) return false;
+        if (!fresh?.cells || fresh.stats?.unloadedChunks) return false;
+        for (const pos of hidden) {
+          const block = fresh.cells.find(({ x, y, z }) => x === pos[0] && y === pos[1] && z === pos[2]);
+          if (block && (block.b !== 'minecraft:snow' || !await clearSnowLayer(action, pos))) return false;
+        }
         break;
       }
       remaining = hidden;
@@ -7642,19 +7658,8 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
       // Snow can fall away after the preceding cut removes its support.
       const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
       if (current?.cells?.length === 0 && !current.stats?.unloadedChunks) continue;
-      // eKkBje: aiming at the block center looked over a supported snow layer.
-      if (current?.cells?.[0]?.b === 'minecraft:snow' && !current.stats?.unloadedChunks) {
-        const stance = (await action('observe'))?.position;
-        if (stance) {
-          const [x, y, z] = block;
-          const dx = x + 0.5 - stance.x;
-          const dz = z + 0.5 - stance.z;
-          const dy = y + 0.0625 - (stance.y + 1.62);
-          const aim = { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
-            pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI };
-          if ((await breakVisible(action, block, aim, { expectedBlock: 'minecraft:snow' }))?.broken) continue;
-        }
-      }
+      if (current?.cells?.[0]?.b === 'minecraft:snow' && !current.stats?.unloadedChunks
+          && await clearSnowLayer(action, block)) continue;
       if (canRetreat && await retreatToDugoutFloor(action, plan, 8, wait)) return 'retreated';
       assert.fail('Could not clear the emergency exit stair');
     }
