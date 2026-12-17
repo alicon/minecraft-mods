@@ -38,16 +38,26 @@ def trapped(pts):
         else: i+=1
     return tr
 
-def movement_between_checkpoints(rows):
+def movement_between_checkpoints(rows, *, count_mining=False):
     # TjK9aQ: coming back with Mushroom completes a game. Count loops between earned checkpoints.
     progress = {}
+    mined = set()
     sections = [[]]
     for row in rows:
         action = row.get('action')
         if action in ('go_to', 'move'):
             position = (row.get('observation') or {}).get('position')
             sections[-1].append((t(row['at']), position if isinstance(position, list) else None))
-        elif action == 'objective_progress':
+        elif count_mining and action == 'break_block' and (row.get('observation') or {}).get('broken') is True:
+            # tqIbHp keeps mining within three blocks. Count each position once, even after a replacement.
+            pos = (row.get('args') or {}).get('pos')
+            if isinstance(pos, list) and len(pos) == 3 and all(type(axis) is int for axis in pos):
+                key = tuple(pos)
+                if key not in mined:
+                    mined.add(key)
+                    if sections[-1]:
+                        sections.append([])
+        elif not count_mining and action == 'objective_progress':
             objective, count = row.get('objective'), row.get('completed')
             if isinstance(objective, str) and objective and type(count) is int and count > progress.get(objective, 0):
                 progress[objective] = count
@@ -93,9 +103,8 @@ for d in sys.argv[1:]:
     if not rows: continue
     st=open(d+'/status').read().strip() if os.path.exists(d+'/status') else '?'
     span=t(rows[-1]['at'])-t(rows[0]['at'])
-    motion = movement_between_checkpoints(rows)
-    pts = [point for section in motion for point in section]
-    circ = max(map(circling, motion))
+    trap = sum(map(trapped, movement_between_checkpoints(rows, count_mining=True)))
+    circ = max(map(circling, movement_between_checkpoints(rows)))
     drive=0;s=None
     for r in rows:
         if r.get('action')=='watcher_drive': s=t(r['at'])
@@ -109,4 +118,4 @@ for d in sys.argv[1:]:
     stage=next((d.split(f'/{k}/')[1].split('/')[1] for k in ('runs','creative') if f'/{k}/' in d),'?')
     wb=wellbeing(d)
     brk=sum(1 for r in rows if r.get('action')=='break_block')
-    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trapped(pts):5.0f} circ{circ:4.0f} brk{brk:3} watch{drive:5.0f} daylight {daylight_before_sleep(rows):.0f} jit{jitter(rows):4.0f} mhp{wb[0]:3.0f} far{wb[1]:4.0f} dead{wb[2]:2} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")
+    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trap:5.0f} circ{circ:4.0f} brk{brk:3} watch{drive:5.0f} daylight {daylight_before_sleep(rows):.0f} jit{jitter(rows):4.0f} mhp{wb[0]:3.0f} far{wb[1]:4.0f} dead{wb[2]:2} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")

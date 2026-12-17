@@ -80,6 +80,27 @@ class ProgressReviewTests(unittest.TestCase):
                 self.assertEqual(review['circ'], 90)
                 self.assertEqual(tl.worth_a_look('finished', review), 'stuck')
 
+    def test_mining_new_blocks_is_progress_but_same_spot_and_failed_swings_are_not(self):
+        # tqIbHp broke 78 blocks during the windows reported as trapped.
+        def mine(*, broken=True, unique=True, loop=False, seconds=120):
+            rows = []
+            for tick in range(seconds):
+                at = datetime.fromtimestamp(tick, timezone.utc).isoformat()
+                x = 6 * (tick % 2) if loop else 0
+                rows.append(dict(at=at, action='go_to', observation=dict(position=[x, 64, 0])))
+                if tick % 10 == 0:
+                    pos = [tick // 10 if unique else 0, 63, 0]
+                    rows.append(dict(at=at, action='break_block', args=dict(pos=pos),
+                                     observation=dict(broken=broken)))
+            return self.stats(rows)
+
+        self.assertEqual(mine()['trap'], 0)
+        self.assertEqual(mine(unique=False)['trap'], 118)
+        self.assertEqual(mine(broken=False)['trap'], 119)
+        self.assertEqual(mine(loop=True)['circ'], 120)
+        self.assertEqual(tl.worth_a_look('finished', mine(seconds=320)), 'slow')
+        self.assertEqual(tl.worth_a_look('failed', mine()), 'failed')
+
     def test_stationary_player_still_gets_reviewed(self):
         review = self.motion([None] * 4, stationary=True)
         self.assertEqual(review['circ'], 0)
