@@ -920,6 +920,49 @@ test('camp recall empties the hand after the watcher selects a stick', async () 
   assert.equal(sitting, false);
 });
 
+test('IDRUl8 calls Mushroom from a distant stance instead of stepping in past a block edge', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 6199, uuid: 'original', health: 12, pos: [-72.22, 99, 41.73] };
+  const cells = [-73, -72, -71, -70].flatMap(x => [40, 41, 42, 43, 44].map(z =>
+    ({ x, y: 98, z, b: 'minecraft:grass_block' })));
+  let position = { x: -73.06, y: 99, z: 40.33 };
+  let sitting = false;
+  let recalls = 0;
+  const calledFrom = [];
+  const gap = () => Math.hypot(position.x - dog.pos[0], position.z - dog.pos[2]);
+  const action = async (name, args, options) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [{ ...dog, sitting, distance: gap() }] };
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [], selectedSlot: 0 };
+      case 'look': return {};
+      case 'go_to':
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      case 'move': {
+        const yaw = args.yaw * Math.PI / 180;
+        const step = args.ticks * 0.1;
+        position = { x: position.x - Math.sin(yaw) * step, y: 99, z: position.z + Math.cos(yaw) * step };
+        return { completed: true };
+      }
+      case 'interact_entity':
+        // The first recall line hits terrain; unless told to stay put, the reach retry walks up to him.
+        if (sitting && recalls++ === 0) {
+          if (options?.stayPut) return { success: false, status: 'blocked' };
+          position = { x: -72.54, y: 99, z: 42.65 };
+        }
+        if (sitting) calledFrom.push(gap());
+        sitting = !sitting;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [-72, 99, 42], async () => {}), true);
+  assert.equal(calledFrom.length, 1);
+  assert.ok(calledFrom[0] >= 2.27, `called from ${calledFrom[0]}`);
+});
+
 test('OzcXch clears tall grass and aims again before asking Mushroom to stay', async () => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const dog = { id: 2495, uuid: 'original', health: 12, pos: [72.8, 90, 9.33] };
@@ -1041,6 +1084,76 @@ test('a camp recall interrupted by a hostile releases the dog from the reachable
   assert.equal(await practiceCampRecall(action, dog.uuid, [0, 64, 0], async state => proofs.push(state)), false);
   assert.deepEqual(uses, [{ x: 0.5, sitting: true }, { x: 1.53, sitting: false }]);
   assert.deepEqual(proofs, ['ready', 'seated']);
+});
+
+test('B8PVT0: walk back for Mushroom when a camp drill stops just beyond reach', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [0.5, 64, 0.5] };
+  const floor = Array.from({ length: 5 }, (_, x) => ({ x, y: 63, z: 0, b: 'minecraft:grass_block' }));
+  let x = 1.5;
+  let sitting = false;
+  const events = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x, y: 64, z: 0.5 },
+        crosshair: x < 3 ? { id: dog.id } : { type: 'miss' },
+        threats: x > 3 ? [{ type: 'minecraft:spider', distance: 11.1, lineOfSight: false }] : [] };
+      case 'get_entities': return { entities: [{ ...dog, sitting, distance: x - dog.pos[0] }] };
+      case 'get_blocks': return { cells: floor };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'go_to':
+        assert.equal(sitting, true);
+        events.push(args.pos);
+        x = args.pos[0] === 3 ? 3.55 : args.pos[0] + 0.5;
+        return { arrived: true, position: [x, 64, 0.5] };
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        assert.equal(x, 1.5);
+        sitting = !sitting;
+        events.push(sitting ? 'stay' : 'release');
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [1, 64, 0], async state => events.push(state)), false);
+  assert.deepEqual(events, ['ready', 'stay', 'seated', [3, 64, 0], [1, 64, 0], 'release']);
+  assert.equal(sitting, false);
+});
+
+test('zLmzzy: release Mushroom from where a short walk back ended beside him', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [0.5, 64, 0.5] };
+  const floor = Array.from({ length: 5 }, (_, x) => ({ x, y: 63, z: 0, b: 'minecraft:grass_block' }));
+  let x = 1.5;
+  let sitting = false;
+  let walks = 0;
+  const events = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x, y: 64, z: 0.5 },
+        crosshair: x < 3 ? { id: dog.id } : { type: 'miss' }, threats: [] };
+      case 'get_entities': return { entities: [{ ...dog, sitting, distance: Math.abs(x - dog.pos[0]) }] };
+      case 'get_blocks': return { cells: floor };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'go_to':
+        // The walk back keeps landing a few tenths off the stance, in reach of Mushroom.
+        walks++;
+        x = walks <= 1 ? 3.55 : 2.5;
+        return { arrived: true, position: [x, 64, 0.5] };
+      case 'interact_entity':
+        sitting = !sitting;
+        events.push(sitting ? 'stay' : 'release');
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [1, 64, 0], async state => events.push(state)), false);
+  assert.equal(events.at(-1), 'release');
+  assert.equal(sitting, false);
 });
 
 test('the quarry player wakes only the living original Mushroom with empty-hand Use', async () => {

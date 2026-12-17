@@ -56,6 +56,16 @@ test('ordinary quips and dojo reactions have separate cooldowns, without back-to
   assert.equal(say(131_000, [], true), null);
 });
 
+test('lava sensed nearby is not a lava mishap', async () => {
+  const { latestCue } = await import('./expedition-narration.mjs');
+  const now = Date.parse('2026-12-14T23:01:48Z');
+  const cue = body => latestCue([`[2026-12-14T23:01:46.267Z] ${body}`], now, 90_000)?.kind;
+  assert.equal(cue('Objective | Cave expedition Y=-37 · 0 diamonds · 0 redstone · lava nearby'), undefined);
+  assert.equal(cue('Objective | Scout for natural lava pools in daylight before searching for distant ruins.'), undefined);
+  assert.equal(cue('Failure | The player tried to swim in lava'), 'lava');
+  assert.equal(cue('Failure | Took lava damage beside the portal'), 'lava');
+});
+
 test('the optional narrator sends one compact cue and rejects non-quips', async () => {
   const { generateQuip } = await import('./expedition-narration.mjs');
   const quip = await generateQuip('lava', 'configured-model', 'test-only', async (_, request) => {

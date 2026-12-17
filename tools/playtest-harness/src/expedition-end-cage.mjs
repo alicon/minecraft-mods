@@ -13,7 +13,7 @@ const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const feet = ({ position }) => [position.x, position.y, position.z].map(Math.floor);
 const horizontal = ([ax, , az], [bx, , bz]) => Math.hypot(ax - bx, az - bz);
 const closeDragon = player => player.threats?.some(threat =>
-  threat.type === 'minecraft:ender_dragon' && threat.distance <= 14);
+  threat.type === 'minecraft:ender_dragon' && threat.distance <= 16);
 
 export function cageApproach(cells, crystal, player) {
   const [x, y, z] = crystal.pos.map(Math.floor);
@@ -177,6 +177,9 @@ export async function dismantleCrystalPillar(action, player, base, material, pic
     && String(feet(view)) === String([x, height, z]);
   const top = Math.floor(player.position.y);
   if (top <= floor || !safeStance(player, top)) return safeStance(player, floor);
+  // OCIGbl, SwzT4O: the dragon can cross our view between two landings.
+  // Finish the current drop, then take the water route instead of digging again.
+  let dragonNearby = closeDragon(player);
   if (player.mainHand?.id !== pickaxe) {
     await hold(action, pickaxe);
     player = await action('observe');
@@ -184,6 +187,7 @@ export async function dismantleCrystalPillar(action, player, base, material, pic
   await action('look', { pitch: 90 });
   for (let height = top; height > floor; height--) {
     if (!safeStance(player, height)) return false;
+    if (height > floor + 1 && (dragonNearby || closeDragon(player))) return false;
     const pos = [x, height - 1, z];
     const view = await action('get_blocks', { center: pos, size: [1, 3, 1], format: 'json' });
     if (!view?.cells.some(cell => cell.y === height - 1 && cell.b === material)
@@ -192,8 +196,9 @@ export async function dismantleCrystalPillar(action, player, base, material, pic
     if (!removed?.broken || removed.block !== material) return false;
     for (let settle = 0; settle < 8; settle++) {
       player = await action('observe');
-      if (safeStance(player, height - 1)) break;
       if (!player?.inWorld || player.dead || player.health < 10) return false;
+      dragonNearby ||= closeDragon(player);
+      if (safeStance(player, height - 1)) break;
       const [currentX, , currentZ] = feet(player);
       if (currentX !== x || currentZ !== z) return false;
       await setTimeout(100);

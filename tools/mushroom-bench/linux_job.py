@@ -34,13 +34,21 @@ def fixture_key(world_digest, restore_digest):
     return key
 
 
-def stage_workspace(bench, job, revision):
+FEEDING_FIXTURE = Path('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
+                       'dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java')
+
+
+def stage_workspace(bench, job, revision, stage):
     source = bench / 'runtime' / revision / 'source'
     work = job / 'work'
     work.mkdir()
     launcher = Path('scripts/run-mushroom-java-survival.sh')
     (work / launcher.parent).mkdir()
     shutil.copyfile(source / launcher, work / launcher)
+    if stage == 'feeding':
+        # The launcher hashes this source into the native feeding receipt.
+        (work / FEEDING_FIXTURE.parent).mkdir(parents=True)
+        shutil.copyfile(source / FEEDING_FIXTURE, work / FEEDING_FIXTURE)
     harness = Path('tools/playtest-harness')
     # The pinned controller resolves the game directory from its module path.
     shutil.copytree(source / harness, work / harness, symlinks=True)
@@ -92,7 +100,7 @@ def run_job(bench, job_id):
     with storage_lock(bench):
         if not linux_disk_has_room(bench) and not reclaim(bench):
             raise ValueError('Linux benchmark admission is paused at 85% disk usage')
-        work, client = stage_workspace(bench, job, revision)
+        work, client = stage_workspace(bench, job, revision, request['stage'])
     reports = job / 'reports'
     reports.mkdir()
     env = {

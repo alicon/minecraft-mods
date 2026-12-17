@@ -182,3 +182,160 @@ test('a full batch of fuel or Mushroom’s last portion keeps the cook at camp',
     await assert.rejects(adoptAtNight(action, { bed }, assert.fail, { prepareStoneKit: false }), error => error === ready);
   }
 });
+
+test('qFgEbl: cook the spare portion inside the village house before waiting hungry', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [-160, 73, 113], door: [-159, 73, 116] };
+  const slots = [{ id: 'minecraft:furnace', count: 1, slot: 34 },
+    { id: 'minecraft:stone_pickaxe', count: 1, slot: 35 }, { id: 'minecraft:mutton', count: 2, slot: 4 },
+    { id: 'minecraft:oak_planks', count: 3, slot: 8 }];
+  const ready = new Error('fetch furnace');
+  const action = async name => {
+    if (name === 'observe') return { ...player, raining: false, timeOfDay: 5930, gameTime: 5930,
+      food: 17, position: { x: -158.68, y: 73, z: 114.17 } };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'look') return {};
+    if (name === 'get_container') throw ready;
+    assert.fail(name);
+  };
+  action.reportStationary = () => assert.fail('waiting hungry with a spare portion');
+  await assert.rejects(adoptAtNight(action, camp, assert.fail), error => error === ready);
+});
+
+test('Z7L3qH: a healed player goes back for the stone kit instead of waiting at the field bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-37, 70, 239];
+  const healths = [9, 14];
+  const slots = [{ id: 'minecraft:stick', count: 3, slot: 0 }, { id: 'minecraft:mutton', count: 4, slot: 2 },
+    { id: 'minecraft:spruce_planks', count: 2, slot: 4 }, { id: 'minecraft:cobblestone', count: 1, slot: 9 },
+    { id: 'minecraft:wooden_pickaxe', count: 1, damage: 5, maxDamage: 59, slot: 7 },
+    { id: 'minecraft:crafting_table', count: 1, slot: 8 }];
+  const quarrying = new Error('surveyed for stone');
+  let health;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      health = healths.shift() ?? 14;
+      return { ...player, raining: false, timeOfDay: 2300, gameTime: 2300, health,
+        position: { x: -36.63, y: 70, z: 242.49 } };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots, mainHand: slots[4] };
+    if (name === 'get_blocks' && String(args.size) === '11,9,11') {
+      assert.equal(health, 14, 'Quarry only once recovered');
+      throw quarrying;
+    }
+    if (['select_slot', 'look', 'stop'].includes(name)) return {};
+    assert.fail(`Unexpected ${name} ${JSON.stringify(args)}`);
+  };
+  action.idlePulse = async () => ({ job: 'survey' });
+  await assert.rejects(adoptAtNight(action, { bed, table: [-36, 70, 241] }, assert.fail, { sleepStarted: true }),
+    error => error === quarrying);
+});
+
+test('EDdKLH: walk down the terrace to the bed by one surveyed route instead of pacing above it', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  // Highest solid block per column from the trial's surveys, x -292..-278 by z 742..757.
+  const tops = `
+    75 77 78 80 81 83 84 85 85 85 85 86 86 85 85
+    74 76 77 78 79 81 83 84 85 85 85 85 85 85 85
+    72 75 76 77 78 79 81 83 84 84 84 85 85 85 85
+    71 73 75 77 77 78 80 81 83 83 83 84 84 84 84
+    70 72 74 75 77 77 78 80 81 82 82 83 83 83 83
+    70 71 72 74 75 76 77 78 79 79 80 81 81 81 81
+    69 70 71 72 73 75 76 77 78 78 79 79 79 79 79
+    68 69 70 71 71 74 75 77 77 78 78 78 79 79 79
+    68 69 70 70 71 72 74 75 76 77 77 78 78 78 78
+    67 68 69 70 70 71 72 74 75 76 76 76 77 77 77
+    66 67 68 69 69 70 71 71 69 74 74 75 76 76 76
+    66 67 68 69 69 70 71 71 72 73 74 74 75 75 76
+    66 67 68 69 69 70 70 71 71 72 73 74 74 75 75
+    67 67 68 68 69 69 70 70 71 71 72 73 73 74 75
+    67 67 68 68 69 69 70 70 70 71 71 72 73 74 74
+    66 67 67 68 68 69 69 70 70 70 71 71 71 72 73`
+    .trim().split('\n').map(row => row.trim().split(' ').map(Number));
+  const bed = [-289, 71, 750];
+  const terrain = tops.flatMap((row, dz) => row.flatMap((top, dx) =>
+    Array.from({ length: top - 63 }, (_, up) => ({ x: -292 + dx, y: 64 + up, z: 742 + dz, b: 'minecraft:stone' }))));
+  terrain.push({ x: -289, y: 71, z: 750, b: 'minecraft:yellow_bed' }, { x: -289, y: 71, z: 751, b: 'minecraft:yellow_bed' });
+  const arrived = new Error('within reach of the bed');
+  let pos = [-289, 76, 746];
+  let walks = 0;
+  const here = () => ({ ...player, raining: false, timeOfDay: 11_500, gameTime: 11_500, food: 18,
+    position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      if (Math.hypot(pos[0] - bed[0], pos[1] - bed[1], pos[2] - bed[2]) <= 3) throw arrived;
+      return here();
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      const origin = args.center.map((value, axis) => value - (args.size[axis] >> 1));
+      const cells = terrain.filter(({ x, y, z }) => [x, y, z]
+        .every((value, axis) => value >= origin[axis] && value < origin[axis] + args.size[axis]));
+      return { origin, size: args.size, cells, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'go_to') {
+      assert.ok(++walks <= 30, `Still pacing at ${pos} after ${walks} walks`);
+      pos = args.pos;
+      return { arrived: true, position: [pos[0] + 0.5, pos[1], pos[2] + 0.5], player: here() };
+    }
+    return {};
+  };
+  await assert.rejects(adoptAtNight(action, { bed }, undefined, { sleepStarted: true }), error => error === arrived);
+});
+
+test('60MSsz: a field camp with no dog food uses the daylight to look for some instead of standing at the bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-150, 70, 85];
+  const slots = [{ id: 'minecraft:stick', count: 5, slot: 7 }, { id: 'minecraft:oak_planks', count: 3, slot: 8 }];
+  const searching = new Error('searched for a meal');
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      return { ...player, raining: false, timeOfDay: 2300, gameTime: 2300, position: { x: -149.5, y: 70, z: 84.5 } };
+    }
+    if (name === 'get_entities') {
+      if (args.max === 96) throw searching;
+      return { entities: [] };
+    }
+    if (name === 'get_inventory') return { slots, mainHand: slots[0] };
+    if (['select_slot', 'look', 'stop'].includes(name)) return {};
+    assert.fail(`Unexpected ${name} ${JSON.stringify(args)}`);
+  };
+  action.idlePulse = async () => assert.fail('stood idle instead of looking for food');
+  await assert.rejects(adoptAtNight(action, { bed }, assert.fail, { sleepStarted: true }), error => error === searching);
+});
+
+test('VXEsRf: a sheltered bed 3.2 blocks past the door tile is walked to before sleeping', async () => {
+  const { walkIntoBedReach } = await import('./expedition-home.mjs');
+  const shelteredBed = [129, 67, -158];
+  let at = { x: 130.7, y: 66, z: -154.3 };
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'go_to') { at = { x: 129.5, y: 67, z: -156 }; return { arrived: true }; }
+    return { inWorld: true, position: at };
+  };
+  assert.equal(await walkIntoBedReach(action, shelteredBed), true);
+  assert.deepEqual(calls, ['go_to', 'observe']);
+  const stuck = async name => ({ inWorld: true, position: { x: 130.7, y: 66, z: -154.3 }, arrived: false, name });
+  assert.equal(await walkIntoBedReach(stuck, shelteredBed), false);
+});
+
+test('EdeMKX: step back through the shelter entrance before walking to the bed', async () => {
+  const { walkIntoBedReach } = await import('./expedition-home.mjs');
+  const camp = { door: [-376, 64, 152], entrance: [-376, 64, 151] };
+  const outside = { position: { x: -375.565, y: 64, z: 151.124 } };
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      steps.push(args.pos);
+      return { arrived: true };
+    }
+    if (name === 'interact_block') return { success: true };
+    assert.equal(name, 'observe');
+    return { inWorld: true, position: { x: -375.5, y: 64, z: 153.5 }, crosshair: { pos: camp.door } };
+  };
+  assert.ok(await walkIntoBedReach(action, [-377, 64, 155], camp, outside));
+  assert.deepEqual(steps, [[-376, 64, 153]]);
+});

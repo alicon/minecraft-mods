@@ -49,12 +49,16 @@ test('GcuXjQ: use a surveyed side step after a pickup and verify an interrupted 
   }
 });
 
-test('N27aMI: recheck interrupted gravel from the mark before giving up or moving on', async () => {
+test('N27aMI, 3eLOFr: defend and recheck interrupted gravel from the mark before giving up or moving on', async () => {
   const { runCaveExpedition } = await import('./expedition-cave.mjs');
   const camp = [0, 22, 0];
   const face = [3, 20, 0];
   const floor = [21, 20, 19, 19, 18].map((y, x) => ({ x, y, z: 0, b: 'minecraft:stone' }));
-  for (const after of ['clear', 'lava', 'interrupted']) {
+  for (const after of ['clear', 'lava', 'interrupted', 'zombie']) {
+    const sword = { id: 'minecraft:iron_sword', count: 1, slot: 1 };
+    const zombie = { id: 188, type: 'minecraft:zombie', distance: 3.1, health: 5 };
+    let fighting = false;
+    let armed = false;
     let here = camp;
     let attempts = 0;
     let cleared = false;
@@ -69,9 +73,19 @@ test('N27aMI: recheck interrupted gravel from the mark before giving up or movin
           if (after === 'lava' && attempts) cells.push({ x: 3, y: 20, z: 1, b: 'minecraft:lava' });
           return { cells };
         }
-        case 'get_inventory': return { slots: [] };
+        case 'get_inventory': return { slots: after === 'zombie' ? [sword] : [] };
+        case 'select_slot':
+          assert.equal(args.slot, sword.slot);
+          armed = true;
+          return { mainHand: sword };
+        case 'attack_entity':
+          assert.ok(armed);
+          assert.equal(args.entityId, zombie.id);
+          fighting = false;
+          return { success: true };
         case 'observe': return {
-          inWorld: true, onGround: true, health: 20, food: 20, threats: [], gameTime: 100,
+          inWorld: true, onGround: true, health: 20, food: 20, // The zombie steps behind cover by the time a fresh terrain survey comes back.
+          threats: fighting && !checkedAgain ? [zombie] : [], gameTime: 100,
           position: { x: here[0] + 0.5, y: here[1], z: 0.5 },
           crosshair: { type: 'block', pos: face, block: 'minecraft:gravel' },
         };
@@ -79,13 +93,15 @@ test('N27aMI: recheck interrupted gravel from the mark before giving up or movin
         case 'break_block':
           assert.deepEqual(args.pos, face);
           assert.ok(++attempts <= 2);
+          if (attempts === 1 && after === 'zombie') fighting = true;
           if (attempts === 1 || after === 'interrupted') return { broken: false, reason: 'interrupted: defending' };
+          assert.ok(!fighting, 'finish defending before taking out the shovel again');
           assert.ok(checkedAgain);
           cleared = true;
           return { broken: true };
         case 'go_to':
           here = args.pos;
-          if (here[0] >= 3) assert.ok(cleared && after === 'clear');
+          if (here[0] >= 3) assert.ok(cleared && (after === 'clear' || after === 'zombie'));
           return { arrived: true };
         default: assert.fail(name);
       }
@@ -94,7 +110,7 @@ test('N27aMI: recheck interrupted gravel from the mark before giving up or movin
     let score;
     await runCaveExpedition(action, { camp, dog: 'original', targetY: 19 }, quiet, quiet, result => { score = result; });
     assert.equal(attempts, after === 'lava' ? 1 : 2);
-    assert.equal(score.minimumY, after === 'clear' ? 19 : 20);
+    assert.equal(score.minimumY, after === 'clear' || after === 'zombie' ? 19 : 20);
     assert.deepEqual(here, camp);
   }
 });
@@ -246,6 +262,27 @@ test('xqEr8h, VoaVUq: leave mobs behind the rock alone and heed visible or audib
   assert.equal(await defend({ ...creeper, lineOfSight: undefined }), 'creeper nearby');
   assert.equal(await defend({ ...creeper, hissing: true }), 'creeper nearby');
   assert.equal(await defend({ ...zombie, type: 'minecraft:warden' }), 'Warden nearby');
+});
+
+test('BOVYQu: keep the sword ready for the same zombie coming back from knockback', async () => {
+  const { defendCavePassage } = await import('./expedition-cave.mjs');
+  const sword = { id: 'minecraft:iron_sword', slot: 1, count: 1 };
+  const zombie = { id: 164, type: 'minecraft:zombie', distance: 2.9, health: 10.16, lineOfSight: true };
+  const behind = { ...zombie, distance: 3.7, health: 4.98, lineOfSight: false };
+  const observations = [zombie, behind, behind, { ...zombie, health: 4.98 }, { ...zombie, health: 0 }];
+  let hits = 0;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [sword] };
+    if (name === 'select_slot') return { mainHand: sword };
+    if (name === 'observe') return { health: 20, threats: [observations.shift()] };
+    assert.equal(name, 'attack_entity');
+    assert.equal(args.entityId, zombie.id);
+    assert.ok(observations.length === 4 || observations.length === 1, 'only swing at a visible target');
+    hits++;
+    return { targetAlive: hits === 1 };
+  };
+  assert.equal(await defendCavePassage(action, { health: 20, threats: [zombie] }), '');
+  assert.equal(hits, 2);
 });
 
 test('follow the visible mob by id and stop as soon as stone blocks the hit', async () => {
@@ -437,5 +474,55 @@ test('ggbCZF: plug only a confirmed source with available stone from dry footing
     };
     assert.equal(await plugSideSpring(action, source), test === 'source');
     assert.deepEqual(placed, test === 'source' || test === 'blocked' ? [source] : []);
+  }
+});
+
+test('FAnVCM: fight off the interruption and recheck a surveyed stair once before marking it blocked', async () => {
+  const { runCaveExpedition } = await import('./expedition-cave.mjs');
+  const camp = [0, 22, 0];
+  const sword = { id: 'minecraft:iron_sword', slot: 1, count: 1 };
+  const floor = [21, 20, 19, 18].map((y, x) => ({ x, y, z: 0, b: 'minecraft:stone' }));
+  const zombie = { id: 390, type: 'minecraft:zombie', health: 7, distance: 1.1, lineOfSight: true };
+  for (const result of ['clear', 'creeper', 'blocked']) {
+    let here = camp;
+    let attempts = 0;
+    let hits = 0;
+    let score;
+    let surveyedAgain = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'look': return {};
+        case 'get_entities': return { entities: [{ uuid: 'original', sitting: true }] };
+        case 'get_blocks':
+          if (attempts && here[0] === 2) surveyedAgain = true;
+          return { cells: floor };
+        case 'get_inventory': return { slots: [sword] };
+        case 'select_slot': return { mainHand: sword };
+        case 'observe': return {
+          inWorld: true, onGround: true, food: 20, health: attempts ? 15 : 18, gameTime: 100,
+          position: { x: here[0] + 0.5, y: here[1], z: 0.5 },
+          threats: hits >= attempts ? [] : [result === 'creeper' ? { ...zombie, type: 'minecraft:creeper' } : zombie],
+        };
+        case 'attack_entity':
+          assert.equal(args.entityId, zombie.id);
+          assert.notEqual(result, 'creeper');
+          hits++;
+          return { status: 'hit' };
+        case 'go_to':
+          if (args.pos[0] === 3) {
+            assert.ok(++attempts <= 2);
+            if (attempts === 1 || result === 'blocked') return { arrived: false, reason: 'interrupted: took damage' };
+            assert.ok(surveyedAgain && hits === 1);
+          }
+          here = args.pos;
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    const quiet = async () => {};
+    await runCaveExpedition(action, { camp, dog: 'original', targetY: 19 }, quiet, quiet, value => { score = value; });
+    assert.equal(attempts, result === 'creeper' ? 1 : 2, result);
+    assert.equal(score.minimumY, result === 'clear' ? 19 : 20);
+    assert.deepEqual(here, camp);
   }
 });

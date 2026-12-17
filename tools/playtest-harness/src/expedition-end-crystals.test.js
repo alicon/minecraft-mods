@@ -761,6 +761,34 @@ test('a cleared cage checks the native shot from each candidate height', async (
   assert.equal(await surveyedCrystalShot(action, player, crystal, [1, 1.5], new Set()), null);
 });
 
+test('OCIGbl, SwzT4O: switch to the water descent when a dragon sweeps the pillar', async () => {
+  const { dismantleCrystalPillar } = await import('./expedition-end-cage.mjs');
+  const pick = 'minecraft:diamond_pickaxe';
+  const material = 'minecraft:cobblestone';
+  const base = [-40, 59, -25];
+  const state = (y, distance) => ({ inWorld: true, onGround: Number.isInteger(y), health: 20,
+    position: { x: -39.5, y, z: -24.3 }, mainHand: { id: pick },
+    threats: distance ? [{ type: 'minecraft:ender_dragon', distance }] : [] });
+  const landing = [state(78.9, 14.5), state(78)];
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'get_blocks': return { cells: [0, 1].map(i => ({ y: args.center[1] - i, b: material })) };
+      case 'break_block':
+        cuts.push(args.pos);
+        return { broken: true, block: material };
+      case 'observe': return landing.shift();
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await dismantleCrystalPillar(action, state(79), base, material, pick), false);
+  assert.equal(landing.length, 0, 'Finish landing before changing tools');
+  assert.deepEqual(cuts, [[-40, 78, -25]]);
+  assert.equal(await dismantleCrystalPillar(action, state(61, 12.8), base, material, pick), false);
+  assert.equal(cuts.length, 1, 'Do not start another cut under a close dragon');
+});
+
 test('the archer removes only his own pillar and stops on the original ground', async () => {
   const { dismantleCrystalPillar } = await import('./expedition-end-cage.mjs');
   const material = 'minecraft:cobblestone';

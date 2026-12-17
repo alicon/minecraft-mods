@@ -12,6 +12,10 @@ function world({ follows = true, leavesStay = false } = {}) {
       return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } };
     }
     if (name === 'get_inventory') return { slots: [] };
+    if (name === 'set_reflexes') {
+      Object.assign(state.reflexes ??= { autoDefend: true, chargeRanged: true }, args);
+      return state.reflexes;
+    }
     if (name === 'get_blocks') {
       const [cx, y, cz] = args.center;
       const cells = [];
@@ -53,6 +57,22 @@ test('every Noelle profile ends with Mushroom following to the next spot', async
     assert.equal(await playLikeNoelle(action, UUID, [0, 64, 0], profile, helpers), true, profile);
     assert.equal(state.sitting, false, `${profile} leaves Mushroom standing`);
   }
+});
+
+test('3paEV7: stop charging archers before the first zigzag leg, so play never leaves the grass for a skeleton', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [-432, 75, 144];
+  state.player = home;
+  state.dog = [-431, 75, 141];
+  const charging = [];
+  await playLikeNoelle((name, args) => {
+    if (name === 'go_to') charging.push(state.reflexes?.chargeRanged ?? true);
+    return action(name, args);
+  }, UUID, home, 'zigzag-run', helpers);
+  assert.ok(charging.length >= 6);
+  assert.ok(charging.every(on => on === false));
+  assert.equal(state.reflexes.autoDefend, true, 'still hits back at whatever reaches the player');
 });
 
 test('command spam presses ten times and stands Mushroom back up', async () => {
@@ -575,6 +595,67 @@ test('an elevated chase waypoint outside the survey does not send Noelle off the
   await assert.rejects(playLikeNoelle(skill, UUID, [448, 89, 48], 'sheep-chase', helpers), /no waypoint/);
   assert.deepEqual(state.walks, []);
   assert.deepEqual(scored, []);
+});
+
+test('3mKdyW: let the retreat finish together instead of walking back into the patrol', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, helpers, state } = world();
+  let walks = 0, checks = 0, follows = 0;
+  const skill = async (name, args) => {
+    if (name === 'go_to') {
+      assert.equal(++walks, 1);
+      return { arrived: false, reason: 'interrupted: retreating from a nearby threat' };
+    }
+    if (walks && name === 'observe') {
+      checks++;
+      state.player = [-checks, 64, 0];
+      state.dog = [2 - checks, 64, 0];
+      const threats = checks === 4 ? [{ type: 'minecraft:pillager', lineOfSight: true, distance: 15.9 }] : [];
+      return { ...await action(name, args), health: 8, threats };
+    }
+    if (walks && name === 'get_entities') {
+      assert.ok(checks >= 6);
+      follows++;
+    }
+    return action(name, args);
+  };
+  assert.ok(await playLikeNoelle(skill, UUID, [0, 64, 0], 'pet-marathon', helpers));
+  assert.equal(state.pets, 20);
+  assert.equal(follows, 2);
+});
+
+test('3mKdyW: a retreat cannot stand in for safety, movement, or Mushroom following', async () => {
+  const { playLikeNoelle } = await load();
+  for (const blocked of ['patrol', 'stationary', 'alone']) {
+    const { action, helpers, state } = world();
+    let fleeing = false;
+    const skill = async (name, args) => {
+      if (name === 'go_to') {
+        fleeing = true;
+        if (blocked !== 'stationary') state.player = [-12, 64, 0];
+        if (blocked !== 'alone') state.dog = state.player;
+        return { arrived: false, reason: 'interrupted: retreating from a nearby threat' };
+      }
+      if (fleeing && name === 'observe') {
+        const threats = blocked === 'patrol' ? [{ type: 'minecraft:pillager', distance: 10, lineOfSight: true }] : [];
+        return { ...await action(name, args), threats };
+      }
+      return action(name, args);
+    };
+    await assert.rejects(playLikeNoelle(skill, UUID, [0, 64, 0], 'pet-marathon', helpers),
+      blocked === 'alone' ? /did not follow/ : /get clear of danger/);
+  }
+});
+
+test('3mKdyW: getting away from danger does not complete a fixed circle waypoint', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, helpers, state } = world();
+  const skill = async (name, args) => {
+    if (name !== 'go_to') return action(name, args);
+    state.player[0] -= 4;
+    return { arrived: false, reason: 'interrupted: retreating from a nearby threat' };
+  };
+  await assert.rejects(playLikeNoelle(skill, UUID, [0, 64, 0], 'circle-run', helpers), /Reached no circle waypoint/);
 });
 
 test('a blocked next play spot uses a surveyed dry route with Mushroom', async () => {
@@ -1368,4 +1449,46 @@ test('day out cannot count a running game with no reachable circle points', asyn
   await assert.rejects(playLikeNoelle(blocked, UUID, home, 'day-out', helpers), /no circle waypoint/);
   assert.equal(games, 3);
   assert.equal(state.pets, 1);
+});
+
+test('the meadow pond holds its water (uTgeqi)', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../mods/mushroom-the-yorkie/src/'
+    + 'versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionNoellePlayClientScenario.java'), 'utf8');
+  // Replay the fixture's fills in order. Heights are relative to home, so the one meadow layer is y=-1.
+  const fills = [...source.matchAll(
+    /betweenClosed\(home\.offset\(([-\d, ]+)\), home\.offset\(([-\d, ]+)\)\)\) \{\s*level\.setBlockAndUpdate\(pos, Blocks\.(\w+)/g)];
+  const blocks = new Map();
+  for (const [, from, to, block] of fills) {
+    const [a, b] = [from, to].map(text => text.split(',').map(Number));
+    for (let x = a[0]; x <= b[0]; x++) {
+      for (let y = a[1]; y <= b[1]; y++) {
+        for (let z = a[2]; z <= b[2]; z++) blocks.set(`${x},${y},${z}`, block);
+      }
+    }
+  }
+  const water = [...blocks].filter(([, block]) => block === 'WATER').map(([key]) => key.split(',').map(Number));
+  assert.equal(water.length, 7 * 7 * 2);
+  for (const [x, y, z] of water) {
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+      const key = `${x + dx},${y + dy},${z + dz}`;
+      assert.ok(blocks.has(key) || y + dy === -1, `water at ${x},${y},${z} leaks to ${key}`);
+    }
+  }
+});
+
+test('jLwUdU: resume the walk home after backing away from a creeper at the pond', async () => {
+  const { playLikeNoelle } = await load();
+  const home = [68, 108, 35];
+  const { action, helpers, state } = world();
+  state.player = home;
+  let backed = 0;
+  const swim = async (name, args) => {
+    if (name === 'go_to' && args.pos[0] === 68 && state.walks.some(([x]) => x >= 76) && !backed) {
+      backed++;
+      return { arrived: false, reason: 'backed away from a creeper', position: state.player };
+    }
+    return action(name, args);
+  };
+  assert.equal(await playLikeNoelle(swim, UUID, home, 'pond-swim', helpers), true);
+  assert.equal(backed, 1);
 });

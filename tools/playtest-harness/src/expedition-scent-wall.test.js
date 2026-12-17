@@ -70,3 +70,16 @@ test('mineScentDigCue surveys above the head block before opening a wall', async
   };
   assert.equal(await mineScentDigCue(action, { distance: 2 }, { noticedSpot: [7, 64, 3] }), false);
 });
+
+test('mineScentDigCue never breaks a looted chest the nose points at (IeJ7YS)', async () => {
+  const { mineScentDigCue } = await import('./expedition-scent-wall.mjs');
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [cell(2, 126, 3, 'chest')], stats: { unloadedChunks: 0 } };
+    if (name === 'break_block') { broken.push(args.pos); return { broken: true }; }
+    return {};
+  };
+  const dog = { uuid: 'mush', distance: 3.5, custom: { scent: { state: 'dig_cue', digSpot: { x: 2, y: 126, z: 3 } } } };
+  assert.equal(await mineScentDigCue(action, dog), false);
+  assert.deepEqual(broken, []);
+});

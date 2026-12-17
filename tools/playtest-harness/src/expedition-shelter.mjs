@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { dryWaypoint, hasDrySupport, hasPlacedBed, isQuarryHazard } from './expedition-navigation.mjs';
+import { dryWaypoint, gap, hasDrySupport, hasPlacedBed, isQuarryHazard } from './expedition-navigation.mjs';
 
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
@@ -14,8 +14,9 @@ const distance = (from, to) => Math.hypot(...from.map((value, axis) => value - t
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 
 // VKGxPg: a snow layer at foot level leaves the same supported doorway walkable in both directions.
+// iUzpFU: use walking clearance at shelter doors so grass doesn't hide a usable bed.
 function canStand(at, pos) {
-  return hasDrySupport(at(pos, -1)) && (!at(pos) || at(pos) === 'minecraft:snow') && !at(pos, 1);
+  return hasDrySupport(at(pos, -1)) && (gap(at(pos)) || at(pos) === 'minecraft:snow') && gap(at(pos, 1));
 }
 
 // S4VTIs: Use the same dry landing both ways, walking past a clear doorstep stair to the yard.
@@ -23,7 +24,7 @@ function outsideLanding(at, [x, y, z], dx, dz) {
   const porch = [x + dx, y, z + dz];
   if (STAIRS.test(at(porch, -1) ?? '')) {
     const yard = [x + 2 * dx, y - 1, z + 2 * dz];
-    if (!at(porch) && !at(porch, 1) && canStand(at, yard)) return yard;
+    if (gap(at(porch)) && gap(at(porch, 1)) && canStand(at, yard)) return yard;
     return;
   }
   return [porch, [x + dx, y - 1, z + dz]].find(pos => canStand(at, pos));
@@ -107,6 +108,7 @@ export async function findShelteredBed(action, player, excluded, options) {
           [entrance], { longDryRoute: true, survey })) return { ...site, approach: survey };
       }
       // From a different hillside the same bed might be reachable.
+      options?.onSighted?.(site);
       continue;
     }
     excluded.add(String(bed));
