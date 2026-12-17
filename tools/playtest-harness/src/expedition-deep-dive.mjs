@@ -76,6 +76,8 @@ export async function regroupOnPier(action, dry, uuid, wait = setTimeout) {
 export async function runDeepDive(action, report, narrate, mark) {
   const config = JSON.parse(await readFile(join(report, 'deep-dive-fixture.json'), 'utf8'));
   const { profile, surface_y: surface, floor_y: floor, deck, entry, chest, prismarine, up, down, kelp_probe: kelpProbe, probes } = config;
+  // AzIU2V: keep control of the swim and the return to air when an archer appears.
+  await action('set_reflexes', { chargeRanged: false });
   const liveFile = join(report, 'deep-dive-live.json');
   let lastHud;
   let potionUsed = false;

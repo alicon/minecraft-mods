@@ -145,6 +145,8 @@ test('xNJLSN: swim level out of the pull before the next stroke can reach magma'
     strokes.push([name, args]);
     if (name === 'move') throw new Error('first stroke observed');
   }, report, kind => { if (kind === 'Decision') throw returning; }), returning);
+  assert.deepEqual(strokes.shift(), ['set_reflexes', { chargeRanged: false }],
+    'AzIU2V: keep swimming toward the wreck when an archer comes into view');
   assert.deepEqual(strokes.map(([name]) => name), ['look', 'move']);
   assert.equal(strokes[0][1].pitch, 0);
   const move = strokes[1][1];
@@ -159,6 +161,7 @@ test('qPi2Mf: rise over the glass around the kelp when swimming to the up column
   let returning = false;
   const moved = new Error('observed the first return stroke');
   await assert.rejects(runDeepDive(async (name, args) => {
+    if (name === 'set_reflexes') return;
     if (name === 'observe') return player;
     if (!returning) throw new Error('return from an interrupted dive');
     if (name === 'look') return;
