@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
@@ -356,7 +356,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       // TlaVkg: stopping after 8 blocks sent the player 23 blocks home between every 8 stone.
       // Take what you walked out for before walking back.
       for (let swing = 0; swing < reserve - carried; swing++) {
-        let here = await action('observe');
+        // 8QDA6N: after a pickup, land before deciding whether to keep mining.
+        let here = swing === 0 ? await action('observe') : await observeAfterLanding(action);
         // rCnY2Z: finish stepping down onto the quarry floor before judging whether it's safe to mine.
         if (swing === 0 && here?.onGround === false) {
           if (!await settleOnDryStep(action, stance, undefined, false, 14, undefined, { allowNudge: false })) break;
