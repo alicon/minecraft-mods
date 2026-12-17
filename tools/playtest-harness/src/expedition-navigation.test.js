@@ -17742,6 +17742,39 @@ test('a structure scent waits until Mushroom gets his meal (Grc9Vb)', async () =
   assert.deepEqual(pursuits, ['structure.mushroom_yorkie.trial_chambers']);
 });
 
+test('AIL60F: walk down a safe two-block bank to feed Mushroom below the rim', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const rim = [-172, 68, -192], shelf = [-171, 66, -192];
+  const ground = [cell(-172, 67, -192, 'grass_block'), cell(-173, 67, -192, 'grass_block'),
+    cell(-171, 65, -192, 'grass_block'), cell(-170, 62, -194, 'water')];
+  for (let z = -193; z >= -196; z--) ground.push(cell(-171, 64, z, 'grass_block'));
+  const meal = 'minecraft:bread';
+  let at = rim, portions = 1;
+  const action = async (name, args) => {
+    const [x, y, z] = at;
+    const down = y === shelf[1];
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, threats: [],
+      position: { x: x + 0.5, y, z: z + 0.5 }, crosshair: down ? { id: 7 } : { type: 'miss' } };
+    if (name === 'get_entities') return { entities: [{ id: 7, uuid: 'original', health: 12,
+      pos: down ? [-170.5, 65, -192.5] : [-169.75, 62.66, -194.29], distance: down ? 1.4 : 6.27 }] };
+    if (name === 'get_inventory') return { mainHand: { id: meal }, slots: [{ id: meal, count: portions }] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, shelf);
+      at = args.pos;
+      return { arrived: true };
+    }
+    if (name === 'look') return {};
+    assert.equal(name, 'interact_entity');
+    assert.ok(down);
+    assert.equal(args.entityId, 7);
+    portions--;
+    return { success: true };
+  };
+  assert.ok(await feedAdoptedDog(action, 'original', rim, 3));
+  assert.equal(portions, 0);
+});
+
 test('a missed first meal can regroup beyond the bed radius before retrying Use', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', id: 17, health: 9, pos: [32.5, 64, 0.5] };
@@ -23342,35 +23375,37 @@ test('a scout follows fresh footing instead of returning to a searched ceiling g
   assert.deepEqual(moves, [[-84, 43, -16]]);
 });
 
-test('AIL60F: walk down a safe two-block bank to feed Mushroom below the rim', async () => {
-  const { feedAdoptedDog } = await import('./expedition-home.mjs');
-  const rim = [-172, 68, -192], shelf = [-171, 66, -192];
-  const ground = [cell(-172, 67, -192, 'grass_block'), cell(-173, 67, -192, 'grass_block'),
-    cell(-171, 65, -192, 'grass_block'), cell(-170, 62, -194, 'water')];
-  for (let z = -193; z >= -196; z--) ground.push(cell(-171, 64, z, 'grass_block'));
-  const meal = 'minecraft:bread';
-  let at = rim, portions = 1;
+test('a blocked canopy placement can use a notch in the adjacent trunk (PdQqNC)', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const position = { x: -15.911612119262793, y: 75, z: -13.381129957647003 };
+  const spot = [-16, 76, -15];
+  const cells = [
+    cell(-17, 74, -14, 'dark_oak_log'),
+    cell(-16, 75, -15, 'dark_oak_log'), cell(...spot, 'dark_oak_log'),
+    cell(-18, 74, -17, 'oak_leaves'), cell(-18, 75, -17, 'oak_leaves'),
+    cell(-18, 76, -17, 'dark_oak_leaves'),
+  ];
+  let cleared = false;
+  let placed = false;
   const action = async (name, args) => {
-    const [x, y, z] = at;
-    const down = y === shelf[1];
-    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, threats: [],
-      position: { x: x + 0.5, y, z: z + 0.5 }, crosshair: down ? { id: 7 } : { type: 'miss' } };
-    if (name === 'get_entities') return { entities: [{ id: 7, uuid: 'original', health: 12,
-      pos: down ? [-170.5, 65, -192.5] : [-169.75, 62.66, -194.29], distance: down ? 1.4 : 6.27 }] };
-    if (name === 'get_inventory') return { mainHand: { id: meal }, slots: [{ id: meal, count: portions }] };
-    if (name === 'get_blocks') return { cells: ground };
-    if (name === 'go_to') {
-      assert.deepEqual(args.pos, shelf);
-      at = args.pos;
-      return { arrived: true };
+    switch (name) {
+      case 'observe': return { position, onGround: true };
+      case 'get_inventory': return { slots: [{ id: table, slot: 6, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: table } };
+      case 'get_blocks': return { cells: placed ? [cell(...spot, 'crafting_table')] : cells };
+      case 'break_block':
+        if (args.pos[0] === -18) return { reason: 'blocked', blockedAt: [-17, 76, -15] };
+        assert.deepEqual(args.pos, spot);
+        cleared = args.maxTicks >= 67;
+        return { broken: cleared };
+      case 'place_block':
+        if (!cleared) return { placed: false };
+        assert.deepEqual(args.pos, spot);
+        placed = true;
+        return { placed, blockAtPos: table };
+      default: assert.fail(name);
     }
-    if (name === 'look') return {};
-    assert.equal(name, 'interact_entity');
-    assert.ok(down);
-    assert.equal(args.entityId, 7);
-    portions--;
-    return { success: true };
   };
-  assert.ok(await feedAdoptedDog(action, 'original', rim, 3));
-  assert.equal(portions, 0);
+  assert.deepEqual(await placeBeside(action, table), spot);
 });

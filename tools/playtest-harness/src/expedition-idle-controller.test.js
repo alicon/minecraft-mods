@@ -2297,3 +2297,37 @@ test('jgL8ko: a repeated high arrival can still land and mine before returning t
   assert.deepEqual(await doIdleWork(action, player, { activity: 'before-bed', anchor: [-16.5, 104, 47.5],
     due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 5 }), { job: 'mine-stone', mined: 1 });
 });
+
+test('OL9mIK: land beside the oak before aiming at the trunk', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(10864, { timeOfDay: 10864, position: { x: 168.5, y: 64, z: 39.32 } });
+  const cells = [];
+  for (let x = 158; x <= 170; x++) {
+    for (let z = 31; z <= 42; z++) cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+  }
+  cells.push({ x: 159, y: 65, z: 31, b: 'minecraft:oak_log' });
+  cells.push({ x: 158, y: 66, z: 31, b: 'minecraft:oak_leaves' });
+  let aimed;
+  let walked = false;
+  const heights = [64.9216, 64.53584];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      walked = true;
+      return { arrived: true };
+    }
+    if (name === 'observe' && walked) {
+      const y = heights.shift() ?? 64;
+      return pose(11167, { timeOfDay: 11167, position: { x: 159.5, y, z: 32.6 },
+        onGround: y === 64, crosshair: { pos: aimed } });
+    }
+    if (name === 'observe') return player;
+    if (name === 'look') aimed = args.at;
+    if (name === 'break_block') return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [169.5, 64, 41.5],
+    due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
+  assert.equal(job?.logs, 1);
+});

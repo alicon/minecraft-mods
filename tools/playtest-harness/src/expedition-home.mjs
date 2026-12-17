@@ -11,7 +11,7 @@ import { doIdleWork, safeIdleWork } from './expedition-idle-work.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots,
+  adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
   dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, scoutingDescent, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch,
 } from './expedition-navigation.mjs';
@@ -3564,18 +3564,21 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     player = await action('observe');
   }
   const bed = item.endsWith('_bed');
+  const allowed = ({ pos }) => !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
+    && (!placementAllowed || placementAllowed(pos));
   const spotsAt = (cells, position, allowAdjacent = false) => {
     const spots = nearbyBuildingSpots(cells, position, bed, allowAdjacent).map(pos => ({ pos, clear: [] }));
     if (bed || table) spots.push(...buildingSpotsWithGroundCover(cells, position, bed, allowAdjacent));
-    return spots.filter(({ pos }) => !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
-      && (!placementAllowed || placementAllowed(pos)));
+    return spots.filter(allowed);
   };
   let view;
   const inspect = async () => {
     view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
-    const spots = spotsAt(view.cells, player.position);
+    let spots = spotsAt(view.cells, player.position);
     // pmTk72: a narrow perch can have room for the workbench just beside the player.
-    return table && !spots.length ? spotsAt(view.cells, player.position, true) : spots;
+    if (table && !spots.length) spots = spotsAt(view.cells, player.position, true);
+    if (table && required) spots.push(...workbenchNotches(view.cells, player.position).filter(allowed));
+    return spots;
   };
   let spots = await inspect();
   // ad7868: climb out of the dip to a dry stance with room for both halves.
@@ -3619,8 +3622,8 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     }
     return result;
   };
-  for (const { pos, clear } of spots) {
-    for (const cover of clear) await click('break_block', { pos: cover, maxTicks: 25 });
+  for (const { pos, clear, maxTicks = 25 } of spots) {
+    for (const cover of clear) await click('break_block', { pos: cover, maxTicks });
     if (bed) {
       // j3mi6r: keep the placement on the surveyed floor even after a reach retry.
       const support = [pos[0], pos[1] - 1, pos[2]];
