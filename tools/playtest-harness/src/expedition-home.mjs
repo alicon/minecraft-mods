@@ -285,8 +285,12 @@ export async function findDyeSource(action, player, stock, tried, currentTarget)
     return observed?.matches?.flatMap(({ name, positions }) => positions.map(pos => ({
       name, pos, ...sources.get(name),
       distance: Math.hypot(pos[0] + 0.5 - x, pos[1] - y, pos[2] + 0.5 - z),
-    }))).filter(item => item.distance < maxDistance && Math.abs(item.pos[1] - y) < 3
-      && !tried.has(String(item.pos))).sort((a, b) => score(a) - score(b))[0];
+    }))).filter(({ pos, distance }) => {
+      if (distance >= maxDistance || tried.has(String(pos))) return false;
+      // o5OFml: allow one block of elevation per horizontal block on a distant approach.
+      const rise = Math.abs(pos[1] - y);
+      return rise < 3 || rise <= Math.hypot(pos[0] + 0.5 - x, pos[2] + 0.5 - z);
+    }).sort((a, b) => score(a) - score(b))[0];
   };
   // siEeiN: check harvest distance before taking another step toward a distant dye source.
   const reachable = await scan(Math.ceil(DYE_HARVEST_REACH), DYE_HARVEST_REACH);

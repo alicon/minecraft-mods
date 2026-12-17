@@ -5879,6 +5879,19 @@ test('a flower that finishes the available color is preferred over a closer new 
   assert.equal(target.name, 'minecraft:poppy');
 });
 
+test('o5OFml: spot poppies down the slope with two black wool and one white', async () => {
+  const { findDyeSource } = await import('./expedition-home.mjs');
+  const player = { position: { x: 193.594, y: 78, z: -108.445 } };
+  const stock = { slots: [{ id: 'minecraft:black_wool', count: 2 }, { id: 'minecraft:white_wool', count: 1 }] };
+  const positions = [[207, 73, -91], [203, 73, -86], [201, 74, -90], [201, 74, -89],
+    [202, 74, -87], [199, 75, -96], [209, 72, -91]];
+  const action = async (_, { radius }) => ({
+    matches: radius === 24 ? [{ name: 'minecraft:poppy', positions }] : [],
+  });
+  const target = await findDyeSource(action, player, stock, new Set());
+  assert.deepEqual(target?.pos, [199, 75, -96]);
+});
+
 test('LNC0U0: turn toward a nearer rose bush omitted from the first wide scan', async () => {
   const { findDyeSource } = await import('./expedition-home.mjs');
   const player = { position: { x: -37.5, y: 85, z: 38.52 } };
