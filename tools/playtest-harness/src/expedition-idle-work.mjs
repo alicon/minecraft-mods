@@ -138,6 +138,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const point = tileCenter(tile);
     return range(point, anchor) <= leash && (!companion || range(point, companion.pos) <= 5);
   };
+  // ejZm46: when overhanging an edge, return to a dry step beside it instead of aiming for air.
+  const home = area.cells.some(c => c.x === x && c.y === y - 1 && c.z === z) ? origin
+    : area.cells.filter(c => Math.abs(c.x - x) + Math.abs(c.z - z) === 1 && hasDrySupport(c.b))
+      .map(c => [c.x, c.y + 1, c.z])
+      .find(tile => Math.abs(tile[1] - y) <= 1 && inBounds(tile) && direct(area.cells, origin, tile)) ?? origin;
   // onj3Fb: take a one-block step for a pickup when the dry walk works both ways.
   const viable = (tile, cells = area.cells, from = origin) => Math.abs(tile[1] - from[1]) <= 1 && inBounds(tile)
     && direct(cells, from, tile) && (tile[1] === from[1] || direct(cells, tile, from));
@@ -322,7 +327,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     for (const stance of [...spots.values()].slice(0, stanceTries)) {
       const legs = walkLegs(view.cells, origin, stance);
       // OYWnRC: a blocked step rules out walks through it, not the whole quarry.
-      if (!legs || legs.some(leg => tried.has(`blocked:${leg}`)) || !walkLegs(view.cells, stance, origin)) continue;
+      if (!legs || legs.some(leg => tried.has(`blocked:${leg}`)) || !walkLegs(view.cells, stance, home)) continue;
       for (const leg of legs) {
         if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) {
           tried.add(`blocked:${leg}`);
@@ -384,7 +389,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .sort((a, b) => walkPerLog(a) - walkPerLog(b));
     for (const visit of visits) {
       const legs = walkLegs(view.cells, origin, visit.stance);
-      if (!legs || !walkLegs(view.cells, visit.stance, origin)) continue;
+      if (!legs || !walkLegs(view.cells, visit.stance, home)) continue;
       const stock = await action('get_inventory');
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
         .reduce((sum, item) => sum + item.count, 0);
@@ -429,7 +434,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       }
     }
     // Head back to where we were waiting.
-    for (const leg of walkLegs(cells, walked.at(-1).map(Math.floor), origin) ?? walked.slice(0, -1).reverse()) {
+    for (const leg of walkLegs(cells, walked.at(-1).map(Math.floor), home) ?? [home, ...walked.slice(1, -1)].reverse()) {
       if (!await walk(leg)) break;
       walked.push(leg);
     }
