@@ -12765,6 +12765,37 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('RKUrMg: take the dry step down when the rim hides an animal already within reach', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const rabbit = { id: 41, type: 'minecraft:rabbit', pos: [13.9, 65, -528.1], distance: 1.27 };
+  const cells = [cell(14, 65, -529, 'sand'), cell(14, 65, -528, 'sand'), cell(13, 64, -529, 'sand')];
+  let position = { x: 14.49, y: 66, z: -528.62 };
+  let caught = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: caught ? [] : [rabbit] };
+      case 'look': return {};
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6, position,
+        crosshair: position.y === 65 ? { id: rabbit.id } : { type: 'block', pos: [14, 65, -529], block: 'minecraft:sand' } };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        if (args.entityId === rabbit.id) return { arrived: true };
+        assert.deepEqual(args.pos, [13, 65, -529]);
+        position = { x: 13.5, y: 65, z: -528.5 };
+        return { arrived: true, position: [13.5, 65, -528.5] };
+      case 'attack_entity':
+        assert.equal(position.y, 65);
+        assert.equal(args.entityId, rabbit.id);
+        caught = true;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await hunt(action, rabbit, () => false));
+  assert.ok(caught);
+});
+
 test('a timed-out hunt detours toward the latest sighting of the rabbit (dIrywr)', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 161, type: 'minecraft:rabbit', pos: [56.44, 75, 95.77] };

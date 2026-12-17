@@ -594,8 +594,8 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
           .map(cell => [cell.x, cell.y + 1, cell.z])
           .filter(pos => String(pos) !== String(start));
       }
-      // 7MnKUE: a blocked chase needs a route to the animal's elevation, including when it is uphill.
-      const detourDownhill = livestock && player.position.y - target.pos[1] > 1;
+      // 7MnKUE, RKUrMg: a single block above or below can put the animal behind the rim.
+      const detourDownhill = livestock && player.position.y - target.pos[1] >= 1;
       const higherGround = livestock && target.pos[1] >= player.position.y + 1;
       let detourBlockage;
       if (!await stepOut(action, player, visited, target.pos, detourDownhill || higherGround ? 'elevation' : 'surface', rejectedSteps,
