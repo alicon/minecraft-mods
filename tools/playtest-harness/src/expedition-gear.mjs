@@ -707,9 +707,14 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
     if (!safeInteractionFooting(player, { inPlace })) return false;
   }
   if (confirmSitChange && !inPlace) {
-    // A shown treat gets Mushroom's attention while the player closes the gap.
-    await showCompanionRecallFood(action);
-    if (await aimAtDog(action, uuid) === undefined) return false;
+    // Qpcpy2: a seated dog already at arm's length needs a click, not a lure and a second turn.
+    const close = await action('get_entities', { type: DOG, radius: Math.ceil(COMPANION_APPROACH.stopDistance) });
+    const seated = close?.entities?.some(dog => dog.uuid === uuid && dog.sitting && dog.health > 0
+      && dog.distance <= COMPANION_APPROACH.stopDistance);
+    if (!seated) {
+      await showCompanionRecallFood(action);
+      if (await aimAtDog(action, uuid) === undefined) return false;
+    }
   }
   await selectEmptyHand(action);
   if (confirmSitChange) {

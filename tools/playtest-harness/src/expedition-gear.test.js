@@ -57,6 +57,38 @@ test('a stationary stay command uses cover from the piglins in the fortress repl
   }
 });
 
+test('Qpcpy2: recall a seated Mushroom at hand before the pillager closes in', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  for (const closeOnAim of [false, true]) {
+    const dog = { id: 337, uuid: 'original', distance: 1.42, health: 12, sitting: true, sleeping: false };
+    let aimed = false;
+    let clicks = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') return {
+        inWorld: true, onGround: true, health: 20, crosshair: aimed ? { id: dog.id } : { type: 'miss' },
+        threats: [{ type: 'minecraft:pillager', lineOfSight: true, distance: aimed && closeOnAim ? 7.6 : 10.5 }],
+      };
+      if (name === 'get_inventory') return { slots: [{ slot: 3, id: 'minecraft:mutton', count: 6 }], selectedSlot: 0 };
+      if (name === 'get_entities') return { entities: [{ ...dog }] };
+      if (name === 'look') {
+        assert.equal(args.entityId, dog.id);
+        assert.ok(args.fastAim);
+        aimed = true;
+        return {};
+      }
+      if (name === 'interact_entity') {
+        assert.equal(args.entityId, dog.id);
+        clicks++;
+        dog.sitting = false;
+        return { success: true };
+      }
+      assert.fail('No approach or treat needed when Mushroom is at hand: ' + name);
+    };
+    assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, { confirmSitChange: true }), !closeOnAim);
+    assert.equal(clicks, Number(!closeOnAim));
+  }
+});
+
 test('a confirmed follow cue uses cover when the original dog is already within reach', async () => {
   const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
   for (const [distance, exposedOnAim, expected] of [[1.39, false, true], [4.5, false, false], [1.39, true, false]]) {
