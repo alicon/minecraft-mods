@@ -226,7 +226,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
 
 // bYGnM8: the scout paced seven dry tiles of a river terrace for 96 seconds, with shallow water on the way off.
 // A player walled into a small patch of dry ground wades out. Water may step down the slope; keep the head above it.
-export function wadeExit(cells, start) {
+export function wadeExit(cells, start, searched = []) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const dry = ([x, y, z]) => hasDrySupport(at(x, y - 1, z)) && gap(at(x, y, z)) && gap(at(x, y + 1, z));
@@ -256,10 +256,14 @@ export function wadeExit(cells, start) {
     }
   };
   const roomy = from => search(from, dry, ([x, , z]) => Math.hypot(x - from[0], z - from[2]) >= 8);
-  if (roomy(start)) return;
+  // HYJuiB: a long bank can still lead back to the same ground. Take a short crossing to a fresh bank.
+  const longBank = roomy(start);
+  if (longBank && !searched.length) return;
   const patch = new Set([String(start)]);
   search(start, dry, tile => { patch.add(String(tile)); return false; });
-  return search(start, tile => dry(tile) || wet(tile), tile => dry(tile) && !patch.has(String(tile)) && roomy(tile));
+  const route = search(start, tile => dry(tile) || wet(tile), tile => dry(tile) && !patch.has(String(tile))
+    && (!longBank || searched.every(([x, , z]) => Math.hypot(x - tile[0], z - tile[2]) >= 3)) && roomy(tile));
+  if (!longBank || route?.length <= MAX_WALK_SEGMENT) return route;
 }
 
 export function shoreDropEntries(cells, [x, y, z]) {

@@ -51,3 +51,33 @@ test('a repeated scouting tile on the terrace wades out instead of pacing (bYGnM
     { rejectedClimbs: new Set() });
   assert.ok(Math.abs(position.x - 218.5) < 0.5 && Math.abs(position.z + 122.5) < 0.5, JSON.stringify(position));
 });
+
+test('GdFJQu, HYJuiB: on a repeated mud flat wade across the channel to a fresh bank', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const { wadeExit } = await import('./expedition-navigation.mjs');
+  const cells = [];
+  for (let z = 0; z <= 9; z++) {
+    for (const x of [0, 4]) cells.push({ x, y: 62, z, b: 'minecraft:mud' });
+  }
+  for (const x of [1, 2, 3]) {
+    cells.push({ x, y: 61, z: 0, b: 'minecraft:mud' }, { x, y: 62, z: 0, b: 'minecraft:water' });
+  }
+  const start = [0, 63, 0];
+  assert.equal(wadeExit(cells, start), undefined, 'keep the long dry route on first arrival');
+  const walked = cells.filter(c => c.x === 0).map(c => [c.x, c.y, c.z]);
+  const visited = [...walked, ...walked.toReversed(), walked[1], walked[0]];
+  const moves = [];
+  const player = () => ({ inWorld: true, health: 20, food: 20, air: 300, threats: [],
+    onGround: true, inWater: moves.length > 0 && moves.length < 4,
+    position: { x: moves.length + 0.5, y: moves.length % 4 === 0 ? 62.875 : 61.875, z: 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') return player();
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') return moves.push(args);
+    assert.fail(name);
+  };
+  assert.ok(await stepOut(action, player(), visited, undefined, 'grass', new Set(), undefined, undefined, 90,
+    { preferPasture: true, rejectedClimbs: new Set() }));
+  assert.equal(moves.length, 4);
+  assert.equal(wadeExit(cells, start, [...visited, [4, 62, 0]]), undefined, 'skip the bank just searched');
+});

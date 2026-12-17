@@ -1454,7 +1454,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
-  const repeated = repeatedAt(center);
+  // GdFJQu: footsteps on mud and paths are recorded slightly below the planned walk height.
+  const repeated = repeatedAt(center) || (center !== origin && repeatedAt(origin));
   // 8Dpp8z: before repeating a branch walk, open a step into a trunk we can descend.
   if (onCanopy && leaveCanopy && !avoid && !exactTargets && !stayNear
       && (!pos || retracing || repeated) && !volume.stats?.unloadedChunks
@@ -1475,7 +1476,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
     { survey: volume, allowHandRock: true, searched: visited })) return true;
   // bYGnM8: nothing to cut either? Then get our feet wet before pacing the same patch again.
   if (repeated && rejectedClimbs && !avoid && !exactTargets && !stayNear && !volume.stats?.unloadedChunks) {
-    const waded = await wadeOut(action, player, volume.cells);
+    const searched = !destination && pos && visited.some(([vx, , vz]) => vx === pos[0] && vz === pos[2]);
+    const waded = await wadeOut(action, player, volume.cells, surveyedFeet, searched ? visited : []);
     if (waded !== undefined) return waded;
   }
   // 9TUUOL: clear a supported exit before walking back into the same dead end.
@@ -2589,9 +2591,9 @@ async function standingOverWater(action, [x, y, z]) {
 }
 
 // Returns undefined when there is nowhere to wade.
-async function wadeOut(action, player, cells) {
+async function wadeOut(action, player, cells, footing, visited) {
   if (!safeCompanionWait(player)) return;
-  const route = wadeExit(cells, feet(player));
+  const route = wadeExit(cells, footing(player), visited);
   if (!route) return;
   for (const [x, y, z] of route) {
     for (let stroke = 0; ; stroke++) {
@@ -2602,11 +2604,11 @@ async function wadeOut(action, player, cells) {
       if (distance <= 0.4) break;
       if (stroke === 6) return false;
       await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true,
-        jump: player.inWater || y > Math.floor(player.position.y), ticks: Math.max(2, Math.min(6, Math.ceil(distance * 5))) });
+        jump: player.inWater || y > footing(player)[1], ticks: Math.max(2, Math.min(6, Math.ceil(distance * 5))) });
       player = await action('observe');
     }
   }
-  return settleOnDryStep(action, route.at(-1), setTimeout, true, 12);
+  return settleOnDryStep(action, route.at(-1), setTimeout, true, 12, footing);
 }
 
 async function surveyOpenWater(action, [x, y, z]) {
