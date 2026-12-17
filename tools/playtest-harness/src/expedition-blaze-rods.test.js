@@ -19,6 +19,33 @@ const cells = Array.from({ length: 13 }, (_, index) => ({
   x: index - 4, y: 63, z: 0, b: 'minecraft:nether_bricks',
 }));
 
+test('1MSjww: a fortress scout follows Mushroom toward a fortress but ignores a bastion', async () => {
+  const { earnBlazeRods } = await import('./expedition-blaze-rods.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_nether',
+    position: { x: 10.12, y: 50, z: -0.5 }, health: 20 };
+  for (const kind of ['bastion_remnant', 'fortress']) {
+    const scouting = new Error('kept scouting');
+    const followed = new Error('followed the scent');
+    const follow = createScentFollower({
+      readNotice: async () => ({ at: Date.now(), target: 'structure.mushroom_yorkie.' + kind }),
+      action: async () => ({ entities: [{ uuid: original, health: 12, sitting: false, sleeping: false,
+        pos: [6.58, 50, -2.67] }] }),
+      report: () => { throw followed; },
+    });
+    const action = async name => {
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'set_reflexes') return {};
+      if (name === 'scan_blocks') return { matches: [] };
+      assert.equal(name, 'observe');
+      await follow(player, original);
+      throw scouting;
+    };
+    await assert.rejects(earnBlazeRods(action, original, { landing: [6, 50, -1] }, 1),
+      error => error === (kind === 'fortress' ? followed : scouting));
+  }
+});
+
 for (const [name, missedFirstAim, distantPiglin, nearbyBlaze] of [
   ['the Nether camp uses the brief moment Mushroom is within interaction reach', false, false],
   ['the Nether camp steps closer on verified dry footing if the stay click cannot reach', true, false],
@@ -33,7 +60,7 @@ for (const [name, missedFirstAim, distantPiglin, nearbyBlaze] of [
     pos: distantPiglin ? [-2.56, 68, 20.54] : missedFirstAim ? [-2.11, 68, 21.58] : [-1.25, 68, 20.73] };
   const followFortressScent = createScentFollower({
     action: async () => ({ entities: [{ ...dog, sitting: false }] }),
-    readNotice: async () => ({ at: Date.now(), target: 'structure.mushroom_yorkie.nether_fortress' }),
+    readNotice: async () => ({ at: Date.now(), target: 'structure.mushroom_yorkie.fortress' }),
     report: () => assert.fail('The player left the camp to follow the fortress scent before parking Mushroom'),
   });
   let marked = false;
