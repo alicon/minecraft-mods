@@ -316,14 +316,12 @@ export async function hold(action, item, { allowConsumed = false } = {}) {
     const carried = menu?.slots.find(entry => entry.section === 'player' && entry.invSlot === slot);
     if (!carried && allowConsumed && !count(await action('get_inventory'), item)) return false;
     assert.ok(carried, `Cannot move ${item} to the hotbar`);
-    // A tool comes into the working slot. Anything else comes in there unless that slot holds a tool; then into an
-    // empty slot, then any non-tool slot. Never push the pickaxe off the hotbar to hold a block (VY5KkT:
-    // hold('cobblestone') swapped into the pickaxe's slot, the pickaxe went to slot 12, and 46 stone breaks timed out
-    // bare-handed until the run ended).
+    // Keep tools and combat gear ready when swapping in anything from the pack.
+    // VY5KkT lost the pickaxe to a block. G5VuR0 lost the sword to a shovel mid-fight.
     const taken = new Map(inventory.slots.filter(entry => entry.slot < 9).map(entry => [entry.slot, entry.id]));
-    const keep = id => /_(pickaxe|axe|shovel|sword|hoe)$|ender_eye|torch|bucket/.test(id ?? '');
+    const keep = id => /_(pickaxe|axe|shovel|sword|hoe)$|ender_eye|torch|bucket|shield/.test(id ?? '');
     const hotbar = Array.from({ length: 9 }, (_, index) => index);
-    slot = keep(item) || !keep(taken.get(inventory.selectedSlot)) ? inventory.selectedSlot
+    slot = !keep(taken.get(inventory.selectedSlot)) ? inventory.selectedSlot
       : hotbar.find(index => !taken.has(index)) ?? hotbar.find(index => !keep(taken.get(index))) ?? inventory.selectedSlot;
     await action('click_slot', { slot: carried.slot, action: 'swap', hotbar: slot });
   }
