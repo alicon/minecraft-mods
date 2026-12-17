@@ -4185,7 +4185,7 @@ export async function observeAfterLanding(action, player) {
   return player;
 }
 
-async function cookAtCamp(action, craft, morningBed) {
+async function cookAtCamp(action, craft, { morningBed, readyFuelOnly = false } = {}) {
   const player = await observeAfterLanding(action);
   // 7wheaF: a furnace menu can keep the player exposed to a nearby pursuer.
   if (!safeCampCooking(player)) return;
@@ -4208,7 +4208,7 @@ async function cookAtCamp(action, craft, morningBed) {
     }
     return cookAtCamp(action, craft);
   }
-  const makePlanks = (fuel?.meals ?? 0) < batch && log;
+  const makePlanks = !readyFuelOnly && (fuel?.meals ?? 0) < batch && log;
   const meals = makePlanks ? batch : (fuel?.meals ?? 0);
   // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
   const cookingTicks = FIELD_CAMP_WORK_END - player.timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
@@ -4236,6 +4236,7 @@ async function cookAtCamp(action, craft, morningBed) {
       assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the camp furnace after cooking');
     }
   }
+  return true;
 }
 
 function canMakeCampKitchen(stock) {
@@ -4266,7 +4267,7 @@ async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, ho
       if (rawMeals > 1 && !count(inventory, 'minecraft:cooked_mutton') && safeCompanionWait(player)
           && !player.raining && player.timeOfDay < CAMP_DEPARTURE_CUTOFF) {
         if (table && canMakeCampKitchen(inventory)) await earnStoneKit(action, craft, camp, { beforeNight: true });
-        await cookAtCamp(action, craft, bed);
+        await cookAtCamp(action, craft, { morningBed: bed });
       }
       return;
     }
@@ -5911,6 +5912,12 @@ export async function adoptAtNight(action, camp, craft,
             if ((await action('observe'))?.health < 14) idleJobs.delete('stone-kit');
             continue;
           }
+        }
+        // STomoU: even at full hunger, cook a spare batch with ready fuel before waiting for bed.
+        if (craft && !fallen && player.food >= 18 && daylight < FIELD_CAMP_WORK_END
+            && !idleJobs.has('spare-meal') && safeCampCooking(player)) {
+          idleJobs.add('spare-meal');
+          if (await cookAtCamp(action, craft, { readyFuelOnly: true })) continue;
         }
         action.reportStationary?.('before-bed', player.gameTime);
       }
