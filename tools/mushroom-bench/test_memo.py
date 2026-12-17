@@ -99,6 +99,56 @@ class MemoTests(unittest.TestCase):
         self.assertIn('S6 regression guard', report)
         self.assertIn('Active-stage product', report)
 
+    def test_main_deployments_and_matched_trials_are_separate_from_gated_promotions(self):
+        def deploy(host, revision, status='live', at=AT, smoke_code=0):
+            target = host + '-java'
+            work = self.qa / 'releases' / f'{target}-{revision}'
+            smoke = dict(sha256='7' * 64, exit_code=smoke_code)
+            write_json(work / 'qualification.json', dict(revision=revision, target=target, source='main', smoke=smoke))
+            write_json(work / 'release.json', dict(id=work.name, target=target, revision=revision, based_on='9' * 40,
+                                                    status=status, updated_at=at.isoformat()))
+            return work
+
+        with writer(self.database) as db:
+            cycle(db, AT, qa_home=self.qa)
+        deploy('linux', 'b' * 40, at=AT - timedelta(hours=1))
+        deploy('linux', PIN)
+        deploy('mac', PIN)
+        deploy('mac', 'c' * 40, status='awaiting-native-canary')
+        deploy('mac', 'd' * 40, at=AT - timedelta(days=7))
+        deploy('linux', 'e' * 40, at=AT + timedelta(minutes=1))
+        deploy('linux', 'f' * 40, smoke_code=1)
+        linked = deploy('mac', '0' * 40)
+        linked.rename(self.qa / 'outside')
+        linked.symlink_to(self.qa / 'outside', target_is_directory=True)
+        digest = self.qa / 'meta-supervisor/owner-digest.json'
+        result = dict(host='linux', base='8' * 40, candidate='7' * 40, at=AT.isoformat(),
+                      stages={'reach-portal-room': dict(pairs=8, base_passes=6, candidate_passes=7)})
+        write_json(digest, dict(latest_completed_ship_comparison=result))
+        report, _ = owner_memo(self.qa, at=AT)
+        text = report.read_text()
+        self.assertIn('**Gated promotions this week** 0', text)
+        self.assertIn('Main deployments this week · Mac 1 · Linux 2', text)
+        self.assertIn('Latest Linux pairs', text)
+        self.assertIn('88888888', text)
+        self.assertIn('77777777', text)
+        self.assertIn('reach-portal-room 6/8 → 7/8', text)
+        self.assertNotIn('No matching gated', text)
+        self.assertLessEqual(len(text.splitlines()), 40)
+        digest.unlink()
+        linked.unlink()
+        deploy('mac', '1' * 40)
+        self.assertEqual(owner_memo(self.qa, at=AT)[0].read_text(), text)
+
+    def test_unfinished_or_future_pairs_never_appear_in_memo(self):
+        digest = self.qa / 'meta-supervisor/owner-digest.json'
+        for i, (when, pairs, wins) in enumerate([(AT + timedelta(days=1), 8, 8), (AT, 7, 6), (AT, 8, 9)]):
+            result = dict(host='linux', base='8' * 40, candidate='7' * 40, at=(when - timedelta(days=7 * i)).isoformat(),
+                          stages={'reach-portal-room': dict(pairs=pairs, base_passes=6, candidate_passes=wins)})
+            write_json(digest, dict(latest_completed_ship_comparison=result))
+            report, _ = owner_memo(self.qa, at=AT - timedelta(days=7 * i))
+            self.assertNotIn('Latest Linux pairs', report.read_text())
+
     def test_week_counts_live_forward_promotions_once_across_pin_changes(self):
         candidate, deployed, base = 'b' * 40, 'c' * 40, 'd' * 40
         target = 'linux-java'
