@@ -755,7 +755,7 @@ export async function placeBridgeFloor(action, pos) {
 // zA2tAS, IHvYAP: leave space for the dog at the edge or underfoot. Check again when he moves.
 async function dogOnFooting(action, x, y, z) {
   const dogs = await action('get_entities', { type: DOG, radius: 3 });
-  return dogs?.entities.some(({ pos }) => pos && Math.abs(pos[1] - y) < 1
+  return dogs?.entities.find(({ pos }) => pos && Math.abs(pos[1] - y) < 1
     && Math.hypot(pos[0] - x, pos[2] - z) < 0.8);
 }
 
@@ -958,7 +958,18 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         supportMaterial = buildingMaterial(stock);
         if (!supportMaterial) return null;
       }
-      if (placement && fy === ty && await dogOnFooting(action, (fx + tx + 1) / 2, fy, (fz + tz + 1) / 2)) return null;
+      const dog = placement && fy === ty && await dogOnFooting(action, (fx + tx + 1) / 2, fy, (fz + tz + 1) / 2);
+      if (dog) {
+        // 5MLs2g: two steps back give Mushroom room to follow us off the lip. Try once per edge.
+        const back = n => [fx + n * (fx - tx), fy, fz + n * (fz - tz)];
+        const retreat = back(2);
+        const key = `flank:${from}>${retreat}`;
+        if (from !== center || !allowReposition || dog.sitting || dog.sleeping || rejected.has(key)
+            || !standable(back(1)) || !standable(retreat)) return null;
+        rejected.add(key);
+        const moved = walkResult(await action('go_to', { pos: retreat, stopDistance: 0.3, maxTicks: 45 }));
+        return Boolean(moved?.arrived && await settleOnDryStep(action, retreat, setTimeout, false, 8, footing));
+      }
       rejected.add(cut);
       const covered = checkLight && [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
         || !air(blocks.get(String([fx, fy + height, fz]))));
@@ -2463,6 +2474,19 @@ export async function descendScoutingLedge(action, player, toward, rejected) {
     && await reachQuarryLanding(action, landing, step[1] - landing[1]);
 }
 
+// eKkBje, EdWRa2: the center ray can pass over a snow layer and hit the hillside beyond.
+async function clearSnowLayer(action, pos) {
+  const stance = (await action('observe'))?.position;
+  if (!stance) return false;
+  const [x, y, z] = pos;
+  const dx = x + 0.5 - stance.x;
+  const dz = z + 0.5 - stance.z;
+  const dy = y + 0.0625 - (stance.y + 1.62);
+  const aim = { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+    pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI };
+  return (await breakVisible(action, pos, aim, { expectedBlock: 'minecraft:snow' }))?.broken;
+}
+
 export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);
@@ -2492,8 +2516,11 @@ export async function cutScoutingFoothold(action, player, detour) {
       if (hidden.length === remaining.length) {
         // 09EZBf: the snow above a stair can fall away when its support is cut.
         const fresh = await action('get_blocks', { center: here, size: [5, 9, 5], format: 'json' });
-        if (!fresh?.cells || fresh.stats?.unloadedChunks || fresh.cells.some(({ x, y, z }) =>
-          hidden.some(pos => x === pos[0] && y === pos[1] && z === pos[2]))) return false;
+        if (!fresh?.cells || fresh.stats?.unloadedChunks) return false;
+        for (const pos of hidden) {
+          const block = fresh.cells.find(({ x, y, z }) => x === pos[0] && y === pos[1] && z === pos[2]);
+          if (block && (block.b !== 'minecraft:snow' || !await clearSnowLayer(action, pos))) return false;
+        }
         break;
       }
       remaining = hidden;
@@ -7320,8 +7347,10 @@ export async function shelterUnderRangedFire(action, player, {
     const [x, y, z] = here;
     const distance = ([x, y, z], threat) => Math.hypot(x - threat.pos[0], y - threat.pos[1], z - threat.pos[2]);
     const from = [player.position.x, player.position.y, player.position.z];
-    const stances = [1, 2, 3].flatMap(length => [[x - length, y, z], [x + length, y, z],
-      [x, y, z - length], [x, y, z + length]]);
+    // iapHIE: the nearest firm ground can be one step above or below the sand.
+    const stances = [y, y + 1, y - 1].flatMap(h => [1, 2, 3].flatMap(length => [
+      [x - length, h, z], [x + length, h, z], [x, h, z - length], [x, h, z + length],
+    ]));
     for (const next of stances) {
       const step = [x + Math.sign(next[0] - x) + 0.5, y, z + Math.sign(next[2] - z) + 0.5];
       const candidate = planEmergencyDugout(volume.cells, next);
@@ -7648,19 +7677,8 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
       // Snow can fall away after the preceding cut removes its support.
       const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
       if (current?.cells?.length === 0 && !current.stats?.unloadedChunks) continue;
-      // eKkBje: aiming at the block center looked over a supported snow layer.
-      if (current?.cells?.[0]?.b === 'minecraft:snow' && !current.stats?.unloadedChunks) {
-        const stance = (await action('observe'))?.position;
-        if (stance) {
-          const [x, y, z] = block;
-          const dx = x + 0.5 - stance.x;
-          const dz = z + 0.5 - stance.z;
-          const dy = y + 0.0625 - (stance.y + 1.62);
-          const aim = { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
-            pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI };
-          if ((await breakVisible(action, block, aim, { expectedBlock: 'minecraft:snow' }))?.broken) continue;
-        }
-      }
+      if (current?.cells?.[0]?.b === 'minecraft:snow' && !current.stats?.unloadedChunks
+          && await clearSnowLayer(action, block)) continue;
       if (canRetreat && await retreatToDugoutFloor(action, plan, 8, wait)) return 'retreated';
       assert.fail('Could not clear the emergency exit stair');
     }

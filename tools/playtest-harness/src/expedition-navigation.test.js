@@ -4955,6 +4955,44 @@ test('a wool scout steps onto suitable ground before digging at dusk', async () 
   await assert.rejects(gatherWool(action, async () => false), error => error === startedDigging);
 });
 
+test('iapHIE: leave red sand at dusk for solid shelter one step above or below', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  for (const height of [66, 64]) {
+    const player = { inWorld: true, onGround: true, health: 20, food: 5, timeOfDay: 11577, threats: [],
+      position: { x: -156.5, y: 65, z: 864.5 } };
+    const cells = [cell(-157, 64, 864, 'red_sand')];
+    for (let x = -160; x <= -154; x++) {
+      for (let z = 858; z <= 863; z++) {
+        for (let y = height - 4; y < height; y++) {
+          const top = z === 861 ? 'grass_block' : z >= 862 ? 'red_sand' : 'terracotta';
+          cells.push(cell(x, y, z, y === height - 1 ? top : 'orange_terracotta'));
+        }
+      }
+    }
+    const target = [-157, height, 861];
+    const digging = new Error('Digging on the terrace');
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return player;
+        case 'get_blocks': return { cells };
+        case 'get_inventory': return { slots: [{ id: 'minecraft:oak_planks', count: 5, slot: 1 },
+          { id: 'minecraft:wooden_pickaxe', count: 1, slot: 2, maxDamage: 59, damage: 0 }] };
+        case 'go_to':
+          assert.deepEqual(args.pos, target);
+          player.position = { x: -156.5, y: height, z: 861.5 };
+          return { arrived: true };
+        case 'look':
+          assert.deepEqual(args.at, [-157, height - 1, 861]);
+          throw digging;
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(shelterUnderRangedFire(action, player, {
+      waitThroughNight: true, allowNearbySite: true,
+    }), error => error === digging);
+  }
+});
+
 test('a wool scout uses a dugout with a supported sand wall at dusk (j6UpN2)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
@@ -5910,6 +5948,35 @@ test('the wool scout takes the other surveyed exit after repeating a ledge switc
   };
   assert.equal(await gatherWool(action, async () => false), 'white');
   assert.equal(walks, 4);
+});
+
+test('EdWRa2: revisit a snowy shelf and take the checked drop onto open ice', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[80, 66, 278], [85, 67, 278], [81, 67, 278], [80, 66, 278]];
+  const cells = [65, 66, 66, 66, 66, 66].map((y, i) => cell(80 + i, y, 278, 'grass_block'));
+  for (let x = 69; x <= 91; x++) {
+    for (let z = x < 80 ? 278 : 279; z <= 289; z++) cells.push(cell(x, 62, z, 'ice'));
+  }
+  const walked = new Error('descent');
+  let i = 0;
+  const action = async (name, args) => {
+    const [x, y, z] = trail[i];
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 7,
+      position: { x: x + 0.5, y, z: z + 0.5 }, threats: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    if (i + 1 < trail.length) {
+      assert.deepEqual(args.pos, trail[++i]);
+      return { arrived: true, position: args.pos, player: { onGround: true } };
+    }
+    assert.deepEqual(args.pos, [79, 63, 278]);
+    throw walked;
+  };
+  await assert.rejects(gatherWool(action, async () => false),
+    error => error === walked);
 });
 
 test('the wool scout leaves a ledge after the first return from a dead end (bD2qGQ)', async () => {
@@ -23868,31 +23935,37 @@ test('zvVFAH: keep climbing instead of walking ten blocks back for one new bank 
     { preferPasture: true, explorationSector: 1, avoidOverheadCover: true, checkDropExit: true }), [-140, 71, 50]);
 });
 
-test('EdWRa2: revisit a snowy shelf and take the checked drop onto open ice', async () => {
-  const { gatherWool } = await import('./expedition-home.mjs');
-  const trail = [[80, 66, 278], [85, 67, 278], [81, 67, 278], [80, 66, 278]];
-  const cells = [65, 66, 66, 66, 66, 66].map((y, i) => cell(80 + i, y, 278, 'grass_block'));
-  for (let x = 69; x <= 91; x++) {
-    for (let z = x < 80 ? 278 : 279; z <= 289; z++) cells.push(cell(x, 62, z, 'ice'));
+test('EdWRa2: aim low at the snow on a scouting stair before giving up the climb', async () => {
+  const { cutScoutingFoothold } = await import('./expedition-home.mjs');
+  const landing = [88, 72, 276];
+  const beyond = [91, 72, 276];
+  for (const hit of ['snow', 'grass_block']) {
+    const player = { inWorld: true, onGround: true, health: 20, food: 6, position: { x: 87.5, y: 71, z: 276.54 } };
+    const cells = [cell(87, 70, 276, 'grass_block'), cell(88, 71, 276, 'grass_block'), cell(...landing, 'snow')];
+    const cuts = [];
+    let low = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells };
+        case 'observe': return { ...player, crosshair: low
+          ? { type: 'block', pos: landing, block: 'minecraft:' + hit }
+          : { type: 'block', pos: beyond, block: 'minecraft:snow' } };
+        case 'look':
+          if (args.yaw !== undefined && args.pitch > 25 && args.pitch < 32 && Math.abs(args.yaw + 90) < 4) low = true;
+          return {};
+        case 'get_inventory': return { slots: [] };
+        case 'break_block': cuts.push(args.pos); return { broken: true };
+        case 'go_to':
+          assert.deepEqual(args.pos, landing);
+          player.position = { x: 88.5, y: 72, z: 276.5 };
+          return { arrived: true, position: [88.5, 72, 276.5] };
+        default: assert.fail(name);
+      }
+    };
+    const climbed = await cutScoutingFoothold(action, player, {
+      landing, anchor: landing, levelApproach: true, allowCeiling: true, rejectedClimbs: new Set(),
+    });
+    assert.equal(climbed, hit === 'snow');
+    assert.deepEqual(cuts, hit === 'snow' ? [landing] : []);
   }
-  const walked = new Error('descent');
-  let i = 0;
-  const action = async (name, args) => {
-    const [x, y, z] = trail[i];
-    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 7,
-      position: { x: x + 0.5, y, z: z + 0.5 }, threats: [] };
-    if (name === 'get_inventory') return { slots: [] };
-    if (name === 'get_entities') return { entities: [] };
-    if (name === 'get_blocks') return { cells };
-    if (name === 'look') return {};
-    assert.equal(name, 'go_to');
-    if (i + 1 < trail.length) {
-      assert.deepEqual(args.pos, trail[++i]);
-      return { arrived: true, position: args.pos, player: { onGround: true } };
-    }
-    assert.deepEqual(args.pos, [79, 63, 278]);
-    throw walked;
-  };
-  await assert.rejects(gatherWool(action, async () => false),
-    error => error === walked);
 });
