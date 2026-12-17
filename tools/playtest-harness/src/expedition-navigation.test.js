@@ -23093,6 +23093,43 @@ test('bPQHPG: a level flock is not approached by stepping down into a cleft', as
   assert.equal(step[1], 64, `walked down to ${step}`);
 });
 
+test('xmmjU1: a retreat from a zombie also counts against the skeleton shooting over it', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const skeleton = { id: 5776, type: 'minecraft:skeleton', pos: [-114.63, 64, 251.33],
+    distance: 6.3, hostile: true, lineOfSight: true };
+  const zombie = { id: 5971, type: 'minecraft:zombie', pos: [-110.7, 64, 254.95],
+    distance: 4.3, hostile: true, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: -108.5, y: 64, z: 251.5 },
+    health: 5, timeOfDay: 2700, raining: true, threats: [zombie, skeleton] };
+  const slots = [{ slot: 2, id: 'minecraft:cobblestone', count: 2 }, { slot: 3, id: 'minecraft:dirt', count: 6 }];
+  const placed = [];
+  const visited = [];
+  let hand;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_entities': return { entities: player.threats };
+      case 'get_blocks': return { cells: [cell(-109, 63, 251, 'stone'), cell(-109, 63, 250, 'stone')] };
+      case 'get_inventory': return { slots };
+      case 'select_slot':
+        hand = slots.find(stack => stack.slot === args.slot);
+        return { mainHand: hand };
+      case 'place_block':
+        assert.ok(hand.count-- > 0);
+        placed.push(args.pos);
+        return { placed: true, blockAtPos: hand.id };
+      case 'look': case 'stop': case 'set_reflexes': return {};
+      case 'go_to': return { arrived: true, position: args.pos, player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  for (let i = 0; i < 2; i++) await retreatFromNearbyMob(action, player, visited, new Set());
+  assert.deepEqual(placed, [], 'keep moving while the zombie is close');
+  player.threats = [skeleton];
+  await retreatFromNearbyMob(action, player, visited, new Set());
+  assert.deepEqual(placed, [[-110, 63, 251], [-110, 64, 251], [-110, 65, 251]]);
+});
+
 test('JVZFzu: a wounded player walls off an archer that still sees them after one sprint', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const skeleton = { id: 219, type: 'minecraft:skeleton', pos: [-36.3, 84, 33.4],
