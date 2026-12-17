@@ -2506,3 +2506,34 @@ for (const foot of [68, 66]) test(`tTHCWc: chop the oak at height ${foot} from t
   assert.ok(steps.some(pos => String(pos) === `8,${foot},-45`), 'collect at the trunk base');
   assert.deepEqual(steps.at(-1), [11, 65, -15]);
 });
+
+test('zAan8G: make an axe when timber arrives after the stone kit', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [100, 65, -132], table: [99, 65, -133] };
+  const slots = ['stone_pickaxe', 'furnace', 'crafting_table', 'birch_planks', 'torch', 'cooked_mutton']
+    .map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  slots.push({ id: 'minecraft:stick', count: 4 });
+  const crafts = [];
+  const done = new Error('Next camp job');
+  const action = async name => {
+    if (name === 'observe') return pose(6650, { timeOfDay: 6650, food: 19,
+      position: { x: 101.5, y: 66, z: -129.5 }, crosshair: { pos: camp.table } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [{ x: 99, y: 65, z: -133, b: 'minecraft:crafting_table' },
+      { x: 101, y: 66, z: -131, b: 'minecraft:torch' }] };
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    assert.fail(name);
+  };
+  action.idlePulse = async () => {
+    if (slots.some(stack => stack.id === 'minecraft:birch_log')) throw done;
+    slots.push({ id: 'minecraft:birch_log', count: 5 });
+    return { job: 'gather-wood', broken: true, logs: 5 };
+  };
+  await assert.rejects(adoptAtNight(action, camp, async (id, count) => {
+    crafts.push(id);
+    slots.push({ id, count });
+  }, { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:birch_planks', 'minecraft:wooden_axe']);
+});
