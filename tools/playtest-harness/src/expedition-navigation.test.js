@@ -10711,6 +10711,37 @@ test('kX14Hq: look for bread in the next house before scouting the ice', async (
   assert.deepEqual(pos, [-44, 63, 13]);
 });
 
+test('BQsJ9w: clear the head leaf and retry a dropped meal on the next scan', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const apple = { id: 'minecraft:apple', count: 1 };
+  const slots = [];
+  const cuts = [];
+  let walks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 1625,
+        position: walks ? { x: 22.3, y: 80, z: 265.3 } : { x: 23.58, y: 80, z: 268.95 } };
+      case 'get_entities': return { entities: args.type
+        ? [{ uuid: 'dog', health: 12, distance: 2, pos: [22, 80, 267] }]
+        : [{ id: 660, item: apple, distance: walks ? 2.18 : 5.83, pos: [22.23, 80, 263.13] }] };
+      case 'go_to':
+        assert.equal(args.entityId, 660);
+        walks++;
+        if (!cuts.length) return { arrived: false, position: [22.3, 80, 265.3],
+          reason: 'blocked by minecraft:oak_leaves at 22,81,264 (head); break it or go around' };
+        slots.push(apple);
+        return { arrived: true };
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  const collected = await forageExpeditionMeal(action, { nearbyCompanion: 'dog', maxAttempts: 2 });
+  assert.deepEqual(cuts, [[22, 81, 264]]);
+  assert.equal(collected, true);
+});
+
 async function scoutForMeal(visible, { scoutGrass = false, threats = [] } = {}) {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [-92, 74, 47], door: [-95, 74, 47], entrance: [-96, 74, 47] };
@@ -25197,33 +25228,45 @@ test('U5FcCv: cut a step toward the flock before dropping farther away', async (
   assert.deepEqual(cuts, [[93, 93, 1], [93, 92, 1]]);
 });
 
-test('BQsJ9w: clear the head leaf and retry a dropped meal on the next scan', async () => {
-  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
-  const apple = { id: 'minecraft:apple', count: 1 };
-  const slots = [];
-  const cuts = [];
-  let walks = 0;
-  const action = async (name, args) => {
-    switch (name) {
-      case 'get_inventory': return { slots };
-      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 1625,
-        position: walks ? { x: 22.3, y: 80, z: 265.3 } : { x: 23.58, y: 80, z: 268.95 } };
-      case 'get_entities': return { entities: args.type
-        ? [{ uuid: 'dog', health: 12, distance: 2, pos: [22, 80, 267] }]
-        : [{ id: 660, item: apple, distance: walks ? 2.18 : 5.83, pos: [22.23, 80, 263.13] }] };
-      case 'go_to':
-        assert.equal(args.entityId, 660);
-        walks++;
-        if (!cuts.length) return { arrived: false, position: [22.3, 80, 265.3],
-          reason: 'blocked by minecraft:oak_leaves at 22,81,264 (head); break it or go around' };
-        slots.push(apple);
-        return { arrived: true };
-      case 'break_block': cuts.push(args.pos); return { broken: true };
-      case 'get_blocks': return { cells: [] };
-      default: assert.fail(name);
-    }
-  };
-  const fed = await forageExpeditionMeal(action, { nearbyCompanion: 'dog', maxAttempts: 2 });
-  assert.deepEqual(cuts, [[22, 81, 264]]);
-  assert.equal(fed, true);
+test('o14kV2: finish a weak attacker under the sword before backing toward a drop', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const piglin = { type: 'minecraft:piglin', id: 706, health: 3, hostile: true, lineOfSight: true,
+    pos: [99.64, 41.43, 20.46], distance: 1.74 };
+  const archer = { type: 'minecraft:skeleton', id: 705, distance: 13, hostile: true, pos: [91, 40, 28] };
+  const player = { inWorld: true, health: 12, position: { x: 101.4, y: 41.4, z: 20.6 },
+    threats: [piglin, archer], crosshair: { type: 'entity', id: piglin.id },
+    mainHand: { id: 'minecraft:iron_sword' }, attackStrength: 0.44,
+    events: ['took 8.0 damage from minecraft:piglin #706, health 12.0/20'] };
+  const escape = new Error('escape');
+  for (const [change, clear, expected] of [
+    [{}, true, 1],
+    [{}, false, 0],
+    [{ events: ['took 4.0 damage from minecraft:piglin #7061, health 16.0/20'] }, true, 0],
+    [{ mainHand: { id: 'minecraft:cooked_beef' } }, true, 0],
+    [{ threats: [{ ...piglin, health: 9 }, archer] }, true, 0],
+  ]) {
+    let strikes = 0;
+    let strength = player.attackStrength;
+    const current = { ...player, ...change };
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: current.threats };
+      if (name === 'look') return {};
+      if (name === 'observe') {
+        strength = Math.min(1, strength + 0.2);
+        return { ...current, attackStrength: strength, crosshair: clear ? player.crosshair : { id: 94 } };
+      }
+      if (name === 'attack_entity') {
+        assert.equal(args.entityId, piglin.id);
+        assert.ok(strength >= 0.9);
+        strikes++;
+        return { attackStrength: strength };
+      }
+      if (name === 'set_reflexes' || name === 'get_blocks') throw escape;
+      assert.fail(name);
+    };
+    const reply = retreatFromNearbyMob(action, current, [], new Set());
+    if (expected) assert.equal(await reply, true);
+    else await assert.rejects(reply, e => e === escape);
+    assert.equal(strikes, expected);
+  }
 });

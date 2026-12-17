@@ -371,7 +371,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const legs = walkLegs(cells, origin, stance);
     if (legs && !legs.some(leg => tried.has(`blocked:${leg}`))) return legs;
   }
-  async function fetchOre({ tag, ore: wanted, drop, reserve, job }) {
+  async function fetchOre(errand) {
+    const { tag, ore: wanted, job } = errand;
     const half = (oreBelow + oreAbove) / 2;
     const center = [origin[0], origin[1] + oreAbove - half, origin[2]];
     const view = await action('get_blocks', { center, size: [supplyView[0], 2 * half + 1, supplyView[2]], format: 'json' });
@@ -387,9 +388,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (!exposed.length) return;
     const stock = await action('get_inventory');
     const pickaxe = stock?.slots && campMiningPick(stock);
-    const carried = stock?.slots?.filter(item => drop.test(item.id))
+    const needed = ({ reserve, drop }) => reserve - stock.slots.filter(item => drop.test(item.id))
       .reduce((sum, item) => sum + item.count, 0);
-    if (!pickaxe || carried >= reserve) return;
+    if (!pickaxe || needed(errand) <= 0) return;
     const stances = exposed.flatMap(({ x, y, z }) => [-2, -1, 0, 1].flatMap(dy =>
       [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dz => ({ ore: [x, y, z], stance: [x + dx, y + dy, z + dz] })))))
       .filter(({ ore, stance: [x, y, z] }) => hasDrySupport(blocks.get(String([x, y - 1, z])) ?? '')
@@ -420,11 +421,21 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         }
       }
       await hold(action, pickaxe.id);
-      // Follow the vein while it keeps showing. The bed's footing stays put.
+      const result = await mineFrom(stance, protectedGround, errand);
+      // i2Kzwj: if coal is out of reach, take needed stone here before walking home.
+      if (!result.mined && errand === coalErrand && !tried.has(stoneErrand.tag) && needed(stoneErrand) > 0) {
+        const stone = await mineFrom(stance, protectedGround, stoneErrand);
+        if (stone.mined) return stone;
+      }
+      return result;
+    }
+
+    async function mineFrom(stance, protectedGround, material) {
+      const { tag, ore: wanted, job } = material;
       const mined = new Set();
       // TlaVkg: stopping after 8 blocks sent the player 23 blocks home between every 8 stone.
       // Take what you walked out for before walking back.
-      const cuts = Math.min(reserve - carried, pickaxe.cuts);
+      const cuts = Math.min(needed(material), pickaxe.cuts);
       for (let swing = 0; swing < cuts; swing++) {
         // 8QDA6N: after a pickup, land before deciding whether to keep mining.
         let here = swing === 0 ? await action('observe') : await observeAfterLanding(action);
@@ -556,18 +567,19 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
     return false;
   }
-  // n9KANp: clear adjacent grass before sleep so it won't intercept feeding or calling Mushroom.
-  if (activity === 'before-bed' && !dog && pose.gameTime + 30 < due) {
-    // yefqaK: the wake-up area includes both halves of the bed as well as the player's stance.
+  // n9KANp, JaYjpO: clear grass that could intercept a camp interaction while waiting for dinner or night.
+  if ((activity === 'before-bed' || activity === 'cooking') && !dog && pose.gameTime + 30 < due) {
+    // yefqaK: include both halves of the bed as well as the player's stance.
     const bedside = [origin];
     for (const { x, y, z, b } of area.cells) {
       if (/^minecraft:\w+_bed$/.test(b) && range(tileCenter([x, y, z]), anchor) <= 1) bedside.push([x, y, z]);
     }
+    const workArea = activity === 'cooking' ? [...bedside, anchor.map(Math.floor)] : bedside;
     // 0VaiJi: grass on a step beside the bed can block the first look at Mushroom at eye level.
     // HtPCO2: clear nearer grass first so it cannot block the next bedside target.
     const grass = area.cells.filter(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
       // qnxvQu: use full Survival block reach for grass. The crosshair confirms a clear hit.
-      && inReach(x, y, z) && bedside.some(([bx, by, bz]) => y >= by && y <= by + 1
+      && inReach(x, y, z) && workArea.some(([bx, by, bz]) => y >= by && y <= by + 1
         && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
       && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])))
       .sort((a, b) => eyeDistance(a) - eyeDistance(b))[0];
@@ -585,7 +597,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       return { job: 'clear-grass', block: grass.b, broken: broken?.broken === true };
     }
     // eitNrd: give the next visit a source of wood. Keep the tree off both the bed and our stance.
-    if (bedside.length >= 3 && !tried.has('sapling') && pose.gameTime + 200 < due) {
+    if (activity === 'before-bed' && bedside.length >= 3 && !tried.has('sapling') && pose.gameTime + 200 < due) {
       // AnBKg4: keep replanting on separate open sites while we have spare saplings.
       const clearOf = bedside.concat(area.cells.filter(cell => cell.b.endsWith('_sapling'))
         .map(({ x, y, z }) => [x, y, z]));

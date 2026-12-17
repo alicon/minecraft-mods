@@ -174,7 +174,7 @@ test('9JGbCu: a watcher survey leaves the bedside work for the next safe pulse',
   assert.equal(scans, finished, 'stop scanning after checking all reachable work');
 });
 
-async function clearedBedsideGrass(player, cells, anchor, attempts = 1, hit = aim => aim) {
+async function clearedBedsideGrass(player, cells, anchor, attempts = 1, hit = aim => aim, activity = 'before-bed') {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const cleared = [];
   let aim;
@@ -188,10 +188,22 @@ async function clearedBedsideGrass(player, cells, anchor, attempts = 1, hit = ai
       default: assert.fail(name);
     }
   };
-  const options = { activity: 'before-bed', anchor, due: 11_500, leash: 4, tried: new Set() };
+  const options = { activity, anchor, due: 11_500, leash: 4, tried: new Set() };
   for (let i = 0; i < attempts; i++) await doIdleWork(action, player, options);
   return cleared;
 }
+
+test('JaYjpO: clear the grass beside the working furnace while dinner cooks', async () => {
+  const player = pose(7074, { position: { x: -151.3, y: 63, z: 84.8 } });
+  const cells = [
+    { x: -153, y: 63, z: 84, b: 'minecraft:furnace' },
+    { x: -154, y: 63, z: 84, b: 'minecraft:short_grass' },
+    { x: -154, y: 63, z: 86, b: 'minecraft:short_grass' },
+  ];
+  const anchor = [-152.5, 63, 84.5];
+  assert.deepEqual(await clearedBedsideGrass(player, cells, anchor, 2, undefined, 'cooking'), [[-154, 63, 84]]);
+  assert.deepEqual(await clearedBedsideGrass(player, cells, anchor, 1, () => [-153, 63, 84], 'cooking'), []);
+});
 
 test('HtPCO2: clear the nearer tuft before aiming through it at the far side of the bed', async () => {
   const player = pose(2749, { timeOfDay: 2749, position: { x: 14.776, y: 69, z: -176.601 } });
@@ -3036,4 +3048,33 @@ test('JV31RP: cut and collect birch beside a one-block rise while cooking', asyn
   entities.push({ id: 1, pos: [193.5, 66, -29.5], item });
   assert.equal((await doIdleWork(action, player, wait))?.arrived, true);
   assert.deepEqual(player.position, { x: 192.5, y: 65, z: -29.5 });
+});
+
+test('i2Kzwj: take needed stone on the same visit when the coal is obscured', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const anchor = [32.5, 111, 50.5];
+  let player = pose(6987, { timeOfDay: 6987, position: { x: 32.5, y: 111, z: 50.5 } });
+  const cells = Array.from({ length: 10 }, (_, i) => ({ x: 32, y: 110, z: 50 + i, b: 'minecraft:dirt' }));
+  cells.push({ x: 31, y: 110, z: 59, b: 'minecraft:coal_ore' },
+    { x: 32, y: 111, z: 60, b: 'minecraft:stone' });
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 0 };
+    if (name === 'select_slot') return { mainHand: pick };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: [32, 111, 60], block: 'minecraft:stone' } };
+    if (name === 'look') return;
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [32, 111, 59]);
+      player = { ...player, position: { x: 32.27, y: 111, z: 59.41 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [32, 111, 60]);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor,
+    due: 12542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 });
+  assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
 });
