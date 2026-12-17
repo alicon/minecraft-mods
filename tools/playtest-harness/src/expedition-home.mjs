@@ -13,7 +13,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots,
   dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  hazardClearance, saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
+  hazardClearance, saferHazardStep, scoutingDescent, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -2550,6 +2550,37 @@ export async function climbWithEarth(action, player) {
   return true;
 }
 
+async function digForPillar(action, player, survey) {
+  const start = feet(player);
+  const stock = await action('get_inventory');
+  if (stock.slots.some(isReserveTool)) return false;
+  const dirt = count(stock, 'minecraft:dirt');
+  const ready = dirt && scoutingPillarExit(survey, start, dirt);
+  const plan = !ready && pillarDirtSteps(survey, start, dirt);
+  if (!ready && !plan) return false;
+  const dogs = await action('get_entities', { type: DOG, radius: 8 });
+  if (dogs?.entities?.length !== 0) return false;
+  if (ready) return climbWithEarth(action, player);
+  const { step, bottom, cuts } = plan;
+  const walk = async pos => (await action('go_to', { pos, stopDistance: 0.3, maxTicks: 40 }))?.arrived
+    && settleOnDryStep(action, pos, setTimeout, true, 14);
+  let standing = start;
+  for (const [index, { pos, block }] of cuts.entries()) {
+    const owner = await action('observe');
+    if (!safeCompanionWait(owner) || String(feet(owner)) !== String(standing)
+        || (!index && touchesFeet(owner.position, pos[0], pos[2]))
+        || !(await breakVisible(action, pos, undefined, { expectedBlock: block, allowHandRock: true }))?.broken) return index > 0;
+    if (String(pos) === String(step) || String(pos) === String(bottom)) {
+      if (!await walk(pos)) return true;
+      standing = pos;
+    }
+  }
+  // X8vpGq: leaving the stair before the last drop can be picked up cost a second trench.
+  if (cuts.length > 3) await setTimeout(600);
+  if (await walk(step) && await walk(start)) await climbWithEarth(action, await action('observe'));
+  return true;
+}
+
 async function escapeScoutingLedge(action, player, rejectedClimbs, {
   bed, table, protectedGround, survey: observed, allowHandRock = false, searched, followExit = false,
 } = {}) {
@@ -2588,6 +2619,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     ?? (!bed && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
       { ...options, canopyHealth: player.health, onCanopyExit: route => { canopyRoute = route; } }));
   // On level ground keep the original backtrack. Follow a dry escape when it climbs out of the hollow.
+  if (!stairs && allowHandRock && !bed && !campGround.size) return digForPillar(action, player, survey);
   if (!stairs || (walkRoute && walkRoute.at(-1)[1] <= start[1])) return false;
 
   let expected = start;
