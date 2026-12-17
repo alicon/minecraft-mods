@@ -1338,7 +1338,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, plannedRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
-    requireStoneFace, avoidNearbyMobs, scoutBears = [], allowRetreatGap, preferShelter, needTorchCoal,
+    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, preferShelter, needTorchCoal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1422,7 +1422,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
       { ...footing, escapeHazards }) : null;
   // OH1mQd, wxxGwN: give nearby threats room even when a ridge blocks the view.
   if (!pos && (allowRetreatGap || (avoidNearbyMobs && !avoid))) {
-    const hazards = avoid ?? (await scoutHazards(action, player)).concat(scoutBears);
+    const hazards = avoid ?? (await scoutHazards(action, player)).concat(scoutHazardPositions);
     if (hazards.length) {
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
       // Iz60p2: run down a two-block ledge when the landing has a surveyed way out.
@@ -1463,7 +1463,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
   }
   // r67aTY: check the ore again after approaching on dry footing.
-  if (!pos && !avoid && !scoutBears.length && !adjacentCoal && coal.length) {
+  if (!pos && !avoid && !scoutHazardPositions.length && !adjacentCoal && coal.length) {
     const stands = coal.flatMap(({ ore: { x, y, z } }) =>
       [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]])
       .filter(step => !visited.some(tile => String(tile) === String(step)));
@@ -1498,7 +1498,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // AA40uI: before doubling back on a pursuit, swim to a surveyed bank closer to the goal.
   if (turnsBack && destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
       && player.onGround && !player.inWater && player.air >= 270 && player.health >= 12 && player.food > 6
-      && !isBedtime(player) && !scoutBears.length && !player.threats?.some(t => t.distance <= 12)
+      && !isBedtime(player) && !scoutHazardPositions.length && !player.threats?.some(t => t.distance <= 12)
       && !volume.stats?.unloadedChunks) {
     const distance = tile => Math.hypot(...tile.map((value, axis) => value - destination[axis]));
     const acceptBank = tile => distance(tile) < distance(center) && !visited.some(step => String(step) === String(tile));
@@ -1561,7 +1561,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     { survey: volume, allowHandRock: true, searched: visited })) return true;
   // bYGnM8: nothing to cut either? Then get our feet wet before pacing the same patch again.
   // KWWxP5: try a short crossing to fresh ground before scouting back along the approach.
-  const backtracking = preferPasture && !destination && turnsBack && !scoutBears.length;
+  const backtracking = preferPasture && !destination && turnsBack && !scoutHazardPositions.length;
   if ((repeated || backtracking) && rejectedClimbs && !avoid && !exactTargets && !stayNear && !volume.stats?.unloadedChunks) {
     const searched = backtracking || (!destination && pos && visited.some(([vx, , vz]) => vx === pos[0] && vz === pos[2]));
     const waded = await wadeOut(action, player, volume.cells, surveyedFeet, searched ? visited : []);
@@ -1570,7 +1570,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // 9TUUOL: clear a supported exit before walking back into the same dead end.
   const repeatsDeadEnd = avoidReversal && pos && dryStepKey(center, pos) === dryStepKey(center, avoidReversal);
   // UBTLOJ, 40vmkl: before retracing a scouting route, clear a supported exit toward the goal if known.
-  const openExit = retracing && (preferPasture || (checkDropExit && destination)) && !avoid && !scoutBears.length
+  const openExit = retracing && (preferPasture || (checkDropExit && destination)) && !avoid && !scoutHazardPositions.length
     && player.onGround && !player.inWater && !player.onFire && !volume.stats?.unloadedChunks;
   if (!exactTargets && (!pos || repeated || repeatsDeadEnd || openExit)) {
     let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined,
@@ -3393,8 +3393,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     let target = sheep;
     const lookForFood = !meal && player.food <= 15;
-    const entities = (await action('get_entities', lookForFood
-      ? { radius: 24, max: 64 } : { type: POLAR_BEAR, radius: 24, max: 16 }))?.entities ?? [];
+    const entities = (await action('get_entities', { radius: 24, max: 64 }))?.entities ?? [];
     if (await giveBearsSpace(action, player, visited, rejectedSteps, rememberEscape, entities)) {
       pursuit = undefined;
       await reportScouting?.('Giving the polar bears space before resuming the wool search.');
@@ -3671,8 +3670,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
         leaveCanopy, avoidReversal, rejectedClimbs, avoidNearbyMobs: true,
-        // OOgxqt: steer around visible bears before the next walk triggers another retreat.
-        scoutBears: entities.filter(entity => entity.type === POLAR_BEAR).map(entity => entity.pos),
+        // OOgxqt, 6mPyC3: steer around bears and creepers before the next walk triggers another retreat.
+        scoutHazardPositions: entities.filter(entity => entity.type === POLAR_BEAR
+          || entity.type === 'minecraft:creeper').map(entity => entity.pos),
         needTorchCoal: (!target || (target === sheep && sheep.distance > NEARBY_FLOCK_RANGE))
           && !lastSeen && !lastRetreat && safeToLightShelter(here)
           && here.timeOfDay < FIELD_CAMP_WORK_END && !hasShelterLightingSupplies(inventory)
