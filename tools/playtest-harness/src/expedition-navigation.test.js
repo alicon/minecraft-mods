@@ -5,6 +5,19 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('zm0774: walk out of a cut trunk over moss instead of pacing on the two dirt blocks', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const here = [0, 118, -3], back = [0, 118, -2], exit = [0, 118, -6];
+  const path = [cell(0, 117, -2, 'dirt'), cell(0, 117, -3, 'dirt'),
+    cell(0, 117, -4, 'pale_moss_block'), cell(0, 118, -4, 'short_grass'),
+    cell(0, 117, -5, 'pale_moss_block'), cell(0, 118, -5, 'pale_moss_carpet'),
+    cell(0, 117, -6, 'moss_block'), cell(0, 119, -6, 'pale_hanging_moss')];
+  const walk = cells => dryWaypoint(cells, here, [back, here], exit, 'grass', undefined, undefined, [exit]);
+  assert.deepEqual(walk(path), exit);
+  assert.ok(!walk(path.filter(block => block.z !== -5 || block.y !== 117)), 'carpet alone cannot support the player');
+  assert.ok(!walk([...path, cell(0, 119, -4, 'pale_oak_log')]), 'solid trunks still block the way');
+});
+
 test('zr0JUz: a free detour remembers the shore it just crossed', async () => {
   const { scoutingDetourVisits, stepOut } = await import('./expedition-home.mjs');
   const east = [85, 63, -166], west = [75, 63, -166];
