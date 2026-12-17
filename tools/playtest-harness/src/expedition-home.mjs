@@ -5845,9 +5845,21 @@ export async function adoptAtNight(action, camp, craft,
   throw new Error('No native night sleep and adoption within the test window');
 }
 
-async function equipCarriedTool(action, stock, kind, tiers = TOOL_TIERS) {
-  const tool = tiers.map(tier => `minecraft:${tier}_${kind}`)
+function carriedTool(stock, kind, tiers = TOOL_TIERS) {
+  return tiers.map(tier => `minecraft:${tier}_${kind}`)
     .find(id => stock.slots.some(stack => stack.id === id && durability(stack) > 0));
+}
+
+// rOG3g6: optional mining must leave enough of the pick we will actually use to get home.
+export function campMiningPick(stock) {
+  const id = carriedTool(stock, 'pickaxe');
+  if (!id) return;
+  const uses = Math.max(...stock.slots.filter(stack => stack.id === id).map(durability));
+  if (uses > PICKAXE_EXIT_RESERVE) return { id, cuts: uses - PICKAXE_EXIT_RESERVE };
+}
+
+async function equipCarriedTool(action, stock, kind, tiers = TOOL_TIERS) {
+  const tool = carriedTool(stock, kind, tiers);
   if (!tool) return false;
   if (stock.mainHand?.id !== tool) await hold(action, tool);
   return true;

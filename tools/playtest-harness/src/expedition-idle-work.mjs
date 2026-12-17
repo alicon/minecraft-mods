@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, campMiningPick, hold, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
@@ -30,7 +30,6 @@ const oreBelow = 10;
 const oreAbove = 4;
 const stanceTries = 32;
 const groundReach = 4;
-const pickaxes = ['minecraft:stone_pickaxe', 'minecraft:wooden_pickaxe', 'minecraft:iron_pickaxe'];
 
 // AgC1wm: a window stops the crosshair, but we can still see outside.
 const isWindow = block => /^minecraft:(?:[a-z_]+_stained_)?glass(?:_pane)?$/.test(block);
@@ -324,7 +323,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       }));
     if (!exposed.length) return;
     const stock = await action('get_inventory');
-    const pickaxe = pickaxes.find(id => stock?.slots?.some(item => item.id === id));
+    const pickaxe = stock?.slots && campMiningPick(stock);
     const carried = stock?.slots?.filter(item => drop.test(item.id))
       .reduce((sum, item) => sum + item.count, 0);
     if (!pickaxe || carried >= reserve) return;
@@ -358,12 +357,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
           return { job, mined: 0 };
         }
       }
-      await hold(action, pickaxe);
+      await hold(action, pickaxe.id);
       // Follow the vein while it keeps showing. The bed's footing stays put.
       const mined = new Set();
       // TlaVkg: stopping after 8 blocks sent the player 23 blocks home between every 8 stone.
       // Take what you walked out for before walking back.
-      for (let swing = 0; swing < reserve - carried; swing++) {
+      const cuts = Math.min(reserve - carried, pickaxe.cuts);
+      for (let swing = 0; swing < cuts; swing++) {
         // 8QDA6N: after a pickup, land before deciding whether to keep mining.
         let here = swing === 0 ? await action('observe') : await observeAfterLanding(action);
         // rCnY2Z: finish stepping down onto the quarry floor before judging whether it's safe to mine.
