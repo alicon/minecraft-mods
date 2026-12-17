@@ -688,6 +688,24 @@ def idle_mac_install(home, path, revision):
     return current.is_file() and not current.is_symlink() and current.stat().st_mtime > path.stat().st_mtime
 
 
+def reclaim_public_frames(home, limit=32):
+    def stop():
+        return application_paused(home) or volume_has_room(home, MAC_DISK_CEILING_PERCENT - 1)
+
+    bench = home / 'bench'
+    lock = bench / 'public-frame-retention.lock'
+    if (stop() or bench.is_symlink() or lock.is_symlink() or not (bench / 'linux-collected.jsonl').is_file()
+            or not (home / 'tight-loop/ledger.jsonl').is_file()):
+        return
+    from frame_retention import trim_cleared_passes
+    with lock.open('a') as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        trim_cleared_passes(home, limit, stop)
+
+
 def reclaim_superseded_archives(home, limit=4):
     """Trim cold source ZIPs before disk pressure stops Mac native tests."""
     queue = home / 'releases'
@@ -855,6 +873,10 @@ def main():
                 reclaim_comparison_worlds(args.qa_home)
             except (OSError, ValueError) as error:
                 print(f'Java archive retention: {error}', file=sys.stderr)
+            try:
+                reclaim_public_frames(args.qa_home)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+                print(f'Public frame retention: {error}', file=sys.stderr)
             follow_live_pin(args.qa_home)
             publish_stage(args.qa_home, 'promote', 'idle', step='tick-complete')
 
