@@ -5917,7 +5917,8 @@ export async function adoptAtNight(action, camp, craft,
         }
         // 3K7scS, 9Sy2NK, ZWYyz8: eat a prepared meal below the regeneration threshold, keeping Mushroom's portion.
         if (player.food < 18 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
-            && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE)) {
+            // KC4fYJ: distant mobs out of sight shouldn't interrupt a meal at camp.
+            && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE && isImmediateShelterThreat(threat))) {
           idleJobs.add('meal');
           // GuBVgw: eat spare ready-to-eat food, including fruit, before waiting for bed.
           const campMeal = stock => dogMealCount(stock) > 1
