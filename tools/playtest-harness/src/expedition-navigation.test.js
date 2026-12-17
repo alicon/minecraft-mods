@@ -22503,3 +22503,25 @@ test('a furnace under low leaves is picked up after cutting every head leaf on t
   };
   assert.equal(await collectCampFurnace(action, [270, 80, 166], 0), true);
 });
+
+test('ym27nl collects nearby cobblestone without jumping off the quarry stair', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const drop = { id: 1863, pos: [-6.32, 60.28, -37.51], item: { id: 'minecraft:cobblestone', count: 1 } };
+  let scans = 0;
+  const action = async name => {
+    switch (name) {
+      case 'observe': return { inWorld: true, health: 20, onGround: true,
+        position: { x: -5.92, y: 59, z: -38.30 }, crosshair: { pos: [-7, 60, -38], block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(-7, 60, -38, 'stone'), cell(-7, 55, -39, 'water')] };
+      case 'get_inventory': return { slots: [pick, { ...drop.item, count: scans > 1 ? 11 : 10 }] };
+      case 'get_entities': return { entities: ++scans === 1 ? [drop] : [] };
+      case 'look': return {};
+      case 'select_slot': return { mainHand: pick };
+      case 'break_block': return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [5, 60, -42], new Set(), new Set(['minecraft:stone']),
+    new Set([drop.item.id])), true);
+});

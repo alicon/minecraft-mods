@@ -5910,6 +5910,14 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   const approachStart = await action('observe');
   // g6sLnw: A loose pickup is only worth a descent the player can jump back up in one step.
   if (!approachStart?.position || !item.pos || !withinPickupDepth(feet(approachStart)[1], item.pos[1])) return;
+  // ym27nl: Let a drop within pickup reach come to us before walking off our footing.
+  const { x, y, z } = approachStart.position;
+  if (Math.hypot(item.pos[0] - x, item.pos[2] - z) <= 1.3 && Math.abs(item.pos[1] - y) <= 1.8) {
+    await setTimeout(500);
+    const nearby = await action('get_entities', { type: 'item', radius: 6 });
+    const remaining = nearby.entities.find(entity => entity.id === item.id);
+    if (!remaining?.pos || !withinPickupDepth(feet(approachStart)[1], remaining.pos[1])) return;
+  }
   const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
   const approach = () => action('go_to', walk).catch(error => {
     const missing = error.message?.match(/\bno entity with id (\d+)\b/i);
