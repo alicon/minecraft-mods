@@ -1413,7 +1413,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const targets = exactTargets && new Set(exactTargets.map(String));
   if (targets?.has(String(start))) return null;
   // V1hZtx: a scout already under cover can follow dry steps beneath it to an open endpoint.
-  const leavingCover = avoidOverheadCover && !destination && !targets && hasOverheadCover(...start);
+  // 6mDedM: after pacing under the same opening, pass under a roof to reach a fresh one.
+  const leavingCover = avoidOverheadCover && !destination && !targets
+    && (hasOverheadCover(...start) || preferPasture && visits.get(`${start[0]},${start[2]}`) > 2);
   // sYld6J: Honor a scout's turn even when the run has no campaign exploration settings.
   const openExplore = Boolean((explorationState || explorationSector > 0) && !destination && !targets);
   const diversifyTargets = Boolean(targets && (strongholdFrontier && visited.length
