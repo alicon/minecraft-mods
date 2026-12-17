@@ -1407,11 +1407,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
       if (!pos && allowRetreatGap && (turn || hazards.length > 1) && !volume.stats?.unloadedChunks) {
         // t5kchV: inside five blocks, gain clearance on each step until the lane gets us clear.
         const clear = step => hazards.every(hazard => hazardClearance(hazard, blockCenter(step)) >= 5);
-        const opensSpace = step => (step[0] === x || step[2] === z) && clear(step)
+        // MPdf1p: after reversing, allow a clear bend that ends farther from every threat.
+        const opensSpace = step => (turn || step[0] === x || step[2] === z) && clear(step)
           && hazards.every(hazard => saferHazardStep([hazard], blockCenter(center), blockCenter(step)));
         const lane = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, exits, hazards,
           undefined, { ...routeFooting, stayOutsideHazards: clear(center), minimumHazardClearance: 5, acceptEndpoint: opensSpace });
-        if (lane && opensSpace(lane)) pos = lane;
+        if (lane && (turn || opensSpace(lane))) pos = lane;
       }
       pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
         exactTargets, routeFooting);
