@@ -253,6 +253,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       }
       return true;
     });
+  // Preserve whole-tree trips when time permits instead of taking just the bottom log.
+  const canFellTree = gatherSupplies && activity === 'before-bed' && !dog && pose.gameTime + 600 < due;
   const tree = gatherSupplies && pose.gameTime + logTicks + 10 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!inReach(x, y, z) || !(standingTree(log) || fallenTrunk(log))) return false;
@@ -268,7 +270,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return y === footY && area.cells.some(c => c.x === x && c.z === z && c.y === y - 1 && hasDrySupport(c.b))
       // POP27N: a pickup stance we're already standing in needs no walking route.
       && pickupNeighbors(landing, tileCenter(landing), adjacentStop).some(tile =>
-        (inBounds(tile) && range(coords(pose), tileCenter(tile)) <= adjacentStop) || viable(tile) || pickupTurn(tile));
+        (inBounds(tile) && range(coords(pose), tileCenter(tile)) <= adjacentStop) || viable(tile) || (!canFellTree && pickupTurn(tile)));
   });
   // 9RoxBK: clear soft vegetation hiding the log, then check the crosshair again.
   async function aimAtLog(tile) {
@@ -307,7 +309,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   // Any leafy log we can reach from the ground counts, even where the bottom of the trunk is gone.
   // hHr1jk: the reserve decides what comes first, never whether to stand still. With minutes left before
   // bed, a player who has enough wood and coal goes on chopping.
-  if (gatherSupplies && activity === 'before-bed' && !dog && pose.gameTime + 600 < due) {
+  if (canFellTree) {
     // PQKyLg: take iron already within reach before heading out or waiting for bedtime.
     const ironHere = `iron:${origin}`;
     const iron = new Set(['minecraft:iron_ore', 'minecraft:deepslate_iron_ore']);
