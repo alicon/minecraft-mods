@@ -897,7 +897,9 @@ test('portal scouting descends through a checked canopy layer before resuming th
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const canopy = [0, 68, 6];
   const ground = [{ x: 0, y: 68, z: 6, b: 'minecraft:oak_leaves' },
-    { x: 0, y: 67, z: 6, b: 'minecraft:oak_leaves' }];
+    { x: 0, y: 67, z: 6, b: 'minecraft:oak_leaves' },
+    // The landing stays attached after the leaf above it is cut.
+    { x: 0, y: 66, z: 6, b: 'minecraft:oak_log' }];
   const frame = portalCells('x').map(cell => ({ ...cell, y: cell.y + 68, z: cell.z + 3 }));
   let y = 69;
   const cuts = [];
