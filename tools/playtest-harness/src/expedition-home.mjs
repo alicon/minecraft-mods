@@ -5686,9 +5686,15 @@ async function lightFieldBed(action, player, bed) {
     // M7fs63: light the bed from here rather than stepping onto a blocked torch target.
     // VD7Bht: include adjacent torch sites that clear the player and pass native reach.
     const spots = nearbyBuildingSpots(cells, current.position, false, true);
-    for (const half of [anchor, other]) for (const pos of spots) {
-      const [x, y, z] = pos;
-      if (y !== half.y || Math.abs(x - half.x) + Math.abs(z - half.z) !== 1) continue;
+    // dGYZTg: when neither bedside works, light the camp from one block farther out.
+    const level = spots.filter(([, y]) => y === anchor.y);
+    const steps = ([x, , z], half) => Math.abs(x - half.x) + Math.abs(z - half.z);
+    const candidates = [
+      ...level.filter(pos => steps(pos, anchor) === 1),
+      ...level.filter(pos => steps(pos, other) === 1),
+      ...level.filter(pos => Math.min(steps(pos, anchor), steps(pos, other)) === 2),
+    ];
+    for (const pos of candidates) {
       if (!(await askReach(act, { pos, operation: 'place' })).ok) continue;
       if (!await hold(act, torch, { allowConsumed: true })) return;
       const placement = await act('place_block', { pos });
