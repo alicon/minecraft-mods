@@ -319,7 +319,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   // L6jcG5: seven minutes at the bed with no wood, and the half-chopped starter oak 16 blocks away.
   // Any leafy log we can reach from the ground counts, even where the bottom of the trunk is gone.
   // hHr1jk: the reserve decides what comes first, never whether to stand still. With minutes left before
-  // bed, a player who has enough wood and coal goes on chopping.
+  // bed, a player with stocked reserves can still go on chopping.
   if (canFellTree) {
     // PQKyLg: take iron already within reach before heading out or waiting for bedtime.
     const ironHere = `iron:${origin}`;
@@ -344,11 +344,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const job = await fetchOre(coalErrand);
       if (job) return job;
     }
-    if (visit) return fellTree(visit);
+    // 6zM2n8: fill the stone reserve before cutting surplus wood.
     if (!tried.has('stone')) {
       const job = await fetchOre(stoneErrand);
       if (job) return job;
     }
+    if (visit) return fellTree(visit);
   }
   // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
   function outboundLegs(cells, stance) {
