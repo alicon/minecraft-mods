@@ -23431,7 +23431,12 @@ test('m4UuLL: use the last daylight for a nearby third wool when the bed is othe
   const { gatherWool } = await import('./expedition-home.mjs');
   const go = new Error('walking to flock');
   const dig = new Error('taking cover');
-  for (const [wool, distance, timeOfDay, health, planks, expected] of [
+  for (const [wool, distance, timeOfDay, health, planks, expected, second] of [
+    // jSTByl: one wool carried and two white sheep on the last approach before digging.
+    [1, 13.48, 11_544, 20, 5, go, { color: 'white', distance: 14.47 }],
+    [1, 13.48, 11_544, 20, 5, dig, { color: 'gray', distance: 14.47 }],
+    [1, 13.48, 11_544, 20, 5, dig, { color: 'white', distance: 14.47, sheared: true }],
+    [1, 13.48, 11_544, 20, 5, dig, { color: 'white', distance: 24 }],
     [2, 14, 11_838, 20, 5, go],
     [1, 14, 11_838, 20, 5, dig],
     [2, 48, 11_838, 20, 5, dig],
@@ -23441,15 +23446,17 @@ test('m4UuLL: use the last daylight for a nearby third wool when the bed is othe
   ]) {
     const player = { inWorld: true, onGround: true, health, food: 19, dimension: 'minecraft:overworld',
       timeOfDay, gameTime: timeOfDay, threats: [], position: { x: -654.5, y: 71, z: -171.5 } };
-    const sheep = { id: 2930, type: 'minecraft:sheep', distance, pos: [-654.5 - distance, 71, -171.5] };
+    const sheep = { id: 2930, color: 'white', type: 'minecraft:sheep', distance, pos: [-654.5 - distance, 71, -171.5] };
+    const flock = [sheep];
+    if (second) flock.push({ ...sheep, id: 2931, ...second, pos: [-654.5 - second.distance, 71, -171.5] });
     const action = async (name, args) => {
       if (name === 'get_inventory') return { slots: [
         { id: 'minecraft:crafting_table', count: 1, slot: 0 },
-        { id: 'minecraft:black_wool', count: wool, slot: 3 },
+        { id: 'minecraft:white_wool', count: wool, slot: 3 },
         { id: 'minecraft:spruce_planks', count: planks, slot: 8 },
       ] };
       if (name === 'observe') return { ...player };
-      if (name === 'get_entities') return { entities: args.type === 'sheep' ? [sheep] : [] };
+      if (name === 'get_entities') return { entities: args.type === 'sheep' ? flock : [] };
       if (name === 'get_blocks') {
         if (args.size[0] === 9) throw dig;
         return { cells: Array.from({ length: 12 }, (_, i) => cell(-655 - i, 70, -172)) };
@@ -23461,7 +23468,7 @@ test('m4UuLL: use the last daylight for a nearby third wool when the bed is othe
       assert.fail(name);
     };
     await assert.rejects(gatherWool(action, async () => false), error => error === expected,
-      JSON.stringify({ wool, distance, timeOfDay, health, planks }));
+      JSON.stringify({ wool, distance, timeOfDay, health, planks, second }));
   }
 });
 

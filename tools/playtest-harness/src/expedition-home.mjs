@@ -3296,8 +3296,6 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= LIVESTOCK_REAPPROACH_MOVEMENT;
     };
-    // m4UuLL: if one more wool could finish the bed, spend the last safe
-    // daylight on a nearby flock. Leave time to dig in if it gets away.
     let nearby;
     const nextSheep = async () => {
       nearby ??= await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
@@ -3309,11 +3307,20 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const threats = Array.isArray(player.threats)
         ? player.threats.filter(isImmediateShelterThreat)
         : (await action('get_entities', { radius: 24, max: 96 }))?.entities?.filter(entity => entity.hostile);
-      const finishBed = threats?.length === 0 && safeCompanionWait(player) && player.food > 8
-        && player.timeOfDay + 200 < EARLIEST_NATIVE_BEDTIME
-        && inventory.slots.some(({ id }) => WOOL.test(id) && count(inventory, id) === 2)
-        && count(inventory, 'minecraft:crafting_table') && carriedWoodInPlanks(inventory) >= 3
-        && (await nextSheep())?.distance <= NEARBY_FLOCK_RANGE;
+      // m4UuLL, jSTByl: spend dusk on a flock only if it can finish the bed.
+      // Budget the daylight margin for each missing wool before we have to dig in.
+      let finishBed = false;
+      if (threats?.length === 0 && safeCompanionWait(player) && player.food > 8
+          && player.timeOfDay + 200 < EARLIEST_NATIVE_BEDTIME
+          && count(inventory, 'minecraft:crafting_table') && carriedWoodInPlanks(inventory) >= 3) {
+        const target = await nextSheep();
+        if (target?.distance <= NEARBY_FLOCK_RANGE) {
+          const missing = 3 - count(inventory, `minecraft:${target.color}_wool`);
+          finishBed = player.timeOfDay + 200 * missing < EARLIEST_NATIVE_BEDTIME
+            && nearby.entities.filter(entity => entity.color === target.color && !entity.sheared
+              && entity.distance <= NEARBY_FLOCK_RANGE && canPursue(entity, 8)).length >= missing;
+        }
+      }
       if (!finishBed) nextDugoutSurvey = player.gameTime + 200;
       // xQUs6X: if the ground underfoot cannot shelter us, check the nearby dry footing before scouting on.
       if (!finishBed && threats && !threats.length
