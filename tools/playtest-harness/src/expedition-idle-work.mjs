@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, settleOnDryStep } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
@@ -278,7 +278,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
     return aimed;
   }
-  if (tree) {
+  // DDVTRN: use an axe or a free hand for camp timber, sparing the tool left in hand.
+  if (tree && await selectBreakingTool(action, tree.b)) {
     const tile = [tree.x, tree.y, tree.z];
     const fresh = await action('observe');
     if (!safeIdleWork(fresh)) return;
@@ -420,6 +421,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   async function fellTree({ log: { x, y, z, b }, stance, legs, cells, targets }) {
     tried.add(String([x, y, z]));
+    if (!await selectBreakingTool(action, b)) return;
     const walked = [origin];
     const walk = async leg => pushThrough(leg, adjacentStop, walkTicks(walked.at(-1), leg));
     let logs = 0;

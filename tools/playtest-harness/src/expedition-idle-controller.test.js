@@ -484,6 +484,7 @@ test('ijfNB1: idle woodcutting skips a visible log across a gap', async () => {
   ];
   let aimed;
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     switch (name) {
       case 'get_blocks': return { cells };
       case 'get_entities': return { entities: [] };
@@ -1071,6 +1072,7 @@ test('ls4shL: gather fallen spruce with a mushroom growing on it before bed', as
   }
   let aimed;
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_blocks') return { cells };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
@@ -1096,6 +1098,7 @@ test('yeypxV: finish a 62-tick birch log in one attempt while cooking', async ()
   const cells = [67, 68, 69, 70].map(y => ({ x: -34, y, z: -162,
     b: y === 70 ? 'minecraft:birch_leaves' : 'minecraft:birch_log' }));
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_blocks') return { cells };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'observe') return { ...player, crosshair: { pos: [-34, 67, -162] } };
@@ -1119,6 +1122,7 @@ test('gCZPSI: collect the bottom oak log from beside the trunk during a bed wait
   ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
   let aimed;
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_blocks') return { cells };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
@@ -1143,6 +1147,7 @@ test('Nb5aEj: see the canopy above the last reachable log before bed', async () 
   ].map(([x, y, block]) => ({ x, y, z: -29, b: 'minecraft:' + block }));
   let aimed;
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_blocks') return { cells: cells.filter(c => Math.abs(c.y - args.center[1]) <= Math.floor(args.size[1] / 2)) };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
@@ -1300,10 +1305,19 @@ test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells i
   const walks = [];
   const broken = [];
   const punched = [];
+  // DDVTRN left the stone pickaxe selected in slot 8 after recovering the furnace.
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, damage: 1, maxDamage: 131 };
+  let selected = pick.slot;
   const action = async (name, args) => {
     if (name === 'get_blocks') return { cells };
     if (name === 'get_entities') return { entities: [] };
-    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:birch_planks', count: 1 }] };
+    if (name === 'get_inventory') return {
+      mainHand: selected === pick.slot ? pick : null, slots: [pick, { id: 'minecraft:birch_planks', count: 1, slot: 4 }],
+    };
+    if (name === 'select_slot') {
+      selected = args.slot;
+      return { selectedSlot: selected };
+    }
     if (name === 'observe') {
       const hidden = aimed?.[1] === 71 && !punched.includes(71);
       return { ...player, crosshair: hidden ? { pos: [-84, 71, -138], block: 'minecraft:oak_leaves' } : { pos: aimed } };
@@ -1317,6 +1331,7 @@ test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells i
         : { arrived: true };
     }
     assert.equal(name, 'break_block');
+    if (args.pos[0] === -85 && args.pos[2] === -138) assert.notEqual(selected, pick.slot, 'spare the pickaxe on logs');
     (args.pos[0] === -85 && args.pos[2] === -138 ? broken : punched).push(args.pos[1]);
     return { broken: true };
   };
