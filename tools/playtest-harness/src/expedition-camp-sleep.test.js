@@ -8,6 +8,23 @@ const player = {
   position: { x: 29.1485, y: 90, z: -107.2883 },
 };
 
+test('4FPWlV: seek an escape step before waiting in sight of a creeper on the way back to bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const threat = { id: 926, type: 'minecraft:creeper', distance: 7.4, lineOfSight: true };
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, raining: false, gameTime: 7207, timeOfDay: 7207,
+      position: { x: -4.52, y: 118, z: -38.78 }, threats: [threat] };
+    if (name === 'get_entities') return { entities: args.type === threat.type
+      ? [{ ...threat, hostile: true, pos: [-4.52, 118, -46.18] }] : [] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') throw new Error('surveying escape');
+    assert.fail(name);
+  };
+  action.idlePulse = () => assert.fail('waited in sight of the creeper');
+  await assert.rejects(adoptAtNight(action, { bed: [-1, 124, -28] }, undefined, { sleepStarted: true }),
+    /surveying escape/);
+});
+
 test('THJaIu: adoption waits for the storm sleeper to wake before doing camp work', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   let sleeping = true;
@@ -446,10 +463,13 @@ test('bWLI8F: step down from the stump toward bed before waiting again', async (
     error => error === step);
 });
 
-test('VHAbxO: reconsider spare cooking after gathering fuel before bed', async () => {
+test('VHAbxO: cook immediately with a retired pick', () => checkSpareCooking('wooden_pickaxe', 4051));
+test('VHAbxO: reconsider spare cooking after gathering fuel before bed', () => checkSpareCooking('wooden_axe', 4820));
+
+async function checkSpareCooking(woodenTool, expectedTick) {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const slots = ['dirt', 'mutton', 'furnace', 'crafting_table', 'cooked_mutton', 'wooden_sword',
-    'wooden_pickaxe', 'stick', 'stone_pickaxe'].map((id, slot) => ({
+    woodenTool, 'stick', 'stone_pickaxe'].map((id, slot) => ({
     id: 'minecraft:' + id, slot, count: [15, 4, 1, 1, 1, 1, 1, 1, 1][slot],
   }));
   let tick = 4051;
@@ -461,7 +481,7 @@ test('VHAbxO: reconsider spare cooking after gathering fuel before bed', async (
     if (name === 'get_entities') return { entities: [] };
     if (name === 'look') return {};
     if (name === 'select_slot') {
-      assert.equal(tick, 4820);
+      assert.equal(tick, expectedTick);
       assert.equal(args.slot, 2);
       throw ready;
     }
@@ -476,21 +496,4 @@ test('VHAbxO: reconsider spare cooking after gathering fuel before bed', async (
   };
   await assert.rejects(adoptAtNight(action, { bed: [-80, 88, -1] }, assert.fail,
     { prepareStoneKit: false }), error => error === ready);
-});
-
-test('4FPWlV: seek an escape step before waiting in sight of a creeper on the way back to bed', async () => {
-  const { adoptAtNight } = await import('./expedition-home.mjs');
-  const threat = { id: 926, type: 'minecraft:creeper', distance: 7.4, lineOfSight: true };
-  const action = async (name, args) => {
-    if (name === 'observe') return { ...player, raining: false, gameTime: 7207, timeOfDay: 7207,
-      position: { x: -4.52, y: 118, z: -38.78 }, threats: [threat] };
-    if (name === 'get_entities') return { entities: args.type === threat.type
-      ? [{ ...threat, hostile: true, pos: [-4.52, 118, -46.18] }] : [] };
-    if (name === 'set_reflexes') return {};
-    if (name === 'get_blocks') throw new Error('surveying escape');
-    assert.fail(name);
-  };
-  action.idlePulse = () => assert.fail('waited in sight of the creeper');
-  await assert.rejects(adoptAtNight(action, { bed: [-1, 124, -28] }, undefined, { sleepStarted: true }),
-    /surveying escape/);
-});
+}

@@ -1732,6 +1732,26 @@ test('jc8jUy: an open mineshaft is wood when no tree is in the survey', async ()
   assert.equal(await chooseDistantStarterLog(action, [buried], player, new Map()), undefined);
 });
 
+test('Kamdyu: pass over a flooded timber post when scouting from shore', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const player = { x: 222.5, y: 63, z: 178.5 };
+  const logs = [51, 52, 53].map(y => [227, y, 191]);
+  const samples = [];
+  const cache = new Map();
+  const action = async (name, { center }) => {
+    assert.equal(name, 'get_blocks');
+    samples.push(center);
+    const cells = [...logs.map(p => cell(...p, 'spruce_log')),
+      cell(227, 54, 191, 'spruce_planks'), cell(227, 55, 191, 'jungle_planks'),
+      cell(227, 56, 191, 'seagrass'), ...[57, 58, 59, 60, 61, 62].map(y => cell(227, y, 191, 'water'))];
+    return { cells, stats: { unloadedChunks: 0 } };
+  };
+  assert.equal(await chooseDistantStarterLog(action, logs, player, cache), undefined);
+  assert.equal(await chooseDistantStarterLog(action, [logs[2]], player, cache), undefined);
+  assert.deepEqual(await chooseDistantStarterLog(action, [logs[2]], { x: 226, y: 53, z: 191 }, cache), logs[2]);
+  assert.deepEqual(samples, [[227, 59, 191]]);
+});
+
 test('starter scouting skips a mineshaft support and keeps the lower hillside tree', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const player = { x: -469, y: 67, z: -114 };
@@ -21277,6 +21297,37 @@ test('camp placement releases the last meal input before selecting the workbench
     }
   };
   assert.deepEqual(await placeBeside(action, table), pos);
+});
+
+test('QfFAIt and 7USm8o: pack the table on stable ground with room to walk into its spot', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const shaft = { x: 129.97, y: 71, z: 15.29 };
+  const beam = [cell(130, 70, 16, 'terracotta'), cell(130, 72, 16, 'dark_oak_planks')];
+  const open = cell(131, 70, 15, 'terracotta');
+  const canopy = { x: -4.57, y: 84, z: -3.51 };
+  const leaves = cell(-3, 84, -3, 'oak_leaves');
+  const trunk = cell(-6, 84, -4, 'oak_log');
+  for (const [position, cells, expected] of [
+    [shaft, [...beam, open], [131, 71, 15]],
+    [shaft, beam, [130, 71, 16]],
+    [canopy, [leaves, trunk], [-6, 85, -4]],
+    [canopy, [leaves], [-3, 85, -3]],
+  ]) {
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+        case 'get_inventory': return { slots: [{ id: table, slot: 0, count: 1 }] };
+        case 'select_slot': return { mainHand: { id: table } };
+        case 'get_blocks': return { cells: args.size[0] === 1 ? [cell(...expected, 'crafting_table')] : cells };
+        case 'place_block':
+          assert.deepEqual(args.pos, expected);
+          return { placed: true, blockAtPos: table };
+        default: assert.fail(name);
+      }
+    };
+    assert.deepEqual(await placeBeside(action, table), expected);
+  }
 });
 
 test('a workbench fits next to the player on a narrow jungle trunk (pmTk72)', async () => {

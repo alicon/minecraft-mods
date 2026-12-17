@@ -7,7 +7,7 @@ import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { safeInteractionFooting, showCompanionRecallFood } from './expedition-gear.mjs';
 import { companionWaterAtFeet, isDistantDaylightSpider, settleOnDryStep } from './expedition-home.mjs';
 import { headingError, headingTo } from './expedition-agility.mjs';
-import { clearWalkingLine, dryWaypoint, isWaterColumnBlock } from './expedition-navigation.mjs';
+import { clearWalkingLine, dryWaypoint, hasDrySupport, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 export const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -291,6 +291,13 @@ async function reachPlayDestination(action, uuid, destination, wait, { exact = f
   };
   let creepers = exact ? undefined : await visiblePlayCreepers(action, player);
   if (!creepers && destination[1] === Math.floor(player.position.y)) {
+    // jp2E3O: a turn around a moving playmate can land beyond the bank, even at the same height.
+    if (exact) {
+      const [x, y, z] = destination;
+      const ground = await action('get_blocks', { center: destination, size: [1, 3, 1], format: 'json' });
+      if (ground?.stats?.unloadedChunks !== 0 || !ground.cells?.some(c =>
+        c.x === x && c.y === y - 1 && c.z === z && hasDrySupport(c.b))) return false;
+    }
     if (watching) {
       const landing = await sidestepForPlay(action, player, destination);
       if (landing) {

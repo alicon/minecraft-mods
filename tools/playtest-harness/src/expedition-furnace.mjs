@@ -58,6 +58,12 @@ export function campCookingFuel(slots, spareMeals = 2) {
     { accepts: id => id.endsWith('_planks') && !/^minecraft:(crimson|warped)_planks$/.test(id), ticks: 300 },
     { accepts: id => id === 'minecraft:stick', ticks: 100 },
     { accepts: id => id === COAL || id === CHARCOAL, ticks: 1600 },
+    // AJZ4K5: as a last resort, burn a wooden tool only after upgrading its kind.
+    { accepts: id => {
+      const kind = /^minecraft:wooden_(sword|pickaxe|axe|shovel|hoe)$/.exec(id)?.[1];
+      return kind && slots.some(stack =>
+        /^minecraft:(stone|iron|diamond|netherite)_/.test(stack.id) && stack.id.endsWith('_' + kind));
+    }, ticks: FURNACE_COOK_TICKS },
   ];
   for (const meals of [2, 1]) {
     if (meals > spareMeals) continue;
