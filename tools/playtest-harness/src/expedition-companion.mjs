@@ -18,6 +18,19 @@ const SOLID_QUARRY_ROCK = /^minecraft:(?:stone|deepslate|andesite|diorite|granit
 const ADJACENT_CELLS = [-1, 0, 1].flatMap(x =>
   [-1, 0, 1].flatMap(y => [-1, 0, 1].filter(z => x || y || z).map(z => [x, y, z])));
 
+const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
+
+// RGj4lt: two dirt cuts took 42 ticks. A zombie bit Mushroom twice while both cuts used the same view.
+export function createCompanionWorkCheck(observe, check) {
+  let previous;
+  return async (name, player) => {
+    if (!interruptibleWork.has(name)) return false;
+    if (player === previous) player = await observe();
+    previous = player;
+    return check(player);
+  };
+}
+
 function shouldIntercept(entity, dog, engaging = false) {
   if (entity.type === 'minecraft:creeper') return false;
   const gap = distance(entity.pos, dog.pos);
