@@ -6231,15 +6231,17 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
 }
 
 export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8,
-  footing = feet, { allowNudge = true, stepOffRim = false, onLanding } = {}) {
+  footing = feet, { allowNudge = true, stepOffRim = false, finalStep = false, onLanding } = {}) {
   const target = landing.join(',');
   let previous;
   for (let attempt = 0; attempt < (confirmStopped ? 14 : 12); attempt++) {
     const player = await action('observe');
-    if (!player?.inWorld || player.dead || player.health < minimumHealth || player.inWater) return false;
+    if (!player?.inWorld || player.dead || player.inWater) return false;
     if (player.onGround && footing(player).join(',') === target) {
       const { x, y, z } = player.position;
       if (!confirmStopped || (previous && Math.hypot(x - previous.x, z - previous.z) < 0.025)) {
+        // Aa6o9r: a hit cannot undo a confirmed stop on the final stair. Hand back control to defend.
+        if (player.health < minimumHealth && !(finalStep && previous && player.health >= 8 && !player.onFire)) return false;
         onLanding?.([x, y, z]);
         return true;
       }
@@ -6250,6 +6252,7 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
     } else {
       previous = undefined;
     }
+    if (player.health < minimumHealth) return false;
     // Extend the wait only for a player already supported in the verified
     // destination column. A drift out of it still invalidates the landing.
     // 1JasCc: a player still dropping through the opening (a slow rim step-off) is on its way in.
@@ -7523,7 +7526,8 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
       if (!reached && canRetreat && await retreatToDugoutFloor(action, plan, stepHealth, wait)) return 'retreated';
       assert.ok(reached, 'Could not climb the emergency exit stair');
     } else {
-      assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth), 'Could not climb the emergency exit stair');
+      assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth, feet,
+        { finalStep: last && moved?.arrived }), 'Could not climb the emergency exit stair');
     }
     footing = landing;
   }
