@@ -431,7 +431,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (walked?.arrived) return true;
       const leaf = /blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/.exec(walked?.reason);
       if (!leaf) return false;
-      await action('break_block', { pos: leaf.slice(1).map(Number), maxTicks: 60 });
+      // lwKQdm: retry the same walk only after clearing the obstruction.
+      if (!(await action('break_block', { pos: leaf.slice(1).map(Number), maxTicks: 60 }))?.broken) return false;
     }
     return false;
   }
