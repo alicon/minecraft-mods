@@ -524,6 +524,9 @@ export function exitObstruction(cells, [x, y, z], destination, { toward, rejecte
       if (!ids.every(id => gap(id) || removable(id))) continue;
       const obstruction = ids.findIndex(removable);
       if (obstruction < 0) continue;
+      // V41YWM: if the level opening severs this branch, try stepping over it.
+      if (slots[obstruction][1] >= y && LEAVES.test(ids[obstruction])
+          && isolatesLeaf(cells, [x, y - 1, z], slots[obstruction])) continue;
       if (ids[obstruction] === 'minecraft:crafting_table'
           && distance(destination, [tx, ty, tz]) >= distance(destination, [x, y, z])) continue;
       return slots[obstruction];

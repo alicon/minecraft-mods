@@ -24496,3 +24496,17 @@ test('qfYjRm: leave the last trunk holding up the leaves underfoot', async () =>
   assert.equal(await cut([-8, 82, -3], 'minecraft:oak_leaves'), false, 'this cut did not detach it');
   assert.equal(await cutDetachesPerch(assert.fail, player, log, 'minecraft:dirt'), false);
 });
+
+test('V41YWM: clear a step over the leaf holding this branch to the trunk', async () => {
+  const { exitObstruction } = await import('./expedition-navigation.mjs');
+  const start = [3, 88, -3];
+  const leaves = [[3, 87, -3], [3, 87, -4], [3, 88, -4], [3, 89, -4], [3, 90, -4], [3, 90, -3]];
+  let cells = [...leaves.map(pos => cell(...pos, 'jungle_leaves')), cell(3, 88, -5, 'jungle_log')];
+  for (const cut of [[3, 90, -3], [3, 89, -4], [3, 90, -4]]) {
+    assert.deepEqual(exitObstruction(cells, start), cut);
+    cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(cut));
+  }
+  assert.equal(exitObstruction(cells, start), null, 'the step is open and still attached');
+  cells.push(cell(2, 87, -3, 'jungle_log'));
+  assert.deepEqual(exitObstruction(cells, start), [3, 88, -4], 'another trunk supports a level exit');
+});
