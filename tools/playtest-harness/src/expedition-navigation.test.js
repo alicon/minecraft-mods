@@ -13539,6 +13539,41 @@ test('4tleO7: clear snow at our feet before detouring past nearby prey', async (
   assert.ok(struck);
 });
 
+test('xES9fS: aim at prey already in reach before walking it off the crosshair', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  for (const clear of [true, false]) {
+    const prey = { id: 3559, type: 'minecraft:cow', pos: [2.8, 64, 0.5], distance: 2.3 };
+    const moves = [];
+    let struck = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: struck ? [] : [prey] };
+        case 'go_to':
+          assert.equal(args.entityId, prey.id);
+          moves.push('walk');
+          return { arrived: true };
+        case 'look':
+          assert.equal(args.entityId, prey.id);
+          moves.push('look');
+          return {};
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 8,
+          position: { x: 0.5, y: 64, z: 0.5 },
+          crosshair: moves.at(-1) === 'look' && (clear || moves.includes('walk'))
+            ? { type: 'entity', id: prey.id } : { type: 'entity', id: 3560 } };
+        case 'attack_entity':
+          assert.equal(args.entityId, prey.id);
+          moves.push('strike');
+          struck = true;
+          return {};
+        default: throw new Error('Unexpected action ' + name);
+      }
+    };
+    assert.ok(await hunt(action, prey, () => false));
+    assert.deepEqual(moves, clear ? ['look', 'strike'] : ['look', 'walk', 'look', 'strike']);
+  }
+});
+
 test('o8oEDS: after arrival a hunt aims again once before detouring past moving prey', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 4527, type: 'minecraft:rabbit', pos: [327.7, 66.34, 149.8], distance: 1.62 };
@@ -15801,7 +15836,8 @@ test('a brief long-range sheep sighting takes priority over an empty route towar
 test('foraging retries a wounded sheep after it leaves the blocked hillside', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sheep = { id: 31, type: 'minecraft:sheep', distance: 2, pos: [2.5, 64, 0.5] };
-  const drop = { id: 32, item: { id: 'minecraft:mutton' }, distance: 2, pos: [8.5, 64, 0.5] };
+  // The first scouting step ends at x=8.5. Keep the sheep outside attack reach for the second approach.
+  const drop = { id: 32, item: { id: 'minecraft:mutton' }, distance: 2, pos: [13.5, 64, 0.5] };
   let sightings = 0;
   let attempts = 0;
   let moved = false;
@@ -15811,23 +15847,26 @@ test('foraging retries a wounded sheep after it leaves the blocked hillside', as
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, health: 20,
-        position: { x, y: 64, z: 0.5 }, crosshair: moved ? { id: sheep.id } : { type: 'block' } };
+        position: { x, y: 64, z: 0.5 },
+        crosshair: moved && Math.abs(drop.pos[0] - x) <= 3 ? { id: sheep.id } : { type: 'block' } };
       case 'get_inventory': return { slots: collected ? [{ id: drop.item.id, count: 1 }] : [] };
       case 'get_entities':
         if (!args.type && args.radius === 32) sightings++;
         return { entities: args.type === 'item' ? (collected ? [] : [drop])
-          : struck ? [] : [moved ? { ...sheep, pos: drop.pos } : sheep] };
-      case 'get_blocks': return { cells: sightings < 2 ? [] : Array.from({ length: 9 }, (_, index) => cell(index, 63, 0)) };
+          : struck ? [] : [moved ? { ...sheep, pos: drop.pos, distance: Math.abs(drop.pos[0] - x) } : sheep] };
+      case 'get_blocks': return { cells: sightings < 2 ? []
+        : Array.from({ length: moved ? 14 : 9 }, (_, index) => cell(index, 63, 0)) };
       case 'go_to':
         if (args.entityId === sheep.id) {
           attempts++;
           assert.ok(attempts === 1 || moved, 'Do not retry unchanged blocked footing');
+          if (moved) x = drop.pos[0] - 2;
           return { arrived: moved };
         }
         assert.ok(args.pos);
         moved = true;
         x = args.pos[0] + 0.5;
-        if (struck) collected = x === 8.5;
+        if (struck) collected = x === drop.pos[0];
         return { arrived: true, position: [x, 64, 0.5] };
       case 'look': return {};
       case 'attack_entity':
