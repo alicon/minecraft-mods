@@ -1716,3 +1716,31 @@ test('UQ2bi8: with minutes to kill, walk down the slope to the oak 32 blocks fro
   assert.ok(job.logs >= 4, `felled ${job.logs}`);
   assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [43, 156], 'back at camp');
 });
+
+test('TfWiGt: pack the field kit when wood arrives during the bed wait', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [16, 64, -91], table: [18, 64, -92] };
+  const slots = ['stone_pickaxe', 'stick', 'furnace', 'cooked_mutton'].map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  const crafts = [];
+  const done = new Error('Waiting for bedtime');
+  let gathered = false;
+  const action = async name => {
+    if (name === 'observe') return pose(5583, { timeOfDay: 5583, food: 19, position: { x: 17, y: 64, z: -93 } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'look') return {};
+    assert.fail(name);
+  };
+  action.idlePulse = async () => {
+    if (gathered) throw done;
+    gathered = true;
+    slots.push({ id: 'minecraft:oak_log', count: 6 });
+    return { job: 'gather-wood', broken: true, logs: 7 };
+  };
+  await assert.rejects(adoptAtNight(action, camp, async (id, count) => {
+    crafts.push(id);
+    slots.push({ id, count });
+  }, { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:oak_planks', 'minecraft:oak_planks', 'minecraft:crafting_table', 'minecraft:stick']);
+});
