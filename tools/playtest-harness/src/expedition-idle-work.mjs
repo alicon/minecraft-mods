@@ -10,6 +10,8 @@ const range = (first, second) => Math.hypot(...first.map((axis, index) => axis -
 const tileCenter = ([x, y, z]) => [x + 0.5, y, z + 0.5];
 const adjacentStop = 0.3;
 const pickupTicks = 18;
+// yeypxV: hand-chopping took 62 ticks. Allow the full cut before the wait ends.
+const logTicks = 70;
 const woodReserve = 12;
 const coalReserve = 8;
 const stoneReserve = 64;
@@ -217,7 +219,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
       && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= top + 3);
   };
-  const tree = gatherSupplies && pose.gameTime + 70 < due && area.cells.find(log => {
+  const tree = gatherSupplies && pose.gameTime + logTicks + 10 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!inReach(x, y, z) || !standingTree(log)) return false;
 
@@ -239,8 +241,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     tried.add(String(tile));
     await action('look', { at: tile });
     const aimed = await action('observe');
-    if (safeIdleWork(aimed) && aimed.gameTime + 60 < due && String(aimed.crosshair?.pos) === String(tile)) {
-      const broken = await action('break_block', { pos: tile, maxTicks: 60 });
+    if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && String(aimed.crosshair?.pos) === String(tile)) {
+      const broken = await action('break_block', { pos: tile, maxTicks: logTicks });
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };
     }
   }
@@ -388,10 +390,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
           await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
           aimed = await action('observe');
         }
-        if (!safeIdleWork(aimed) || aimed.gameTime + 60 >= due) break;
+        if (!safeIdleWork(aimed) || aimed.gameTime + logTicks >= due) break;
         if (String(aimed.crosshair?.pos) !== String(tile)) continue;
         tried.add(String(tile));
-        if (!(await action('break_block', { pos: tile, maxTicks: 60 }))?.broken) continue;
+        if (!(await action('break_block', { pos: tile, maxTicks: logTicks }))?.broken) continue;
         logs++;
         columns.set(String([target.x, target.z]), [target.x, stance[1], target.z]);
       }
