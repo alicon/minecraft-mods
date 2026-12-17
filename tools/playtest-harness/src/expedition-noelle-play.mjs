@@ -18,6 +18,7 @@ export const POND = [21, 0, 0];
 const NEAR_POND_EDGE = 18;
 const FAR_POND_EDGE = 25;
 const NEARBY_CREEPER_RANGE = 10;
+const PLAY_THREAT_RANGE = 16;
 const PLAY_SURVEY_RADIUS = [8, 4, 8];
 const NEXT_PLAY_DISTANCE = 12;
 const PLAY_TRAIL_SEGMENT = 8;
@@ -132,7 +133,7 @@ function includeFallingWater(cells, bottom) {
 // An optional outing should turn back while the way home is clear (VKzIBm).
 async function dangerAhead(action, next) {
   const player = await action('observe');
-  const visible = player.threats?.filter(t => t.lineOfSight && t.distance <= 16);
+  const visible = player.threats?.filter(t => t.lineOfSight && t.distance <= PLAY_THREAT_RANGE);
   if (!visible?.length) return false;
   const { entities } = await action('get_entities', { radius: 24, max: 128 });
   const nearby = entities.filter(entity => entity.pos && visible.some(t => t.id === entity.id));
@@ -152,16 +153,20 @@ async function wanderAndReturn(action, wait, avoid) {
   const range = 40;
   const verticalRadius = avoid ? 9 : 6;
   let route, step;
-  // When the way ahead is dangerous, leave the corridor rather than skirting the same mob.
   const banks = [];
-  for (const [dx, dz] of avoid ? [[-1, 0], [0, -1], [0, 1]] : [[1, 0]]) {
+  for (const [dx, dz] of avoid ? [[-1, 0], [0, -1], [0, 1], [1, 0]] : [[1, 0]]) {
+    // tpfUBw: try other directions first. Only circle back on this side of camp if the
+    // whole trail stays outside threat range, even for archers shooting from below.
+    const around = avoid && dx === 1;
+    const hazards = around
+      ? avoid.map(({ pos }) => ({ pos, radius: PLAY_THREAT_RANGE, halfHeight: PLAY_THREAT_RANGE })) : avoid;
     const ahead = n => offset(start, [dx * n, 0, dz * n]);
     const survey = await action('get_blocks', {
       center: ahead(range / 2), size: avoid ? [55, 19, 55] : [63, 13, 63], format: 'json',
     });
     if (!survey?.cells || survey.stats?.unloadedChunks !== 0) continue;
     const terrain = includeFallingWater(survey.cells, start[1] - verticalRadius);
-    const plan = cells => dryWaypoint(cells, start, [], ahead(range), 'grass', undefined, avoid, undefined, {
+    const plan = cells => dryWaypoint(cells, start, [], ahead(range), 'grass', undefined, hazards, undefined, {
       survey, minimumRange: range, searchSteps: 96, plannedRoute: steps => { route = steps; },
       acceptEndpoint: ([x, , z]) => !avoid || dx * (x - start[0]) + dz * (z - start[2]) >= range * 0.8,
       stayOutsideHazards: Boolean(avoid), avoidOverheadCover: Boolean(avoid),
@@ -175,7 +180,7 @@ async function wanderAndReturn(action, wait, avoid) {
       if (covered) return wanderAndReturn(action, wait, [{ pos: covered, radius: 12, halfHeight: 6 }]);
     }
     if (route) break;
-    if (avoid) banks.push({ terrain, ahead, plan, dx, dz });
+    if (avoid && !around) banks.push({ terrain, ahead, plan, dx, dz });
   }
   // PVyQiP: one scoop from a two-block sand bank can make a step both ways.
   // Plan the entire crossing first. Never dig a tunnel, drop down or break a supporting block.
