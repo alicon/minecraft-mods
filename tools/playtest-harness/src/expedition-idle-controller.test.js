@@ -1954,3 +1954,31 @@ test('8eW2j8: walk to a tree and back from a village path just below ground leve
   assert.equal(work.logs, 1);
   assert.deepEqual(route.at(-1), [44, 63, -3]);
 });
+
+test('Zxcb95: cut the nearby birch before walking across the forest for a larger oak', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(9429, { position: { x: -68.76, y: 69, z: -81.5 } });
+  const cells = [];
+  // Flatten the slope so both trunks have clear round trips.
+  for (let x = -94; x <= -68; x++) {
+    for (let z = -87; z <= -61; z++) cells.push({ x, y: 68, z, b: 'minecraft:grass_block' });
+  }
+  for (const [x, z, type, height] of [[-78, -86, 'birch', 7], [-93, -62, 'oak', 6]]) {
+    for (let y = 69; y < 69 + height; y++) cells.push({ x, y, z, b: 'minecraft:' + type + '_log' });
+    cells.push({ x, y: 69 + height, z, b: 'minecraft:' + type + '_leaves' });
+  }
+  for (const x of [-94, -92, -91]) cells.push({ x, y: 73, z: -62, b: 'minecraft:oak_log' });
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') return { arrived: true };
+    if (name === 'look') aimed = args.at;
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'break_block') return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-69.5, 69, -81.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'coal']) });
+  assert.equal(job?.block, 'minecraft:birch_log');
+});
