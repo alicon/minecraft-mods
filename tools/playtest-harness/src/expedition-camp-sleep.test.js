@@ -417,3 +417,31 @@ test('STomoU: cook spare mutton with leaf litter before waiting at full hunger',
   await assert.rejects(adoptAtNight(action, { bed: [89, 90, -18] }, assert.fail,
     { prepareStoneKit: false }), error => error === ready);
 });
+
+test('bWLI8F: step down from the stump toward bed before waiting again', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const cells = [
+    ...[-86, -85, -84, -83, -82].map(x => ({ x, y: 63, z: -4, b: 'minecraft:dirt' })),
+    ...[[-86, 64], [-86, 65], [-85, 64], [-86, 68], [-85, 68]]
+      .map(([x, y]) => ({ x, y, z: -4, b: 'minecraft:dark_oak_log' })),
+    ...[-84, -83].map(x => ({ x, y: 64, z: -4, b: 'minecraft:leaf_litter' })),
+    { x: -82, y: 64, z: -4, b: 'minecraft:white_bed' },
+  ];
+  const step = new Error('stepped down');
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, raining: false, timeOfDay: 5358, gameTime: 5358,
+      position: { x: -85.55859, y: 66, z: -3.7 } };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [{ slot: 1, id: 'minecraft:stone_pickaxe', count: 1 }] };
+    if (name === 'select_slot' || name === 'look') return {};
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [-85, 65, -4]);
+      throw step;
+    }
+    assert.fail(name);
+  };
+  action.idlePulse = () => assert.fail('waited on the stump');
+  await assert.rejects(adoptAtNight(action, { bed: [-82, 64, -4] }, undefined, { sleepStarted: true }),
+    error => error === step);
+});

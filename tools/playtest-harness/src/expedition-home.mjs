@@ -5852,20 +5852,20 @@ export async function adoptAtNight(action, camp, craft,
         bedApproach.push(feet(player));
         // VARtbS: after a stone quarry the player paced a three-block-deep pit for 157 s, 4 blocks from the bed,
         // because no surveyed walk led out. Pacing is the cue to do what a player does: dig and pillar toward the bed.
-        if (scoutingDetour(bedApproach)) {
-          bedApproach.length = 0;
-          // DJmjsE: when circling on an island on the way home, wade to open ground before digging.
-          const shore = await action('get_blocks', { center: feet(player), size: [23, 15, 23], format: 'json' });
-          if (shore?.cells && !shore.stats?.unloadedChunks
-              && await wadeOut(action, player, shore.cells, feet, []) !== undefined) continue;
-          const target = [bed[0] + 0.5, bed[1], bed[2] + 0.5];
-          const reached = await tunnelTowardCompanion(action, async () => {
-            const at = (await action('observe'))?.position;
-            return at && { pos: target, distance: Math.hypot(target[0] - at.x, target[1] - at.y, target[2] - at.z) };
-          }, 32);
-          if (reached) continue;
-        }
-        if (await stepBackTo(action, player, bedApproach, bed, 2.5, 'surface', rejectedBedSteps)) continue;
+        // bWLI8F: recover as soon as walking fails, just as when walking in circles.
+        if (!scoutingDetour(bedApproach)
+            && await stepBackTo(action, player, bedApproach, bed, 2.5, 'surface', rejectedBedSteps)) continue;
+        bedApproach.length = 0;
+        // DJmjsE: when circling on an island on the way home, wade to open ground before digging.
+        const shore = await action('get_blocks', { center: feet(player), size: [23, 15, 23], format: 'json' });
+        if (shore?.cells && !shore.stats?.unloadedChunks
+            && await wadeOut(action, player, shore.cells, feet, []) !== undefined) continue;
+        const target = [bed[0] + 0.5, bed[1], bed[2] + 0.5];
+        const reached = await tunnelTowardCompanion(action, async () => {
+          const at = (await action('observe'))?.position;
+          return at && { pos: target, distance: Math.hypot(target[0] - at.x, target[1] - at.y, target[2] - at.z) };
+        }, 32);
+        if (reached) continue;
       } else if (door && !inReach && doorBedWalks++ < 12 && await walkIntoBedReach(action, bed, camp, player)) {
         // VXEsRf: a sheltered bed's first tile inside the door sat 3.2 blocks from the bed, so every
         // "use bed" answered "too far away" for 15 minutes. A player steps next to the bed first.
