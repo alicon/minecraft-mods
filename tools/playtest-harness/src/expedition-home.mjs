@@ -39,7 +39,7 @@ const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_pa
 const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|tuff|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron|gold|lapis|redstone|diamond)_ore|obsidian|iron_door|iron_bars|spawner|(?:infested_)?(?:cracked_|mossy_|chiseled_)?stone_bricks|infested_(?:stone|cobblestone|deepslate))$/;
 const requiresPickaxe = block => MINEABLE.test(block) || TERRACOTTA_OR_SANDSTONE.test(block);
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
-const SOFT_VEGETATION = /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/;
+export const SOFT_VEGETATION = /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/;
 const FRACTIONAL_ROUTE_SUPPORT = new Map([['minecraft:dirt_path', 0.9], ['minecraft:mud', 0.875]]);
 const WOODEN_DOOR = /^minecraft:(?!(?:iron|\w*copper)_door$)\w+_door$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
@@ -5912,6 +5912,14 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   const approachStart = await action('observe');
   // g6sLnw: A loose pickup is only worth a descent the player can jump back up in one step.
   if (!approachStart?.position || !item.pos || !withinPickupDepth(feet(approachStart)[1], item.pos[1])) return;
+  // ym27nl: Let a drop within pickup reach come to us before walking off our footing.
+  const { x, y, z } = approachStart.position;
+  if (Math.hypot(item.pos[0] - x, item.pos[2] - z) <= 1.3 && Math.abs(item.pos[1] - y) <= 1.8) {
+    await setTimeout(500);
+    const nearby = await action('get_entities', { type: 'item', radius: 6 });
+    const remaining = nearby.entities.find(entity => entity.id === item.id);
+    if (!remaining?.pos || !withinPickupDepth(feet(approachStart)[1], remaining.pos[1])) return;
+  }
   const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
   const approach = () => action('go_to', walk).catch(error => {
     const missing = error.message?.match(/\bno entity with id (\d+)\b/i);
@@ -6877,8 +6885,9 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ x, y, z, b }) =>
     /:(?:lava|fire|soul_fire)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 2)) return;
-  const nearby = area.cells.some(({ x, y, z, b }) =>
-    /:(?:torch|wall_torch|lantern)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 3);
+  // U9LzKq: light travels between block faces, not diagonally across a corner.
+  const nearby = area.cells.some(({ x, y, z, b }) => /:(?:torch|wall_torch|lantern)$/.test(b)
+    && Math.abs(x - here[0]) + Math.abs(y - here[1]) + Math.abs(z - here[2]) <= 3);
 
   let stock = await action('get_inventory');
   if (!hasShelterLightingSupplies(stock)) return;

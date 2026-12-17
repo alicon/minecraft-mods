@@ -1825,3 +1825,33 @@ test('rCnY2Z: finish the last step down before mining camp coal', async () => {
   assert.deepEqual(await doIdleWork(action, player, { activity: 'before-bed', anchor: [-470.5, 71, 25.5],
     due: 12_542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 }), { job: 'mine-coal', mined: 1 });
 });
+
+test('9RoxBK: clear the vine and chop the jungle log on the same trip before bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6611, { timeOfDay: 6611, position: { x: -698.5, y: 72, z: -470.5 } });
+  const cells = [{ x: -704, y: 72, z: -474, b: 'minecraft:jungle_log' },
+    { x: -704, y: 74, z: -474, b: 'minecraft:jungle_leaves' }];
+  for (let x = -705; x <= -698; x++) {
+    for (let z = -475; z <= -470; z++) cells.push({ x, y: 71, z, b: 'minecraft:grass_block' });
+  }
+  const vine = [-703, 73, -474];
+  const cuts = [];
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'go_to') return { arrived: true };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'observe') return { ...player, crosshair: aimed && !cuts.length
+      ? { pos: vine, block: 'minecraft:vine' } : { pos: aimed } };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-698.5, 72, -470.5],
+    due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.deepEqual(cuts, [vine, [-704, 72, -474]]);
+  assert.equal(job.logs, 1);
+});
