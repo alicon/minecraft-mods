@@ -17774,6 +17774,39 @@ test('a structure scent waits until Mushroom gets his meal (Grc9Vb)', async () =
   assert.deepEqual(pursuits, ['structure.mushroom_yorkie.trial_chambers']);
 });
 
+test('AIL60F: walk down a safe two-block bank to feed Mushroom below the rim', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const rim = [-172, 68, -192], shelf = [-171, 66, -192];
+  const ground = [cell(-172, 67, -192, 'grass_block'), cell(-173, 67, -192, 'grass_block'),
+    cell(-171, 65, -192, 'grass_block'), cell(-170, 62, -194, 'water')];
+  for (let z = -193; z >= -196; z--) ground.push(cell(-171, 64, z, 'grass_block'));
+  const meal = 'minecraft:bread';
+  let at = rim, portions = 1;
+  const action = async (name, args) => {
+    const [x, y, z] = at;
+    const down = y === shelf[1];
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, threats: [],
+      position: { x: x + 0.5, y, z: z + 0.5 }, crosshair: down ? { id: 7 } : { type: 'miss' } };
+    if (name === 'get_entities') return { entities: [{ id: 7, uuid: 'original', health: 12,
+      pos: down ? [-170.5, 65, -192.5] : [-169.75, 62.66, -194.29], distance: down ? 1.4 : 6.27 }] };
+    if (name === 'get_inventory') return { mainHand: { id: meal }, slots: [{ id: meal, count: portions }] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, shelf);
+      at = args.pos;
+      return { arrived: true };
+    }
+    if (name === 'look') return {};
+    assert.equal(name, 'interact_entity');
+    assert.ok(down);
+    assert.equal(args.entityId, 7);
+    portions--;
+    return { success: true };
+  };
+  assert.ok(await feedAdoptedDog(action, 'original', rim, 3));
+  assert.equal(portions, 0);
+});
+
 test('a missed first meal can regroup beyond the bed radius before retrying Use', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', id: 17, health: 9, pos: [32.5, 64, 0.5] };

@@ -4410,7 +4410,10 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
             }
           }
         }
-        await stepOut(action, player, visited, dog.pos, vertical >= 0.75 ? 'elevation' : undefined, rejectedSteps);
+        // AIL60F: walk down to Mushroom instead of pacing the rim above him.
+        const downhill = player.position.y - dog.pos[1] >= 1.75 && safeCompanionWait(player);
+        await stepOut(action, player, visited, dog.pos, vertical >= 0.75 ? 'elevation' : undefined, rejectedSteps,
+          undefined, undefined, 90, { allowTwoBlockDrop: downhill, checkDropExit: downhill, longDryRoute: downhill });
       } else if (fromCamp > 3) {
         await stepOut(action, player, visited, bed, false, rejectedSteps);
       }
