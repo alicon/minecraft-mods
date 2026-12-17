@@ -36,12 +36,17 @@ async function aim(player, dog, item, obstruction) {
   await system.waitTicks(3);
   if (obstruction) {
     // Reproduce #1621 during the solo repair, after testing both players' same-tick input.
-    const start = dog.location;
-    player.teleport({ ...start, z: start.z - 2 });
-    obstruction.teleport({ ...start, z: start.z - 1 });
+    function lineUp(axis) {
+      const start = dog.location;
+      player.teleport({ ...start, [axis]: start[axis] - 2 });
+      obstruction.teleport({ ...start, [axis]: start[axis] - 1 });
+    }
+    lineUp("z");
     // #1707: the first ray can still be empty after both players reach their marks.
     let first;
     for (let tick = 0; tick < 8 && first?.id !== obstruction.id; tick++) {
+      // If the ray stays empty, line up from the side for the remaining four ticks.
+      if (tick === 4 && !first) lineUp("x");
       // Correct drift, but let a guest already in the repair line settle while the ray updates.
       const from = player.location;
       const to = dog.location;
