@@ -2451,6 +2451,31 @@ test('rUPOJf: another spruce beyond the same unsafe step does not send us back t
   assert.equal(stops, 1);
 });
 
+test('j7PHVo: cut reachable oak while cooking when pickup takes one dry turn', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(7975, { position: { x: -215.333, y: 103, z: -44.953 } });
+  const log = [-218, 103, -43];
+  const cells = [
+    [-216, 102, -45, 'grass_block'], [-216, 102, -44, 'grass_block'],
+    [-217, 102, -44, 'grass_block'], [-218, 102, -43, 'dirt'],
+    [-215, 103, -44, 'furnace'], [...log, 'oak_log'], [-218, 104, -43, 'oak_log'],
+    [-218, 105, -43, 'oak_leaves'],
+  ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') return;
+    if (name === 'observe') return { ...player, crosshair: { pos: log } };
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, log);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-214.5, 103, -43.5],
+    due: 8292, tried: new Set(['look']) });
+  assert.equal(job?.broken, true);
+});
+
 test('POP27N: cut the adjacent jungle log from the furnace stance without walking', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(8274, { timeOfDay: 8274, position: { x: 342.7, y: 64, z: 390.318 } });
