@@ -23072,3 +23072,25 @@ test('h1OU3j: abandon optional timber at a dangerous drop beside the bed', async
   await harvestReachableLog(action, [160, 72, -680], undefined, { optional: true });
   assert.deepEqual(walks, [[163, 75, -682]]);
 });
+
+test('ysgm6J: step onto the camp table on the way to bed when the jump is clear', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  for (const ceiling of [false, true]) {
+    const cells = [{ x: -9, y: 70, z: -25, b: 'minecraft:dirt' },
+      { x: -9, y: 71, z: -25, b: 'minecraft:crafting_table' }];
+    if (ceiling) cells.push({ x: -9, y: 73, z: -24, b: 'minecraft:stone' });
+    const broken = [];
+    const steps = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, position: { x: -8.675, y: 71, z: -23.497 } };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'break_block') return broken.push(args.pos);
+      if (name === 'go_to') { steps.push(args.pos); return { arrived: true }; }
+      assert.fail(name);
+    };
+    await tunnelTowardCompanion(action, async () => ({ pos: [-6.5, 71, -26.5], distance: 3.71 }), 1);
+    assert.deepEqual(steps, [[-9, ceiling ? 71 : 72, -25]]);
+    assert.equal(broken.length > 0, ceiling);
+  }
+});
