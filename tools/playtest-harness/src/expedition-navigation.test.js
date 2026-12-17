@@ -9796,6 +9796,30 @@ test('solid rock above or below keeps a separated creeper from trapping a scout 
   }
 });
 
+test('18lgqM: place blast cover at the feet when a visible creeper corners the scout', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const creeper = { id: 2355, type: 'minecraft:creeper', pos: [-65.56, 77, 251.84], distance: 3.6, hostile: true };
+  const player = { position: { x: -64.4, y: 76, z: 248.8 }, onGround: true, health: 20,
+    threats: [{ ...creeper, lineOfSight: true }] };
+  const floor = [cell(-65, 75, 248, 'stone'), cell(-65, 75, 249, 'stone')];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [creeper] };
+    if (name === 'get_blocks') return { cells: args.size[0] === 1 ? [] : floor, stats: { unloadedChunks: 0 } };
+    if (name === 'set_reflexes' || name === 'look') return {};
+    if (name === 'get_inventory') return { slots: [{ slot: 5, id: 'minecraft:dirt', count: 2 }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:dirt' } };
+    moves.push([name, args?.pos]);
+    return { arrived: true, position: args?.pos, placed: true, blockAtPos: 'minecraft:dirt' };
+  };
+  const escape = () => retreatFromNearbyMob(action, player, [], new Set());
+  assert.equal(await escape(), true);
+  assert.deepEqual(moves.splice(0), [['place_block', [-65, 76, 249]]]);
+  floor.push(cell(-65, 75, 247), cell(-65, 75, 246), cell(-65, 75, 245));
+  assert.equal(await escape(), true);
+  assert.deepEqual(moves, [['go_to', [-65, 76, 245]]], 'take an open escape before spending a block');
+});
+
 test('EtBCx1: a scout lets the native creeper retreat finish after an interrupted walk', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 379,
