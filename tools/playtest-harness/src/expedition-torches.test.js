@@ -171,3 +171,27 @@ test('U9LzKq: a torch two blocks across and two back is four steps from the junc
     assert.deepEqual(await lightPassage(action, { reserve: 8, placeTorch: () => spot }), expected);
   }
 });
+
+test('z3eaox: stop lighting when the skeleton sees us before or during the torch swap', async () => {
+  const { lightPassage } = await import('./expedition-home.mjs');
+  for (const exposedAt of [3, 4]) {
+    let reads = 0;
+    const action = async name => {
+      if (name === 'observe') {
+        const distance = [14.4, 14, 13.9, 13][reads++];
+        return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 17,
+          position: { x: 64.54, y: 93, z: 267.5 },
+          threats: [{ type: 'minecraft:skeleton', distance, lineOfSight: reads >= exposedAt }] };
+      }
+      if (name === 'get_inventory') {
+        assert.ok(reads < exposedAt, 'Do not equip a torch under fire');
+        return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:torch', count: 1 }] };
+      }
+      if (name === 'select_slot') return { mainHand: { id: 'minecraft:torch' } };
+      if (name === 'get_blocks') return { cells: [{ x: 65, y: 92, z: 267, b: 'minecraft:stone' }] };
+      assert.fail(name);
+    };
+    assert.equal(await lightPassage(action, { anyDimension: true, reserve: 16, smelt: false }), undefined);
+    assert.equal(reads, exposedAt);
+  }
+});
