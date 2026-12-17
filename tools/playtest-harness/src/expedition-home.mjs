@@ -115,7 +115,8 @@ const nearShelter = (pos, entrance) =>
   Math.hypot(...pos.map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
 const SWEET_BERRIES = 'minecraft:sweet_berries';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
-const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple', SWEET_BERRIES, MELON_SLICE];
+const FRUIT = ['minecraft:apple', SWEET_BERRIES, MELON_SLICE];
+const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, ...FRUIT];
 const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
@@ -5603,13 +5604,16 @@ export async function adoptAtNight(action, camp, craft,
         if (player.food < 18 && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('meal')
             && !player.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE)) {
           idleJobs.add('meal');
-          let meal = spareExpeditionMeal(await action('get_inventory'));
+          // GuBVgw: eat spare ready-to-eat food, including fruit, before waiting for bed.
+          const campMeal = stock => dogMealCount(stock) > 1
+            && [...PREPARED_FOOD, ...FRUIT, GOLDEN_CARROT, MUTTON].find(item => count(stock, item));
+          let meal = campMeal(await action('get_inventory'));
           // qFgEbl: cook a spare raw meal with carried supplies before waiting hungry at the bed.
           if (meal === MUTTON && craft && !fallen) {
             await cookAtCamp(action, craft);
-            meal = spareExpeditionMeal(await action('get_inventory'));
+            meal = campMeal(await action('get_inventory'));
           }
-          if (PREPARED_FOOD.includes(meal) && await eatExpeditionMeal(action, player, meal)) continue;
+          if (meal && meal !== MUTTON && await eatExpeditionMeal(action, player, meal)) continue;
         }
         // 60MSsz: a desert field camp stood idle for six daylight minutes with nothing for Mushroom to eat, then the
         // morning rabbit chase ran out of tries. A player who has no dog food uses the daylight to find some.
