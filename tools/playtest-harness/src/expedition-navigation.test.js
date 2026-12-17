@@ -6979,6 +6979,31 @@ test('an unarmored scout runs away from a close skeleton along native dry waypoi
   assert.ok(stepped);
 });
 
+test('k5AP7F: a hit before the first step leaves the escape route open', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const witch = { id: 47, type: 'minecraft:witch', hostile: true, lineOfSight: true,
+    pos: [30.5, 95, 40.5], distance: 8.25 };
+  const player = { position: { x: 28.5, y: 95, z: 48.5 }, onGround: true, health: 20, threats: [witch] };
+  const visited = [];
+  const rejected = new Set();
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [witch] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells: [28, 27, 26, 25].map(x => cell(x, 94, 48)) };
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return walks.length === 1
+      ? { arrived: false, reason: 'interrupted: took damage from unknown', position: [28.29, 95, 48.59] }
+      : { arrived: true, position: args.pos };
+  };
+  assert.ok(await retreatFromNearbyMob(action, player, visited, rejected));
+  assert.equal(rejected.size, 0);
+  assert.ok(await retreatFromNearbyMob(action, { ...player, health: 19 }, visited, rejected));
+  assert.equal(walks.length, 2);
+  assert.ok(walks.every(([x, , z]) => x < 28 && z === 48));
+});
+
 test('a wounded scout retreats from a witch before entering melee range', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const witch = { id: 42, type: 'minecraft:witch', distance: 11.4, hostile: true, pos: [11.9, 63, 0.5] };

@@ -1634,7 +1634,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
       && result.position?.every((value, axis) => Math.floor(value) === pos[axis])) {
     onDryArrival(result.position);
   }
-  if (needsLanding || (!moved && result?.reason)) rejectedSteps.add(dryStepKey(center, pos));
+  // k5AP7F: a hit can stop the first stride without blocking that direction.
+  const hit = result?.reason?.startsWith('interrupted: took damage');
+  if (needsLanding || (!moved && result?.reason && !hit)) rejectedSteps.add(dryStepKey(center, pos));
   return !needsLanding && moved;
 }
 
