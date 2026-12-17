@@ -2652,3 +2652,33 @@ test('dXrucx: upgrade the wooden axe once with spare stone before waiting for be
   }, { prepareStoneKit: false }), done);
   assert.deepEqual(crafts, ['minecraft:stone_axe']);
 });
+
+test('TThgP7: before-bed mining checks passage light before swinging', async () => {
+  const { createIdleController } = await import('./expedition-idle-controller.mjs');
+  const player = pose(8908, { timeOfDay: 8908, position: { x: 75.48, y: 58, z: -48.56 } });
+  const cells = [
+    { x: 75, y: 57, z: -49, b: 'minecraft:stone' },
+    { x: 74, y: 58, z: -50, b: 'minecraft:stone' },
+  ];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
+  const events = [];
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [pick, { id: 'minecraft:torch', count: 3, slot: 6 }],
+      mainHand: pick, selectedSlot: 8 };
+    if (name === 'select_slot') return { mainHand: pick };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'look') return void (aimed = args.at);
+    assert.equal(name, 'break_block');
+    events.push(args.pos);
+    return { broken: true };
+  };
+  action.lightAtWaypoint = async () => { events.push('light'); };
+  const idle = createIdleController(action);
+  idle.observe('observe', { ...player, gameTime: 8828 });
+  idle.observe('observe', player);
+  await idle.pulse('before-bed', player, { due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']) });
+  assert.deepEqual(events.slice(0, 2), ['light', [74, 58, -50]]);
+});

@@ -127,6 +127,8 @@ export function createIdleController(action, { report, enabled = () => process.e
           }
         };
         input.idleCompanion = action.idleCompanion;
+        // TThgP7: check passage light before digging during idle work too.
+        input.lightAtWaypoint = action.lightAtWaypoint;
         const job = await doIdleWork(input, pose, {
           activity, anchor, due, leash: Math.max(0, Math.min(LEASH, leash)), tried, lookOnly, gatherSupplies,
           surveyFirst: hint && hint.kind !== 'idle' && hint.kind !== 'long_idle',
