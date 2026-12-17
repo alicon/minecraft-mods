@@ -138,3 +138,24 @@ test('prXiyA: use an exposed workbench face when the bed hides the center', asyn
     assert.deepEqual(await openNearbyExpeditionTable(action), ok ? pos : undefined);
   }
 });
+
+test('aafRM8: find the reachable table four blocks across the camp bed', async () => {
+  const { openNearbyExpeditionTable } = await import('./expedition-home.mjs');
+  const pos = [116, 70, -68];
+  const table = { x: 116, y: 70, z: -68, b: 'minecraft:crafting_table' };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { position: { x: 116.411, y: 69, z: -63.402 }, crosshair: { pos } };
+      case 'get_blocks': {
+        const inside = pos.every((v, i) => Math.abs(v - args.center[i]) <= Math.floor(args.size[i] / 2));
+        return { cells: inside ? [table] : [] };
+      }
+      case 'look': return { success: true };
+      case 'interact_block':
+        assert.deepEqual(args.pos, pos);
+        return { screenOpened: 'CraftingScreen' };
+      default: assert.fail(`Unexpected action ${name}`);
+    }
+  };
+  assert.deepEqual(await openNearbyExpeditionTable(action), pos);
+});
