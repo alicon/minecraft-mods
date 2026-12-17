@@ -627,12 +627,22 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       if (!canWalk(current)) return false;
       const at = routeFeet(current, area);
       // WbUI4S: as soon as the dog is in reach on the walk back, release him before danger closes in.
-      if (String(at) === String(target) || await canStop?.(current)) return true;
+      if (canStop ? await canStop(current) : String(at) === String(target)) return true;
       if (attempt === 4) return false;
       walked.push(at);
       const stayNear = seatedPosition && { pos: seatedPosition, distance: 5 };
-      if (!await stepOut(action, current, walked, target, 'surface', rejected,
-        undefined, undefined, 45, { volume, exactTargets: [target], stayNear })) return false;
+      const walk = exactTargets => stepOut(action, current, walked, target, 'surface', rejected,
+        undefined, undefined, 45, { volume, exactTargets, stayNear });
+      if (!walked.some(step => String(step) === String(target)) && await walk([target])) continue;
+      // JERxas: the old stance can be under Mushroom. Walk into reach beside him instead.
+      if (!canStop || !seatedPosition) return false;
+      const nearby = area.cells.filter(cell => hasDrySupport(cell.b))
+        .map(({ x, y, z }) => [x, y + 1, z])
+        .filter(pos => {
+          const view = recallView(pos, seatedPosition);
+          return view.open && !view.beyondReach && !walked.some(step => String(step) === String(pos));
+        });
+      if (!nearby.length || !await walk(nearby)) return false;
     }
     return false;
   };
