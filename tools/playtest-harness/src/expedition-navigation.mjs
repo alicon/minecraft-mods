@@ -130,6 +130,11 @@ export function isWaterColumnBlock(id) {
   return /:(?:water|bubble_column|kelp(?:_plant)?|(?:tall_)?seagrass)$/.test(id ?? '');
 }
 
+// kMaSi6, eNqjJA: before leaving dry ground, look for a walk beyond the opposite waterline.
+function inland(at, [x, y, z]) {
+  return !CARDINAL.some(([dx, dz]) => isWaterColumnBlock(at(x + dx, y - 1, z + dz)));
+}
+
 export const SWIM_WARNING_DISTANCE = 7;
 
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
@@ -202,9 +207,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
               // A9tnqS: explore banks with a walk into the open. A swimmer can still take cover.
               avoidOverheadCover: fromShore,
               minimumRange: fromShore ? 3 : 0,
-              // kMaSi6: an exploratory walk should reach inland, not just the opposite waterline.
-              acceptEndpoint: fromShore ? ([ax, ay, az]) => !CARDINAL.some(([dx, dz]) =>
-                isWaterColumnBlock(at(ax + dx, ay - 1, az + dz))) : undefined,
+              acceptEndpoint: fromShore ? tile => inland(at, tile) : undefined,
             })) {
             return { surface, waypoint, bank: landing };
           }
@@ -303,14 +306,15 @@ export function wadeExit(cells, start, searched = []) {
       }
     }
   };
-  const roomy = from => search(from, dry, ([x, , z]) => Math.hypot(x - from[0], z - from[2]) >= 8);
+  const roomy = (from, explore = false) => search(from, dry, tile =>
+    Math.hypot(tile[0] - from[0], tile[2] - from[2]) >= 8 && (!explore || inland(at, tile)));
   // HYJuiB: a long bank can still lead back to the same ground. Take a short crossing to a fresh bank.
   const longBank = roomy(start);
   if (longBank && !searched.length) return;
   const patch = new Set([String(start)]);
   search(start, dry, tile => { patch.add(String(tile)); return false; });
   const route = search(start, tile => dry(tile) || wet(tile), tile => dry(tile) && !patch.has(String(tile))
-    && (!longBank || searched.every(([x, , z]) => Math.hypot(x - tile[0], z - tile[2]) >= 3)) && roomy(tile));
+    && (!longBank || searched.every(([x, , z]) => Math.hypot(x - tile[0], z - tile[2]) >= 3)) && roomy(tile, Boolean(longBank)));
   if (!longBank || route?.length <= MAX_WALK_SEGMENT) return route;
 }
 

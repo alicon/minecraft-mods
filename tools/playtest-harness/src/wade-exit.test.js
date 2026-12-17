@@ -134,3 +134,23 @@ test('AA40uI: cross toward the flock before walking back up the same bank', asyn
     'elevation', new Set(), undefined, undefined, 90, { rejectedClimbs: new Set(), maxDrop: 3, checkDropExit: true });
   assert.deepEqual(moves, ['move']);
 });
+
+test('eNqjJA: only leave a long dry bank for a crossing with room to walk inland', async () => {
+  const { wadeExit } = await import('./expedition-navigation.mjs');
+  const cells = [];
+  const block = (x, z, b) => cells.push({ x, y: 62, z, b: 'minecraft:' + b });
+  // The only eight-block walk from the landing ends at the water again.
+  for (let x = 0; x <= 9; x++) block(x, 0, 'stone');
+  for (let x = -1; x > -8; x--) {
+    block(x, 0, 'water');
+    cells.push({ x, y: 61, z: 0, b: 'minecraft:stone' });
+  }
+  for (let z = 0; z <= 8; z++) block(-8, z, 'stone');
+  block(-8, 9, 'water');
+  const start = [0, 63, 0];
+  const trail = [[8, 63, 0], start];
+  assert.equal(wadeExit(cells, start, trail), undefined);
+  cells.pop();
+  block(-8, 9, 'stone');
+  assert.deepEqual(wadeExit(cells, start, trail).at(-1), [-8, 63, 0]);
+});
