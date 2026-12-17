@@ -8771,6 +8771,10 @@ async function quarryStoneKit(playerAction, craft, camp,
     const moved = await stepOut(action, scout, visited, returnToCamp ? table : undefined, 'stone', rejectedSteps,
       undefined, undefined, 90, { stayNear: shelterRange });
     if (shelterRange && !moved) break;
+    // bLvW1F: With no walkable step, check for a dry exit before scanning the same wall again.
+    if (!moved && !stairs.length && missedStone === 1) {
+      await escapeScoutingLedge(action, await action('observe'), rejectedClimbs, { bed, table, protectedGround });
+    }
   }
   progressing = false;
   await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
