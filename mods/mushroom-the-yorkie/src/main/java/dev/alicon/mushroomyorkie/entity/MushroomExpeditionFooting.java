@@ -1,5 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import java.util.OptionalDouble;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -103,10 +105,12 @@ public final class MushroomExpeditionFooting {
 	}
 
 	// JUibPu, UdEdAv: the center can stay on dry stone while a paw touches lava beside it.
-	static boolean entersLava(ServerLevel level, MushroomYorkieEntity dog, Vec3 movement) {
+	static boolean entersLava(ServerLevel level, MushroomYorkieEntity dog, Vec3 movement, double landingY) {
 		var body = dog.getBoundingBox().deflate(COLLISION_EPSILON);
+		// dfEg8L: check the full paw width down to the landing, including the lip of a lower bank.
+		var stride = body.move(movement.x, 0, movement.z).expandTowards(0, Math.min(0, landingY - dog.getY()), 0);
 		// Allow Mushroom to escape even if one step cannot get him clear.
-		return touchesLava(level, body.move(movement.x, 0, movement.z)) && !touchesLava(level, body);
+		return touchesLava(level, stride) && !touchesLava(level, body);
 	}
 
 	private static boolean touchesLava(ServerLevel level, AABB body) {
@@ -124,11 +128,11 @@ public final class MushroomExpeditionFooting {
 		return false;
 	}
 
-	static boolean hasSafeStrideLanding(ServerLevel level, double x, double footY, double z, double fallDistance,
+	static OptionalDouble strideLandingY(ServerLevel level, double x, double footY, double z, double fallDistance,
 			double allowedDrop) {
 		BlockPos column = BlockPos.containing(x, footY, z);
 		if (!level.hasChunkAt(column)) {
-			return false;
+			return OptionalDouble.empty();
 		}
 		double minimumTop = footY - Math.max(0.0D, allowedDrop - fallDistance) - COLLISION_EPSILON;
 		double localX = x - column.getX();
@@ -137,19 +141,19 @@ public final class MushroomExpeditionFooting {
 		for (BlockPos pos = column; pos.getY() + 2 >= minimumTop; pos = pos.below()) {
 			var state = level.getBlockState(pos);
 			if (dangerousBlock(level, pos)) {
-				return false;
+				return OptionalDouble.empty();
 			}
 			if (state.getFluidState().is(FluidTags.WATER) && pos.getY() + 1 >= minimumTop) {
-				return true;
+				return OptionalDouble.of(pos.getY() + 1);
 			}
 			for (var box : state.getCollisionShape(level, pos).toAabbs()) {
 				if (localX >= box.minX && localX <= box.maxX && localZ >= box.minZ && localZ <= box.maxZ
 						&& pos.getY() + box.minY <= footY + COLLISION_EPSILON && pos.getY() + box.maxY >= minimumTop) {
-					return true;
+					return OptionalDouble.of(pos.getY() + box.maxY);
 				}
 			}
 		}
-		return false;
+		return OptionalDouble.empty();
 	}
 
 	private static boolean exposedSide(ServerLevel level, BlockPos side) {
