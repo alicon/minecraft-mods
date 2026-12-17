@@ -3112,6 +3112,39 @@ test('climbing out of a scouting ledge keeps the reached elevation', async () =>
   assert.deepEqual(dryWaypoint(floor, start, [], target, 'uphill'), [-1, 64, 0]);
 });
 
+test('CtQ042: walk around a bare wall even when the path starts away from the tree', async () => {
+  const { cutScoutingFoothold } = await import('./expedition-home.mjs');
+  const start = [151, 80, -201];
+  const cells = [
+    ...[80, 81, 82, 83].map(y => cell(151, y, -202, 'terracotta')),
+    ...[151, 152, 153].map(x => cell(x, 79, -201, 'terracotta')),
+    ...Array.from({ length: 10 }, (_, i) => cell(153, 79, -202 - i, 'terracotta')),
+  ];
+  const run = async danger => {
+    let here = start;
+    const walked = [];
+    const player = () => ({ inWorld: true, health: 20, onGround: true,
+      threats: danger && walked.length ? [{ distance: 4 }] : [],
+      position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } });
+    const action = async (name, args) => {
+      if (name === 'observe') return player();
+      if (name === 'get_blocks') return { cells };
+      assert.equal(name, 'go_to');
+      here = args.pos;
+      walked.push(here);
+      return { arrived: true, position: here };
+    };
+    assert.ok(await cutScoutingFoothold(action, player(), {
+      anchor: [122, 88, -243], allowCeiling: true, handCutBareRock: true, rejectedClimbs: new Set(),
+    }));
+    return walked;
+  };
+  const walks = await run(false);
+  assert.ok(walks[0][0] > start[0]);
+  assert.deepEqual(walks.at(-1), [153, 80, -211]);
+  assert.equal((await run(true)).length, 1, 'stop at the first threat');
+});
+
 for (const [type, start, landing, base = type, top = type] of [
   ['stone', [0, 63, 0], [1, 64, 0]],
   ['terracotta', [71, 87, 131], [70, 88, 131]], // j8n7rA, first stair on the third visit
