@@ -2994,3 +2994,36 @@ test('a9mW3M: use replenished sticks for an axe after making a sword before bed'
   }, { prepareStoneKit: false }), done);
   assert.deepEqual(crafts, ['stone_sword', 'oak_planks', 'stick', 'stone_axe']);
 });
+
+test('JV31RP: cut and collect birch beside a one-block rise while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6336, { position: { x: 191.292, y: 65, z: -31.559 } });
+  const cells = [
+    ...[191, 192, 193].flatMap(x => [-32, -31, -30].map(z => ({ x, y: 64, z, b: 'minecraft:dirt' }))),
+    ...[-32, -31, -30].map(z => ({ x: 193, y: 65, z, b: 'minecraft:dirt' })),
+    ...[67, 68, 69, 70].map(y => ({ x: 193, y, z: -30, b: 'minecraft:birch_log' })),
+    { x: 192, y: 70, z: -30, b: 'minecraft:birch_leaves' },
+  ];
+  const item = { id: 'minecraft:birch_log', count: 1 };
+  const entities = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return { ...player, crosshair: { pos: [193, 67, -30] } };
+    if (name === 'look') return;
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, [193, 67, -30]);
+      return { broken: true };
+    }
+    assert.equal(name, 'go_to');
+    assert.equal(args.pos[1], 65);
+    player.position = { x: args.pos[0] + 0.5, y: 65, z: args.pos[2] + 0.5 };
+    return { arrived: true };
+  };
+  const wait = { activity: 'cooking', anchor: [190.5, 65, -30.5], due: 6850, tried: new Set(['look']) };
+  assert.equal((await doIdleWork(action, player, wait))?.broken, true);
+  entities.push({ id: 1, pos: [193.5, 66, -29.5], item });
+  assert.equal((await doIdleWork(action, player, wait))?.arrived, true);
+  assert.deepEqual(player.position, { x: 192.5, y: 65, z: -29.5 });
+});
