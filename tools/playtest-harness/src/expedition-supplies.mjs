@@ -435,7 +435,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
       return { broken: true, block: 'minecraft:air', already: true };
     }
     if (await cutDetachesPerch(playerAction, lastPlayer, args.pos, probed)) {
-      return { broken: false, error: 'This cut would detach the leaves underfoot' };
+      return { broken: false, error: 'This cut would leave no safe footing' };
     }
     if (/infested/.test(probed ?? '') && !avoidedInfested.has(String(args.pos))) {
       avoidedInfested.add(String(args.pos));

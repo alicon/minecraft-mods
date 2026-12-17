@@ -24948,6 +24948,25 @@ test('VoCE8T: check the next leaf after the scout cuts the last link above it', 
   assert.deepEqual(walks, [[-3, 85, -3]]);
 });
 
+test('uLeboE: leave a floating branch underfoot until a safe landing is visible', async () => {
+  const { cutDetachesPerch } = await import('./expedition-home.mjs');
+  const player = { position: { x: 17.338, y: 115, z: 33.492 }, health: 20, onGround: true, timeOfDay: 3476 };
+  const log = [17, 114, 33];
+  const branch = [cell(...log, 'jungle_log'), cell(16, 114, 33, 'jungle_log'), cell(17, 114, 32, 'vine')];
+  const cut = (cells, unloadedChunks = 0) => cutDetachesPerch(async (name, { center, size }) => {
+    assert.equal(name, 'get_blocks');
+    assert.equal(center[0], log[0]);
+    assert.equal(center[2], log[2]);
+    assert.ok(center[1] - Math.floor(size[1] / 2) <= 108);
+    return { cells, stats: { unloadedChunks } };
+  }, player, log, 'minecraft:jungle_log');
+  assert.equal(await cut(branch), true);
+  assert.equal(await cut([...branch, cell(17, 113, 33, 'jungle_log')]), false, 'one step down the trunk');
+  assert.equal(await cut([...branch, cell(17, 113, 33, 'lava')]), true);
+  assert.equal(await cut([...branch, cell(17, 113, 33, 'stone')], 1), true);
+  assert.equal(await cut([...branch, cell(17, 108, 33, 'dirt')]), false, 'verified full-health daylight descent');
+});
+
 test('qfYjRm: leave the last trunk holding up the leaves underfoot', async () => {
   const { cutDetachesPerch } = await import('./expedition-home.mjs');
   const player = { position: { x: -6.53, y: 83, z: -1.5 }, onGround: true };
@@ -24957,6 +24976,7 @@ test('qfYjRm: leave the last trunk holding up the leaves underfoot', async () =>
     cell(-8, 82, -4, 'oak_leaves'), cell(-8, 81, -3, 'oak_leaves'), cell(...log, 'oak_log')];
   const action = async (name, { center, size }) => {
     assert.equal(name, 'get_blocks');
+    if (size[1] === 11) return { cells: [...cells, cell(-7, 81, -2, 'dirt')] };
     assert.deepEqual(center, floor);
     return { cells: size[0] === 1 ? cells.slice(0, 1) : cells };
   };
