@@ -96,7 +96,7 @@ async function plantSapling(action, soil, sapling, due) {
 /** One job inside a known work area. The caller owns the main task and its deadline. */
 export async function doIdleWork(action, pose, { activity, anchor, due, tried, leash = 3,
   lookOnly = false, surveyFirst = false, gatherSupplies = true }) {
-  if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
+  if (!safeIdleWork(pose) || due - pose.gameTime < 12) return;
   const lookAround = async cells => {
     // drMdJj: a clear view from the previous stance doesn't help when we stop facing a wall.
     const stance = `look:${standingTile(coords(pose))}`;
@@ -121,7 +121,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
     return { job: 'survey' };
   };
-  if (lookOnly) return lookAround();
+  // 0X2GMv: outside the work radius, survey from here without moving farther away.
+  if (lookOnly || range(coords(pose), anchor) > leash) return lookAround();
   if (!gatherSupplies && tried.has('area-clear')) return lookAround();
   const dog = action.idleCompanion?.();
   let companion;
