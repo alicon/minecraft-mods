@@ -1744,3 +1744,30 @@ test('TfWiGt: pack the field kit when wood arrives during the bed wait', async (
   }, { prepareStoneKit: false }), done);
   assert.deepEqual(crafts, ['minecraft:oak_planks', 'minecraft:oak_planks', 'minecraft:crafting_table', 'minecraft:stick']);
 });
+
+test('OYWnRC: a blocked step on the way to stone leaves another approach open', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5480, { timeOfDay: 5480, position: { x: -72.73, y: 100, z: -45.4 } });
+  const cells = [];
+  for (const x of [-73, -72]) for (let z = -46; z >= -53; z--)
+    cells.push({ x, y: 99, z, b: 'minecraft:grass_block' });
+  cells.push({ x: -73, y: 100, z: -54, b: 'minecraft:stone' });
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_pickaxe', count: 1 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      return { arrived: false, position: [-72.5, 101, -52.25] };
+    }
+    assert.fail(name);
+  };
+  const tried = new Set(['look', 'sapling', 'no-tree', 'coal']);
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-73.5, 100, -45.5], due: 12542, tried });
+  await pulse();
+  await pulse();
+  assert.deepEqual(walks[0], [-73, 100, -53]);
+  assert.equal(walks.length, 2);
+  assert.notDeepEqual(walks[1], walks[0]);
+});
