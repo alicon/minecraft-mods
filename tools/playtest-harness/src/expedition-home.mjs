@@ -2650,7 +2650,16 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   const start = feet(player);
   const survey = observed ?? await action('get_blocks', { center: start, size: [27, 21, 27], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
-  const exit = !bed && adjacentCanopyExit(survey.cells, start, rejectedClimbs);
+  let exit = !bed && adjacentCanopyExit(survey.cells, start, rejectedClimbs);
+  // NGdEx7: if a neighboring trunk continues below the scan, check its base and sides before stepping over.
+  const bottom = survey.origin?.[1];
+  if (!bed && !exit && Number.isInteger(bottom) && survey.cells.some(c => c.y === bottom
+      && Math.abs(c.x - start[0]) + Math.abs(c.z - start[2]) === 1 && /_log$/.test(c.b))) {
+    const below = await action('get_blocks', { center: [start[0], bottom - 11, start[2]], size: [5, 21, 5], format: 'json' });
+    if (below?.cells && !below.stats?.unloadedChunks) {
+      exit = adjacentCanopyExit([...survey.cells, ...below.cells], start, rejectedClimbs);
+    }
+  }
   if (exit) {
     rejectedClimbs.add(String(exit.landing));
     for (const pos of exit.clear) {

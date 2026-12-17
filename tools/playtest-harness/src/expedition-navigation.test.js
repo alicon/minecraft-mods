@@ -66,6 +66,43 @@ test('U8zUT9: step into a neighboring trunk with a checked descent instead of ci
   assert.deepEqual((await run([ground], { ...player, threats: [{ distance: 6 }] })).cuts, [], 'Nearby danger');
 });
 
+test('NGdEx7: follow a trunk past the bottom of the survey before deciding whether to step onto it', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [6, 88, -4];
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 3100,
+    position: { x: 6.47, y: 88, z: -3.62 } };
+  const run = async (ground, unloadedChunks = 0) => {
+    const cuts = [], walks = [];
+    let cells = [cell(6, 87, -4, 'jungle_log'),
+      ...Array.from({ length: 13 }, (_, i) => cell(7, 78 + i, -4, 'jungle_log')), ...ground];
+    const scan = (center, size) => {
+      const origin = center.map((n, i) => n - Math.floor(size[i] / 2));
+      return { origin, size, stats: { unloadedChunks: origin[1] < 78 ? unloadedChunks : 0 },
+        cells: cells.filter(c => [c.x, c.y, c.z].every((n, i) => n >= origin[i] && n < origin[i] + size[i])) };
+    };
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return scan(args.center, args.size);
+      if (name === 'observe') return player;
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+        return { broken: true };
+      }
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true, position: args.pos };
+    };
+    await stepOut(action, player, [start, start, start], undefined, 'grass', new Set(), undefined, undefined, 90,
+      { volume: scan(start, [27, 21, 27]), leaveCanopy: async () => false, rejectedClimbs: new Set() });
+    return { cuts, walks };
+  };
+  const floor = cell(7, 77, -4, 'dirt');
+  assert.deepEqual(await run([floor]), { cuts: [[7, 89, -4], [7, 88, -4]], walks: [[7, 88, -4]] });
+  assert.deepEqual((await run([])).cuts, [], 'No floor below the trunk');
+  assert.deepEqual((await run([floor], 1)).cuts, [], 'Incomplete survey');
+  assert.deepEqual((await run([floor, cell(8, 78, -4, 'lava')])).cuts, [], 'Unsafe descent');
+});
+
 test('OXWvEg: clear leaves beside a stranded scout only for a short dry descent with a way out', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [123, 90, -65];
