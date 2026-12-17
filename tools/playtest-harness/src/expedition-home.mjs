@@ -1781,18 +1781,17 @@ async function wallOffArcher(action, player, archer) {
   const sides = [[Math.sign(dx), 0, Math.abs(dx)], [0, Math.sign(dz), Math.abs(dz)]]
     .filter(([, , reach]) => reach > Math.max(Math.abs(dx), Math.abs(dz)) / 3);
   const volume = await action('get_blocks', { center: [x, y, z], size: [3, 5, 3], format: 'json' });
-  if (!volume?.cells || !await holdBuildingBlock(action)) return false;
+  if (!volume?.cells) return false;
   const blocks = new Map(volume.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  // Work bottom up. Beside a drop, the wall also needs a foundation.
+  const wall = sides.flatMap(([sx, sz]) => [y - 1, y, y + 1].map(height => [x + sx, height, z + sz]))
+    .filter(pos => gap(blocks.get(String(pos))));
+  if (!wall.length || !await holdBuildingBlock(action, undefined, wall.length)) return false;
   let placed = 0;
-  for (const [sx, sz] of sides) {
-    // Bottom up: a missing floor block beside us is the support for the wall.
-    for (const height of [y - 1, y, y + 1]) {
-      const pos = [x + sx, height, z + sz];
-      if (!gap(blocks.get(String(pos)))) continue;
-      const result = await action('place_block', { pos }).catch(() => null);
-      if (result?.blockAtPos && !gap(result.blockAtPos)) placed++;
-      else if (height >= y) return false;
-    }
+  for (const pos of wall) {
+    const result = await action('place_block', { pos }).catch(() => null);
+    if (result?.blockAtPos && !gap(result.blockAtPos)) placed++;
+    else if (pos[1] >= y) return false;
   }
   return placed > 0;
 }
@@ -1804,6 +1803,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let pursuit;
   let hazards;
   let mountedTarget;
+  const wounded = player.health <= 14;
   let exposedToRangedThreat;
   let allowRetreatGap;
   // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
@@ -1814,7 +1814,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const enderman = isOverworldEnderman(player, threat);
     const couldBeMounted = Boolean(threat.vehicle || threat.mounted || threat.riding)
       || HOSTILE_MOUNT.test(threat.type ?? '') || MOUNTED_RIDER.test(threat.type ?? '');
-    const woundedUnderFire = ranged && player.health <= 14;
+    const woundedUnderFire = ranged && wounded;
     // rq48Lm: leave an exposed ranged threat before the first hit. Arrow cover only applies to archers.
     const archer = ARCHER.test(threat.type);
     const exposed = ranged && threat.lineOfSight === true && !(archer && player.offhand?.id === SHIELD);
@@ -1845,11 +1845,15 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   }
   if (!danger) return false;
   if (mountedTarget && await engageMountedThreat(action, player, mountedTarget)) return true;
-  if (exposedToRangedThreat && ARCHER.test(danger.type) && threats.every(threat => threat.distance > 5)) {
+  // xmmjU1: running from the nearest zombie also counts as fleeing every archer with a clear shot.
+  if (wounded) {
     const fled = fledArchers.get(visited) ?? new Set();
-    fledArchers.set(visited, fled);
-    if (fled.has(danger.id) && await wallOffArcher(action, player, danger)) return true;
-    fled.add(danger.id);
+    if (exposedToRangedThreat && ARCHER.test(danger.type) && fled.has(danger.id)
+        && threats.every(threat => threat.distance > 5) && await wallOffArcher(action, player, danger)) return true;
+    for (const threat of threats) {
+      if (threat.lineOfSight && ARCHER.test(threat.type)) fled.add(threat.id);
+    }
+    if (fled.size) fledArchers.set(visited, fled);
   }
   const here = feet(player);
   // ei9Zqh: a pursuer just off the path shouldn't turn a straight escape into a diagonal.
@@ -8317,8 +8321,10 @@ function buildingMaterial(inventory, beneath) {
     ?? (hasDrySupport(beneath) ? inventory?.slots?.find(stack => /:(?:gravel|sand|red_sand)$/.test(stack.id))?.id : undefined);
 }
 
-async function holdBuildingBlock(action, beneath) {
-  const block = buildingMaterial(await action('get_inventory'), beneath);
+async function holdBuildingBlock(action, beneath, needed = 1) {
+  const stock = await action('get_inventory');
+  const enough = needed > 1 ? stock.slots.filter(stack => stack.count >= needed) : stock.slots;
+  const block = buildingMaterial({ slots: enough }, beneath) ?? buildingMaterial(stock, beneath);
   return Boolean(block) && hold(action, block, { allowConsumed: true }).catch(() => false);
 }
 const ledgeReleases = new Map();
