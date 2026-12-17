@@ -23005,3 +23005,21 @@ test('Aa6o9r: a hit as the player stops on the final stair does not undo the cli
   assert.equal(await replay(16, -11.99), false);
   assert.equal(await replay(6, -12.419010), false);
 });
+
+test('h1OU3j: abandon optional timber at a dangerous drop beside the bed', async () => {
+  const { harvestReachableLog } = await import('./expedition-home.mjs');
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: walks.length ? 160.35 : 156.31, y: 70, z: -682.64 } };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:oak_log',
+      positions: [[163, 75, -682], [163, 74, -677]] }] };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+    }
+    if (name === 'get_blocks') return { cells: [] };
+  };
+  await harvestReachableLog(action, [160, 72, -680], undefined, { optional: true });
+  assert.deepEqual(walks, [[163, 75, -682]]);
+});
