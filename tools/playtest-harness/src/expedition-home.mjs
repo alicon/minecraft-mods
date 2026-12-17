@@ -2870,12 +2870,14 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
       if (width === 63 && route?.bank) widerCells = cells;
+      // eKD94r: the planner verified the ground under a snowy landing.
+      const bankStep = block => hasDrySupport(block) || block === 'minecraft:snow';
       // EDkJOq: the swim can end with the player balancing on an isolated lip. Finish that last step.
       if (overWater && !leaveShelf && !acceptBank && !route?.waypoint && cells) {
         const lip = plan(cells);
         const [x, z] = lip?.waypoint ?? [];
         if (Math.hypot(x + 0.5 - player.position.x, z + 0.5 - player.position.z) < 1
-            && cells.some(b => b.x === x && b.z === z && b.y === lip.surface && hasDrySupport(b.b))) route = lip;
+            && cells.some(b => b.x === x && b.z === z && b.y === lip.surface && bankStep(b.b))) route = lip;
       }
       if ((fromShore || overWater) && !route?.waypoint) {
         if (!acceptBank) return false;
@@ -2936,7 +2938,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         if (distanceToWaypoint * SWIM_TICKS_PER_BLOCK < SWIM_STROKE_TICKS) {
           const target = cells?.find(({ x, y, z }) => x === waypoint[0] && y === route.surface && z === waypoint[1]);
           // 7ZYvLv: when already standing at the bank's edge, walk just to the nearby dry block.
-          if ((overWater || wetFooting === route.surface) && hasDrySupport(target?.b)) {
+          if ((overWater || wetFooting === route.surface) && bankStep(target?.b)) {
             ticks = Math.ceil(distanceToWaypoint * WALK_TICKS_PER_BLOCK);
             jump = false;
           }
