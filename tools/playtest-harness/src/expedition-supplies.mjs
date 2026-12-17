@@ -3172,7 +3172,7 @@ async function awaitNativeProof(file, expected, failure) {
 
 // iUayJG (#891): require a fresh survey of the tile that was dry on arrival.
 async function replayLatePortalLava(prepare, stageFlow, mode) {
-  assert.ok(['refusal', 'force-crossing'].includes(mode), 'Unknown portal lava replay mode');
+  assert.ok(['refusal', 'force-crossing', 'retreat'].includes(mode), 'Unknown portal lava replay mode');
   const target = { x: 14, y: 38, z: -5 };
   const atTarget = cell => cell.x === target.x && cell.y === target.y && cell.z === target.z;
   let visibleLava = false;
@@ -3188,6 +3188,10 @@ async function replayLatePortalLava(prepare, stageFlow, mode) {
       assert.ok(dryArrival, 'The original return tile was not observed dry on arrival');
       visibleLava = result?.cells?.some(cell => atTarget(cell) && cell.b === 'minecraft:lava');
       assert.ok(visibleLava, 'The fresh portal survey missed flowing lava at 14,38,-5');
+      if (mode === 'retreat') {
+        await reportStatus('cast-lava-refused');
+        await awaitNativeProof('native-cast-lava-staged', companion, 'The server did not start the second lava flow');
+      }
       if (mode === 'force-crossing') {
         await action('set_reflexes', { escapeFluids: false, interruptOnDamage: false });
         // Keep the recorded native survey intact. Hide the staged column from Rules for the fault control.
@@ -3210,7 +3214,7 @@ async function replayLatePortalLava(prepare, stageFlow, mode) {
   }
   await assert.rejects(trip, /Lava in the portal return corridor/);
   assert.ok(visibleLava, 'The portal refusal needs observed lava on the original return tile');
-  await reportStatus('cast-lava-refused');
+  if (mode === 'refusal') await reportStatus('cast-lava-refused');
   await awaitNativeProof('native-cast-lava-refused', companion, 'The server did not verify a safe portal refusal');
   await netherRoundTrip(action, companion, hold, undefined, NETHER, async () => {});
 }

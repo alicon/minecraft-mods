@@ -333,8 +333,8 @@ final class ExpeditionPortalCastingClientScenario {
 			var lava = mode == null ? null : new ExpeditionPortalReturnLava(ownerId, dogId);
 			if (lava != null) lava.stage(ctx, server);
 			Files.writeString(status.resolveSibling("native-cast-nether-arrived"), dogId.toString());
-			if ("refusal".equals(mode)) {
-				lava.verifyRefusal(ctx, server, status);
+			if ("refusal".equals(mode) || "retreat".equals(mode)) {
+				lava.verifyRefusal(ctx, server, status, "retreat".equals(mode));
 				verifyOnReopen.accept(lava);
 			} else if ("force-crossing".equals(mode)) {
 				await(ctx, status, "cast-lava-crossed", 600);

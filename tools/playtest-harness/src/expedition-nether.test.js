@@ -1422,19 +1422,23 @@ test('portal search with allowClearable mines netherrack and leaves obstructing 
   assert.equal(lit, true);
 });
 
-for (const fault of ['fossil scent', 'spreading lava', 'unloaded bank', 'distant lava']) {
+for (const fault of ['fossil scent', 'spreading lava', 'DyCLQE second flow', 'unloaded bank', 'distant lava']) {
   test(`portal return checks the original bank after cooldown with ${fault}`, async () => {
     const { NETHER, OVERWORLD, netherRoundTrip } = await import('./expedition-nether.mjs');
     const { createScentFollower } = await import('./expedition-scent-follow.mjs');
-    const opening = [12, 38, -5];
+    const secondFlow = fault === 'DyCLQE second flow';
+    const opening = [12, 38, secondFlow ? -6 : -5];
     const cells = [...portalCells('z'), ...[0, 1].flatMap(z => [0, 1, 2].map(y =>
       ({ x: 0, y, z, b: 'minecraft:nether_portal' })))]
-      .map(c => ({ ...c, x: c.x + 12, y: c.y + 38, z: c.z - 5 }));
+      .map(c => ({ ...c, x: c.x + opening[0], y: c.y + opening[1], z: c.z + opening[2] }));
     let gameTime = 0;
     let dimension = NETHER;
+    const landing = [15, 38, opening[2]];
+    const refuge = [15, 38, -8];
+    let current = landing;
     let landed = false;
     let surveyed = false;
-    const dog = { uuid: 'original', health: 12, pos: [15.5, 38, -10.5], sitting: false, sleeping: false };
+    const dog = { uuid: 'original', health: 12, pos: secondFlow ? [12.5, 39, -9.5] : [15.5, 38, -10.5], sitting: false, sleeping: false };
     const follow = createScentFollower({
       action: async () => ({ entities: [dog] }),
       readNotice: async () => ({ at: gameTime, target: 'minecraft:nether_fossil' }),
@@ -1446,7 +1450,7 @@ for (const fault of ['fossil scent', 'spreading lava', 'unloaded bank', 'distant
         case 'observe': {
           gameTime += 1000;
           const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 200, gameTime, dimension,
-            position: { x: 15.5, y: 38, z: -4.5 } };
+            position: { x: current[0] + 0.5, y: current[1], z: current[2] + 0.5 } };
           return fault === 'fossil scent' ? follow(player, dog.uuid) : player;
         }
         case 'get_entities': return { entities: [dog] };
@@ -1454,12 +1458,21 @@ for (const fault of ['fossil scent', 'spreading lava', 'unloaded bank', 'distant
         case 'get_blocks':
           if (!landed) return { cells };
           surveyed = true;
-          return { cells: [...cells, { x: 14, y: 38, z: fault === 'spreading lava' ? -5 : -8,
-            b: 'minecraft:lava' }], stats: { unloadedChunks: fault === 'unloaded bank' ? 1 : 0 } };
+          return { cells: [...cells,
+            { x: 14, y: 38, z: fault === 'spreading lava' || secondFlow ? -5 : -8, b: 'minecraft:lava' },
+            ...(secondFlow ? [
+              { x: 15, y: 38, z: -2, b: 'minecraft:lava' },
+              ...[-6, -7, -8].flatMap(z => [
+                { x: 15, y: 37, z, b: 'minecraft:netherrack' },
+                { x: 15, y: 38, z, b: 'minecraft:cave_air' },
+                { x: 15, y: 39, z, b: 'minecraft:cave_air' },
+              ]),
+            ] : [])], stats: { unloadedChunks: fault === 'unloaded bank' ? 1 : 0 } };
         case 'go_to':
           if (String(args.pos) === String(opening)) dimension = OVERWORLD;
           else {
-            assert.deepEqual(args.pos, [15, 38, -5]);
+            assert.deepEqual(args.pos, landed && secondFlow ? refuge : landing);
+            current = args.pos;
             landed = true;
           }
           return { arrived: true };
@@ -1467,9 +1480,10 @@ for (const fault of ['fossil scent', 'spreading lava', 'unloaded bank', 'distant
       }
     };
     const trip = netherRoundTrip(action, dog.uuid, undefined, undefined, NETHER);
-    if (fault === 'spreading lava' || fault === 'unloaded bank') {
+    if (fault === 'spreading lava' || secondFlow || fault === 'unloaded bank') {
       await assert.rejects(trip, /return corridor/);
       assert.equal(dimension, NETHER);
+      assert.deepEqual(current, secondFlow ? refuge : landing);
     } else {
       await trip;
       assert.equal(dimension, OVERWORLD);
