@@ -75,7 +75,8 @@ export function shelteredBed(cells, bed, { allowOpen = false } = {}) {
       const entrance = outsideLanding(at, threshold, ax, az);
       if (!entrance || (entrance[1] < y && at(entrance, 2))) continue;
       const passage = [[threshold[0], y + 1, threshold[2]], threshold];
-      const snow = passage.filter(pos => at(pos));
+      // dgdmdl: walk across carpet just as on the approach to the bed.
+      const snow = passage.filter(pos => !gap(at(pos)));
       if (snow.some(pos => at(pos) !== 'minecraft:snow_block')) continue;
       if (cells.some(c => Math.abs(c.x - threshold[0]) + Math.abs(c.z - threshold[2]) <= 1
           && c.y >= y && c.y <= y + 2 && isQuarryHazard(c.b))) continue;

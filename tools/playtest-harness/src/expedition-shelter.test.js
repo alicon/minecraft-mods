@@ -1057,3 +1057,18 @@ test('fU8ogt leaves through the oak door without handing its frame to digging re
   };
   assert.equal(await leaveShelter(action, { door: [512, 64, -144], entrance: [512, 63, -146] }), true);
 });
+
+test('dgdmdl: walk across supported carpet to a covered bed without cutting it', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [65, 91, -154];
+  const cells = [
+    cell(...bed, 'red_bed'), cell(65, 91, -155, 'red_bed'), cell(69, 91, -155, 'crafting_table'),
+    ...[65, 66, 67, 68].map(x => cell(x, 90, -154, 'snow_block')),
+    ...[65, 66].map(x => cell(x, 93, -154, 'snow_block')),
+    ...[66, 67, 68].map(x => cell(x, 91, -154, 'white_carpet')),
+  ];
+  const open = cells => shelteredBed(cells, bed, { allowOpen: true });
+  assert.deepEqual(open(cells), { bed, inside: [66, 91, -154], entrance: [68, 91, -154],
+    snow: [], table: [69, 91, -155] });
+  assert.equal(open(cells.filter(c => c.x !== 67 || c.y !== 90)), undefined);
+});
