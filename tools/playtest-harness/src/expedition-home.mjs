@@ -5263,10 +5263,17 @@ async function workOutsideShelter(action, [x, y, z]) {
 export async function walkBackToShelterEntrance(action, entrance) {
   const visited = [];
   const rejected = new Set();
-  for (let attempt = 0; attempt < 12; attempt++) {
+  // XJBwnh: charge the stall budget only while we are no closer to the entrance.
+  let closest = Infinity;
+  for (let stalled = 0; stalled < 12; stalled++) {
     const current = await action('observe');
     if (atShelterEntrance(current, entrance)) break;
     const center = feet(current);
+    const remaining = Math.hypot(...center.map((n, axis) => n - entrance[axis]));
+    if (remaining < closest) {
+      closest = remaining;
+      stalled = 0;
+    }
     visited.push(center);
     // aJY3eQ: the way back up can start by walking away from the house. Aim for the actual doorway.
     const volume = await action('get_blocks', { center, size: [33, 19, 33], format: 'json' });
