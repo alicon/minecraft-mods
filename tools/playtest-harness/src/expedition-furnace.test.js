@@ -367,3 +367,16 @@ test('PZQ5js: pick up a stick within furnace reach while three meals cook', asyn
   await cookExpeditionMutton(action, furnace);
   assert.deepEqual(target, [-225, 68, 215]);
 });
+
+test('AJZ4K5: cook one spare portion with a replaced wooden tool at camp', async () => {
+  const { campCookingFuel } = await import('./expedition-furnace.mjs');
+  const slots = ['cobblestone', 'mutton', 'furnace', 'oak_log', 'cooked_mutton', 'wooden_sword',
+    'wooden_pickaxe', 'stone_sword', 'stone_pickaxe'].map((id, slot) => ({
+    id: 'minecraft:' + id, slot, count: [64, 3, 1, 1, 1, 1, 1, 1, 1][slot],
+  }));
+  const spare = slots[1].count - 1;
+  assert.deepEqual(campCookingFuel(slots, spare), { stack: slots[5], items: 1, meals: 1, capacity: 1 });
+  assert.equal(campCookingFuel(slots.slice(0, 7), spare), undefined);
+  assert.equal(campCookingFuel(slots, 0), undefined);
+  assert.equal(campCookingFuel([...slots, { id: 'minecraft:stick', count: 2 }], spare).stack.id, 'minecraft:stick');
+});
