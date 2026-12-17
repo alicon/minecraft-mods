@@ -308,6 +308,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (job) return job;
     }
   }
+  // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
+  function outboundLegs(cells, stance) {
+    const legs = walkLegs(cells, origin, stance);
+    if (legs && !legs.some(leg => tried.has(`blocked:${leg}`))) return legs;
+  }
   async function fetchOre({ tag, ore: wanted, drop, reserve, job }) {
     const half = (oreBelow + oreAbove) / 2;
     const center = [origin[0], origin[1] + oreAbove - half, origin[2]];
@@ -338,9 +343,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // Each spot with no way there costs a path search, so try a few dozen.
     const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
     for (const stance of [...spots.values()].slice(0, stanceTries)) {
-      const legs = walkLegs(view.cells, origin, stance);
-      // OYWnRC: a blocked step rules out walks through it, not the whole quarry.
-      if (!legs || legs.some(leg => tried.has(`blocked:${leg}`))) continue;
+      const legs = outboundLegs(view.cells, stance);
+      if (!legs) continue;
       // HWZq7H: leave every block under the walk home, including stairs between waypoints.
       const protectedGround = new Set();
       const keepFloor = ([x, y, z]) => protectedGround.add(String([x, y - 1, z]));
@@ -412,7 +416,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .filter(visit => visit.targets.length > 0)
       .sort((a, b) => walkPerLog(a) - walkPerLog(b));
     for (const visit of visits) {
-      const legs = walkLegs(view.cells, origin, visit.stance);
+      const legs = outboundLegs(view.cells, visit.stance);
       if (!legs || !walkLegs(view.cells, visit.stance, home)) continue;
       const stock = await action('get_inventory');
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
@@ -437,7 +441,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     let arrived = true;
     for (const leg of legs) {
       arrived = await walk(leg);
-      if (!arrived) break;
+      if (!arrived) {
+        tried.add(`blocked:${leg}`);
+        break;
+      }
       walked.push(leg);
     }
     // OL9mIK: finish stepping down before aiming at the trunk from the new footing.
