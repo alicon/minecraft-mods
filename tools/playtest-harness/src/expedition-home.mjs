@@ -6882,7 +6882,8 @@ async function reenterQuarry(action, stairs, landing) {
 
 export async function openNearbyExpeditionTable(action, { tryShelterExit = false } = {}) {
   const player = await action('observe');
-  const area = await action('get_blocks', { center: feet(player), size: [7, 5, 7], format: 'json' });
+  // CnQ3Uy: a table four blocks away can still have a reachable face.
+  const area = await action('get_blocks', { center: feet(player), size: [9, 5, 9], format: 'json' });
   const open = async pos => await action('look', { at: pos })
     // prXiyA: when the center is hidden, use any face the native reach check can hit.
     && (String((await action('observe'))?.crosshair?.pos) === String(pos)
