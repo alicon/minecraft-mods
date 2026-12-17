@@ -239,6 +239,17 @@ test('a low dragon facing us after a long action is still a threat until we see 
   assert.equal(dodge(charge, frame(3981, [3, 64, -11], [-3, 65, -9])), null, 'measured motion away');
 });
 
+test('5aflzo: take the stronger sideways leg of a ground dodge first', async () => {
+  const { dragonSweepDodge } = await import('./expedition-dragon-fight.mjs');
+  const player = { onGround: true, position: { x: 3.556, y: 61, z: 20.5 } };
+  const current = { tick: 11007, dragon: { uuid: 'original', perched: false, parts: [
+    { name: 'head', id: 44, center: [-2.54, 63.92, 15.15] },
+    { name: 'body', id: 46, center: [-7.05, 64.93, 11.19] },
+  ] } };
+  const dodge = dragonSweepDodge(player, undefined, current, [0, 59, 0]);
+  assert.deepEqual(dodge.target, [3, 61, 14]);
+});
+
 test('y5nYbd: wade sideways before stopping to eat in the path of a charge', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true,
