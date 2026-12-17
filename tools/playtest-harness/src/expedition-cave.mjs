@@ -234,6 +234,16 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         // footing, threats and the face from the mark once before turning back.
         if (result?.reason?.startsWith('interrupted:') && !interruptedDigs.has(String(blockage))) {
           interruptedDigs.add(String(blockage));
+          // 3eLOFr: defend before surveying again. A zombie can duck behind the
+          // gravel during the survey and interrupt the next swing as well.
+          const stopped = await action('observe');
+          if (stopped?.inWorld && stopped.onGround && !stopped.inWater && !stopped.onFire && !stopped.dead) {
+            const danger = await defendCavePassage(action, stopped);
+            if (danger) {
+              turnback = danger;
+              break;
+            }
+          }
           continue;
         }
         if (result?.broken) {
