@@ -16384,11 +16384,17 @@ test('IKQBsu: a wounded scout can break sight before sprinting past a safe dugou
     assert.equal(name, 'go_to');
     throw new Error('keep running');
   };
-  const retreat = () => retreatFromNearbyMob(action, player, [], new Set());
+  const retreat = (visited = []) => retreatFromNearbyMob(action, player, visited, new Set());
   await assert.rejects(retreat(), /dig at the last sheltered crossing/);
+  const flight = [];
   slots = [];
-  await assert.rejects(retreat(), /keep running/);
+  await assert.rejects(retreat(flight), /keep running/);
   slots = [lid];
+  // z794Xz: a wall broke sight for one step. Keep digging under cover while fleeing that shooter.
+  enemy.lineOfSight = false;
+  await assert.rejects(retreat(flight), /dig at the last sheltered crossing/);
+  await assert.rejects(retreat(), /keep running/);
+  enemy.lineOfSight = true;
   enemy.distance = 4;
   enemy.pos = [4.5, 86, -211.5];
   await assert.rejects(retreat(), /keep running/);
