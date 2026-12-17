@@ -158,6 +158,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return [[tx, origin[1], origin[2]], [origin[0], origin[1], tz]].find(turn => inBounds(turn)
       && direct(area.cells, origin, turn, 0) && viable(tile, area.cells, turn));
   };
+  // JV31RP: a player standing beside a one-block rise can collect items on top of it.
+  const pickupStances = (tile, pos) => {
+    const beside = pickupNeighbors(tile, pos, adjacentStop);
+    return tile[1] === origin[1] + 1
+      ? [...beside, ...beside.map(([x, y, z]) => [x, y - 1, z])] : beside;
+  };
   const drops = gatherSupplies && await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
   const stock = wanted.length ? await action('get_inventory') : null;
@@ -176,7 +182,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const drop = item.pos.map(Math.floor);
     const [x, y, z] = drop;
     // rfrYDZ: A drop across the camp boundary can still be picked up from within it.
-    const nearby = pickupNeighbors(drop, item.pos, adjacentStop)
+    const nearby = pickupStances(drop, item.pos)
       .sort((a, b) => range(tileCenter(a), item.pos) - range(tileCenter(b), item.pos));
     // y4N8B8: try the same dry turn for every pickup stance, including those beside the drop.
     const stances = [drop, ...nearby];
@@ -268,7 +274,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (!inReach(x, y, z) || !(standingTree(log) || fallenTrunk(log))) return false;
 
     // ijfNB1: Only chop during a wait when the drop can land on reachable footing.
-    const [startX, footY, startZ] = origin;
+    const [startX, , startZ] = origin;
+    const footY = origin[1] + Number(y > origin[1] && area.cells.some(c =>
+      c.x === x && c.z === z && c.y === origin[1] && hasDrySupport(c.b)));
     if (y < footY || area.cells.some(cell => cell.x === x && cell.z === z && cell.y >= footY + 2 && cell.y < y)) {
       return false;
     }
@@ -279,7 +287,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return !area.cells.some(c => c.x === x && c.z === z && c.y >= footY && c.y < y)
       && area.cells.some(c => c.x === x && c.z === z && c.y === footY - 1 && hasDrySupport(c.b))
       // POP27N: a pickup stance we're already standing in needs no walking route.
-      && pickupNeighbors(landing, tileCenter(landing), adjacentStop).some(tile =>
+      && pickupStances(landing, tileCenter(landing)).some(tile =>
         (inBounds(tile) && range(coords(pose), tileCenter(tile)) <= adjacentStop) || viable(tile) || (!canFellTree && pickupTurn(tile)));
   });
   // 9RoxBK: clear soft vegetation hiding the log, then check the crosshair again.
