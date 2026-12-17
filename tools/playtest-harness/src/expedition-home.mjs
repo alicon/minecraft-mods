@@ -3684,8 +3684,25 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     }
     return result;
   };
+  const dug = new Set();
   for (const { pos, clear, maxTicks = 25 } of spots) {
-    for (const cover of clear) await click('break_block', { pos: cover, maxTicks });
+    // Rpqsv1: a bed notch in a hillside needs the same sight and tools as a quarry cut.
+    let blocked = false;
+    let mining = false;
+    for (const cover of clear) {
+      if (dug.has(String(cover))) continue;
+      const block = bed && view.cells.find(c => c.x === cover[0] && c.y === cover[1] && c.z === cover[2])?.b;
+      if (quarryBlock(block)) {
+        mining = true;
+        if (!(await breakVisible(action, cover, undefined, { expectedBlock: block }))?.broken) {
+          blocked = true;
+          break;
+        }
+        dug.add(String(cover));
+      } else await click('break_block', { pos: cover, maxTicks });
+    }
+    if (mining) await equipForPlacement();
+    if (blocked) continue;
     if (bed) {
       // j3mi6r: keep the placement on the surveyed floor even after a reach retry.
       const support = [pos[0], pos[1] - 1, pos[2]];
