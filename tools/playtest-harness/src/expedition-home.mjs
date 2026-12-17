@@ -6412,7 +6412,7 @@ async function moveAwayFromFire(action, hazards) {
 
 const withinPickupDepth = (feetY, dropY) => Math.floor(dropY) >= feetY - 1;
 
-async function collectMineDrop(action, item, bed, protectedGround) {
+async function collectMineDrop(action, item, bed, protectedGround, triedDrops) {
   const approachStart = await action('observe');
   // g6sLnw: A loose pickup is only worth a descent the player can jump back up in one step.
   if (!approachStart?.position || !item.pos || !withinPickupDepth(feet(approachStart)[1], item.pos[1])) return;
@@ -6424,6 +6424,10 @@ async function collectMineDrop(action, item, bed, protectedGround) {
     const remaining = nearby.entities.find(entity => entity.id === item.id);
     if (!remaining?.pos || !withinPickupDepth(feet(approachStart)[1], remaining.pos[1])) return;
   }
+  // O5iAtf: During one camp wait, walk for each loose drop once, even across mining trips.
+  const key = `mine-drop:${item.id}`;
+  if (triedDrops?.has(key)) return;
+  triedDrops?.add(key);
   const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
   const approach = () => action('go_to', walk).catch(error => {
     const missing = error.message?.match(/\bno entity with id (\d+)\b/i);
@@ -6546,7 +6550,7 @@ async function uncoverObservedStone(action, player, bed, volume, stone, protecte
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false, stairs, saveQuarry, guardExposures = false, chooseMiningTarget, interruptedDigs } = {}) {
+  { uncoverShallowStone = false, stairs, saveQuarry, guardExposures = false, chooseMiningTarget, interruptedDigs, triedDrops } = {}) {
   // KWalgU: collecting drops can take us into darkness without a waypoint arrival.
   await action.lightAtWaypoint?.();
   const player = await action('observe');
@@ -6641,7 +6645,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     const nearbyDrops = entities.filter(entity => drops.has(entity.item?.id));
     let previous = player;
     for (const item of nearbyDrops) {
-      await collectMineDrop(action, item, bed, protectedGround);
+      await collectMineDrop(action, item, bed, protectedGround, triedDrops);
       if (!stairs?.length) continue;
       // R0y3cw: The item walker can report arrival mid-jump. A step down for a drop is part of the way out.
       const settled = await settledQuarryPlayer(action, await action('observe'));
