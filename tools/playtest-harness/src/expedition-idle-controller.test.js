@@ -2451,6 +2451,31 @@ test('rUPOJf: another spruce beyond the same unsafe step does not send us back t
   assert.equal(stops, 1);
 });
 
+test('j7PHVo: cut reachable oak while cooking when pickup takes one dry turn', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(7975, { position: { x: -215.333, y: 103, z: -44.953 } });
+  const log = [-218, 103, -43];
+  const cells = [
+    [-216, 102, -45, 'grass_block'], [-216, 102, -44, 'grass_block'],
+    [-217, 102, -44, 'grass_block'], [-218, 102, -43, 'dirt'],
+    [-215, 103, -44, 'furnace'], [...log, 'oak_log'], [-218, 104, -43, 'oak_log'],
+    [-218, 105, -43, 'oak_leaves'],
+  ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') return;
+    if (name === 'observe') return { ...player, crosshair: { pos: log } };
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, log);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-214.5, 103, -43.5],
+    due: 8292, tried: new Set(['look']) });
+  assert.equal(job?.broken, true);
+});
+
 test('POP27N: cut the adjacent jungle log from the furnace stance without walking', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(8274, { timeOfDay: 8274, position: { x: 342.7, y: 64, z: 390.318 } });
@@ -2568,27 +2593,30 @@ test('zAan8G: make an axe when timber arrives after the stone kit', async () => 
   assert.deepEqual(crafts, ['minecraft:birch_planks', 'minecraft:wooden_axe']);
 });
 
-test('j7PHVo: cut reachable oak while cooking when pickup takes one dry turn', async () => {
-  const { doIdleWork } = await import('./expedition-idle-work.mjs');
-  const player = pose(7975, { position: { x: -215.333, y: 103, z: -44.953 } });
-  const log = [-218, 103, -43];
-  const cells = [
-    [-216, 102, -45, 'grass_block'], [-216, 102, -44, 'grass_block'],
-    [-217, 102, -44, 'grass_block'], [-218, 102, -43, 'dirt'],
-    [-215, 103, -44, 'furnace'], [...log, 'oak_log'], [-218, 104, -43, 'oak_log'],
-    [-218, 105, -43, 'oak_leaves'],
-  ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
-  const action = async (name, args) => {
-    if (name === 'get_blocks') return { cells };
+test('tJRaKZ: retry the camp sword once grass stops blocking the table', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [-42, 69, -82], table: [-45, 69, -82] };
+  const slots = ['stone_pickaxe', 'wooden_sword', 'stick', 'furnace', 'mutton']
+    .map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  slots.push({ id: 'minecraft:cobblestone', count: 64 });
+  const done = new Error('Next camp job');
+  const crafts = [];
+  let cleared = false;
+  const action = async name => {
+    if (name === 'observe') return pose(9805, { timeOfDay: 9805, food: 20,
+      position: { x: -42.5, y: 68, z: -80.58 }, crosshair: { pos: cleared ? camp.table : [-44, 69, -81] } });
+    if (name === 'get_inventory') return { slots };
     if (name === 'get_entities') return { entities: [] };
-    if (name === 'get_inventory') return { slots: [] };
-    if (name === 'look') return;
-    if (name === 'observe') return { ...player, crosshair: { pos: log } };
-    assert.equal(name, 'break_block');
-    assert.deepEqual(args.pos, log);
-    return { broken: true };
+    if (name === 'get_blocks') return { cells: [{ x: -45, y: 69, z: -82, b: 'minecraft:crafting_table' }] };
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    assert.fail(name);
   };
-  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-214.5, 103, -43.5],
-    due: 8292, tried: new Set(['look']) });
-  assert.equal(job?.broken, true);
+  action.idlePulse = async () => {
+    if (cleared) throw done;
+    cleared = true;
+    return { job: 'clear-grass', block: 'minecraft:short_grass', broken: true };
+  };
+  await assert.rejects(adoptAtNight(action, camp, async id => crafts.push(id), { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:stone_sword']);
 });

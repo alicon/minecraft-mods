@@ -115,7 +115,7 @@ class RestartTest(unittest.TestCase):
 
             with patch.object(tl, 'REPO', repo):
                 for tree in (merged, dirty, divergent):
-                    tl.reclaim_completed_checkout(tree, public_only=False)
+                    tl.reclaim_completed_checkout(tree, refresh_main=True)
             self.assertFalse(merged.exists())
             self.assertEqual(tl.git(repo, 'rev-parse', 'merged'), tl.git(repo, 'rev-parse', 'main'))
             self.assertEqual((dirty / 'uncommitted').read_text(), 'keep this')
@@ -622,6 +622,34 @@ class CheckoutRecoveryTest(unittest.TestCase):
                                  trial_allowed=lambda job: True)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_expiry_reclaims_only_idle_clean_checkouts_already_on_main(self):
+        jobs = {}
+        with patch.object(tl, 'read_strategy', return_value=('off', 0)):
+            loop = tl.Loop()
+            for name in ('merged', 'review', 'unpublished', 'dirty', 'ignored', 'active', 'recent'):
+                claim = tl.claim_id(name)
+                job = loop.put(self.job, state='pending', claim=claim, public_only=name in ('review', 'unpublished'),
+                               queued=time.time() if name == 'recent' else time.time() - 7 * 3600)
+                folder = self.root / 'workers' / claim
+                folder.mkdir()
+                (folder / 'lock').touch()
+                jobs[name] = tl.worker_checkout(job)
+            tl.git(jobs['unpublished'], 'commit', '--allow-empty', '-m', 'Keep even a detached commit')
+            (jobs['dirty'] / 'draft').write_text('keep')
+            (self.repo / '.git/info/exclude').write_text('/replay.log\n')
+            (jobs['ignored'] / 'replay.log').write_text('evidence')
+            tl.git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'offline'))
+            with (self.root / 'workers' / tl.claim_id('active') / 'lock').open('a') as lock:
+                tl.fcntl.flock(lock, tl.fcntl.LOCK_EX)
+                loop.dispatch()
+            saved = tl.Loop().jobs
+        for name, tree in jobs.items():
+            with self.subTest(name=name):
+                self.assertEqual('pending' if name == 'recent' else 'expired', saved[tree.name]['state'])
+                self.assertEqual(name not in ('merged', 'review'), tree.exists())
+        self.assertEqual(tl.git(self.repo, 'rev-parse', 'main'),
+                         tl.git(self.repo, 'rev-parse', 'tl/' + tl.claim_id('merged')))
 
     def test_resume_unique_branch_after_checkout_loss(self):
         tree = tl.worker_checkout(self.job)
