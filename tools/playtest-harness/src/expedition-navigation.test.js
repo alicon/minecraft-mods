@@ -24489,3 +24489,42 @@ test('VoCE8T: check the next leaf after the scout cuts the last link above it', 
   assert.equal(await step(), true);
   assert.deepEqual(walks, [[-3, 85, -3]]);
 });
+
+test('qfYjRm: leave the last trunk holding up the leaves underfoot', async () => {
+  const { cutDetachesPerch } = await import('./expedition-home.mjs');
+  const player = { position: { x: -6.53, y: 83, z: -1.5 }, onGround: true };
+  const log = [-8, 81, -4];
+  const floor = [-7, 82, -2];
+  const cells = [cell(...floor, 'oak_leaves'), cell(-8, 82, -2, 'oak_leaves'), cell(-8, 82, -3, 'oak_leaves'),
+    cell(-8, 82, -4, 'oak_leaves'), cell(-8, 81, -3, 'oak_leaves'), cell(...log, 'oak_log')];
+  const action = async (name, { center, size }) => {
+    assert.equal(name, 'get_blocks');
+    assert.deepEqual(center, floor);
+    return { cells: size[0] === 1 ? cells.slice(0, 1) : cells };
+  };
+  const cut = (pos, block = 'minecraft:oak_log') => cutDetachesPerch(action, player, pos, block);
+  assert.equal(await cut(log), true);
+  assert.equal(await cut([-8, 82, -3], 'minecraft:oak_leaves'), true);
+  assert.equal(await cut([-8, 82, -4], 'minecraft:oak_leaves'), false, 'other path reaches the trunk');
+  assert.equal(await cut(floor, 'minecraft:oak_leaves'), false, 'intentional step down');
+  cells.push(cell(-8, 80, -3, 'jungle_log'));
+  assert.equal(await cut(log), false, 'the other trunk still supports this perch');
+  cells.splice(-1);
+  cells.splice(5, 1);
+  assert.equal(await cut([-8, 82, -3], 'minecraft:oak_leaves'), false, 'this cut did not detach it');
+  assert.equal(await cutDetachesPerch(assert.fail, player, log, 'minecraft:dirt'), false);
+});
+
+test('V41YWM: clear a step over the leaf holding this branch to the trunk', async () => {
+  const { exitObstruction } = await import('./expedition-navigation.mjs');
+  const start = [3, 88, -3];
+  const leaves = [[3, 87, -3], [3, 87, -4], [3, 88, -4], [3, 89, -4], [3, 90, -4], [3, 90, -3]];
+  let cells = [...leaves.map(pos => cell(...pos, 'jungle_leaves')), cell(3, 88, -5, 'jungle_log')];
+  for (const cut of [[3, 90, -3], [3, 89, -4], [3, 90, -4]]) {
+    assert.deepEqual(exitObstruction(cells, start), cut);
+    cells = cells.filter(({ x, y, z }) => String([x, y, z]) !== String(cut));
+  }
+  assert.equal(exitObstruction(cells, start), null, 'the step is open and still attached');
+  cells.push(cell(2, 87, -3, 'jungle_log'));
+  assert.deepEqual(exitObstruction(cells, start), [3, 88, -4], 'another trunk supports a level exit');
+});

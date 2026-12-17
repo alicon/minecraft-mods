@@ -1154,6 +1154,17 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
 const WEB_CUTTERS = ['minecraft:shears', 'minecraft:netherite_sword', 'minecraft:diamond_sword', 'minecraft:iron_sword',
   'minecraft:stone_sword', 'minecraft:golden_sword', 'minecraft:wooden_sword'];
 
+export async function cutDetachesPerch(action, player, pos, block) {
+  if (!player?.onGround || !player.position || !/_(?:log|wood|leaves)$/.test(block)) return false;
+  const [x, y, z] = feet(player);
+  const center = [x, y - 1, z];
+  if (String(pos) === String(center)) return false;
+  const floor = await action('get_blocks', { center, size: [1, 1, 1], format: 'json' });
+  if (!floor?.cells?.[0]?.b.endsWith('_leaves')) return false;
+  const crown = await action('get_blocks', { center, size: [13, 13, 13], format: 'json' });
+  return Boolean(crown?.cells && !crown.stats?.unloadedChunks && isolatesLeaf(crown.cells, center, pos));
+}
+
 // ocnE34: cut bamboo with a sword. With dirt or a stick in hand six swings timed out, and a creeper walked from 16
 // blocks to 8 meanwhile, while the sword sat in the hotbar. A sword takes a stalk in one swing.
 export async function breakWithBambooCutter(action, block, swing) {
