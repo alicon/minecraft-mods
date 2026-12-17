@@ -95,6 +95,20 @@ headline and promotion decision.
 Use `--k 1` to verify a rung on the first frozen start. A full run can reuse that
 trial by passing its attempt JSON to `--resume`.
 
+### Linux worker updates
+
+On Linux workers with needrestart, install the trial rule once from this directory.
+
+```sh
+sudo install -m 0644 needrestart-mushroom-trials.conf /etc/needrestart/conf.d/mushroom-trials.conf
+```
+
+Each transient `mushroom-qa-linux-<24 hex digits>.service` owns one disposable
+world. The rule defers automatic service restarts until that job exits naturally.
+Restarting mid-trial loses the score and a second launch cannot reuse its work
+directory. Package updates continue, and the next job loads the new libraries.
+The supervisor can still stop a timed-out game.
+
 ### Prepared promotion route
 
 The prepared route follows the 20 milestones in Multiverse's `quests.py`,
