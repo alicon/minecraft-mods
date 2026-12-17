@@ -1706,7 +1706,10 @@ export function mountedThreatTarget(candidate, entities = []) {
   return null;
 }
 
-async function engageMountedThreat(action, player, target) {
+const CLOSE_ARCHER_RANGE = 6;
+
+async function engageCloseThreat(action, player, target, { archer = false } = {}) {
+  const range = archer ? CLOSE_ARCHER_RANGE : 12;
   if (player.health < 7) return false;
   const inventory = await action('get_inventory');
   const sword = SWORDS.map(id => inventory?.slots?.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
@@ -1722,9 +1725,11 @@ async function engageMountedThreat(action, player, target) {
   for (let beat = 0; beat < 6; beat++) {
     const view = await action('get_entities', { radius: 14, max: 96 });
     const live = view?.entities?.find(entity => entity.id === target.id && (entity.health ?? 1) > 0);
-    if (!live || (live.distance ?? Infinity) > 12) return true;
+    if (!live || (live.distance ?? Infinity) > range) return true;
     const current = await action('observe');
     if (!current?.inWorld || current.dead || current.inWater || current.health < 7) return true;
+    if (archer && (current.health <= 14 || current.threats?.length !== 1
+        || current.threats[0].id !== target.id || !current.threats[0].lineOfSight)) return true;
     shield = shield || current.offhand?.id === SHIELD;
     await action('look', { entityId: live.id });
     const gap = Number.isFinite(live.distance)
@@ -1733,7 +1738,8 @@ async function engageMountedThreat(action, player, target) {
         ? Math.hypot(live.pos[0] - current.position.x, live.pos[1] - current.position.y, live.pos[2] - current.position.z)
         : Infinity;
     if (gap > 3.6) {
-      if (shield && gap <= 9) {
+      // Riders charge into reach. A bow user can keep shooting from the same spot.
+      if (!archer && shield && gap <= 9) {
         await action('use_item', { ticks: 10 });
       } else {
         await action('go_to', { entityId: live.id, stopDistance: 2.6, maxTicks: 14 });
@@ -1855,7 +1861,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     break;
   }
   if (!danger) return false;
-  if (mountedTarget && await engageMountedThreat(action, player, mountedTarget)) return true;
+  if (mountedTarget && await engageCloseThreat(action, player, mountedTarget)) return true;
+  // X86xDp: running from a lone skeleton at close range led it sixty blocks away from Mushroom.
+  if (!wounded && player.onGround && !player.inWater && hazards.length === 1 && threats.length === 1
+      && ARCHER.test(danger.type) && threats[0].lineOfSight && danger.distance <= CLOSE_ARCHER_RANGE
+      && await engageCloseThreat(action, player, danger, { archer: true })) return true;
   // xmmjU1: running from the nearest zombie also counts as fleeing every archer with a clear shot.
   if (wounded) {
     const fled = fledArchers.get(visited) ?? new Set();
