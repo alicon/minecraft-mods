@@ -227,6 +227,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
       && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= top + 3);
   };
+  // fOqBUe: when a planted sapling becomes a log, the previous tree search is stale.
+  for (const { x, y, z, b } of area.cells) {
+    if (!naturalLog.test(b)) continue;
+    const site = String([x, y, z]);
+    if (tried.delete(`planted:${site}`)) {
+      tried.delete(site);
+      tried.delete('no-tree');
+    }
+  }
   // ls4shL: mushrooms on an unbroken row of logs identify a fallen trunk without a crown.
   const fallenTrunk = ({ x, y, z, b }) => naturalLog.test(b) && !tried.has(String([x, y, z]))
     && area.cells.some(cap => {
@@ -505,8 +514,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
           if (cleared?.broken) tried.delete(String([cover.x, cover.y, cover.z]));
           return cleared;
         }
-        tried.add(String([soil.x, soil.y + 1, soil.z]));
+        const tile = String([soil.x, soil.y + 1, soil.z]);
+        tried.add(tile);
         const job = sapling && await plantSapling(action, soil, sapling, due);
+        if (job?.planted) tried.add(`planted:${tile}`);
         // 0bstBl: a failed placement rules out this site only. Try different soil next pulse.
         if (job) return job;
         tried.add('sapling');
