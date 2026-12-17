@@ -22926,6 +22926,14 @@ test('0SlJb3: walk to flat ground when no surveyed spot on a mountain face takes
   assert.ok(result[0] >= 318, `bed placed on the shelf, got ${result}`);
 });
 
+test('a failed climb over the pit floor stays rejected one step away (GS11z5)', async () => {
+  const { timberScoutingRecovery } = await import('./expedition-home.mjs');
+  const trail = [[0, 117, -1], [-1, 117, -1], [-1, 117, 0], [-1, 117, 0],
+    [-1, 117, 1], [0, 117, 1], [-1, 117, 1], [-1, 117, 1]];
+  assert.deepEqual(timberScoutingRecovery(trail, undefined, 12)?.anchor, [-1, 127, 1]);
+  assert.equal(timberScoutingRecovery(trail, undefined, 12, new Set(['-1,127,0'])), null);
+});
+
 test('a scout pacing two cave tiles with no timber digs up toward the sky (56IV7p)', async () => {
   const { timberScoutingRecovery } = await import('./expedition-home.mjs');
   const a = [-4, 30, 2];
