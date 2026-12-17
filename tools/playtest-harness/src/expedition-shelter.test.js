@@ -434,6 +434,39 @@ test('a camp uses the complete bed after the placement reply reports failure', a
   assert.deepEqual(await placeBeside(action, item), foot);
 });
 
+test('WzSNzE: clear the leaves blocking the carried bed and retry on the same support', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const stack = { id: 'minecraft:red_bed', slot: 4, count: 1 };
+  const cover = [0, 77, 4];
+  const terrain = [4, 5, 6].map(z => cell(0, 76, z, 'spruce_leaves'));
+  terrain.push(cell(...cover, 'spruce_leaves'));
+  let clicks = 0;
+  const action = async (name, args, options) => {
+    switch (name) {
+      case 'observe': return { position: { x: 0.597, y: 76, z: 2.403 }, onGround: true };
+      case 'get_inventory': return { slots: [stack] };
+      case 'select_slot': return { mainHand: stack };
+      case 'look': return {};
+      case 'get_blocks': return { cells: [...terrain] };
+      case 'get_entities': return { entities: [] };
+      case 'break_block':
+        assert.deepEqual(args.pos, cover);
+        terrain.pop();
+        return { broken: true };
+      case 'interact_block':
+        assert.deepEqual(args, { pos: [0, 76, 5], face: 'up' });
+        assert.deepEqual(options, { allowPillar: false });
+        clicks++;
+        if (terrain.length === 4) return { status: 'blocked', blockedAt: cover };
+        terrain.push(cell(0, 77, 5, 'red_bed'), cell(0, 77, 6, 'red_bed'));
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, stack.id, { required: false }), [0, 77, 5]);
+  assert.equal(clicks, 2);
+});
+
 test('j3mi6r: click the supported bed footprint instead of the adjacent trunk', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const item = 'minecraft:black_bed';
