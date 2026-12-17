@@ -452,8 +452,10 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       const meal = PREPARED_PLAYER_FOOD.find(item => inventory.slots.some(stack => stack.id === item));
       if (meal && await eatExpeditionMeal(action, player, meal, 60)) continue;
     }
-    if (player.gameTime < refugeUntil && !sheltered) {
-      const pursuer = player.threats?.find(threat => threat.id === endermanAttacker && threat.distance < 3.5);
+    if (player.gameTime < refugeUntil) {
+      // lpQ1S1: water is no refuge from a visible attacker still in melee range.
+      const pursuer = player.threats?.find(threat => threat.id === endermanAttacker
+        && (sheltered ? player.inWater && threat.distance < 3 && threat.lineOfSight === true : threat.distance < 3.5));
       if (pursuer) {
         const stock = await action('get_inventory');
         const weapon = END_MELEE_TOOLS.find(id => stock?.slots?.some(stack => stack.id === id));

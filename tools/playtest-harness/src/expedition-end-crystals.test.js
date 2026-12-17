@@ -1082,12 +1082,15 @@ test('an attacking Enderman triggers sword defense when water refuge fails',
 test('an attacking Enderman triggers pickaxe defense when water refuge fails',
   () => checkEndermanDefense('minecraft:diamond_pickaxe'));
 
-async function checkEndermanDefense(weaponId) {
+test('lpQ1S1: defend against the Enderman still hitting through shallow water',
+  () => checkEndermanDefense('minecraft:diamond_pickaxe', true));
+
+async function checkEndermanDefense(weaponId, inWater = false) {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const struck = new Error('Defended against pursuing Enderman');
   const dog = { uuid: 'original', health: 12, pos: [0, 60, 20] };
   const crystal = { uuid: 'c1', pos: [24, 80, 0] };
-  const enderman = { id: 77, type: 'minecraft:enderman', distance: 2.4, pos: [2.4, 60, 0.5] };
+  const enderman = { id: 71, type: 'minecraft:enderman', distance: 2.3, lineOfSight: true, pos: [2.4, 60, 0.5] };
   const weapon = { slot: 0, id: weaponId, count: 1 };
   const food = { slot: 1, id: 'minecraft:cooked_beef', count: 15 };
   const bow = { slot: 2, id: 'minecraft:bow', count: 1 };
@@ -1098,11 +1101,10 @@ async function checkEndermanDefense(weaponId) {
   const action = async (name, args) => {
     if (name === 'set_reflexes') return { interruptOnDamage: false };
     if (name === 'observe') {
-      obsCount++;
-      // First observe (health 20) sets lastHealth; second observe (health 17) triggers endermanThatHit.
+      assert.ok(++obsCount < 10, 'Still waiting in reach of the attacker');
       return {
         inWorld: true, dimension: 'minecraft:the_end', onGround: true,
-        health: obsCount === 1 ? 20 : 17, food: 20, attackStrength: windUp-- > 0 ? 0.5 : 1, gameTime: obsCount * 20,
+        inWater, health: obsCount === 1 ? 20 : 15.330002, food: 20, attackStrength: windUp-- > 0 ? 0.5 : 1, gameTime: obsCount * 20,
         position: { x: 0.5, y: 60, z: 0.5 }, mainHand: hand,
         threats: obsCount === 1 ? [] : [enderman],
         crosshair: { type: 'entity', id: enderman.id },
