@@ -68,9 +68,9 @@ export async function regroupOnPier(action, dry, uuid, wait = setTimeout) {
   if (!(dog?.health > 0) || dog.tameable?.ownedByPlayer === false) return false;
   // 3BU0js: finish a swim together, even when the player reaches the pier first.
   const near = 4;
-  if (dog.distance <= near) return true;
-  await showCompanionRecallFood(action);
-  return cameAlong(action, dog.uuid, { near, wait });
+  if (dog.distance > near) await showCompanionRecallFood(action);
+  // sw2aAK: a single stroke past the pier can put a swimmer briefly within reach.
+  return cameAlong(action, dog.uuid, { near, confirmations: 2, wait });
 }
 
 export async function runDeepDive(action, report, narrate, mark) {
