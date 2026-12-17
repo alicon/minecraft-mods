@@ -5955,7 +5955,7 @@ export async function adoptAtNight(action, camp, craft,
           const canReplaceTable = count(stock, 'minecraft:crafting_table')
             && carriedWoodInPlanks(stock) >= 4 + 4 + (upgrade === 'minecraft:wooden_axe' ? 3 : 0);
           if (upgrade && !kitPending
-              && await openNearbyExpeditionTable(action, { spareTableCamp: canReplaceTable ? camp : undefined })) {
+              && await openNearbyExpeditionTable(action, { fieldCamp: door ? undefined : camp, spareTableCamp: canReplaceTable ? camp : undefined })) {
             idleJobs.delete('quarry-kit');
             try {
               await craftCampTool(action, craft, upgrade);
@@ -6989,7 +6989,7 @@ async function reenterQuarry(action, stairs, landing) {
   return retraced;
 }
 
-export async function openNearbyExpeditionTable(action, { tryShelterExit = false, spareTableCamp } = {}) {
+export async function openNearbyExpeditionTable(action, { tryShelterExit = false, fieldCamp, spareTableCamp } = {}) {
   const player = await action('observe');
   // aafRM8: a table four blocks away can still be within reach across camp.
   const area = await action('get_blocks', { center: feet(player), size: [9, 5, 9], format: 'json' });
@@ -7004,6 +7004,13 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
     if (!tryShelterExit || area.stats?.unloadedChunks || !safeCompanionWait(player) || !(player.timeOfDay < 11_000)) continue;
     const exit = shelterExitBeside(area.cells, feet(player), pos);
     if (exit && await leaveShelter(action, exit) && await open(pos)) return pos;
+  }
+  // cBVwQt: walk to the known field workbench when a ready upgrade is out of reach.
+  if (fieldCamp?.table && blockReachDistance(player.position, fieldCamp.table) > BLOCK_REACH) {
+    const { bed, table } = fieldCamp;
+    const leash = BED_REACH + 2;
+    if (Math.hypot(table[0] - bed[0], table[2] - bed[2]) <= leash
+        && await reachQuarryWorkbench(action, bed, table, leash) && await open(table)) return table;
   }
   // 6vduwB: set down a replaceable travel table when camp has room but no usable bench.
   if (spareTableCamp && area?.cells && nearbyBuildingSpots(area.cells, player.position, false, true).length) {
