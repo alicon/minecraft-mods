@@ -958,3 +958,34 @@ test('HirNWY: a sheltered bed seen 30 blocks up stays the destination when no dr
   assert.equal(reports.at(-1), 'I can see a bed. Making a way up to the house.');
   assert.ok(target[0] > -20, `walks toward the house, not ${target}`);
 });
+
+test('x8urJE: try the village again from fresh ground around a ravine', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let x = 80;
+  const retry = new Error('Fresh village approach');
+  const path = Array.from({ length: 32 }, (_, i) => cell(80 + i, 70, 254, 'grass_block'));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17, threats: [],
+        position: { x: x + 0.5, y: 71, z: 254.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_entities': {
+        if (args.type !== 'minecraft:villager') return { entities: [] };
+        const pos = x === 80 ? [32.5, 64, 312.01] : [52.49, 66, 317.14];
+        return { entities: [{ type: args.type, pos, distance: Math.hypot(x + 0.5 - pos[0], 71 - pos[1], 254.5 - pos[2]) }] };
+      }
+      case 'get_blocks': return { cells: x < 96 ? path : path.concat(
+        Array.from({ length: 11 }, (_, i) => cell(96, 70, 255 + i, 'grass_block'))) };
+      case 'go_to':
+        if (x === 96) {
+          assert.ok(args.pos[2] > 254, 'Turn toward the village at the dry fork');
+          throw retry;
+        }
+        x++;
+        return { arrived: true, position: [x + 0.5, 71, 254.5], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, async () => {}), error => error === retry);
+});
