@@ -222,10 +222,15 @@ export function woolColor(inventory) {
   return [...colors].find(color => count(inventory, `minecraft:${color}_wool`) >= 3);
 }
 
+// xES9fS: young livestock cannot drop meat, wool or leather. Older bridges omit age.
+export function canYieldDrops(entity) {
+  return !entity.baby;
+}
+
 // xntPl7: with 2 white wool carried, the nearest sheep was gray and left no bed to craft.
 // Hunt the color already carried most; take another sheep only when none is in reach.
 export function pickWoolSheep(inventory, sheep) {
-  const woolly = sheep.filter(entity => !entity.sheared);
+  const woolly = sheep.filter(entity => canYieldDrops(entity) && !entity.sheared);
   const carried = inventory.slots.map(({ id }) => WOOL.exec(id)?.[1]).filter(Boolean)
     .sort((a, b) => count(inventory, `minecraft:${b}_wool`) - count(inventory, `minecraft:${a}_wool`));
   for (const color of carried) {
@@ -552,7 +557,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   for (let hit = 0; hit < 12;) {
     if (canContinue && !await canContinue()) return false;
     const present = await findPrey();
-    if (!present) return false;
+    if (!present || !canYieldDrops(present)) return false;
     const livestock = animal.type === 'minecraft:sheep' || BACKUP_MEAT[animal.type];
     const before = livestock && present.pos ? await action('observe') : undefined;
     const lowerGround = before?.position && before.position.y - present.pos[1] > 1;
@@ -3309,6 +3314,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     const horizontalDistance = ([x, , z]) => Math.hypot(x - player.position.x, z - player.position.z);
     const canPursue = (entity, maxHeightDifference) => {
+      if (!canYieldDrops(entity)) return false;
       const heightGap = Math.abs(entity.pos[1] - player.position.y);
       // VFu9Yr: the hill can get steeper as we close in. Let the dry route
       // planner find a climb. Keep the drop limit for animals below a cliff.
@@ -3343,7 +3349,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (threats?.length === 0 && safeCompanionWait(player) && player.food > 8 && timeForWool(1)
           && count(inventory, 'minecraft:crafting_table') && carriedWoodInPlanks(inventory) >= 3) {
         const flock = (await reachableSheep())
-          .filter(e => e.color && !e.sheared && !e.baby && e.distance <= NEARBY_FLOCK_RANGE);
+          .filter(e => e.color && !e.sheared && e.distance <= NEARBY_FLOCK_RANGE);
         sheep = pickWoolSheep(inventory, flock.filter(({ color }) => {
           const missing = 3 - count(inventory, `minecraft:${color}_wool`);
           return timeForWool(missing) && flock.filter(e => e.color === color).length >= missing;
@@ -4428,7 +4434,7 @@ async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, ho
     if (stocked && !needsHouseWood) break;
     if (rawMeals < dogMeals) {
       const { entities } = await action('get_entities', { type: 'sheep', radius: 8, max: 12 });
-      const sheep = entities.find(entity => entity.distance <= 6 && !triedAnimals.has(entity.id)
+      const sheep = entities.find(entity => canYieldDrops(entity) && entity.distance <= 6 && !triedAnimals.has(entity.id)
         && Math.hypot(...entity.pos.map((coordinate, axis) => coordinate - bed[axis])) <= 8);
       if (sheep) {
         triedAnimals.add(sheep.id);
@@ -4823,7 +4829,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     && drops?.find(entity => entity.distance <= radius - 8 && Math.abs(heightGap(entity)) <= 8 && safeAround(entity.pos));
   let looseMeal = daylightMeal(mealDrops, 32);
   const reachableAnimal = entities => entities?.filter(entity =>
-    (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep') && heightGap(entity) >= -22 && heightGap(entity) <= 9
+    canYieldDrops(entity) && (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep')
+    && heightGap(entity) >= -22 && heightGap(entity) <= 9
     && inForageRange(entity)
     && safeAround(entity.pos) && !(attempts.hunts.get(entity.id) ?? []).some(position =>
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))

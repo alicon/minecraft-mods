@@ -15469,10 +15469,11 @@ test('foraging keeps the meal picked up on the final search attempt', async () =
   assert.equal(stocked, true);
 });
 
-test('a rabbit-only forage earns a meal for the original Mushroom', async () => {
+test('xES9fS: a rabbit-only forage passes a baby and earns a meal for the original Mushroom', async () => {
   const { dogMealCount, forageExpeditionMeal } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 10, distance: 2, pos: [0, 64, 2] };
   const rabbit = { id: 11, type: 'minecraft:rabbit', distance: 2, pos: [2.5, 64, 0.5] };
+  const baby = { ...rabbit, baby: true, id: 3559, distance: 1, pos: [1.5, 64, 0.5] };
   const drop = { id: 12, item: { id: 'minecraft:rabbit' }, pos: rabbit.pos };
   let hunted = false;
   let collected = false;
@@ -15485,9 +15486,10 @@ test('a rabbit-only forage earns a meal for the original Mushroom', async () => 
       case 'get_entities':
         if (args.type === 'mushroom_yorkie:mushroom_yorkie') return { entities: [dog] };
         if (args.type === 'item') return { entities: collected ? [] : [drop] };
-        return { entities: hunted ? [] : [rabbit] };
+        return { entities: hunted ? [baby] : [baby, rabbit] };
       case 'get_blocks': return { cells: Array.from({ length: 3 }, (_, index) => cell(index, 63, 0)) };
       case 'go_to':
+        assert.notEqual(args.entityId, baby.id);
         if (args.entityId === rabbit.id) return { arrived: true };
         assert.ok(args.pos);
         x = args.pos[0] + 0.5;

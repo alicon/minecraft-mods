@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, durableExpeditionSword, earnIronKit, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, hold, hunt, placeBeside,
+import { breakVisible, canYieldDrops, durableExpeditionSword, earnIronKit, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, hold, hunt, placeBeside,
   retreatFromNearbyMob, sleepNearby, stepOut } from './expedition-home.mjs';
 import { openExpeditionTable } from './expedition-gear.mjs';
 import { refillEndBucket } from './expedition-dragon-fight.mjs';
@@ -135,7 +135,7 @@ async function forageCombatKit(action, uuid, config, report) {
     }
     if (await pickUp(action, next === 'food' ? RAW_MEAT : [next])) continue;
     const view = await action('get_entities', { radius: round % 4 ? 32 : 64, max: 128 });
-    const animal = view?.entities.find(entity => (next === STRING ? entity.type === 'minecraft:spider'
+    const animal = view?.entities.find(entity => canYieldDrops(entity) && (next === STRING ? entity.type === 'minecraft:spider'
       : next === FEATHER ? entity.type === 'minecraft:chicken' : ANIMALS.has(entity.type))
         && (tried.get(entity.id) ?? -12) < round - 9 && Math.abs(entity.pos[1] - player.position.y) < 6);
     if (animal?.distance <= 6 && (next !== STRING || player.health >= 15)) {

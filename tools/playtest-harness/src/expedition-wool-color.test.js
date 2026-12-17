@@ -30,3 +30,11 @@ test('passes over a sheared sheep, which has no wool to give', async () => {
   const { pickWoolSheep } = await import('./expedition-home.mjs');
   assert.equal(pickWoolSheep(holding(), [{ ...flock[0], sheared: true }, flock[1]]).id, 2647);
 });
+
+test('a matching lamb cannot contribute to a bed', async () => {
+  const { pickWoolSheep } = await import('./expedition-home.mjs');
+  const lamb = { ...flock[1], baby: true };
+  const wool = holding(['white_wool', 2]);
+  assert.equal(pickWoolSheep(wool, [lamb]), undefined);
+  assert.equal(pickWoolSheep(wool, [lamb, flock[0], flock[2]]), flock[2]);
+});
