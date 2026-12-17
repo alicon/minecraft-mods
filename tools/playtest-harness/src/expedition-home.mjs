@@ -5632,6 +5632,8 @@ export async function adoptAtNight(action, camp, craft,
       leash: door ? 0 : BED_REACH + 2, lookOnly: Boolean(door),
       due: player.gameTime + Math.max(0, EARLIEST_NATIVE_BEDTIME - player.timeOfDay), tried: idleJobs,
     });
+    // TfWiGt: new supplies can make a previously unaffordable field kit craftable.
+    if ((job?.job === 'gather-wood' && job.broken) || job?.gathered > 0) idleJobs.delete('quarry-kit');
     if (job) continue;
     // The next observation still owns sleeping or reacting to Mushroom.
     await setTimeout(player.timeOfDay >= 23_460 || !dogs ? 500 : 4500);
