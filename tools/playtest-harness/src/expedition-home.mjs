@@ -3528,8 +3528,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const checkedDescent = here.health >= 8 && (downhillPursuit || beyondSurvey || stalls > 0 || revisiting);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
-    // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.
-    const avoid = !target && !lastSeen ? lastRetreat : undefined;
+    // 7jQkWy, wQXaBO: keep clear of the threat we just fled even when a target comes into view.
+    const avoid = lastRetreat;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.

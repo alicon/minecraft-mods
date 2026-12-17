@@ -24026,3 +24026,32 @@ test('4XczcT: cut a single grass lip over stone to get out on the way home', asy
   assert.ok(await swimToDryGround(action, player, false, [22, 67, 140]));
   assert.ok(landed);
 });
+
+test('wQXaBO: seeing sheep after a retreat does not send the scout back to the creeper', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const creeper = { id: 539, type: 'minecraft:creeper', pos: [44.71, 83, -179.19],
+    distance: 13.5, hostile: true, lineOfSight: false };
+  const sheep = { id: 145, type: 'minecraft:sheep', pos: [24.55, 89, -168.43], distance: 38.7, color: 'white' };
+  // Two paths from the 12:45:25.766 survey.
+  const cells = [82, 82, 82, 82, 83, 83, 83, 83, 84, 84, 84].map((y, i) => cell(50, y, -197 + i));
+  cells.push(...[82, 83, 83, 83, 83, 84, 84, 84, 84, 83].map((y, i) => cell(51 + i, y, -197)));
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: walks.length === 2 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 19,
+      position: walks.length ? { x: 50.5, y: 83, z: -196.5 } : { x: 50.5, y: 84, z: -191.5 },
+      threats: walks.length ? [] : [creeper] };
+    if (name === 'get_entities') return { entities: args.type === creeper.type ? [creeper] : args.type === 'sheep' ? [sheep] : [] };
+    if (name === 'get_blocks') return { cells: walks.length ? cells : cells.slice(0, 6) };
+    if (['set_reflexes', 'look', 'scan_blocks'].includes(name)) return {};
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      return { arrived: true, position: [x + 0.5, y, z + 0.5] };
+    }
+    assert.fail(name);
+  };
+  await gatherWool(action, () => assert.fail('Walkable slope'));
+  assert.deepEqual(walks[0], [50, 83, -197]);
+  assert.equal(walks[1][2], -197, 'Take the side path away from the creeper');
+});
