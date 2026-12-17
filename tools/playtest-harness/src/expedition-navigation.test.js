@@ -638,6 +638,45 @@ test('a wool scout can step down from a mossy cobblestone boulder (82GIBh)', asy
     undefined, undefined, [landing]), landing);
 });
 
+test('a boxed-in scout clears one cactus only when that opens a safe walk (GQHykP)', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, position: { x: 0.5, y: 65, z: 0.5 } };
+  const cells = [cell(1, 65, 1, 'cactus'), cell(1, 66, 1, 'cactus'), cell(-1, 65, -1, 'cactus')];
+  const cleared = [], walks = [];
+  let aim;
+  const action = async (name, args) => {
+    if (name === 'look') { aim = args.at; return; }
+    if (name === 'observe') return { ...player, crosshair: { pos: aim, block: 'minecraft:cactus' } };
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, aim);
+      cleared.push(aim);
+      return { broken: true };
+    }
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  const scout = () => stepOut(action, player, [], undefined, 'timber', new Set(), undefined, undefined, 90,
+    { volume: { cells } });
+  cells.push(cell(0, 64, 0, 'sand'));
+  assert.equal(await scout(), false);
+  assert.deepEqual(cleared, []);
+  for (let x = -4; x <= 4; x++) {
+    for (let z = -4; z <= 4; z++) if (x || z) cells.push(cell(x, 64, z, 'sand'));
+  }
+  assert.ok(await scout());
+  assert.equal(cleared.length, 1);
+  const [x, y, z] = cleared[0];
+  assert.ok(y === 65 && ((x === 1 && z === 1) || (x === -1 && z === -1)));
+  assert.equal(walks.length, 0);
+  for (let i = cells.length - 1; i >= 0; i--) {
+    if (cells[i].x === x && cells[i].z === z && cells[i].y >= y) cells.splice(i, 1);
+  }
+  await scout();
+  assert.equal(walks.length, 1);
+  assert.equal(cleared.length, 1);
+});
+
 test('a desert scout leaves clearance at the cactus beside its turn', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [90, 73, -30];
