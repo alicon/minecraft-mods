@@ -634,6 +634,8 @@ test('62lYp2: clear the feeding line before sleep even when adoption needs no su
 test('3K7scS, 9Sy2NK, ZWYyz8: eat below the regeneration threshold at camp and keep Mushroom’s last meal', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   for (const { startFood, portions, raw, tick, eat, id = 'minecraft:cooked_mutton', gain = 6 } of [
+    { startFood: 5, portions: 3, raw: 0, tick: 3192, eat: true, id: 'minecraft:apple', gain: 4 },
+    { startFood: 5, portions: 1, raw: 0, tick: 3192, eat: false, id: 'minecraft:apple' },
     { startFood: 14, portions: 3, raw: 1, tick: 5353, eat: true, id: 'minecraft:bread', gain: 5 },
     { startFood: 14, portions: 1, raw: 0, tick: 5353, eat: false, id: 'minecraft:bread' },
     { startFood: 14, portions: 2, raw: 0, tick: 5353, eat: false, id: 'minecraft:chicken' },
