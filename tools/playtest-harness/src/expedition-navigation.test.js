@@ -23889,6 +23889,25 @@ test('quarry exit follows stairs after arriving under the landing (unzkYP)', asy
   assert.deepEqual(moves, [exit, ...route]);
 });
 
+test('SZRKQR: recognize a completed step between two soul sand blocks', async () => {
+  const { routeFeet, stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 18, position: { x: 21.30, y: 44.875, z: -1.60 } };
+  const landing = [21, 45, -3];
+  const volume = { cells: [cell(21, 44, -2, 'soul_sand'), cell(21, 44, -3, 'soul_sand')] };
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landing);
+      return { arrived: true, position: [21.45, 46.05, -2.28] };
+    }
+    assert.equal(name, 'observe');
+    return { ...player, position: { x: 21.48, y: 44.875, z: -2.62 } };
+  };
+  assert.equal(await stepOut(action, player, [], undefined, undefined, undefined, undefined, undefined, 90,
+    { volume, exactTargets: [landing] }), true);
+  assert.deepEqual(routeFeet(player, volume), [21, 45, -2]);
+  assert.deepEqual(routeFeet(player, { cells: [cell(21, 44, -2, 'stone')] }), [21, 44, -2]);
+});
+
 test('ysGHCm: finish the surveyed drop onto a village path while scouting for stone', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: 17.5, y: 76, z: -17.5 } };
