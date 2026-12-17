@@ -158,8 +158,8 @@ export function isBedtime(player) {
 }
 
 export async function lookAlongWalk(action, player) {
-  const watchGround = player?.dimension === 'minecraft:the_end' || player?.threats?.some(threat =>
-    threat.type === 'minecraft:enderman' && threat.distance <= 18);
+  const watchGround = ['minecraft:the_end', 'minecraft:the_nether'].includes(player?.dimension)
+    || player?.threats?.some(threat => threat.type === 'minecraft:enderman' && threat.distance <= 18);
   const endermen = !watchGround && isBedtime(player)
     ? await action('get_entities', { type: 'enderman', radius: 18, max: 8 })
     : null;
