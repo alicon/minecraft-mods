@@ -1857,6 +1857,18 @@ test('a water exit follows the surface around a cliff to a dry supporting block'
   assert.deepEqual(waterExitWaypoint(basin.slice(0, -1), [0, 59, 0], 65), { surface: 62, waypoint: null });
 });
 
+test('a trapped swimmer follows rising water out of a hollow (7avQtN)', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const hollow = [cell(-240, 66, 143, 'water'), cell(-240, 66, 142, 'water'), cell(-240, 67, 142, 'water'),
+    cell(-239, 67, 142, 'water'), cell(-239, 68, 142, 'water')];
+  const plan = (cells, options) => waterExitWaypoint(cells, [-240, 66, 143], 72, options).waypoint;
+  assert.equal(plan([...hollow, cell(-240, 68, 142, 'oak_leaves')]), null);
+  assert.deepEqual(plan(hollow), [-240, 142]);
+  assert.deepEqual(waterExitWaypoint(hollow, [-240, 67, 142], 73).waypoint, [-239, 142]);
+  assert.equal(plan(hollow, { skipEdge: () => true }), null);
+  assert.deepEqual(plan([...hollow, cell(-241, 66, 143, 'stone')]), [-241, 143]);
+});
+
 test('a scout skips a swim back to the bank it can walk along (utLUeg)', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const entry = [134, 63, 16];

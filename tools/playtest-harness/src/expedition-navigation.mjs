@@ -152,6 +152,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   let escape;
   const directedBanks = [];
   let isolatedBank;
+  let upstream;
   for (const { tile: [px, pz], path } of queue) {
     for (const [dx, dz] of CARDINAL) {
       const tx = px + dx;
@@ -206,6 +207,12 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
+      // 7avQtN: if no level bank is reachable, swim up an open water step out of the hollow.
+      if (!path.length && !fromShore && !acceptBank && !retreat && surface + 3 <= ceiling
+          && isWaterColumnBlock(support) && isWaterColumnBlock(at(tx, surface + 1, tz))
+          && gap(at(tx, surface + 2, tz)) && gap(at(tx, surface + 3, tz))) {
+        upstream ??= [tx, tz];
+      }
       if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) {
         queue.push({ tile: [tx, tz], path: next });
         if (retreat && !path.length && distanceToMob > best) {
@@ -226,7 +233,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
     const exit = (fromShore && walkable(3)) || walkable(0);
     return exit ? { surface, waypoint: exit.waypoint, bank: exit.landing } : { surface, waypoint: null };
   }
-  return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
+  return { surface, waypoint: requireContinuation ? null : isolatedBank ?? upstream ?? null };
 }
 
 // bYGnM8: the scout paced seven dry tiles of a river terrace for 96 seconds, with shallow water on the way off.
