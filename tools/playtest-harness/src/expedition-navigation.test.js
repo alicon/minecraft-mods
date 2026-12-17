@@ -2022,6 +2022,26 @@ test('a trapped swimmer follows rising water out of a hollow (7avQtN)', async ()
   assert.deepEqual(plan([...hollow, cell(-241, 66, 143, 'stone')]), [-241, 143]);
 });
 
+test('exploration skips a swim around a walkable sandbar (1R6tIr)', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const entry = [-329, 63, 228];
+  const bank = [-346, 63, 236];
+  const row = (z, block) => Array.from({ length: 18 }, (_, i) => cell(-329 - i, 62, z, block));
+  const sand = row(228, 'sand');
+  const cells = [
+    ...sand, ...row(227, 'water'),
+    ...[237, 238, 239].map(z => cell(-346, 62, z, 'sand')),
+    ...Array.from({ length: 8 }, (_, i) => cell(-346, 62, 229 + i, 'sand')),
+    ...Array.from({ length: 9 }, (_, i) => cell(-347, 62, 227 + i, 'water')),
+    cell(-347, 62, 236, 'water'),
+  ];
+  const plan = terrain => waterExitWaypoint(terrain, entry, 69, {
+    fromShore: true, acceptBank: tile => String(tile) === String(bank),
+  });
+  assert.equal(plan(cells).waypoint, null);
+  assert.deepEqual(plan(cells.filter(block => block !== sand[8])).bank, bank);
+});
+
 test('a scout skips a swim back to the bank it can walk along (utLUeg)', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const entry = [134, 63, 16];
