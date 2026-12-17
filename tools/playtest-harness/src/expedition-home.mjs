@@ -5667,6 +5667,10 @@ export async function adoptAtNight(action, camp, craft,
         // because no surveyed walk led out. Pacing is the cue to do what a player does: dig and pillar toward the bed.
         if (scoutingDetour(bedApproach)) {
           bedApproach.length = 0;
+          // DJmjsE: when circling on an island on the way home, wade to open ground before digging.
+          const shore = await action('get_blocks', { center: feet(player), size: [23, 15, 23], format: 'json' });
+          if (shore?.cells && !shore.stats?.unloadedChunks
+              && await wadeOut(action, player, shore.cells, feet, []) !== undefined) continue;
           const target = [bed[0] + 0.5, bed[1], bed[2] + 0.5];
           const reached = await tunnelTowardCompanion(action, async () => {
             const at = (await action('observe'))?.position;

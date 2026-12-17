@@ -363,3 +363,33 @@ test('u6Xa5P: walk back to the field bed past a distant daylight spider', async 
   action.idlePulse = () => assert.fail('waited outside camp');
   await assert.rejects(adoptAtNight(action, camp, undefined, { sleepStarted: true }), error => error === walking);
 });
+
+test('DJmjsE: wade off a small island after circling on the way back to bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const cells = Array.from({ length: 13 }, (_, i) =>
+    ({ x: i - 8, y: 99, z: -34, b: 'minecraft:grass_block' }));
+  cells.push({ x: 1, y: 100, z: -34, b: 'minecraft:water' });
+  const lap = [2, 3, 4, 3, 2, 3, 4, 3];
+  let walks = 0;
+  const crossing = new Error('crossing');
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, raining: false, air: 300, timeOfDay: 4042,
+      position: { x: lap[walks] + 0.5, y: 100, z: -33.5 } };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.ok(++walks < lap.length, 'started another lap');
+      return { arrived: true, position: [lap[walks] + 0.5, 100, -33.5] };
+    }
+    if (name === 'move') {
+      assert.equal(args.yaw, 90);
+      assert.ok(args.forward);
+      throw crossing;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(adoptAtNight(action, { bed: [-3, 105, -21] }, undefined, { sleepStarted: true }),
+    error => error === crossing);
+});
