@@ -578,6 +578,33 @@ test('a starter scout takes a reachable plank before stepping down beside it (aP
   assert.deepEqual(actions, [plank, 'plank-drop']);
 });
 
+test('8pbUtq: salvage a beam over a rail before walking away', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const plank = [132, 90, 203];
+  const player = {
+    inWorld: true, onGround: true, health: 20,
+    position: { x: 131.502, y: 88, z: 202.408 },
+    threats: [{ type: 'minecraft:creeper', distance: 12.2, lineOfSight: false }],
+  };
+  const volume = { cells: [
+    cell(131, 87, 202, 'terracotta'), cell(132, 87, 203, 'terracotta'),
+    cell(132, 88, 203, 'rail'), cell(...plank, 'dark_oak_planks'),
+  ] };
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: plank, block: 'minecraft:dark_oak_planks' } };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'break_block') {
+      cuts.push(args.pos);
+      return { broken: true };
+    }
+  };
+  await stepOut(action, player, [], [131, 79, 223], 'surface',
+    undefined, undefined, undefined, 90, { volume, salvagePlanks: true });
+  assert.deepEqual(cuts, [plank]);
+});
+
 test('rO2mL4: take the longer bank over a steeper dead end when both lead downhill', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [33, 98, 74];
