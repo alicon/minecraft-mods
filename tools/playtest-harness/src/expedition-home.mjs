@@ -4377,7 +4377,8 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
       }
     }
     if (inPlace) {
-      if (!dog || dog.distance > 8) return false;
+      // GPbxiS: give a visible dog time to turn back toward the food.
+      if (!dog) return false;
       if (attempt + 1 < attempts) await setTimeout(350);
       continue;
     }
