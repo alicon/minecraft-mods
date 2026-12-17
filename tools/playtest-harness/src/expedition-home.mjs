@@ -11,7 +11,7 @@ import { doIdleWork, safeIdleWork } from './expedition-idle-work.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots,
   dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -1485,17 +1485,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!exactTargets && (!pos || repeated || repeatsDeadEnd || openExit)) {
     let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined,
       openExit ? { toward: destination, rejectedSteps } : undefined);
-    // gDp1bm: walk across level leaves. Cutting them can disconnect our own footing from the tree.
-    if (obstruction?.[1] === y - 1) {
-      const leafAt = (tx, tz) => volume.cells.some(cell => cell.x === tx && cell.y === y - 1 && cell.z === tz
-        && cell.b.endsWith('_leaves'));
-      if (leafAt(x, z) && leafAt(obstruction[0], obstruction[2])) {
-        const across = [obstruction[0], y, obstruction[2]];
-        if (!pos && !volume.stats?.unloadedChunks) {
-          pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, avoid, [across], footing);
-        }
-        obstruction = undefined;
+    // gDp1bm: cross the leaf supporting our perch instead of cutting it away.
+    if (obstruction?.[1] === y - 1 && isolatesLeaf(volume.cells, [x, y - 1, z], obstruction)) {
+      const across = [obstruction[0], y, obstruction[2]];
+      if (!pos && !volume.stats?.unloadedChunks) {
+        pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, avoid, [across], footing);
       }
+      obstruction = undefined;
     }
     // GQHykP: cut a cactus at the base only if losing that column opens a safe walk.
     if (!pos && !obstruction && player.onGround && !player.inWater && !player.onFire && !volume.stats?.unloadedChunks) {

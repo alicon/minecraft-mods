@@ -2952,6 +2952,15 @@ test('iySSqQ: descend a stalk one verified bamboo segment at a time', async () =
   assert.equal(canopyLanding([cell(-48, 70, -16, 'lava'), bamboo[2]], start, 20), null);
 });
 
+test('kzZJ0B: keep the leaf above a dangling landing until it has another connection to the tree', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const start = [-190, 84, 547];
+  const perch = [cell(-190, 83, 547, 'mangrove_leaves'), cell(-190, 82, 547, 'mangrove_leaves'),
+    cell(-190, 81, 547, 'mangrove_propagule'), cell(-190, 82, 548, 'vine')];
+  assert.equal(canopyLanding(perch, start, 20), null);
+  assert.deepEqual(canopyLanding([...perch, cell(-191, 82, 547, 'mangrove_log')], start, 20), [-190, 83, 547]);
+});
+
 test('gDp1bm: walk onto the leaves holding up the perch instead of cutting them away', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: -190.7, y: 83, z: 548.5 } };
