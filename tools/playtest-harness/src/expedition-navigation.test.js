@@ -2633,6 +2633,24 @@ test('a wool scout can finish a swim when surface bobs take extra observations',
   assert.equal(strokes, 26);
 });
 
+test('EDkJOq: finish stepping onto a dry lip even when there is no walk from it toward the bed', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const edge = { inWorld: true, onGround: true, inWater: false, air: 300, health: 20,
+    position: { x: 92.9338, y: 63, z: 105.4936 } };
+  const cells = [cell(92, 62, 105, 'water'), cell(93, 62, 105, 'stone')];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: args.size[0] === 1 ? cells.filter(c => c.x === args.center[0]) : cells };
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'observe') return { ...edge, position: { x: 93.5, y: 63, z: 105.5 } };
+    assert.fail(name);
+  };
+  assert.ok(await swimToDryGround(action, edge, false, [96, 66, 118]));
+  assert.equal(moves.length, 1);
+  assert.equal(moves[0].jump, false);
+  assert.ok(moves[0].forward && moves[0].ticks <= 4 && Math.abs(moves[0].yaw + 90) < 1);
+});
+
 test('7ZYvLv: step back onto the bank without walking through it into water', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const terrain = [cell(35, 62, 20, 'seagrass'), cell(35, 62, 21, 'water'),
