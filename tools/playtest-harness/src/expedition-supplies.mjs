@@ -48,7 +48,7 @@ import { blazePowderCount, craftBlazePowder, earnBlazeRods, scoutNetherFortress 
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
 import { runNativeReachProbe } from './expedition-target-reach-probe.mjs';
-import { bridgeActionObservation, feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
+import { checkStepArrival, bridgeActionObservation, feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom, openEndPortal } from './expedition-end-entry.mjs';
@@ -683,20 +683,7 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
     longSwing.add(String(args.pos));
     return sendPlayerAction(name, { ...args, maxTicks: 200 });
   }
-  // A precise step that "arrives" standing a whole block above its target did not arrive (CSrf5p: a step down onto
-  // (1488,10,-365) kept landing on top of it at y 11, reported arrived, and the route stepped back and forth for three
-  // minutes without ever counting itself trapped). Report it as blocked so recovery digs or goes around.
-  // Passing runs land a block high now and then; only the third landing on top of the same target counts.
-  const at = observation?.position;
-  if (name === 'go_to' && !result.isError && observation?.arrived && Array.isArray(args.pos) && Array.isArray(at)
-      && (args.stopDistance ?? 1) <= 0.5 && Math.floor(at[1] + 0.01) - args.pos[1] >= 1) {
-    const key = String(args.pos);
-    perchedOn.set(key, (perchedOn.get(key) ?? 0) + 1);
-    if (perchedOn.get(key) >= 3) {
-      observation = { ...observation, arrived: false,
-        reason: `landed at y ${Math.floor(at[1] + 0.01)} on top of ${args.pos} instead of in it` };
-    }
-  }
+  if (name === 'go_to' && !result.isError) observation = checkStepArrival(perchedOn, args, observation);
   if (!result.isError) {
     playerLoop.observe(name, observation);
     idleHands.observe(name, observation);

@@ -107,3 +107,14 @@ test('a placement click never repositions the player into the cell it fills (d08
   assert.deepEqual(moves, []);
   assert.deepEqual(result, blocked);
 });
+
+test('rjBkP9: reaching the quarry stair clears earlier high landings', async () => {
+  const { checkStepArrival } = await import('./expedition-target-reach.mjs');
+  const misses = new Map();
+  const args = { pos: [-75, 64, -57], stopDistance: 0.3 };
+  const step = position => checkStepArrival(misses, args, { arrived: true, position });
+  for (const position of [[-74.7, 65, -56.5], [-74.52, 64, -56.35], [-74.76, 65, -56.46], [-74.45, 65, -56.5]]) {
+    assert.equal(step(position).arrived, true, String(position));
+  }
+  assert.equal(step([-74.45, 65, -56.5]).arrived, false);
+});
