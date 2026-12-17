@@ -1372,12 +1372,16 @@ for (const [name, drop, health, landingBlock, escapes, wall = 'stone'] of timber
   }
 });
 
-for (const [trial, rise] of [['KLJ7bi', 1], ['9Do4zT', -1]]) {
+for (const [trial, rise] of [['KLJ7bi', 1], ['9Do4zT', -1], ['LJxxgh', 1]]) {
   test(`${trial}: follow the dry ${rise > 0 ? 'climb' : 'descent'} out of a scouting loop before chasing the flock again`, async () => {
     const { gatherWool } = await import('./expedition-home.mjs');
     const path = [[22, 58, 11], [23, 59, 11], [24, 60, 11], [25, 61, 11], [26, 62, 11],
       [27, 63, 11], [27, 64, 12], [27, 64, 13], [28, 64, 13], [29, 63, 13]].map(([x, y, z]) => [x, 58 + rise * (y - 58), z]);
     const terrain = path.map(([x, y, z]) => cell(x, y - 1, z));
+    // A shorter path along the ice must not hide the climb up the bank.
+    if (trial === 'LJxxgh') {
+      for (let z = 10; z >= 4; z--) terrain.push(cell(22, 57, z, 'ice'));
+    }
     let here = path[0];
     let surveyed = false;
     const walks = [];

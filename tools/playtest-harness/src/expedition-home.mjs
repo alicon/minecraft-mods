@@ -2641,8 +2641,7 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
     ?? (!bed && scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
       { ...options, canopyHealth: player.health, onCanopyExit: route => { canopyRoute = route; } }));
   if (!stairs && allowHandRock && !bed && !campGround.size) return digForPillar(action, player, survey);
-  // 9Do4zT: a dry route to new ground can lead down off a ridge as well as up out of a hollow.
-  if (!stairs || walkRoute?.at(-1)[1] === start[1]) return false;
+  if (!stairs) return false;
 
   let expected = start;
   for (const { landing, clear } of stairs) {

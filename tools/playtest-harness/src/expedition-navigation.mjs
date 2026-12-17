@@ -947,6 +947,8 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
       && hasDrySupport(block.b) && !/_(?:leaves|log)$/.test(block.b));
   };
   const targets = cells.filter(({ x, y, z, b }) => hasDrySupport(b)
+    // LJxxgh: look for a way off the ledge before a shorter, level walk can hide the bank.
+    && (!onWalkExit || y + 1 !== start[1])
     && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 7
     && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= 3))
     .map(({ x, y, z }) => [x, y + 1, z]);
