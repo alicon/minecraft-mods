@@ -2938,28 +2938,30 @@ test('HPhaAS: collect a suspended log from beside its clear landing while cookin
   assert.equal(job?.broken, true);
 });
 
-test('5tjz8X: leave surplus birch standing at dusk and clear the bedside instead', async () => {
-  const { doIdleWork } = await import('./expedition-idle-work.mjs');
-  const player = pose(11_613, { timeOfDay: 11_613, position: { x: 34.5, y: 66, z: -17.5 } });
-  const cells = [{ x: 34, y: 66, z: -17, b: 'minecraft:short_grass' },
-    { x: 46, y: 71, z: -13, b: 'minecraft:birch_leaves' }];
-  for (let x = 33; x <= 46; x++) {
-    for (let z = -20; z <= -13; z++) cells.push({ x, y: 65, z, b: 'minecraft:grass_block' });
-  }
-  for (let y = 66; y <= 71; y++) cells.push({ x: 46, y, z: -14, b: 'minecraft:birch_log' });
-  const action = async (name, args) => {
-    if (name === 'get_blocks') return { cells };
-    if (name === 'get_entities') return { entities: [] };
-    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:birch_log', count: 57 }] };
-    if (name === 'look') return;
-    if (name === 'observe') return { ...player, crosshair: { pos: [34, 66, -17], block: 'minecraft:short_grass' } };
-    if (name === 'break_block') return { broken: true };
-    assert.fail(name + JSON.stringify(args));
-  };
-  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [33.5, 66, -19.5],
-    due: 12_542, tried: new Set(['look', 'sapling']), leash: 5 });
-  assert.equal(job?.job, 'clear-grass');
-});
+for (const [trial, time, logs] of [['5tjz8X', 11_613, 57], ['4ywcBS', 11_419, 14]]) {
+  test(`${trial}: clear the bedside when a surplus timber trip cannot finish before dusk`, async () => {
+    const { doIdleWork } = await import('./expedition-idle-work.mjs');
+    const player = pose(time, { timeOfDay: time, position: { x: 34.5, y: 66, z: -17.5 } });
+    const cells = [{ x: 34, y: 66, z: -17, b: 'minecraft:short_grass' },
+      { x: 46, y: 71, z: -13, b: 'minecraft:birch_leaves' }];
+    for (let x = 33; x <= 46; x++) {
+      for (let z = -20; z <= -13; z++) cells.push({ x, y: 65, z, b: 'minecraft:grass_block' });
+    }
+    for (let y = 66; y <= 71; y++) cells.push({ x: 46, y, z: -14, b: 'minecraft:birch_log' });
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:birch_log', count: logs }] };
+      if (name === 'look') return;
+      if (name === 'observe') return { ...player, crosshair: { pos: [34, 66, -17], block: 'minecraft:short_grass' } };
+      if (name === 'break_block') return { broken: true };
+      assert.fail(name + JSON.stringify(args));
+    };
+    const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [33.5, 66, -19.5],
+      due: 12_542, tried: new Set(['look', 'sapling']), leash: 5 });
+    assert.equal(job?.job, 'clear-grass');
+  });
+}
 
 test('a9mW3M: use replenished sticks for an axe after making a sword before bed', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
