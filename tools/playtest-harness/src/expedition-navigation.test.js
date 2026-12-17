@@ -24713,3 +24713,32 @@ test('V41YWM: clear a step over the leaf holding this branch to the trunk', asyn
   cells.push(cell(2, 87, -3, 'jungle_log'));
   assert.deepEqual(exitObstruction(cells, start), [3, 88, -4], 'another trunk supports a level exit');
 });
+
+test('KvX9y4: try nearby table spots from where we stand before walking around a wall', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const position = { x: 74.9568, y: 67, z: 68.8856 };
+  const blind = [73, 67, 70];
+  const open = [76, 66, 68];
+  const floor = [cell(73, 66, 70, 'terracotta'), cell(76, 65, 68, 'stone')];
+  for (const reachable of [true, false]) {
+    const attempts = [];
+    let placed;
+    const action = async (name, args, options) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+        case 'get_inventory': return { slots: [{ id: table, slot: 7, count: 1 }] };
+        case 'select_slot': return { mainHand: { id: table } };
+        case 'get_blocks': return { cells: placed ? [cell(...placed, 'crafting_table')] : floor };
+        case 'place_block':
+          attempts.push([args.pos, !!options?.stayPut]);
+          if (options?.stayPut && (!reachable || String(args.pos) === String(blind))) return { status: 'blocked' };
+          placed = args.pos;
+          return { placed: true, blockAtPos: table };
+        default: assert.fail(name);
+      }
+    };
+    assert.deepEqual(await placeBeside(action, table), reachable ? open : blind);
+    assert.deepEqual(attempts, [[blind, true], [open, true], ...(reachable ? [] : [[blind, false]])]);
+  }
+});
