@@ -92,7 +92,7 @@ test('the End camp leaves its closest threshold open until the far side is built
   assert.deepEqual(distances, [...distances].sort((a, b) => b - a));
 });
 
-async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false, fromSide = false } = {}) {
+async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false, fromSide = false, moveForRoof = false } = {}) {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const cells = platform();
   const dog = { uuid: 'original', id: 12, health: 12, sitting: startsSeated, pos: [100.5, 49, 0.5], distance: 2 };
@@ -145,6 +145,8 @@ async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false,
             lowerAngleNeeded = true;
             return { status: 'blocked' };
           }
+          // Reaching the other roof face can carry the player onto a different low wall.
+          if (firstHighBlock && moveForRoof && position.y === 50) position = { x: 101.5, y: 50, z: -0.5 };
           firstHighBlock = true;
         }
         if (String(args.pos) === String([position.x, position.y, position.z].map(Math.floor))) {
@@ -161,6 +163,7 @@ async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false,
       case 'break_block':
         assert.deepEqual(args.pos, [scaffold.x, scaffold.y, scaffold.z]);
         if (fromSide) assert.deepEqual(args.pos, [99, 49, 2]);
+        if (moveForRoof) assert.deepEqual([Math.floor(position.x), position.y - 1, Math.floor(position.z)], args.pos);
         assert.equal(selected.id, 'minecraft:diamond_pickaxe');
         position = { ...position, y: position.y - 1 };
         removedScaffold = true;
@@ -185,6 +188,8 @@ test('End camp waits for a delayed sit and builds around the new footing', () =>
 test('End camp steps up to place a blocked roof and removes its temporary step', () => buildCamp(true, false));
 test('End camp returns to the ground when a finished roof block hides the next face', () =>
   buildCamp(true, false, { returnToGround: true }));
+test('NealIp: return to the temporary step after reaching the far roof from another tile', () =>
+  buildCamp(true, false, { moveForRoof: true }));
 test('SWIXf8: step up beside the entrance and remove the same scaffold after finishing the roof', () =>
   buildCamp(true, false, { fromSide: true }));
 

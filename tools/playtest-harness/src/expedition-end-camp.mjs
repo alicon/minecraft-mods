@@ -272,6 +272,8 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
     await hold(action, COBBLE);
     let scaffold;
     const restoreFloor = async () => {
+      // NealIp: reaching a far roof face can walk us onto another wall. Return to the step before digging.
+      await reachEndCampEntrance(action, offset(scaffold.base, 0, 1, 0), (await observeDog())?.pos);
       const restored = await dismantleCrystalPillar(action, await action('observe'), scaffold.base, COBBLE, scaffold.pickaxe);
       assert.ok(restored, 'Could not clear the temporary End camp step');
       scaffold = undefined;
