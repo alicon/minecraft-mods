@@ -1694,7 +1694,10 @@ test('C5ukyA: with no wood and three minutes to kill, walk to the oak 22 blocks 
   assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [-34, 166], 'back at camp');
 });
 
-test('TlaVkg: take all the stone needed from a ledge 23 blocks from the bed before walking home', async () => {
+for (const [title, pick, maxDamage, damage, mined] of [
+  ['TlaVkg: take all the stone needed from a ledge 23 blocks from the bed before walking home', 'minecraft:stone_pickaxe', 131, 0, 12],
+  ['rOG3g6: keep the pickaxe usable on the way home from optional camp mining', 'minecraft:wooden_pickaxe', 59, 49, 2],
+]) test(title, async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   let player = pose(5000, { timeOfDay: 5000, position: { x: 283.5, y: 66, z: 100.5 } });
   const cells = [{ x: 283, y: 66, z: 101, b: 'minecraft:white_bed' }];
@@ -1710,11 +1713,11 @@ test('TlaVkg: take all the stone needed from a ledge 23 blocks from the bed befo
   const action = async (name, args) => {
     if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.has(String([cell.x, cell.y, cell.z]))) };
     if (name === 'get_inventory') {
-      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 },
+      const slots = [{ id: pick, slot: 0, count: 1, maxDamage, damage: damage + broken.size },
         { id: 'minecraft:cobblestone', slot: 1, count: 8 }];
       return { slots, mainHand: slots[0], selectedSlot: 0 };
     }
-    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'select_slot') return { mainHand: { id: pick } };
     if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
     if (name === 'look') return void (aimed = args.at);
     if (name === 'get_entities') return { entities: [] };
@@ -1730,7 +1733,8 @@ test('TlaVkg: take all the stone needed from a ledge 23 blocks from the bed befo
 
   const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [283.5, 66, 100.5],
     due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 5 });
-  assert.deepEqual(job, { job: 'mine-stone', mined: 12 });
+  assert.deepEqual(job, { job: 'mine-stone', mined });
+  assert.equal(broken.size, mined);
 });
 
 test('6VjjzM: mine the coal showing in the quarry 6 blocks below camp instead of standing at the bed', async () => {
@@ -1874,7 +1878,7 @@ test('OYWnRC: a blocked step on the way to stone leaves another approach open', 
   const walks = [];
   const action = async (name, args) => {
     if (name === 'get_blocks') return { cells };
-    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_pickaxe', count: 1 }] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131 }] };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'go_to') {
       walks.push(args.pos);
@@ -2182,7 +2186,7 @@ test('g1VoCx: give a ten-block stone walk enough time to finish the descent', as
   const action = async (name, args) => {
     if (name === 'get_blocks') return { cells };
     if (name === 'get_entities') return { entities: [] };
-    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_pickaxe', count: 1 }] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131 }] };
     assert.equal(name, 'go_to');
     walk = args;
     return { arrived: false, position: [-616.5, 66.54, 382.98], ticks: 46 };
