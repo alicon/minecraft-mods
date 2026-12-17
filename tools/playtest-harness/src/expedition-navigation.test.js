@@ -10144,6 +10144,37 @@ test('2lqNYW: take the long way out of a quarry even when the village is beyond 
   assert.deepEqual(route.at(-1), entrance);
 });
 
+test('eYdvLK: follow the switchback home even when the doorway is above the near scan', async () => {
+  const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
+  const entrance = [46, 121, 28];
+  let here = [53, 113, 24];
+  const floor = [
+    cell(53, 112, 24), cell(54, 111, 24, 'dirt_path'), cell(55, 111, 24, 'dirt_path'),
+    ...Array.from({ length: 15 }, (_, i) => cell(56, 111 + Math.min(2, Math.max(0, i - 10)), 24 + i)),
+    ...[114, 115, 116, 117, 117, 118, 118, 118, 118, 117, 117].map((y, i) => cell(56 - i, y - 1, 39)),
+    ...[118, 119, 120, 120, 120, 120, 121, 121, 121, 121, 121].map((y, i) => cell(46, y - 1, 38 - i)),
+  ];
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const [x, y, z] = here;
+      const path = z === 24 && (x === 54 || x === 55);
+      return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: x + 0.5, y: path ? y - 1 / 16 : y, z: z + 0.5 } };
+    }
+    if (name === 'get_blocks') {
+      const origin = args.center.map((v, i) => v - Math.floor(args.size[i] / 2));
+      return { origin, size: args.size, cells: floor.filter(({ x, y, z }) =>
+        [x, y, z].every((n, i) => n >= origin[i] && n < origin[i] + args.size[i])) };
+    }
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    here = args.pos;
+    return { arrived: true, position: here, player: { onGround: true } };
+  };
+  await walkBackToShelterEntrance(action, entrance);
+  assert.deepEqual(here, entrance);
+});
+
 test('XJBwnh: keep following a winding uphill path through the final turn to the door', async () => {
   const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
   const stairs = Array.from({ length: 16 }, (_, i) => [Math.ceil(i / 2), 80 + Math.floor(i / 2), Math.floor(i / 2)]);
