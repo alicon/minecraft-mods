@@ -8205,6 +8205,25 @@ test('an emergency dugout can use solid snow but rejects a powder snow wall', as
   assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
 });
 
+test('ahncgQ: dig through supported desert sand and open each stair from the top', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const sand = [];
+  for (let x = -1; x <= 3; x++) {
+    for (let z = -1; z <= 1; z++) {
+      sand.push(cell(x, 60, z, 'sandstone'));
+      for (let y = 61; y <= 63; y++) sand.push(cell(x, y, z, 'sand'));
+    }
+  }
+  const scout = cells => planEmergencyDugout(cells, [0, 64, 0], undefined, { allowSand: true });
+  const plan = scout(sand);
+  assert.deepEqual(plan?.dig, [[0, 63, 0], [0, 62, 0], [0, 61, 0]]);
+  assert.deepEqual(plan.exit.map(s => s.clear), [[[1, 63, 0], [1, 62, 0]], [[2, 63, 0]], []]);
+  assert.equal(scout(sand.filter(c => c.x !== 1 || c.z !== 0 || c.y !== 60)), null, 'unsupported wall');
+  assert.equal(scout([...sand, cell(1, 64, 0, 'sand')]), null, 'sand above the cut');
+  assert.equal(scout([...sand, cell(1, 63, 1, 'water')]), null, 'flooded exit');
+  assert.equal(scout([...sand, cell(0, 60, 0, 'lava')]), null, 'lava beneath shaft');
+});
+
 test('SDGcuZ: a sandstone step can support the shaft, loose sand and water cannot', async () => {
   const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
   const site = [545, 64, -21];
