@@ -21238,6 +21238,22 @@ test('a resource scout holds its bearing across new ground and turns after a loo
   assert.equal(scout.sector, 1);
 });
 
+test('xdxkdl: step down toward timber on a leaf covering dry ground with a way out', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 108, -3];
+  const path = [cell(0, 107, -3), cell(1, 104, -3, 'oak_leaves'),
+    cell(1, 105, -4), cell(1, 104, -5), cell(1, 103, -6), cell(1, 102, -7),
+    cell(2, 104, -3, 'oak_leaves'), cell(2, 103, -3, 'oak_log')];
+  const step = cells => dryWaypoint(cells, start, [start], [3, 102, -3], 'surface',
+    new Set(), undefined, undefined, { checkDropExit: true, maxDrop: 3 });
+  const soil = cell(1, 103, -3);
+  assert.equal(step(path), null);
+  assert.equal(step([...path, cell(1, 103, -3, 'oak_leaves')]), null);
+  assert.equal(step([...path.slice(0, -1), soil]), null);
+  assert.equal(step([...path.slice(0, 3), ...path.slice(-2), soil]), null);
+  assert.deepEqual(step([...path, soil]), [1, 105, -3]);
+});
+
 test('jrQ5yO: a second unchecked drop is not a way off a mesa shelf', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Red sand at survey 1014. The shelf at Y67 can only descend to Y65 and two more steps.
