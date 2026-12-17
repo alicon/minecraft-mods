@@ -412,6 +412,17 @@ test('UZLpFJ: a surrounded scout can leave through the gap between pillagers', a
   assert.deepEqual(step, [14, 83, 13], 'take the open slope east before turning north into more space');
 });
 
+test('zm0774: walk off the two dirt squares onto solid moss while scouting for wool', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 118, -3];
+  const previous = [0, 118, -2];
+  const dirt = [cell(0, 117, -2, 'dirt'), cell(0, 117, -3, 'dirt')];
+  for (const block of ['pale_moss_block', 'moss_block']) {
+    const floor = [...dirt, cell(0, 117, -4, block), cell(0, 118, -4, 'short_grass')];
+    assert.deepEqual(dryWaypoint(floor, start, [previous, start], undefined, 'grass'), [0, 118, -4]);
+  }
+});
+
 test('O0VC9i: a wool scout crosses the clear meadow instead of stopping at its first turn', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const trail = [[-23, 94, -105], [-33, 94, -105], [-34, 94, -105]];
