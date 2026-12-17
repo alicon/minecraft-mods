@@ -2877,3 +2877,37 @@ test('6vduwB: set down the carried table to replace a broken axe before more cam
   }, { prepareStoneKit: false }), done);
   assert.deepEqual(crafts, ['minecraft:dark_oak_planks', 'minecraft:wooden_axe', table]);
 });
+
+test('cBVwQt: walk across the field camp to upgrade a wooden sword before sleep', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [-41, 68, -46], table: [-44, 69, -43] };
+  const slots = ['stone_pickaxe', 'wooden_sword', 'stick', 'furnace', 'cooked_mutton']
+    .map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  slots.push({ id: 'minecraft:cobblestone', count: 64 });
+  const done = new Error('Next camp job');
+  const crafts = [];
+  let position = { x: -38.5, y: 68, z: -46.402 };
+  const action = async (name, args) => {
+    if (name === 'observe') return pose(7658, { timeOfDay: 7658, food: 20, position,
+      crosshair: { pos: position.x < -41 ? camp.table : null } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      const cells = [];
+      for (let x = -44; x <= -39; x++) for (let z = -47; z <= -43; z++)
+        cells.push({ x, y: 67, z, b: 'minecraft:grass_block' });
+      if (args.size[0] >= 11) cells.push({ x: -44, y: 69, z: -43, b: 'minecraft:crafting_table' });
+      return { cells };
+    }
+    if (name === 'go_to') {
+      position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+      return { arrived: true };
+    }
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    assert.fail(name);
+  };
+  action.idlePulse = async () => { throw done; };
+  await assert.rejects(adoptAtNight(action, camp, async id => crafts.push(id), { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:stone_sword']);
+});
