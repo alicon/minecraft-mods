@@ -3573,9 +3573,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (column !== timberApproach?.column) timberApproach = target ? { column, target, trail: [] } : undefined;
       if (target && !ascent) timberApproach.trail.push(here);
       if (target && !ascent && scoutApproachStalled(timberApproach.trail.slice(-8), target, positionAtStart.position)) {
-        // bKsrh9: a tree just above a steep bank is worth cutting a safe stair toward.
-        if (!companion && target[1] > y && trunkRange(target, positionAtStart.position) <= scanArgs.radius
-            && await cutScoutingFoothold(action, positionAtStart, { anchor: target, allowCeiling: true, rejectedClimbs })) {
+        // bKsrh9, LxebC5: when pacing below a tree, cut a safe step closer even before finding wood.
+        if (!companion && target[1] > y && await cutScoutingFoothold(action, positionAtStart, {
+          anchor: target, allowCeiling: true, allowHandRock: true, rejectedClimbs,
+          maxAnchorDistance: Math.hypot(target[0] - x, target[1] - y, target[2] - z),
+        })) {
           positionAtStart = await action('observe');
           continue;
         }

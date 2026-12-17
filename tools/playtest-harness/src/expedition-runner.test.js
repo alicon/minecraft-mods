@@ -1315,6 +1315,21 @@ test('a scout pacing below a nearby spruce cuts a stair before giving up (bKsrh9
   assert.deepEqual(cut, { break: [-56, 69, 34] });
 });
 
+test('LxebC5: cut a checked stair when pacing below a distant oak without a pick', { timeout: 25_000 }, async t => {
+  const cut = await firstStarterScoutStep(t, {
+    position: { x: 142.5, y: 79, z: -147.5 }, yaw: 180, food: 20, recordCut: true,
+    replayedLandings: [[150, -201], [151, -201], [150, -201], [150, -200],
+      [150, -201], [151, -201], [150, -201], [151, -201]].map(([x, z]) => [x, 80, z]),
+    cells: [
+      ...[150, 151].map(x => ({ x, y: 79, z: -201, b: 'minecraft:terracotta' })),
+      ...[80, 81, 82, 83].map(y => ({ x: 151, y, z: -202,
+        b: y === 81 ? 'minecraft:orange_terracotta' : 'minecraft:terracotta' })),
+    ],
+    timber: [{ name: 'minecraft:dark_oak_log', positions: [[119, 88, -245], [122, 88, -245]] }],
+  });
+  assert.deepEqual(cut, { break: [151, 82, -202] });
+});
+
 test('the solo timber scout drops toward lower birches only with a dry way onward (k1gA0n)', { timeout: 25_000 }, async t => {
   // Survey 258. The walk to [-6,93,-16] passed this turn on the way uphill.
   const ridge = [[-6, 91, -18], [-6, 92, -17], [-6, 93, -16], [-7, 92, -16]];
