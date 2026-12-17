@@ -316,8 +316,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed) {
         shotAt.set(shooter.id, shooter.health);
-        // vbcdyL: keep facing the archer and block the reply while our arrow is in flight.
-        if (ARCHER.test(shooter.type) && threats.every(t => t.distance > 6)
+        // vbcdyL, C8zwQW: face the shooter and block the reply while our arrow is in flight.
+        if (threats.every(t => t.distance > 6)
             && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)) {
           await action('use_item', { ticks: 20 });
         }
