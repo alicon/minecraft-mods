@@ -3296,12 +3296,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         || (deferred.heightGap !== undefined && heightGap <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= LIVESTOCK_REAPPROACH_MOVEMENT;
     };
-    // m4UuLL: if one more wool could finish the bed, spend the last safe
-    // daylight on a nearby flock. Leave time to dig in if it gets away.
     let nearby;
-    const nextSheep = async () => {
+    let sheep;
+    const reachableSheep = async () => {
       nearby ??= await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
-      return pickWoolSheep(inventory, nearby.entities.filter(entity => canPursue(entity, 8)));
+      return nearby.entities.filter(entity => canPursue(entity, 8));
     };
     if (player.dimension === 'minecraft:overworld' && player.onGround
         && player.timeOfDay >= FIELD_CAMP_WORK_END && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
@@ -3309,14 +3308,21 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const threats = Array.isArray(player.threats)
         ? player.threats.filter(isImmediateShelterThreat)
         : (await action('get_entities', { radius: 24, max: 96 }))?.entities?.filter(entity => entity.hostile);
-      const finishBed = threats?.length === 0 && safeCompanionWait(player) && player.food > 8
-        && player.timeOfDay + 200 < EARLIEST_NATIVE_BEDTIME
-        && inventory.slots.some(({ id }) => WOOL.test(id) && count(inventory, id) === 2)
-        && count(inventory, 'minecraft:crafting_table') && carriedWoodInPlanks(inventory) >= 3
-        && (await nextSheep())?.distance <= NEARBY_FLOCK_RANGE;
-      if (!finishBed) nextDugoutSurvey = player.gameTime + 200;
+      // m4UuLL, jSTByl: finish a bed from the nearby flock if there is still time
+      // for each missing wool. Leave time to dig in if the sheep get away.
+      const timeForWool = missing => player.timeOfDay + 200 * missing < EARLIEST_NATIVE_BEDTIME;
+      if (threats?.length === 0 && safeCompanionWait(player) && player.food > 8 && timeForWool(1)
+          && count(inventory, 'minecraft:crafting_table') && carriedWoodInPlanks(inventory) >= 3) {
+        const flock = (await reachableSheep())
+          .filter(e => e.color && !e.sheared && !e.baby && e.distance <= NEARBY_FLOCK_RANGE);
+        sheep = pickWoolSheep(inventory, flock.filter(({ color }) => {
+          const missing = 3 - count(inventory, `minecraft:${color}_wool`);
+          return timeForWool(missing) && flock.filter(e => e.color === color).length >= missing;
+        }));
+      }
+      if (!sheep) nextDugoutSurvey = player.gameTime + 200;
       // xQUs6X: if the ground underfoot cannot shelter us, check the nearby dry footing before scouting on.
-      if (!finishBed && threats && !threats.length
+      if (!sheep && threats && !threats.length
           && await shelterUnderRangedFire(action, player, {
             report: reportScouting, waitThroughNight: true, allowNearbySite: true, tendShelter,
           })) {
@@ -3333,7 +3339,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         continue;
       }
     }
-    const sheep = await nextSheep();
+    sheep ??= pickWoolSheep(inventory, await reachableSheep());
     if (sheep) sighting = sheep.distance > LIVESTOCK_HUNT_RANGE
       ? { pos: sheep.pos, best: sheep.distance, expires: round + SCOUT_SIGHTING_ROUNDS } : undefined;
     // jh5wzC: while hunting one sheep, three more showed 73 blocks off. They left

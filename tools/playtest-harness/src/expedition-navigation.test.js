@@ -23427,12 +23427,19 @@ test('the scout steps back before breaking the edge and checks both landings sep
   assert.deepEqual(walked, [[-1, 73, 0], [0, 71, 0], [1, 68, 0]]);
 });
 
-test('m4UuLL: use the last daylight for a nearby third wool when the bed is otherwise ready', async () => {
+test('m4UuLL, jSTByl: spend the last daylight on a nearby flock that can finish the bed', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const go = new Error('walking to flock');
   const dig = new Error('taking cover');
-  for (const [wool, distance, timeOfDay, health, planks, expected] of [
+  for (const [wool, distance, timeOfDay, health, planks, expected, others = []] of [
     [2, 14, 11_838, 20, 5, go],
+    [1, 14, 11_544, 20, 5, go, [{}]],
+    [0, 14, 11_544, 20, 5, go, [{}, {}]],
+    [1, 14, 11_544, 20, 5, dig, [{ color: 'white' }]],
+    [1, 14, 11_544, 20, 5, dig, [{ sheared: true }]],
+    [1, 14, 11_544, 20, 5, dig, [{ baby: true }]],
+    [1, 14, 11_544, 20, 5, dig, [{ distance: 42 }]],
+    [1, 14, 12_250, 20, 5, dig, [{}]],
     [1, 14, 11_838, 20, 5, dig],
     [2, 48, 11_838, 20, 5, dig],
     [2, 14, 12_500, 20, 5, dig],
@@ -23441,15 +23448,18 @@ test('m4UuLL: use the last daylight for a nearby third wool when the bed is othe
   ]) {
     const player = { inWorld: true, onGround: true, health, food: 19, dimension: 'minecraft:overworld',
       timeOfDay, gameTime: timeOfDay, threats: [], position: { x: -654.5, y: 71, z: -171.5 } };
-    const sheep = { id: 2930, type: 'minecraft:sheep', distance, pos: [-654.5 - distance, 71, -171.5] };
+    const flock = [{}, ...others].map((extra, index) => ({
+      id: 2930 + index, type: 'minecraft:sheep', color: 'black', distance,
+      pos: [-654.5 - (extra.distance ?? distance), 71, -171.5 + index], ...extra,
+    }));
     const action = async (name, args) => {
       if (name === 'get_inventory') return { slots: [
         { id: 'minecraft:crafting_table', count: 1, slot: 0 },
-        { id: 'minecraft:black_wool', count: wool, slot: 3 },
+        ...(wool ? [{ id: 'minecraft:black_wool', count: wool, slot: 3 }] : []),
         { id: 'minecraft:spruce_planks', count: planks, slot: 8 },
       ] };
       if (name === 'observe') return { ...player };
-      if (name === 'get_entities') return { entities: args.type === 'sheep' ? [sheep] : [] };
+      if (name === 'get_entities') return { entities: args.type === 'sheep' ? flock : [] };
       if (name === 'get_blocks') {
         if (args.size[0] === 9) throw dig;
         return { cells: Array.from({ length: 12 }, (_, i) => cell(-655 - i, 70, -172)) };
@@ -23461,7 +23471,7 @@ test('m4UuLL: use the last daylight for a nearby third wool when the bed is othe
       assert.fail(name);
     };
     await assert.rejects(gatherWool(action, async () => false), error => error === expected,
-      JSON.stringify({ wool, distance, timeOfDay, health, planks }));
+      JSON.stringify({ wool, distance, timeOfDay, health, planks, others }));
   }
 });
 
