@@ -258,7 +258,7 @@ test('GQPl28: come back to the entrance when the far wall is out of reach after 
         return { mainHand: selected };
       case 'place_block':
         if (String(args.pos) === '55,58,-2') position = { x: 57.35, y: 57, z: -2.49 };
-        if (String(args.pos) === '52,56,-2') {
+        if (String(args.pos) === '52,58,-2') {
           positions.push(position.x);
           if (position !== entrance) return { status: 'out_of_range' };
         }
@@ -599,6 +599,9 @@ test('oj4L4G and ZLqLl2: place the far sill before the walls hide it and keep th
     };
     await shelterAtEndArrival(action, dog.uuid, () => {});
     assert.ok(plan.threshold.length > 1);
-    assert.deepEqual(placed, [plan.mat, ...plan.threshold.slice(0, -1), ...plan.placements, plan.threshold.at(-1)]);
+    const middle = placed.slice(plan.threshold.length, -1);
+    assert.deepEqual(placed, [plan.mat, ...plan.threshold.slice(0, -1), ...middle, plan.threshold.at(-1)]);
+    assert.deepEqual(middle, [...plan.placements].sort((a, b) => a[1] - b[1]),
+      'XR2ldk: finish the bottom of both walls before hiding the far corner');
   }
 });

@@ -62,7 +62,9 @@ export function planEndCamp(cells, dogPosition, player) {
           && !blocked.has(String(above(pos, 1))) && neighbors(pos).some(isOutside));
         if (!hasExit) continue;
         const placements = [...new Map([...cover, ...roof]
-          .filter(pos => !at(pos)).map(pos => [String(pos), pos])).values()];
+          .filter(pos => !at(pos)).map(pos => [String(pos), pos])).values()]
+          // XR2ldk: finish both walls one layer at a time before the near corner blocks the far one.
+          .sort((a, b) => a[1] - b[1]);
         const threshold = sill.filter(pos => !blocked.has(String(pos)));
         // 6JMX5K: put low crossings under cover. Landing water can spill off a roof straight onto a bare sill.
         const exposed = dryEdge.filter(pos => !blocked.has(String(above(pos, 1)))
