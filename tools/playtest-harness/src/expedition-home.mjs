@@ -1183,7 +1183,13 @@ export async function cutDetachesPerch(action, player, pos, block) {
   if (!player?.onGround || !player.position || !/_(?:log|wood|leaves)$/.test(block)) return false;
   const [x, y, z] = feet(player);
   const center = [x, y - 1, z];
-  if (String(pos) === String(center)) return false;
+  // uLeboE: harvesting the branch we stand on is a canopy descent too.
+  if (String(pos) === String(center)) {
+    const below = await action('get_blocks', { center: [x, y - 3, z], size: [3, 11, 3], format: 'json' });
+    const starterRecovery = player.timeOfDay < 11500 && !player.threats?.some(threat => threat.distance <= 12);
+    return !below?.cells || Boolean(below.stats?.unloadedChunks)
+      || !canopyLanding(below.cells, [x, y, z], player.health, { starterRecovery });
+  }
   const floor = await action('get_blocks', { center, size: [1, 1, 1], format: 'json' });
   if (!floor?.cells?.[0]?.b.endsWith('_leaves')) return false;
   const crown = await action('get_blocks', { center, size: [13, 13, 13], format: 'json' });
