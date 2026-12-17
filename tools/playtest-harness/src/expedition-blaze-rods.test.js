@@ -675,3 +675,40 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     assert.equal(selectedSlot, 0);
   }
 });
+
+test('WryeRo: offer the wounded dog in reach a meal before retreating from distant fire', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  for (const [distance, clear, expected] of [[8.8, true, 1], [8.8, false, 0], [2, true, 0]]) {
+    const dog = { uuid: original, id: 112, distance: 2.07, health: 3.6, pos: [32.99, 40, -12.34] };
+    const archer = { id: 124, type: 'minecraft:skeleton', hostile: true, distance, pos: [34.9 - distance, 40, -11.5], lineOfSight: true };
+    let aimed = false;
+    let fed = 0;
+    const done = new Error('back to scouting');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') {
+        if (fed) throw done;
+        return { gameTime: 1089, inWorld: true, dimension: 'minecraft:the_nether', onGround: true,
+          health: 18.2, food: 20, threats: [archer], position: { x: 34.9, y: 39.875, z: -11.5 },
+          crosshair: aimed && clear ? { id: dog.id } : { type: 'block' } };
+      }
+      if (name === 'get_entities') return { entities: args.type ? [dog] : [dog, archer] };
+      if (name === 'get_inventory') return { slots: [{ slot: 8, id: meal, count: 2 - fed }], mainHand: { id: meal } };
+      if (name === 'look') {
+        assert.equal(args.entityId, dog.id);
+        assert.equal(aimed, false, 'do not stand under fire retrying a blocked meal');
+        aimed = true;
+        return {};
+      }
+      if (name === 'interact_entity') {
+        assert.equal(args.entityId, dog.id);
+        fed++;
+        return { success: true };
+      }
+      if (name === 'get_blocks' || name === 'set_reflexes') throw done;
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === done);
+    assert.equal(fed, expected);
+  }
+});

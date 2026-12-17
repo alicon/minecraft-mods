@@ -288,9 +288,15 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     regroupChecks = 0;
     let stock = await action('get_inventory');
     if (dog.health <= 9 && player.gameTime >= nextMeal && dogMealCount(stock)) {
-      await feedAdoptedDog(action, uuid, here, 10);
-      nextMeal = player.gameTime + 180;
-      continue;
+      // WryeRo: give the dog beside us one quick meal before a retreat separates us.
+      const inPlace = dog.distance <= COMPANION_USE_RANGE && player.threats?.some(t => t.lineOfSight)
+        && player.threats.every(t => t.distance >= 7);
+      const fed = await feedAdoptedDog(action, uuid, here, inPlace ? 1 : 10, { inPlace });
+      if (fed || !inPlace) {
+        nextMeal = player.gameTime + 180;
+        continue;
+      }
+      stock = await action('get_inventory');
     }
     const meal = FOOD.find(item => hasItem(stock, item));
     if (meal && player.food < 18 && player.health < 16 && await eatExpeditionMeal(action, player, meal)) continue;
