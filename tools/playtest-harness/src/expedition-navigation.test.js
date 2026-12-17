@@ -8301,6 +8301,19 @@ test('a descending tunnel still needs a solid roof, floor and walls at the first
   }
 });
 
+test('2OPDPl: tunnel under the same terracotta that supports the dugout', async () => {
+  const { planCoveredExit } = await import('./expedition-navigation.mjs');
+  const cells = [];
+  for (let x = -205; x <= -203; x++) for (let z = -358; z <= -354; z++) {
+    for (const [dy, type] of ['stone', 'stone', 'terracotta', 'yellow_terracotta'].entries()) {
+      cells.push(cell(x, 93 + dy, z, type));
+    }
+  }
+  const hazards = [[-211.33, 95, -355.6], [-197.7, 95.1, -350.3], [-220.3, 91, -351.48]];
+  const plan = planCoveredExit(cells, [-206, 94, -355], hazards);
+  assert.deepEqual(plan?.passage, [[-205, 94, -355], [-204, 94, -355]]);
+});
+
 test('the covered exit checks other stairs at the same opening before digging farther', async () => {
   const { planCoveredExit } = await import('./expedition-navigation.mjs');
   const cells = [];

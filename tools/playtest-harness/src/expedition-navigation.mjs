@@ -521,22 +521,25 @@ function dugoutBlock(id) {
   return id === 'minecraft:mud' || quarryBlock(id);
 }
 
+// MVDePC, SDGcuZ, 2OPDPl: the same solid blocks support the shaft, passage and stairs.
+function dugoutSupport(id) {
+  return SHELTER_BLOCK.test(id) || TERRACOTTA_OR_SANDSTONE.test(id);
+}
+
 export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
-  // MVDePC, SDGcuZ: terracotta and sandstone can support a dugout and its exit just like stone.
-  const solid = id => SHELTER_BLOCK.test(id) || TERRACOTTA_OR_SANDSTONE.test(id);
   const canClear = id => dugoutBlock(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow';
   // j6UpN2: a falling wall block can shield the shaft if the solid block directly below it stays in place.
   const wallStaysSolid = (wx, wy, wz) => {
     const id = block([wx, wy, wz]) ?? '';
-    return solid(id)
+    return dugoutSupport(id)
       || (/^minecraft:(?:sand|red_sand|gravel)$/.test(id)
-        && solid(block([wx, wy - 1, wz])));
+        && dugoutSupport(block([wx, wy - 1, wz])));
   };
   const dig = [1, 2, 3].map(depth => [x, y - depth, z]);
   if (!dig.every(pos => canClear(block(pos)))
-      || !solid(block([x, y - 4, z]))
+      || !dugoutSupport(block([x, y - 4, z]))
       || !CARDINAL.every(([dx, dz]) => dig.every(([, height]) => wallStaysSolid(x + dx, height, z + dz)))) return null;
 
   const opened = new Set(dig.map(String));
@@ -552,7 +555,7 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit) {
       const footprint = [[lx, ly - 1, lz], [previous[0], ly + 1, previous[2]], landing, [lx, ly + 1, lz]];
       // k7v0Rh: leave room to jump from the last stair onto the surrounding ground.
       if (step === 3) footprint.push([lx, ly + 2, lz]);
-      if (!solid(block(footprint[0]))
+      if (!dugoutSupport(block(footprint[0]))
           || footprint.slice(1).some(pos => !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));
       if (clear.some(([bx, by, bz]) => exposedNeighbors
@@ -594,7 +597,7 @@ export function dugoutStone(cells, { floor: [x, y, z], exit }) {
 // z3Du5E: a guarded lid stays shut. Only tunnel through solid ground to another verified stair.
 export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
-  const solid = (x, y, z) => SHELTER_BLOCK.test(blocks.get(String([x, y, z])));
+  const solid = (x, y, z) => dugoutSupport(blocks.get(String([x, y, z])));
   const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
   // MgbwrA: if the hillside falls away, take one step down to stay under a solid roof.
   for (const y of [startY, startY - 1]) {
