@@ -755,7 +755,7 @@ export async function placeBridgeFloor(action, pos) {
 // zA2tAS, IHvYAP: leave space for the dog at the edge or underfoot. Check again when he moves.
 async function dogOnFooting(action, x, y, z) {
   const dogs = await action('get_entities', { type: DOG, radius: 3 });
-  return dogs?.entities.some(({ pos }) => pos && Math.abs(pos[1] - y) < 1
+  return dogs?.entities.find(({ pos }) => pos && Math.abs(pos[1] - y) < 1
     && Math.hypot(pos[0] - x, pos[2] - z) < 0.8);
 }
 
@@ -958,7 +958,18 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         supportMaterial = buildingMaterial(stock);
         if (!supportMaterial) return null;
       }
-      if (placement && fy === ty && await dogOnFooting(action, (fx + tx + 1) / 2, fy, (fz + tz + 1) / 2)) return null;
+      const dog = placement && fy === ty && await dogOnFooting(action, (fx + tx + 1) / 2, fy, (fz + tz + 1) / 2);
+      if (dog) {
+        // 5MLs2g: two steps back give Mushroom room to follow us off the lip. Try once per edge.
+        const back = n => [fx + n * (fx - tx), fy, fz + n * (fz - tz)];
+        const retreat = back(2);
+        const key = `flank:${from}>${retreat}`;
+        if (from !== center || !allowReposition || dog.sitting || dog.sleeping || rejected.has(key)
+            || !standable(back(1)) || !standable(retreat)) return null;
+        rejected.add(key);
+        const moved = walkResult(await action('go_to', { pos: retreat, stopDistance: 0.3, maxTicks: 45 }));
+        return Boolean(moved?.arrived && await settleOnDryStep(action, retreat, setTimeout, false, 8, footing));
+      }
       rejected.add(cut);
       const covered = checkLight && [2, 3].some(height => !air(blocks.get(String([tx, ty + height, tz])))
         || !air(blocks.get(String([fx, fy + height, fz]))));
