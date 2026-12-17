@@ -13,7 +13,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots,
   dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  hazardClearance, saferHazardStep, scoutingDescent, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
+  hazardClearance, saferHazardStep, scoutingDescent, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -424,6 +424,17 @@ export function possibleCompanionObstruction(aimed, dogPos) {
 const supportReach = 0.5 + Math.fround(0.6) / 2;
 const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
   && Math.abs(z - tz - 0.5) <= supportReach;
+
+// PudjDJ, ysGHCm: count the same shallow support when leaving and landing on a step.
+export function routeFeet(pose, volume, tile = feet(pose)) {
+  const height = pose.position.y - tile[1];
+  if (pose.onGround && !pose.inWater && height > 0
+      && volume.cells.some(cell => cell.y === tile[1] && height >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1)
+        && touchesFeet(pose.position, cell.x, cell.z))) {
+    return [tile[0], tile[1] + 1, tile[2]];
+  }
+  return tile;
+}
 
 // Wt6S2F, 3AuWV7: only trim a ridge or a low branch when it opens a short walk to the drop.
 function pickupRidgeStep(volume, here, targets, rejected, remaining) {
@@ -1280,16 +1291,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!volume) return false;
   // IKQBsu: use the same terrain survey to take cover before running past a safe spot.
   if (preferShelter && await shelterUnderRangedFire(action, player, { volume })) return true;
-  // PudjDJ, ysGHCm: count the same shallow support when leaving and landing on a step.
-  function surveyedFeet(pose, tile = feet(pose)) {
-    const height = pose.position.y - tile[1];
-    if (pose.onGround && !pose.inWater && height > 0
-        && volume.cells.some(cell => cell.y === tile[1] && height >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1)
-          && touchesFeet(pose.position, cell.x, cell.z))) {
-      return [tile[0], tile[1] + 1, tile[2]];
-    }
-    return tile;
-  }
+  const surveyedFeet = (pose, tile) => routeFeet(pose, volume, tile);
   const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
   // NbJZyL: get out of powder snow before choosing the next walking direction.
@@ -2702,6 +2704,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   const stalledStrokes = new Map();
+  let clearedBranch = false;
   const edge = (x, z, nextX, nextZ) => String([x, z, nextX, nextZ]);
   const skipEdge = (...positions) => (stalledStrokes.get(edge(...positions)) ?? 0) >= 2;
   let bank;
@@ -2770,6 +2773,22 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
           if (acceptBank && !chart?.waypoint) return false;
           route = chart?.waypoint || crossing ? chart ?? route : plan(widerCells) ?? route;
         }
+      }
+      if (player.inWater && cells && route && !route.waypoint && !toward && !leaveShelf && !acceptBank
+          && !Number.isFinite(openWaterYaw) && player.air >= 270 && player.position.y >= route.surface - 0.6
+          && !player.threats?.some(t => t.distance <= 12)) {
+        const branch = waterlineBranch(cells, center, route.surface, skipEdge);
+        if (branch?.clear && !clearedBranch) {
+          const { x, y, z, b } = branch.clear;
+          // IoX86o: bobbing can drop the crosshair onto the support. Surface and aim again.
+          const cut = await breakVisible(action, [x, y, z], undefined, { expectedBlock: b });
+          if (cut?.broken) {
+            clearedBranch = true;
+            player = await action('observe');
+            continue;
+          }
+        }
+        if (branch?.waypoint) route = branch;
       }
       if (route?.bank) bank = route.bank;
       const waypoint = route?.waypoint && player.air >= 270 && player.position.y >= route.surface - 0.6
@@ -5645,7 +5664,8 @@ export async function adoptAtNight(action, camp, craft,
       continue;
     }
     const safeWait = !bedtime && safeCompanionWait(player);
-    const canUseBed = bedtime || safeWait;
+    // u6Xa5P: if daylight camp work is safe, so is walking back into range of the field bed.
+    const canUseBed = bedtime || safeWait || (!door && !inReach && safeIdleWork(player));
     const nearBed = canUseBed && inReach;
     // A slow native server still needs to reach night. Count stalled waits and
     // failed attempts, while safe daylight at the bed is visibly advancing.

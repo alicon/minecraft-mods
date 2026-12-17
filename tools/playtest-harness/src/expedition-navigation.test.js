@@ -1929,6 +1929,58 @@ test('a timber scout can step down two blocks when the full drop is clear', asyn
   assert.equal(plan([shelf[0], cell(9, 85, 0, 'red_terracotta')]), null);
 });
 
+test('7avQtN: clear the leaf at the waterline, look again, then climb onto the branch', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const opening = [-241, 67, 143];
+  const branch = [cell(-241, 66, 143, 'oak_leaves'), cell(-241, 66, 144, 'oak_leaves')];
+  const cells = [cell(-240, 66, 143, 'water'), cell(...opening, 'oak_leaves'), ...branch];
+  const player = { inWorld: true, health: 20, air: 300, inWater: true,
+    position: { x: -239.7, y: 66.19, z: 143.7 } };
+  let surfaced = false;
+  let cleared = false;
+  let fresh = false;
+  let landed = false;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      if (cleared && args.size[0] === 35) fresh = true;
+      return { cells: cells.filter(t => !cleared || t.y !== 67) };
+    }
+    if (name === 'look') return assert.deepEqual(args.at, opening);
+    if (name === 'observe') return landed
+      ? { ...player, onGround: true, inWater: false, position: { x: -240.5, y: 67, z: 143.5 } }
+      : { ...player, crosshair: { type: 'block', block: 'minecraft:oak_leaves', pos: surfaced ? opening : [-241, 66, 143] } };
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, opening);
+      assert.equal(cleared, false);
+      cleared = true;
+      return { broken: true };
+    }
+    assert.equal(name, 'move');
+    if (!surfaced) {
+      assert.deepEqual(args, { jump: true, ticks: 18 });
+      surfaced = true;
+      return { completed: true };
+    }
+    assert.ok(fresh && args.jump && args.forward && args.yaw > 90 && args.yaw < 115);
+    landed = true;
+    return { completed: true };
+  };
+  assert.equal(await swimToDryGround(action, player), true);
+  assert.ok(landed);
+});
+
+test('a waterline branch needs a clear step onward and a working approach', async () => {
+  const { waterlineBranch } = await import('./expedition-navigation.mjs');
+  const plan = (cells, stalled = false) => waterlineBranch(cells, [0, 66, 0], 66, () => stalled);
+  const branch = [cell(1, 66, 0, 'oak_leaves'), cell(2, 66, 0, 'oak_leaves')];
+  assert.deepEqual(plan(branch), { surface: 66, waypoint: [1, 0] });
+  assert.equal(plan(branch, true), undefined);
+  assert.equal(plan([branch[0], cell(1, 67, 0, 'oak_leaves')]), undefined);
+  assert.equal(plan([...branch, cell(1, 67, 0, 'oak_log')]), undefined);
+  assert.equal(plan([...branch, cell(1, 68, 0, 'gravel')]), undefined);
+  assert.equal(plan([...branch, cell(2, 67, 0, 'lava')]), undefined);
+});
+
 test('a water exit follows the surface around a cliff to a dry supporting block', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const basin = [cell(0, 59, 0, 'water'), cell(0, 60, 0, 'water'), cell(0, 61, 0, 'water'), cell(0, 62, 0, 'water'),
@@ -1937,6 +1989,18 @@ test('a water exit follows the surface around a cliff to a dry supporting block'
   assert.deepEqual(waterExitWaypoint(basin, [0, 59, 0], 65), { surface: 62, waypoint: [0, 1] });
   assert.equal(waterExitWaypoint(basin, [0, 59, 0], 62), null);
   assert.deepEqual(waterExitWaypoint(basin.slice(0, -1), [0, 59, 0], 65), { surface: 62, waypoint: null });
+});
+
+test('a trapped swimmer follows rising water out of a hollow (7avQtN)', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const hollow = [cell(-240, 66, 143, 'water'), cell(-240, 66, 142, 'water'), cell(-240, 67, 142, 'water'),
+    cell(-239, 67, 142, 'water'), cell(-239, 68, 142, 'water')];
+  const plan = (cells, options) => waterExitWaypoint(cells, [-240, 66, 143], 72, options).waypoint;
+  assert.equal(plan([...hollow, cell(-240, 68, 142, 'oak_leaves')]), null);
+  assert.deepEqual(plan(hollow), [-240, 142]);
+  assert.deepEqual(waterExitWaypoint(hollow, [-240, 67, 142], 73).waypoint, [-239, 142]);
+  assert.equal(plan(hollow, { skipEdge: () => true }), null);
+  assert.deepEqual(plan([...hollow, cell(-241, 66, 143, 'stone')]), [-241, 143]);
 });
 
 test('a scout skips a swim back to the bank it can walk along (utLUeg)', async () => {

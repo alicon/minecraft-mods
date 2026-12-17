@@ -2264,3 +2264,36 @@ test('8QDA6N: land after picking up stone and mine the next exposed block before
     due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 5 });
   assert.deepEqual(job, { job: 'mine-stone', mined: 2 });
 });
+
+test('jgL8ko: a repeated high arrival can still land and mine before returning to bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const { checkStepArrival } = await import('./expedition-target-reach.mjs');
+  const player = pose(8985, { timeOfDay: 8985, position: { x: -16.5, y: 104, z: 47.38 } });
+  const cells = [
+    { x: -17, y: 103, z: 47, b: 'minecraft:dirt' },
+    { x: -18, y: 102, z: 47, b: 'minecraft:stone' },
+    { x: -19, y: 104, z: 47, b: 'minecraft:stone' },
+  ];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
+  let aimed, falling;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 8 };
+    if (name === 'select_slot') return { mainHand: pick };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [-18, 103, 47]);
+      falling = [103.7664];
+      return checkStepArrival(new Map([['-18,103,47', 4]]), args, { arrived: true, position: [-17.3, 104, 47.6] });
+    }
+    if (name === 'observe') return falling ? { ...player, onGround: !falling.length,
+      position: { x: -17.47, y: falling.shift() ?? 103, z: 47.55 },
+      crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } } : player;
+    if (name === 'look') return void (aimed = args.at);
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [-19, 104, 47]);
+    return { broken: true };
+  };
+  assert.deepEqual(await doIdleWork(action, player, { activity: 'before-bed', anchor: [-16.5, 104, 47.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 5 }), { job: 'mine-stone', mined: 1 });
+});

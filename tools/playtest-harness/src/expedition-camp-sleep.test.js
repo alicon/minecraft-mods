@@ -339,3 +339,27 @@ test('EdeMKX: step back through the shelter entrance before walking to the bed',
   assert.ok(await walkIntoBedReach(action, [-377, 64, 155], camp, outside));
   assert.deepEqual(steps, [[-376, 64, 153]]);
 });
+
+test('u6Xa5P: walk back to the field bed past a distant daylight spider', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [-28, 68, 68] };
+  const owner = { ...player, raining: false, gameTime: 6968, timeOfDay: 6968, food: 20,
+    position: { x: -33.443, y: 68, z: 70.613 },
+    threats: [{ type: 'minecraft:spider', distance: 11.3, lineOfSight: false }] };
+  const cells = Array.from({ length: 100 }, (_, i) =>
+    ({ x: -35 + i % 10, y: 67, z: 65 + Math.floor(i / 10), b: 'minecraft:grass_block' }));
+  const walking = new Error('walking');
+  const action = async (name, args) => {
+    if (name === 'observe') return owner;
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.ok(Math.hypot(args.pos[0] + 28, args.pos[2] - 68) < 6);
+      throw walking;
+    }
+    assert.fail(name);
+  };
+  action.idlePulse = () => assert.fail('waited outside camp');
+  await assert.rejects(adoptAtNight(action, camp, undefined, { sleepStarted: true }), error => error === walking);
+});

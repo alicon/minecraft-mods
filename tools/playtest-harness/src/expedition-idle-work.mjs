@@ -344,7 +344,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (!legs || legs.some(leg => tried.has(`blocked:${leg}`)) || !walkLegs(view.cells, stance, home)) continue;
       for (const [index, leg] of legs.entries()) {
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
-        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks }))?.arrived) {
+        const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });
+        // jgL8ko: finish stepping down onto the surveyed floor before calling the route blocked.
+        if (step?.reason?.startsWith('landed at y ') && await settleOnDryStep(action, leg, undefined, false, 14)) continue;
+        if (!step?.arrived) {
           tried.add(`blocked:${leg}`);
           tried.delete(tag);
           return { job, mined: 0 };
