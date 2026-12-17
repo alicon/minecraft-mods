@@ -2014,3 +2014,26 @@ test('DoCzZO: take the clear birch instead of jumping into leaves for a taller o
   assert.equal(work?.block, 'minecraft:birch_log');
   assert.equal(work.logs, 5);
 });
+
+test('lwKQdm: stop pushing through the canopy when the leaf cannot be broken', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(9085, { position: { x: 169.5, y: 79, z: -75.5 } });
+  const cells = [];
+  for (let x = 169; x <= 178; x++) cells.push({ x, y: 78, z: -76, b: 'minecraft:grass_block' });
+  for (let y = 79; y <= 82; y++) cells.push({ x: 178, y, z: -76, b: 'minecraft:spruce_log' });
+  cells.push({ x: 178, y: 83, z: -76, b: 'minecraft:spruce_leaves' });
+  const attempts = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'go_to') return { arrived: false,
+      reason: 'blocked by minecraft:spruce_leaves at 173,80,-76 (head); break it or go around' };
+    assert.equal(name, 'break_block');
+    attempts.push(args.pos);
+    return { ok: false, status: 'blocked', blockedAt: [174, 80, -76] };
+  };
+  await doIdleWork(action, player, { activity: 'before-bed', anchor: [169, 79, -76],
+    due: 12542, tried: new Set(['look']) });
+  assert.deepEqual(attempts, [[173, 80, -76]]);
+});
