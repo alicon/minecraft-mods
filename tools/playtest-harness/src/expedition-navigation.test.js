@@ -23687,3 +23687,11 @@ test('KWalgU: check the light before mining again after a pickup under cover', a
     new Set(['minecraft:cobblestone']));
   assert.deepEqual(events, ['check light', [70, 96, 3]]);
 });
+
+test('a quarry stair can cut through a dirt path onto solid ground (Y33Oac)', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const bank = [cell(183, 70, 418, 'dirt_path'), cell(183, 69, 418, 'dirt'), cell(183, 68, 418, 'dirt')];
+  const step = cells => quarryStep(cells, [183, 70, 419], undefined, [[183, 71, 420]]);
+  assert.deepEqual(step(bank), { landing: [183, 69, 418], clear: [[183, 70, 418], [183, 69, 418]] });
+  assert.equal(step(bank.slice(0, 2)), null);
+});
