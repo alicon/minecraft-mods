@@ -34,6 +34,32 @@ function scan(blocks, center = bed, size = [17, 7, 17]) {
   return { cells };
 }
 
+test('KzdSPL: craft an axe before the next camp timber search once two logs are in hand', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [33, 67, 29], table: [34, 67, 30] };
+  const slots = ['stone_pickaxe', 'furnace'].map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  slots.push({ id: 'minecraft:birch_log', count: 2 }, { id: 'minecraft:stick', count: 3 },
+    { id: 'minecraft:mutton', count: 4 });
+  const crafts = [];
+  const search = new Error('Next timber search');
+  const action = async name => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 4551,
+      position: { x: 31.256, y: 67, z: 32.767 }, threats: [], crosshair: { pos: camp.table } };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [{ x: 34, y: 67, z: 30, b: 'minecraft:crafting_table' }] };
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    if (name === 'scan_blocks') throw search;
+    assert.fail(name);
+  };
+  await assert.rejects(adoptAtNight(action, camp, async (id, count) => {
+    crafts.push(id);
+    slots.push({ id, count });
+  }, { housePlanks: 56 }), search);
+  assert.deepEqual(crafts, ['minecraft:birch_planks', 'minecraft:wooden_axe']);
+});
+
 test('dfQkuw: use safe daylight to gather timber for the planned house beyond the camp reserve', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const { starterHousePlanks } = await import('./expedition-house.mjs');
@@ -52,6 +78,7 @@ test('dfQkuw: use safe daylight to gather timber for the planned house beyond th
         position: { x: 187.97, y: 63.5625, z: -69.916 }, threats };
       if (name === 'get_inventory') return { slots };
       if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_blocks') return { cells: [] };
       if (name === 'scan_blocks') {
         assert.ok(args.blocks.includes('birch_log'));
         searched = true;
