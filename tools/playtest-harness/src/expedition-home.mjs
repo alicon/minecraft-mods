@@ -2036,7 +2036,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
           || await retreatFromNearbyMob(action, player, visited, rejectedSteps)) return false;
     }
     let mined = await harvest('break_block', { pos, maxTicks: 100 });
-    let clearedCover = 0;
+    const clearedCover = new Set();
     while (mined?.status === 'blocked' && mined.blockedAt) {
       const player = await harvest('observe');
       const blocker = mined.blockedAt;
@@ -2058,9 +2058,10 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       const wood = /^minecraft:(\w+)_(?:stairs|slab|planks)$/.exec(block)?.[1];
       const woodenCover = WOOD_TYPES.includes(wood) && safeCompanionWait(player)
         && !at(1) && hasDrySupport(at(-1)) && !overlapsFootprint(player.position, blocker[0], blocker[2]);
-      // 54KtTg: bound successive cuts so a blocked log cannot consume the whole scout.
-      // Ji2wwj, EP1qls: clear soft vegetation in the swing path without cutting our footing.
-      const clearable = clearedCover < 4 && (SOFT_VEGETATION.test(block) || (!belowFeet && woodenCover));
+      // MD3SfA: keep clearing vegetation along the swing while each cut reveals a new blocker.
+      // Retain the four-cut limit for slower wooden cover (54KtTg).
+      const clearable = !clearedCover.has(blockerKey) && (SOFT_VEGETATION.test(block)
+        || (clearedCover.size < 4 && !belowFeet && woodenCover));
       if (!plannedLog && !clearable) {
         // A buried base can be left in place while we collect the accessible part of the trunk.
         if (belowFeet && pos[1] < Math.floor(y) && safeCompanionWait(player)
@@ -2080,7 +2081,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         pendingLogs.delete(blockerKey);
         progressing = true;
       } else {
-        clearedCover++;
+        clearedCover.add(blockerKey);
       }
       mined = await harvest('break_block', { pos, maxTicks: 100 });
     }

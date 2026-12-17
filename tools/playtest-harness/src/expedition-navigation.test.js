@@ -13352,6 +13352,30 @@ test('Ji2wwj: clear a lower leaf in front of the log unless it supports the play
   }
 });
 
+test('MD3SfA: clear fresh leaves through to the oak but stop on a repeated blocker', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [73, 68, -35];
+  const leaves = [[75, 70, -34], [75, 69, -34], [74, 69, -34], [74, 69, -35], [74, 68, -35]];
+  for (const repeat of [false, true]) {
+    const cleared = [];
+    const action = async (name, { pos, center } = {}) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 75.501, y: 69, z: -32.7 } };
+      if (name === 'get_blocks') return { cells: [cell(...center, 'oak_leaves')] };
+      assert.equal(name, 'break_block');
+      if (String(pos) === String(log)) {
+        const blockedAt = leaves[cleared.length] ?? (repeat && leaves[0]);
+        return blockedAt ? { status: 'blocked', blockedAt } : { broken: true };
+      }
+      assert.deepEqual(pos, leaves[cleared.length]);
+      cleared.push(pos);
+      return { broken: true };
+    };
+    assert.equal(await chopStarterTrunk(action, [log], [], new Set()), !repeat);
+    assert.deepEqual(cleared, leaves);
+  }
+});
+
 test('starter trunk clears successive leaves on the way to the third log (54KtTg)', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const logs = [[-2, 110, 11], [-2, 111, 11], [-2, 112, 11]];
