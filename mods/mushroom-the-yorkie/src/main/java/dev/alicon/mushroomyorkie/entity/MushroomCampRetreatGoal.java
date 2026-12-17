@@ -124,7 +124,8 @@ final class MushroomCampRetreatGoal extends Goal {
 		var breath = this.breathAt(level);
 		var attacker = this.hostileAttacker(level);
 		boolean swimming = this.swimming(level);
-		this.crossingBank = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_CLEARANCE_SQR
+		// Finish the escape to the same clearance we require for a dry destination before turning.
+		this.crossingBank = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_DESTINATION_CLEARANCE_SQR
 				&& (swimming || this.crossingBank);
 		if (this.crossingBank && !swimming && this.dog.onGround() && this.stepAlongBank(level, breath, attacker)) {
 			this.destination = null;
