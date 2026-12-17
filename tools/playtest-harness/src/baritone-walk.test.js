@@ -205,3 +205,22 @@ test('when Baritone times out, the named block is broken and the step retried (k
   () => {}, { dig: () => assert.fail('a cancelled path does not dig') });
   assert.deepEqual(await cancelled(move, blocked), blocked);
 });
+
+test('dmrGvt retries from the new footing without digging the old grass step', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const target = { pos: [-157, 71, -193], stopDistance: 2.1, maxTicks: 65 };
+  let position = { x: -154, y: 69, z: -193 };
+  const recover = blockedWalkRecovery(async (name, args) => {
+    if (name === 'observe') return { ...ready, position };
+    if (name === 'go_to') {
+      assert.deepEqual(args, { ...target, maxTicks: 20 });
+      return { arrived: true, ticks: 0 };
+    }
+  }, async () => {
+    position = { x: -155.25, y: 70, z: -192.5 };
+    return { state: 'failed', reason: 'tick_timeout', inputsHeld: false };
+  }, undefined, { dig: () => assert.fail('already past the grass step') });
+  assert.deepEqual(await recover(target, {
+    arrived: false, reason: 'blocked by minecraft:grass_block at -155,69,-193 (feet); break it or go around',
+  }), { arrived: true, ticks: 0 });
+});
