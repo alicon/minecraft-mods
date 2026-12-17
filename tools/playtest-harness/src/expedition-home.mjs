@@ -1172,14 +1172,30 @@ export async function cutDetachesPerch(action, player, pos, block) {
   return Boolean(crown?.cells && !crown.stats?.unloadedChunks && isolatesLeaf(crown.cells, center, pos));
 }
 
+function handSlot(stock) {
+  const empty = Array.from({ length: 9 }, (_, slot) => slot).find(slot => !stock.slots.some(stack => stack.slot === slot));
+  const spare = stock.slots.find(stack => stack.slot < 9 && !stack.maxDamage)?.slot;
+  return empty ?? spare;
+}
+
 // ocnE34: cut bamboo with a sword. With dirt or a stick in hand six swings timed out, and a creeper walked from 16
 // blocks to 8 meanwhile, while the sword sat in the hotbar. A sword takes a stalk in one swing.
-export async function breakWithBambooCutter(action, block, swing) {
-  if (block !== 'minecraft:bamboo') return swing();
+export async function breakWithTemporaryTool(action, block, swing) {
+  // XHSSSy: a pick wears out without speeding up leaf or soil cuts on the way through.
+  const soft = block?.endsWith('_leaves') || DIGGABLE.test(block);
+  if (!soft && block !== 'minecraft:bamboo') return swing();
   const inventory = await action('get_inventory');
-  const sword = WEB_CUTTERS.find(id => id.endsWith('_sword') && inventory?.slots?.some(entry => entry.id === id));
-  if (!sword) return swing();
-  await hold(action, sword);
+  if (soft) {
+    if (!inventory?.mainHand?.id.endsWith('_pickaxe')) return swing();
+    const shovel = DIGGABLE.test(block) && inventory.slots.find(item => item.slot < 9 && item.id.endsWith('_shovel'));
+    const slot = shovel?.slot ?? handSlot(inventory);
+    if (slot === undefined) return swing();
+    await action('select_slot', { slot });
+  } else {
+    const sword = WEB_CUTTERS.find(id => id.endsWith('_sword') && inventory?.slots?.some(entry => entry.id === id));
+    if (!sword) return swing();
+    await hold(action, sword);
+  }
   try {
     return await swing();
   } finally {
@@ -6118,9 +6134,7 @@ export async function selectBreakingTool(action, block, requirePickaxe = false) 
   if (kind === 'pickaxe') return false;
   // A hand can break these blocks if the matching tool is unavailable.
   if (!stock.mainHand?.maxDamage) return true;
-  const empty = Array.from({ length: 9 }, (_, slot) => slot).find(slot => !stock.slots.some(stack => stack.slot === slot));
-  const spare = stock.slots.find(stack => stack.slot < 9 && !stack.maxDamage)?.slot;
-  const slot = empty ?? spare;
+  const slot = handSlot(stock);
   if (slot === undefined) return false;
   return Boolean(await action('select_slot', { slot }));
 }
