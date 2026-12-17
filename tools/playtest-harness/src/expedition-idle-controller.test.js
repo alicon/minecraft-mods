@@ -2230,3 +2230,37 @@ test('lD1tkx: reconsider camp supplies after mining beyond the five-block start 
   await workOutsideShelter(action, entrance);
   assert.deepEqual(mined, [[8, 89, 10], [15, 89, 9]]);
 });
+
+test('8QDA6N: land after picking up stone and mine the next exposed block before leaving', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6582, { timeOfDay: 6582, position: { x: -750.5, y: 93, z: -85.5 } });
+  const cells = [-751, -750, -749, -748, -747].map(x => ({ x, y: 92, z: -85, b: 'minecraft:grass_block' }));
+  cells.push({ x: -747, y: 92, z: -86, b: 'minecraft:stone' },
+    { x: -747, y: 91, z: -86, b: 'minecraft:gravel' }, { x: -745, y: 92, z: -83, b: 'minecraft:stone' });
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
+  let aimed, falling;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 8 };
+    if (name === 'select_slot') return { mainHand: pick };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    if (name === 'observe') {
+      const onGround = !falling?.length;
+      if (falling) player.position = { x: -746.3, y: falling.shift() ?? 92, z: -85.7 };
+      return { ...player, onGround, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    assert.equal(name, 'break_block');
+    if (!falling) falling = [93.42, 92.676, 92.162];
+    else assert.equal(falling.length, 0);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-750.5, 93, -85.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 5 });
+  assert.deepEqual(job, { job: 'mine-stone', mined: 2 });
+});
