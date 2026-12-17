@@ -156,7 +156,11 @@ function updateTrail(dog) {
       return;
     }
   }
-  dog.applyImpulse({ x: -velocity.x, y: 0, z: -velocity.z });
+  // A taut lead pulls again between checks. Correct the drift toward the edge while the original footing is safe.
+  const drift = (x - checking.from.x) * checking.dx + (z - checking.from.z) * checking.dz;
+  const back = lead?.isLeashed && drift > 0 && dryCampFooting(dog.dimension, checking.from)
+    ? Math.min(0.14, 0.22 * drift) : 0;
+  dog.applyImpulse({ x: -velocity.x - back * checking.dx, y: 0, z: -velocity.z - back * checking.dz });
   warnings.set(dog.id, checking);
   if (!holding) warnTrail(dog, handler);
 }
