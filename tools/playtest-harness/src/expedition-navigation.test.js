@@ -256,6 +256,29 @@ test('c2jDcV: step off the stairs when the mob blocking the turn is six blocks b
   assert.deepEqual(escape(0).at(-1), [19, 70, -18]);
 });
 
+test('t5kchV: leave the shore inland between closing husks', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const positions = [[-39.06, 63.29, -245.02], [-39.68, 63, -244.87], [-40.37, 63, -244.73],
+    [-31.79, 63, -245.84], [-31.26, 63, -245.54]];
+  const threats = positions.map((pos, id) => ({ pos, id, type: 'minecraft:husk', hostile: true,
+    distance: [2.62, 3.24, 3.95, 4.73, 5.24][id], lineOfSight: true }));
+  const player = { inWorld: true, onGround: true, health: 17, food: 6, threats,
+    position: { x: -36.44, y: 63, z: -245.51 }, timeOfDay: 14977 };
+  const cells = [62, 62, 62, 62, 63, 63, 63, 62, 62, 63, 63, 63, 63]
+    .map((y, i) => cell(-37, y, -248 + i, 'sand'));
+  let goal;
+  await retreatFromNearbyMob(async (name, args) => {
+    if (name === 'get_entities') return { entities: args.type ? [] : threats };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes') return {};
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    goal = args.pos;
+    return { arrived: true, position: goal };
+  }, player, [[-32, 63, -246]], new Set());
+  assert.ok(goal[2] >= -240, `Expected a clear inland run, got ${goal}`);
+});
+
 test('i7YnGx: use the open lane between pursuers instead of turning back toward the group', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const flank = [[8.19, 79, 35.98], [26.75, 77, 30.51], [1.5, 81, 32.5], [29.82, 77, 29.17]];
