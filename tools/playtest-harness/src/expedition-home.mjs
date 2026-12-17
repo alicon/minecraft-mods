@@ -3486,12 +3486,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (lastSeen) terrain = 'surface';
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
-    const liveTarget = target && target !== dyeSource && here.onGround && !here.inWater && !here.onFire ? target : undefined;
-    // PXDxs5: follow livestock downhill by separate short drops with a dry way onward.
-    // fkqggT: the route to an animal beyond the survey can dip below its elevation.
-    const downhillPursuit = Boolean(liveTarget && here.health >= 8 && liveTarget.pos[1] < tile[1] - 1);
-    const beyondSurvey = Boolean(liveTarget
-      && Math.max(Math.abs(liveTarget.pos[0] - tile[0]), Math.abs(liveTarget.pos[2] - tile[2])) > 11);
+    const canWalk = here.onGround && !here.inWater && !here.onFire;
+    const liveTarget = canWalk && target !== dyeSource ? target : undefined;
+    // 8mXjBa: follow a sighting down the same checked terraces as a visible animal.
+    const goal = canWalk && (liveTarget?.pos ?? lastSeen);
+    const downhillPursuit = Boolean(goal && here.health >= 8 && goal[1] < tile[1] - 1);
+    const beyondSurvey = goal && Math.max(Math.abs(goal[0] - tile[0]), Math.abs(goal[2] - tile[2])) > 11;
     // erjJAl: when the ordinary walk stalls, check a short descent and the dry path beyond it.
     const checkedDescent = here.health >= 8 && (downhillPursuit || beyondSurvey || stalls > 0);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.

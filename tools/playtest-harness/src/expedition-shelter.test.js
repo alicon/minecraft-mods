@@ -1072,3 +1072,29 @@ test('dgdmdl: walk across supported carpet to a covered bed without cutting it',
     snow: [], table: [69, 91, -155] });
   assert.equal(open(cells.filter(c => c.x !== 67 || c.y !== 90)), undefined);
 });
+
+test('8mXjBa: descend a surveyed shelf toward a village instead of retracing the ridge', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const position = { x: -449.52, y: 100, z: 99.5 };
+  const villager = { type: 'minecraft:villager', pos: [-445.5, 64, 175.5], distance: 84.19 };
+  const cells = [cell(-450, 99, 99, 'grass_block'), cell(-449, 100, 99, 'grass_block'),
+    cell(-450, 97, 100, 'grass_block'), cell(-450, 98, 100, 'snow'),
+    cell(-450, 96, 101, 'grass_block'), cell(-449, 97, 101, 'grass_block'),
+    cell(-449, 96, 102, 'grass_block'), cell(-448, 96, 102, 'grass_block'),
+    cell(-447, 97, 102, 'grass_block'), cell(-446, 97, 102, 'grass_block')];
+  const descended = new Error('Walking down to the next terrace');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 12, threats: [], position };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_entities': return { entities: args.type === villager.type ? [villager] : [] };
+      case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        assert.deepEqual(args.pos, [-450, 98, 100]);
+        throw descended;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, async () => {}), e => e === descended);
+});
