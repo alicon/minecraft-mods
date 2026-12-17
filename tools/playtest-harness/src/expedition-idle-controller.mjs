@@ -1,6 +1,7 @@
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { withScentTargets } from './expedition-scent-follow.mjs';
 import { doIdleWork, safeIdleWork } from './expedition-idle-work.mjs';
 
 export const IDLE_TICKS = 80;
@@ -10,6 +11,14 @@ const timedInput = new Set(['go_to', 'break_block', 'look']);
 const hintKinds = new Set(['idle', 'long_idle', 'wall_stare', 'repeated_block', 'repeated_action', 'oscillation']);
 const point = ({ position }) => [position.x, position.y, position.z];
 const distance = (a, b) => Math.hypot(...a.map((value, index) => value - b[index]));
+
+// Keep the pause anchored where the player stopped, even when Mushroom picks up a scent.
+export function pauseBetweenObjectives(action) {
+  return withScentTargets([], async () => {
+    const pose = await action('observe');
+    await action.idlePulse('between-objectives', pose, { leash: 3, due: pose?.gameTime + 22 });
+  });
+}
 
 function madeProgress(name, result) {
   if (name === 'break_block') return result?.broken === true;

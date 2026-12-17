@@ -268,3 +268,22 @@ test('with the goal in sight the player follows Mushroom only while he is ahead'
     assert.equal(poses.length, follows ? 1 : 0, `goal ${goal} known ${known}`);
   }
 });
+
+test('nBkfZ9: taking stock between objectives cannot lead the player away from the portal', async () => {
+  const { pauseBetweenObjectives } = await import('./expedition-idle-controller.mjs');
+  const entry = owner(0, { dimension: 'minecraft:the_nether', gameTime: 180 });
+  const { follow, phases, poses } = await follower({
+    notices: [{ at: 9_000, target: 'structure.mushroom_yorkie.ruined_portal' }],
+    lead: dog(9.53),
+  });
+  const action = async name => {
+    assert.equal(name, 'observe');
+    return follow(entry, 'original');
+  };
+  const pauses = [];
+  action.idlePulse = async (...args) => pauses.push(args);
+  await pauseBetweenObjectives(action);
+  assert.deepEqual(poses, []);
+  assert.deepEqual(phases, []);
+  assert.deepEqual(pauses, [['between-objectives', entry, { leash: 3, due: 202 }]]);
+});
