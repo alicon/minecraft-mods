@@ -2473,3 +2473,35 @@ test('dS3JZv: a step down during the turn needs a fresh aim at the birch', async
     due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
   assert.equal(job?.logs, 1);
 });
+
+test('tTHCWc: chop the uphill oak from the lower grass step inside the camp radius', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(2080, { position: { x: 11.52, y: 65, z: -14.5 } });
+  const cells = [68, 69, 70, 71, 72, 73].map(y => ({ x: 8, y, z: -45, b: 'minecraft:oak_log' }));
+  cells.push({ x: 8, y: 67, z: -45, b: 'minecraft:dirt' });
+  for (let z = -44; z <= -12; z++) {
+    for (let x = 8; x <= 11; x++) cells.push({ x, y: z < -35 ? 66 : z < -25 ? 65 : 64, z, b: 'minecraft:grass_block' });
+  }
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(c => [c.x, c.y, c.z]
+      .every((v, i) => Math.abs(v - args.center[i]) <= args.size[i] / 2)) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    if (name === 'go_to') {
+      steps.push(args.pos);
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    if (name === 'look') player.crosshair = { pos: args.at };
+    if (name === 'break_block') return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [9.5, 65, -12.5],
+    due: 12542, tried: new Set(['look', 'sapling']), leash: 4 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.ok(steps.some(pos => String(pos) === '8,67,-44'));
+  assert.ok(steps.some(pos => String(pos) === '8,68,-45'), 'collect at the trunk base');
+  assert.deepEqual(steps.at(-1), [11, 65, -15]);
+});
