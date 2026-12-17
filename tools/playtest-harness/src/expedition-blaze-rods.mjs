@@ -17,6 +17,7 @@ const ARROW = 'minecraft:arrow';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const COBBLESTONE = 'minecraft:cobblestone';
 const NETHER = 'minecraft:the_nether';
+const GHAST = 'minecraft:ghast';
 const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
@@ -301,15 +302,22 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     const meal = FOOD.find(item => hasItem(stock, item));
     if (meal && player.food < 18 && player.health < 16 && await eatExpeditionMeal(action, player, meal)) continue;
     // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
-    const shooter = player.threats?.find(t => t.lineOfSight && Number.isInteger(t.id)
-      && (ARCHER.test(t.type) || t.type === BLAZE || t.type === 'minecraft:ghast'));
-    if (shooter && player.threats.every(t => t.distance > 3) && hasItem(stock, BOW) && hasItem(stock, ARROW)
-        && (!shotAt.has(shooter.id) || shooter.health < shotAt.get(shooter.id))) {
+    const threats = player.threats ?? [];
+    const canShoot = threats.every(t => t.distance > 3) && hasItem(stock, BOW) && hasItem(stock, ARROW);
+    let shooter = threats.find(t => t.lineOfSight && Number.isInteger(t.id)
+      && (ARCHER.test(t.type) || t.type === BLAZE || t.type === GHAST));
+    if (canShoot && !shooter) {
+      // 7BPtry: ghasts fire from beyond the nearby threat list. Check the arrow path from here.
+      const sky = await action('get_entities', { type: GHAST, radius: 64 });
+      shooter = sky?.entities.find(t => t.type === GHAST && Number.isInteger(t.id)
+        && !threats.some(near => near.id === t.id));
+    }
+    if (canShoot && shooter && (!shotAt.has(shooter.id) || shooter.health < shotAt.get(shooter.id))) {
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed) {
         shotAt.set(shooter.id, shooter.health);
         // vbcdyL: keep facing the archer and block the reply while our arrow is in flight.
-        if (ARCHER.test(shooter.type) && player.threats.every(t => t.distance > 6)
+        if (ARCHER.test(shooter.type) && threats.every(t => t.distance > 6)
             && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)) {
           await action('use_item', { ticks: 20 });
         }
