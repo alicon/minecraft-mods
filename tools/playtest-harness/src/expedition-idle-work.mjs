@@ -64,9 +64,9 @@ export function safeIdleWork(pose) {
       && (threat.lineOfSight !== false || threat.distance <= 7));
 }
 
-/** The straight legs of a short dry walk, however often it turns. Leaves can be broken. */
-function walkLegs(area, from, to) {
-  const cells = area.filter(cell => !cell.b.endsWith('_leaves'));
+// DoCzZO: plan camp walks with the canopy intact. A low branch can block a jump
+// even when the walker reports only the ledge at its feet.
+function walkLegs(cells, from, to) {
   const legs = [];
   for (let here = from; String(here) !== String(to); legs.push(here)) {
     // 0OeSns: five minutes at the bed with the quarry just dug 6 blocks away, because the stair back to it
