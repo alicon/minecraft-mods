@@ -8456,6 +8456,46 @@ test('kdIMVE: a retreat from the second stair can reach the surface under a tree
   await assert.rejects(checkSurfaceRetreat(true, 'stone'), /Could not climb the emergency exit stair/);
 });
 
+test('Aa6o9r: verify the surface again when hit while settling on the final stair', async () => {
+  const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
+  for (const result of ['dry', 'second hit', 'low health', 'no floor', 'still pursued']) {
+    const floor = [-14, 71, -15], cap = [-14, 73, -15], landing = [-13, 72, -15];
+    const plan = { floor, cap, exit: [{ landing, clear: [] }] };
+    let opened = false, outside = false, sample = 0, surveyed = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'set_reflexes': return { evadeCreepers: false };
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: [] };
+        case 'get_blocks':
+          if (!outside) return { cells: opened ? [] : [cell(...cap, 'dirt')] };
+          surveyed = true;
+          return { cells: result === 'no floor' ? [] : [cell(-13, 71, -15, 'grass_block')] };
+        case 'look': return {};
+        case 'break_block': opened = true; return { broken: true };
+        case 'go_to':
+          assert.deepEqual(args.pos, landing);
+          outside = true;
+          return { arrived: true, player: { health: 20, onGround: true } };
+        case 'observe': {
+          if (outside) sample++;
+          const health = sample < 2 ? 20 : result === 'low health' ? 6 : result === 'second hit' && sample > 2 ? 12 : 16;
+          const threats = !outside ? [] : [{ type: 'minecraft:skeleton', distance: result === 'still pursued' ? 4 : 11.2 }];
+          return { inWorld: true, health, onGround: true, threats, gameTime: 24170, timeOfDay: 170,
+            position: { x: outside ? -12.42 : -13.5, y: outside ? 72 : 71, z: -14.5 },
+            crosshair: opened ? { type: 'miss' } : { type: 'block', pos: cap, block: 'minecraft:dirt' } };
+        }
+        default: assert.fail(name);
+      }
+    };
+    const climb = leaveEmergencyDugout(action, plan, { wait: async () => {} });
+    if (result === 'dry') {
+      assert.equal(await climb, true);
+      assert.equal(surveyed, true);
+    } else await assert.rejects(climb, /Could not climb/);
+  }
+});
+
 test('mbF0Fl: a hit on the final jump still allows a safe landing, but further damage stops the exit', async () => {
   await checkSurfaceRetreat(false, undefined, { hit: 16, landed: 16 });
   await assert.rejects(checkSurfaceRetreat(false, undefined, { hit: 16, landed: 12 }), /Could not climb/);

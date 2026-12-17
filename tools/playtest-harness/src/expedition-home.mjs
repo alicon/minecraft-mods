@@ -6230,12 +6230,13 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
 }
 
 export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8,
-  footing = feet, { allowNudge = true, stepOffRim = false, onLanding } = {}) {
+  footing = feet, { allowNudge = true, stepOffRim = false, onLanding, onDamage } = {}) {
   const target = landing.join(',');
   let previous;
   for (let attempt = 0; attempt < (confirmStopped ? 14 : 12); attempt++) {
     const player = await action('observe');
-    if (!player?.inWorld || player.dead || player.health < minimumHealth || player.inWater) return false;
+    if (!player?.inWorld || player.dead || player.inWater) return false;
+    if (player.health < minimumHealth) return onDamage?.(player) ?? false;
     if (player.onGround && footing(player).join(',') === target) {
       const { x, y, z } = player.position;
       if (!confirmStopped || (previous && Math.hypot(x - previous.x, z - previous.z) < 0.025)) {
@@ -7522,7 +7523,11 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
       if (!reached && canRetreat && await retreatToDugoutFloor(action, plan, stepHealth, wait)) return 'retreated';
       assert.ok(reached, 'Could not climb the emergency exit stair');
     } else {
-      assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth), 'Could not climb the emergency exit stair');
+      // Aa6o9r: a hit just after the last jump needs the same bank check as a hit in midair.
+      const onDamage = async hit => last && !hit.onFire && hit.health >= 8
+        && await settledDugoutRetreat(action, landing, hit.health, last) === 'surface';
+      assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth, feet, { onDamage }),
+        'Could not climb the emergency exit stair');
     }
     footing = landing;
   }
