@@ -5810,7 +5810,11 @@ export async function adoptAtNight(action, camp, craft,
         if (!door && daylight < FIELD_CAMP_WORK_END && safeToLightShelter(player) && !idleJobs.has('camp-light')) {
           idleJobs.add('camp-light');
           try {
-            if (await lightFieldBed(action, player, bed)) continue;
+            if (await lightFieldBed(action, player, bed)) {
+              // NwWBXz: recheck the travel kit after charcoal and torches can use the last sticks.
+              idleJobs.delete('quarry-kit');
+              continue;
+            }
           } catch (error) {
             console.warn('Skipped a camp torch:', error.message);
           }
