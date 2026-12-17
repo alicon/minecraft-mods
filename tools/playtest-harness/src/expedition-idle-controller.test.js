@@ -1790,3 +1790,38 @@ test('OYWnRC: a blocked step on the way to stone leaves another approach open', 
   assert.equal(walks.length, 2);
   assert.notDeepEqual(walks[1], walks[0]);
 });
+
+test('rCnY2Z: finish the last step down before mining camp coal', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(8341, { timeOfDay: 8341, position: { x: -470.5, y: 71, z: 25.5 } });
+  const cells = [
+    { x: -471, y: 70, z: 25, b: 'minecraft:dirt' },
+    { x: -471, y: 69, z: 26, b: 'minecraft:stone' },
+    { x: -471, y: 71, z: 27, b: 'minecraft:coal_ore' },
+  ];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
+  let falling, aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 8 };
+    if (name === 'select_slot') return { mainHand: pick };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [-471, 70, 26]);
+      falling = [70.9216, 70.7664];
+      return { arrived: true, position: [-470.5, 71, 26.38] };
+    }
+    if (name === 'observe') {
+      if (!falling) return player;
+      return { ...player, onGround: !falling.length, position: { x: -470.5, y: falling.shift() ?? 70, z: 26.49 },
+        crosshair: { type: 'block', pos: aimed, block: 'minecraft:coal_ore' } };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    assert.equal(name, 'break_block');
+    assert.equal(falling.length, 0);
+    assert.deepEqual(args.pos, [-471, 71, 27]);
+    return { broken: true };
+  };
+  assert.deepEqual(await doIdleWork(action, player, { activity: 'before-bed', anchor: [-470.5, 71, 25.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 }), { job: 'mine-coal', mined: 1 });
+});

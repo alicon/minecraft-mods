@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, hold, mineVisible } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, hold, mineVisible, settleOnDryStep } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
@@ -311,7 +311,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       // TlaVkg: stopping after 8 blocks sent the player 23 blocks home between every 8 stone.
       // Take what you walked out for before walking back.
       for (let swing = 0; swing < reserve - carried; swing++) {
-        const here = await action('observe');
+        let here = await action('observe');
+        // rCnY2Z: finish stepping down onto the quarry floor before judging whether it's safe to mine.
+        if (swing === 0 && here?.onGround === false) {
+          if (!await settleOnDryStep(action, stance, undefined, false, 14, undefined, { allowNudge: false })) break;
+          here = await action('observe');
+        }
         if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
         const before = mined.size;
         await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
