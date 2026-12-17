@@ -1185,7 +1185,8 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
   if (!planks.length) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
-  const clear = block => !block || /:(?:air|cave_air|void_air)$/.test(block);
+  // 8pbUtq: rails leave room for both the player and a falling plank above the solid floor.
+  const clear = block => !block || /:(?:air|cave_air|void_air|(?:powered_|detector_|activator_)?rail)$/.test(block);
   const stances = [];
   for (const { x, y, z, b } of planks) {
     if (/:(?:sand|red_sand|gravel|water|lava|powder_snow)$/.test(at(x, y + 1, z))) continue;
