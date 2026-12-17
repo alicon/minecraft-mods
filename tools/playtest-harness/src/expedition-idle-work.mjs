@@ -435,7 +435,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (!arrived) break;
       walked.push(leg);
     }
-    if (arrived) {
+    // OL9mIK: finish stepping down before aiming at the trunk from the new footing.
+    if (arrived && safeIdleWork(await observeAfterLanding(action))) {
       const columns = new Map();
       for (const target of targets) {
         const tile = [target.x, target.y, target.z];
