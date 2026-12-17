@@ -82,6 +82,18 @@ test('generated portal rooms expose lower interaction stances and a raised entry
   assert.deepEqual(findEndRing([...frame, ...platform], player).approaches, [[0, 62, 3], [-3, 65, 0]]);
 });
 
+test('OJTbyM: lighting the dry landing leaves it usable beside the End portal', async () => {
+  const { findEndRing } = await import('./expedition-end-entry.mjs');
+  const landing = [0, 65, 3];
+  const ledge = [...frame, cell(0, 64, 3, 'cracked_stone_bricks')];
+  assert.deepEqual(findEndRing([...ledge, cell(...landing, 'torch')], player).approaches, [landing]);
+  assert.deepEqual(findEndRing([...ledge, cell(0, 66, 3, 'wall_torch')], player).approaches, [landing]);
+  for (const block of ['stone_bricks', 'iron_bars', 'lava', 'water']) {
+    assert.equal(findEndRing([...ledge, cell(...landing, block)], player), undefined, block);
+  }
+  assert.equal(findEndRing([...ledge, cell(0, 64, 0, 'torch')], player), undefined);
+});
+
 test('stronghold scouting holds the same surveyed target across walks and avoids exhausted endpoints', async () => {
   const { planStrongholdScout } = await import('./expedition-navigation.mjs');
   const cells = Array.from({ length: 7 }, (_, x) => cell(x, 63, 0, 'stone_bricks'));
