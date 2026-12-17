@@ -1396,6 +1396,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             + (preferredGround === 'downhill' && ty < lowestScoutedY ? fresh : 0)
             // SiTyjx: a second climb to the same lookout offers no better view of the woods.
             + (preferredGround === 'timber' && ty > highestScoutedY ? 2 * Math.min(4, ty - start[1]) : 0)
+            // 1vS2Qv: when scouting for unseen trees, prefer a route we can walk back up.
+            - (preferredGround === 'timber' && route.some((tile, i) =>
+              (i ? route[i - 1] : start)[1] - tile[1] > 1) ? searchSteps : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
             + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
           + (strongholdFrontier ? frontierScore(step) : 0);

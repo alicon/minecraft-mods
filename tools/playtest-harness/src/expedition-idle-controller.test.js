@@ -1893,3 +1893,35 @@ test('SQZpes: keep working at camp while a daylight spider stays beyond three bl
   assert.equal(safeIdleWork(nearSpider(9272, 3)), false);
   assert.equal(safeIdleWork(nearSpider(13000, 7.7)), false);
 });
+
+test('8eW2j8: walk to a tree and back from a village path just below ground level', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(2649, { position: { x: 44.76, y: 62.9375, z: -2.54 } });
+  const cells = Array.from({ length: 8 }, (_, i) => ({ x: 44 + i, y: 62, z: -3,
+    b: i === 0 ? 'minecraft:dirt_path' : 'minecraft:grass_block' }));
+  cells.push({ x: 51, y: 63, z: -3, b: 'minecraft:acacia_log' },
+    { x: 51, y: 64, z: -3, b: 'minecraft:acacia_leaves' });
+  const route = [];
+  let target;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, crosshair: { pos: target } };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:acacia_planks', count: 3 }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: args.size[0] > 9 ? cells : cells.slice(0, 5) };
+      case 'go_to':
+        route.push(args.pos);
+        return { arrived: true };
+      case 'look': target = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, [51, 63, -3]);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor: [44.5, 63, -2.5],
+    leash: 6, due: 9000, tried: new Set() });
+  assert.equal(work?.job, 'gather-wood');
+  assert.equal(work.logs, 1);
+  assert.deepEqual(route.at(-1), [44, 63, -3]);
+});

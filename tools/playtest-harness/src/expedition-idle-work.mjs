@@ -1,4 +1,5 @@
 import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, settleOnDryStep } from './expedition-home.mjs';
+import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
@@ -93,7 +94,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
   const lookAround = async cells => {
     // drMdJj: a clear view from the previous stance doesn't help when we stop facing a wall.
-    const stance = `look:${coords(pose).map(Math.floor)}`;
+    const stance = `look:${standingTile(coords(pose))}`;
     const obstructed = blocksView(pose.crosshair);
     if (tried.has('look') && (!obstructed || tried.has(stance))) return;
     tried.add(stance);
@@ -125,7 +126,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       && !entity.recentlyHurt && Array.isArray(entity.pos) && range(entity.pos, anchor) <= 5);
     if (!companion) return;
   }
-  const origin = coords(pose).map(Math.floor);
+  // 8eW2j8: on a village path, plan the return to the space above the path.
+  const origin = standingTile(coords(pose));
   // Nb5aEj: keep the footing scan and include three layers of canopy above reachable logs.
   const [x, y, z] = origin;
   const area = await action('get_blocks', { center: [x, y + 2, z], size: [9, 11, 9], format: 'json' });
@@ -185,7 +187,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (!step?.arrived) return;
       const here = await action('observe');
       if (!safeIdleWork(here) || here.gameTime + pickupTicks >= due
-          || String(coords(here).map(Math.floor)) !== String(corner)) return;
+          || String(standingTile(coords(here))) !== String(corner)) return;
     }
     // rAlSVd: For a pickup from an adjacent tile, stop as close to its center as the bridge allows.
     const moved = await action('go_to', { pos: stance, stopDistance: stance === drop ? 0.35 : adjacentStop, maxTicks: pickupTicks });
@@ -241,7 +243,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const aimed = await action('observe');
     if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && SOFT_VEGETATION.test(aimed.crosshair?.block)) {
       // ZNJSaU: the walk can end on the canopy. Never clear the block supporting the player.
-      const [x, y, z] = coords(aimed).map(Math.floor);
+      const [x, y, z] = standingTile(coords(aimed));
       if (String(aimed.crosshair.pos) === String([x, y - 1, z])) return aimed;
       await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
       return action('observe');
