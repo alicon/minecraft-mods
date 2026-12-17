@@ -23235,3 +23235,38 @@ test('a scout follows fresh footing instead of returning to a searched ceiling g
     { volume: { cells }, avoidOverheadCover: true, preferPasture: true });
   assert.deepEqual(moves, [[-84, 43, -16]]);
 });
+
+test('a blocked canopy placement can use a notch in the adjacent trunk (PdQqNC)', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const position = { x: -15.911612119262793, y: 75, z: -13.381129957647003 };
+  const spot = [-16, 76, -15];
+  const cells = [
+    cell(-17, 74, -14, 'dark_oak_log'),
+    cell(-16, 75, -15, 'dark_oak_log'), cell(...spot, 'dark_oak_log'),
+    cell(-18, 74, -17, 'oak_leaves'), cell(-18, 75, -17, 'oak_leaves'),
+    cell(-18, 76, -17, 'dark_oak_leaves'),
+  ];
+  let cleared = false;
+  let placed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { position, onGround: true };
+      case 'get_inventory': return { slots: [{ id: table, slot: 6, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: table } };
+      case 'get_blocks': return { cells: placed ? [cell(...spot, 'crafting_table')] : cells };
+      case 'break_block':
+        if (args.pos[0] === -18) return { reason: 'blocked', blockedAt: [-17, 76, -15] };
+        assert.deepEqual(args.pos, spot);
+        cleared = args.maxTicks >= 67;
+        return { broken: cleared };
+      case 'place_block':
+        if (!cleared) return { placed: false };
+        assert.deepEqual(args.pos, spot);
+        placed = true;
+        return { placed, blockAtPos: table };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, table), spot);
+});

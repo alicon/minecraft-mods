@@ -440,6 +440,14 @@ export function nearbyBuildingSpots(cells, player, bed, allowAdjacent = false) {
   return buildingSpots(cells, player, bed, air, allowAdjacent).map(({ pos }) => pos);
 }
 
+// PdQqNC: when ordinary table spots fail, cut a notch in a neighboring trunk above solid support.
+export function workbenchNotches(cells, player) {
+  return buildingSpots(cells, player, false, id => /_log$/.test(id), true)
+    .filter(({ pos: [x, y, z] }) => y >= Math.floor(player.y)
+      && Math.abs(x - Math.floor(player.x)) + Math.abs(z - Math.floor(player.z)) === 1)
+    .map(({ pos }) => ({ pos, clear: [pos], maxTicks: 100 }));
+}
+
 export function buildingSpotsWithGroundCover(cells, player, bed, allowAdjacent = false) {
   const coverType = bed ? HEADROOM : TABLE_COVER;
   const soft = id => !air(id) && (id === 'minecraft:snow' || coverType.test(id));
