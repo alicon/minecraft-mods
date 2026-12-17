@@ -4576,6 +4576,34 @@ test('a hungry wool scout retreats from observed polar bears even when the threa
   assert.deepEqual(reflexChanges, [false, true]);
 });
 
+test('0iXPTo: stay on the ridge when solid ground separates the scout from a creeper below', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-143, 84, -157];
+  const player = { inWorld: true, position: { x: -142.5, y: 84, z: -156.5 }, onGround: true,
+    health: 20, food: 16, threats: [] };
+  const ridge = Array.from({ length: 12 }, (_, i) => cell(-143 - i, 83, -157));
+  for (let z = -158; z >= -160; z--) ridge.push(cell(-143, 83, z));
+  const layers = [cell(-144, 83, -156), cell(-145, 82, -156, 'dirt'), cell(-145, 81, -156, 'stone')];
+  const walk = async (cover, unloadedChunks = 0) => {
+    let step;
+    const action = async (name, args) => {
+      if (name === 'go_to') {
+        step = args.pos;
+        return { arrived: true, position: step };
+      }
+      if (name === 'look') return {};
+      assert.fail(name);
+    };
+    await stepOut(action, player, [[-133, 83, -157], start], undefined, 'grass', new Set(), undefined, undefined, 90,
+      { preferPasture: true, avoidNearbyMobs: true, scoutHazardPositions: [[-152.66, 67, -151.5]],
+        volume: { cells: [...ridge, ...cover], stats: { unloadedChunks } } });
+    return step;
+  };
+  assert.deepEqual(await walk(layers), [-153, 84, -157]);
+  assert.deepEqual(await walk(layers.slice(1)), [-143, 84, -160]);
+  assert.deepEqual(await walk(layers, 1), [-143, 84, -160]);
+});
+
 test('6mPyC3: skirt a creeper just outside retreat range on the way to a sheep', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 14, threats: [],

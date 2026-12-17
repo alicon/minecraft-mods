@@ -1357,6 +1357,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
       || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center: origin, size: [width, height, width], format: 'json' });
   if (!volume) return false;
+  // 0iXPTo: don't turn away from a ridge because of a mob buried under it.
+  if (player.onGround && scoutHazardPositions.length) {
+    const { x, y, z } = player.position;
+    scoutHazardPositions = scoutHazardPositions.filter(([tx, ty, tz]) =>
+      y - ty < ROCK_CHECK_HEIGHT || !rockBetween(volume, [x, y + 1.3, z], [tx, ty + 1.3, tz]));
+  }
   // IKQBsu: use the same terrain survey to take cover before running past a safe spot.
   if (preferShelter && await shelterUnderRangedFire(action, player, { volume })) return true;
   const surveyedFeet = (pose, tile) => routeFeet(pose, volume, tile);
@@ -2433,13 +2439,15 @@ async function sealedStep(action, [x, y, z], destination, enemy, rock) {
   return seen.has(String(destination));
 }
 
+const ROCK_CHECK_HEIGHT = 6;
+// Z1XQPI: count solid layers of coarse dirt and terracotta just like stone above a hidden creeper.
+const solidRock = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|coarse_dirt|grass_block|cobblestone|(?:[a-z_]+_)?terracotta)$/;
+
 async function separatedByRock(action, player, candidate, { lineOfSight, hissing }, destination) {
   const { x, y, z } = player.position;
   const [tx, ty, tz] = candidate.pos;
   if (!player.onGround || lineOfSight === true || hissing) return false;
-  // Z1XQPI: count solid layers of coarse dirt and terracotta just like stone above a hidden creeper.
-  const solidRock = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|coarse_dirt|grass_block|cobblestone|(?:[a-z_]+_)?terracotta)$/;
-  if (Math.abs(y - ty) < 6) {
+  if (Math.abs(y - ty) < ROCK_CHECK_HEIGHT) {
     if (lineOfSight !== false) return false;
     if (await sealedStep(action, feet(player), destination, candidate.pos, solidRock)) return true;
     // VQuUFY: proximity alone is no reason to flee a creeper sealed inside solid rock.
@@ -2456,17 +2464,21 @@ async function separatedByRock(action, player, candidate, { lineOfSight, hissing
   }
   const from = [x, y + 1.3, z];
   const to = [tx, ty + 1.3, tz];
-  const [upper, lower] = y > ty ? [from, to] : [to, from];
   const low = from.map((value, index) => Math.floor(Math.min(value, to[index])));
   const high = from.map((value, index) => Math.floor(Math.max(value, to[index])));
   const size = high.map((value, index) => value - low[index] + 1);
   const center = low.map((value, index) => value + Math.floor(size[index] / 2));
   const view = await action('get_blocks', { center, size, format: 'json' });
-  if (!view || view.stats?.unloadedChunks) return false;
+  return rockBetween(view, from, to);
+}
+
+function rockBetween(view, from, to) {
+  if (!view?.cells || view.stats?.unloadedChunks) return false;
+  const [upper, lower] = from[1] > to[1] ? [from, to] : [to, from];
   const rock = new Set(view.cells.filter(cell => solidRock.test(cell.b))
     .map(cell => String([cell.x, cell.y, cell.z])));
   let layers = 0;
-  for (let height = Math.ceil(lower[1]); height < high[1]; height++) {
+  for (let height = Math.ceil(lower[1]); height < Math.floor(upper[1]); height++) {
     const progress = (upper[1] - height - 0.5) / (upper[1] - lower[1]);
     const column = [
       Math.floor(upper[0] + progress * (lower[0] - upper[0])),
