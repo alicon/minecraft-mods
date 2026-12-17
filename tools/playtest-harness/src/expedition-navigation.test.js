@@ -12763,6 +12763,33 @@ test('an animal masking a stair block can be avoided by aiming at its exposed ed
   assert.deepEqual(broken, [pos]);
 });
 
+test('lhfSIs: aim above the sand step that hides the center of the exit cut', async () => {
+  const { breakVisible } = await import('./expedition-home.mjs');
+  const target = [-191, 62, 655];
+  const support = [-191, 61, 655];
+  const position = { x: -191.3, y: 60, z: 655.505 };
+  const cuts = [];
+  let aim;
+  const action = async (name, args) => {
+    if (name === 'look') { aim = args; return {}; }
+    if (name === 'observe') {
+      // At the west face the center ray is only 61.95 blocks high, still in the supporting step.
+      const radians = Math.PI / 180;
+      const run = (target[0] - position.x) / -Math.sin(aim.yaw * radians);
+      const y = position.y + 1.62 - run * Math.tan(aim.pitch * radians);
+      const z = position.z + run * Math.cos(aim.yaw * radians);
+      const pos = y >= 62 && y < 63 && Math.floor(z) === 655 ? target : support;
+      return { inWorld: true, onGround: true, position, crosshair: { type: 'block', pos, block: 'minecraft:sand' } };
+    }
+    if (name === 'get_inventory') return { slots: [] };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    return { broken: true };
+  };
+  assert.ok((await breakVisible(action, target))?.broken);
+  assert.deepEqual(cuts, [target]);
+});
+
 test('a quarry cut reaches the exposed dirt face below an overhang (f8SV8M)', async () => {
   const { breakVisible } = await import('./expedition-home.mjs');
   const pos = [12, 63, 21];

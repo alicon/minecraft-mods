@@ -6216,10 +6216,12 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
     hit = await aimAtBlock(action, aim);
   }
   const [x, y, z] = pos;
-  const overhang = String(hit?.pos) === `${x},${y + 1},${z}`;
+  // lhfSIs: when the block above or below hides the center, aim at the opposite edge of the near face.
+  const vertical = hit?.pos?.[0] === x && hit.pos[2] === z ? hit.pos[1] - y : 0;
+  const adjacent = Math.abs(vertical) === 1;
   // RWFOUU: a branch between us and the work surface can hide the center but leave its lower face clear.
   const canopy = clearNearbyLeaves && hit?.pos?.[1] > y && /_leaves$/.test(hit.block);
-  if ((overhang || canopy || hit?.type === 'entity') && String(aim.at) === String(pos)) {
+  if ((adjacent || canopy || hit?.type === 'entity') && String(aim.at) === String(pos)) {
     const player = await action('observe');
     if (!player?.inWorld || !player.onGround || player.dead || !player.position) return null;
     const dx = x + 0.5 - player.position.x;
@@ -6227,8 +6229,8 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
     const sideX = Math.abs(dz) > Math.abs(dx) ? 0.4 : 0;
     const sideZ = sideX ? 0 : 0.4;
     // f8SV8M, uXIBSa: aim around the obstruction from the same footing before swinging.
-    const edges = overhang
-      ? [[Math.max(-0.48, Math.min(0.48, -dx)), -0.3, Math.max(-0.48, Math.min(0.48, -dz))]]
+    const edges = adjacent
+      ? [[Math.max(-0.48, Math.min(0.48, -dx)), -0.3 * vertical, Math.max(-0.48, Math.min(0.48, -dz))]]
       : [[0, -0.4, 0], [sideX, 0, sideZ], [-sideX, 0, -sideZ], [0, 0.4, 0]];
     for (const [offsetX, offsetY, offsetZ] of edges) {
       const toX = dx + offsetX;
