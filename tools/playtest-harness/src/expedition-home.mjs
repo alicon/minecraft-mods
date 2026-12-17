@@ -1301,7 +1301,7 @@ async function takeTorchCoal(action, { ore, pos, ceiling }) {
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
-    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
+    volume: observed, exactTargets, plannedRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
     requireStoneFace, avoidNearbyMobs, scoutBears = [], allowRetreatGap, preferShelter, needTorchCoal,
@@ -1357,7 +1357,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     ? [player.position.x, player.position.z] : undefined;
   let planned;
   // yS6Y4E: even a short walk uphill needs surveyed headroom at every step.
-  const footing = { allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, stayNear, longDryRoute, checkBranches, preferInland, preferPasture, waterHorizon,
+  const footing = { plannedRoute, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, stayNear, longDryRoute, checkBranches, preferInland, preferPasture, waterHorizon,
     explorationSector, hazardsUseBlockCenters, stayOutsideHazards, smoothFrom, survey: volume, requireStoneFace };
   if (guardProgress) footing.plannedRoute = route => { planned = route; };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
@@ -5534,6 +5534,7 @@ export async function workOutsideShelter(action, [x, y, z]) {
 export async function walkBackToShelterEntrance(action, entrance) {
   const visited = [];
   const rejected = new Set();
+  let fewestSteps = Infinity;
   // XJBwnh: charge the stall budget only while we are no closer to the entrance.
   let closest = Infinity;
   for (let stalled = 0; stalled < 12; stalled++) {
@@ -5548,11 +5549,21 @@ export async function walkBackToShelterEntrance(action, entrance) {
     visited.push(center);
     // aJY3eQ: the way back up can start by walking away from the house. Aim for the actual doorway.
     // 2lqNYW: a supply trip can end 32 blocks from the door. Include it in the route search.
-    const span = axis => 2 * Math.min(32, Math.max(16, Math.abs(center[axis] - entrance[axis]))) + 1;
-    const volume = await action('get_blocks', { center, size: [span(0), 19, span(2)], format: 'json' });
+    // eYdvLK: include the ground below the entrance and the space above it, even from the quarry floor.
+    const span = (axis, radius, margin = 0) =>
+      2 * Math.min(32, Math.max(radius, Math.abs(center[axis] - entrance[axis]) + margin)) + 1;
+    const size = [span(0, 16), span(1, 9, 1), span(2, 16)];
+    const volume = await action('get_blocks', { center, size, format: 'json' });
+    // Going around a cliff can shorten the walk while the house gets farther away.
+    const plannedRoute = path => {
+      if (path.length < fewestSteps) {
+        fewestSteps = path.length;
+        stalled = 0;
+      }
+    };
     if (volume?.cells && !volume.stats?.unloadedChunks
         && await stepOut(action, current, visited, entrance, 'surface', rejected, undefined, undefined, 90,
-          { volume, exactTargets: [entrance], longDryRoute: true })) continue;
+          { volume, exactTargets: [entrance], longDryRoute: true, plannedRoute })) continue;
     if (await stepOut(action, await action('observe'), visited, entrance, 'surface', rejected)) continue;
     // 4AJgQ8: when the walk home starts in a pit, build a step up to a surveyed exit.
     if (center[1] + 1 < entrance[1]) await climbWithEarth(action, await action('observe'));
