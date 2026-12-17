@@ -5608,7 +5608,8 @@ export async function adoptAtNight(action, camp, craft,
       continue;
     }
     const safeWait = !bedtime && safeCompanionWait(player);
-    const canUseBed = bedtime || safeWait;
+    // u6Xa5P: if daylight camp work is safe, so is walking back into range of the field bed.
+    const canUseBed = bedtime || safeWait || (!door && !inReach && safeIdleWork(player));
     const nearBed = canUseBed && inReach;
     // A slow native server still needs to reach night. Count stalled waits and
     // failed attempts, while safe daylight at the bed is visibly advancing.
