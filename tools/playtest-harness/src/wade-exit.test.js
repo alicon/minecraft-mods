@@ -81,3 +81,27 @@ test('GdFJQu, HYJuiB: on a repeated mud flat wade across the channel to a fresh 
   assert.equal(moves.length, 4);
   assert.equal(wadeExit(cells, start, [...visited, [4, 62, 0]]), undefined, 'skip the bank just searched');
 });
+
+test('KWWxP5: cross a short channel before walking back along the approach', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = [];
+  for (let x = -207; x <= -187; x++) {
+    const wet = x > -203 && x < -197;
+    cells.push({ x, y: wet ? 61 : x >= -193 ? 63 : 62, z: 252, b: 'minecraft:dirt' });
+    if (wet) cells.push({ x, y: 62, z: 252, b: 'minecraft:water' });
+  }
+  for (let z = 253; z <= 261; z++) cells.push({ x: -203, y: 62, z, b: 'minecraft:dirt' });
+  let strokes = 0;
+  const player = () => ({ inWorld: true, health: 20, food: 14, air: 300, threats: [],
+    onGround: true, inWater: strokes > 0 && strokes < 6,
+    position: { x: -196.5 - strokes, y: strokes % 6 ? 62 : 63, z: 252.5 } });
+  const action = async name => {
+    if (name === 'observe') return player();
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') return ++strokes;
+    assert.fail(name);
+  };
+  await stepOut(action, player(), [[-187, 64, 252], [-197, 63, 252]], undefined, 'grass',
+    new Set(), undefined, undefined, 90, { preferPasture: true, rejectedClimbs: new Set() });
+  assert.equal(strokes, 6);
+});
