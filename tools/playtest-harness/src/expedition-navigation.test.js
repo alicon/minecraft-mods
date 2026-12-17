@@ -23940,3 +23940,36 @@ test('EdWRa2: aim low at the snow on a scouting stair before giving up the climb
     assert.deepEqual(cuts, hit === 'snow' ? [landing] : []);
   }
 });
+
+test('4XczcT: cut a single grass lip over stone to get out on the way home', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const lip = [32, 63, 139];
+  const cells = [cell(32, 62, 138, 'water'), cell(31, 62, 138, 'water'),
+    cell(31, 63, 138, 'grass_block'), cell(33, 62, 138, 'stone'),
+    cell(33, 63, 138, 'dirt'), cell(33, 64, 138, 'dirt'),
+    cell(32, 62, 139, 'stone'), cell(31, 63, 139, 'grass_block')];
+  const player = { inWorld: true, health: 20, air: 300, inWater: true,
+    position: { x: 32.3, y: 62, z: 138.7 },
+    crosshair: { type: 'block', block: 'minecraft:grass_block', pos: lip } };
+  let cut = false;
+  let landed = false;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cut ? cells : [...cells,
+      cell(...lip, 'grass_block'), cell(32, 64, 139, 'leaf_litter')] };
+    if (name === 'observe') return landed
+      ? { ...player, inWater: false, onGround: true, position: { x: 32.5, y: 63, z: 139.5 } } : player;
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') return assert.deepEqual(args.at, lip);
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, lip);
+      cut = true;
+      return { broken: true };
+    }
+    assert.equal(name, 'move');
+    assert.ok(cut && args.forward && args.jump && Math.abs(args.yaw) < 20);
+    landed = true;
+    return { completed: true };
+  };
+  assert.ok(await swimToDryGround(action, player, false, [22, 67, 140]));
+  assert.ok(landed);
+});
