@@ -2527,7 +2527,7 @@ export async function climbWithEarth(action, player) {
   const dirt = count(stock, 'minecraft:dirt');
   const loose = ['minecraft:red_sand', 'minecraft:sand', 'minecraft:gravel'];
   const falling = loose.reduce((sum, id) => sum + count(stock, id), 0);
-  if ((!dirt && !falling) || stock.slots.some(isReserveTool)) return false;
+  if (!dirt && !falling) return false;
   const [x, y, z] = feet(player);
   const survey = await action('get_blocks', { center: [x, y + 6, z], size: [15, 17, 15], format: 'json' });
   const plan = scoutingPillarExit(survey, [x, y, z], dirt, falling);
@@ -5374,7 +5374,9 @@ export async function walkBackToShelterEntrance(action, entrance) {
     if (volume?.cells && !volume.stats?.unloadedChunks
         && await stepOut(action, current, visited, entrance, 'surface', rejected, undefined, undefined, 90,
           { volume, exactTargets: [entrance], longDryRoute: true })) continue;
-    await stepOut(action, await action('observe'), visited, entrance, 'surface', rejected);
+    if (await stepOut(action, await action('observe'), visited, entrance, 'surface', rejected)) continue;
+    // 4AJgQ8: when the walk home starts in a pit, build a step up to a surveyed exit.
+    if (center[1] + 1 < entrance[1]) await climbWithEarth(action, await action('observe'));
   }
 }
 
