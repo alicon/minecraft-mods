@@ -132,6 +132,13 @@ final class MushroomCampRetreatGoal extends Goal {
 			return;
 		}
 		BlockPos camp = this.dog.expeditionCamp.holding() ? markedMat(level, this.dog) : null;
+		// A landing can finish the escape before the path does. Stay on that bank instead of jumping back.
+		if (camp == null && !swimming && this.dog.onGround() && this.isSafe(level, this.dog.blockPosition(), breath, attacker)
+				&& (attacker == null || this.dog.distanceToSqr(attacker) >= HOSTILE_DESTINATION_CLEARANCE_SQR)) {
+			this.dog.getNavigation().stop();
+			this.destination = this.dog.blockPosition();
+			return;
+		}
 		if (this.destination != null && (!this.headingToCamp || this.destination.equals(camp))
 				&& (this.isSafe(level, this.destination, breath, attacker)
 						|| this.headingAway && this.canKeepMovingAway(level, this.destination, breath, attacker))) {
