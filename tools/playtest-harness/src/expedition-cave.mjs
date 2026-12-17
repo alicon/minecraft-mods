@@ -69,15 +69,19 @@ const withinSwordReach = mob => mob.distance <= 3.4 && mob.health !== 0;
 export async function defendCavePassage(action, player) {
   let target;
   let hits = 0;
+  let missed = 0;
   while (true) {
     const threats = caveThreats(player);
     if (threats.some(mob => mob.type === 'minecraft:warden' && mob.distance <= 10)) return 'Warden nearby';
     if (threats.some(mob => mob.type === 'minecraft:creeper' && mob.distance <= 10)) return 'creeper nearby';
     if (target && player.health < 12) return 'low health during cave combat';
     const nearby = threats.find(mob => withinSwordReach(mob) && (!target || mob.id === target.id));
-    if (!nearby) return '';
-    if (player.health < 12) return 'low health with hostile mobs nearby';
-    if (!target) {
+    if (!nearby) {
+      // BOVYQu: keep the sword out through knockback. Only swing again if the same mob comes back into view.
+      if (!hits || ++missed > 2 || !player.threats?.some(mob => mob.id === target.id && mob.health > 0)) return '';
+    } else if (player.health < 12) {
+      return 'low health with hostile mobs nearby';
+    } else if (!target) {
       target = nearby;
       await hold(action, 'minecraft:iron_sword');
     } else {
@@ -85,6 +89,7 @@ export async function defendCavePassage(action, player) {
       const result = await action('attack_entity', { entityId: target.id });
       if (result?.status === 'blocked' && result.blockedAt) return '';
       hits++;
+      missed = 0;
     }
     // Recheck the same mob after the tool swap and every hit.
     await setTimeout(625);

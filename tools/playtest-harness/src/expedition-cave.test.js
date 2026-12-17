@@ -264,6 +264,27 @@ test('xqEr8h, VoaVUq: leave mobs behind the rock alone and heed visible or audib
   assert.equal(await defend({ ...zombie, type: 'minecraft:warden' }), 'Warden nearby');
 });
 
+test('BOVYQu: keep the sword ready for the same zombie coming back from knockback', async () => {
+  const { defendCavePassage } = await import('./expedition-cave.mjs');
+  const sword = { id: 'minecraft:iron_sword', slot: 1, count: 1 };
+  const zombie = { id: 164, type: 'minecraft:zombie', distance: 2.9, health: 10.16, lineOfSight: true };
+  const behind = { ...zombie, distance: 3.7, health: 4.98, lineOfSight: false };
+  const observations = [zombie, behind, behind, { ...zombie, health: 4.98 }, { ...zombie, health: 0 }];
+  let hits = 0;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [sword] };
+    if (name === 'select_slot') return { mainHand: sword };
+    if (name === 'observe') return { health: 20, threats: [observations.shift()] };
+    assert.equal(name, 'attack_entity');
+    assert.equal(args.entityId, zombie.id);
+    assert.ok(observations.length === 4 || observations.length === 1, 'only swing at a visible target');
+    hits++;
+    return { targetAlive: hits === 1 };
+  };
+  assert.equal(await defendCavePassage(action, { health: 20, threats: [zombie] }), '');
+  assert.equal(hits, 2);
+});
+
 test('follow the visible mob by id and stop as soon as stone blocks the hit', async () => {
   const { defendCavePassage } = await import('./expedition-cave.mjs');
   const sword = { id: 'minecraft:iron_sword', slot: 1, count: 1 };

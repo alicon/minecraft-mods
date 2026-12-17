@@ -62,7 +62,11 @@ async function moveForPlay(action, waypoint, wait) {
   return result;
 }
 
-async function walk(action, pos, wait, stopDistance = 1) {
+async function walk(action, pos, wait) {
+  return (await walkResult(action, pos, wait))?.arrived === true;
+}
+
+async function walkResult(action, pos, wait, stopDistance = 1) {
   const waypoint = { pos, stopDistance, maxTicks: 400 };
   let result = await moveForPlay(action, waypoint, wait);
   // UEvWpT: after regrouping on another level, survey from the new footing before resuming play.
@@ -78,7 +82,7 @@ async function walk(action, pos, wait, stopDistance = 1) {
       return true;
     });
   }
-  return result?.arrived === true;
+  return result;
 }
 
 const onDryPlayGround = player => player?.position && player.inWorld && !player.dead
@@ -266,6 +270,20 @@ async function sidestepForPlay(action, player, destination) {
 async function reachPlayDestination(action, uuid, destination, wait, { exact = false, watching = false } = {}) {
   let player = await action('observe');
   if (!onDryPlayGround(player)) return false;
+  // 3mKdyW: for a free play spot, follow the retreat to safety instead of turning back into the patrol.
+  const origin = player.position;
+  const minimumRange = exact ? 0 : 3;
+  const retreating = moved => !exact && moved?.reason === 'interrupted: retreating from a nearby threat';
+  const finishRetreat = async () => {
+    let clear = 0;
+    if (await waitForPlayToResume(action, wait, landed => {
+      const safe = onDryPlayGround(landed) && landed.threats?.every(t => t.lineOfSight === false)
+        && Math.hypot(landed.position.x - origin.x, landed.position.z - origin.z) >= minimumRange;
+      clear = safe ? clear + 1 : 0;
+      return clear === 2;
+    })) return true;
+    throw new Error('Noelle could not get clear of danger on the way to the next spot');
+  };
   let creepers = exact ? undefined : await visiblePlayCreepers(action, player);
   if (!creepers && destination[1] === Math.floor(player.position.y)) {
     if (watching) {
@@ -275,8 +293,9 @@ async function reachPlayDestination(action, uuid, destination, wait, { exact = f
         if (Math.hypot(landing.position.x - destination[0] - 0.5, landing.position.z - destination[2] - 0.5) <= 1) return true;
       }
     }
-    const arrived = await walk(action, destination, wait);
-    if (arrived) return true;
+    const moved = await walkResult(action, destination, wait);
+    if (moved?.arrived) return true;
+    if (retreating(moved)) return finishRetreat();
     player = await action('observe');
     if (!onDryPlayGround(player)) return false;
     if (exact && destination[1] === Math.floor(player.position.y)) return false;
@@ -295,10 +314,14 @@ async function reachPlayDestination(action, uuid, destination, wait, { exact = f
   // FPTQqh: choose dry ground away from a close creeper when the next play spot is flexible.
   dryWaypoint(survey.cells, start, [], creepers ? undefined : destination, 'grass',
     undefined, creepers, exact ? [destination] : undefined, {
-      minimumRange: exact ? 0 : 3, searchSteps: 8, stayNear: { pos: dog.pos, distance: 8 },
+      minimumRange, searchSteps: 8, stayNear: { pos: dog.pos, distance: 8 },
       hazardsUseBlockCenters: true, plannedRoute: path => { route = path; },
     });
-  for (const step of route) if (!await walk(action, step, wait, 0.4)) return false;
+  for (const step of route) {
+    const moved = await walkResult(action, step, wait, 0.4);
+    if (retreating(moved)) return finishRetreat();
+    if (!moved?.arrived) return false;
+  }
   return route.length > 0;
 }
 

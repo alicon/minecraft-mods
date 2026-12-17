@@ -597,6 +597,67 @@ test('an elevated chase waypoint outside the survey does not send Noelle off the
   assert.deepEqual(scored, []);
 });
 
+test('3mKdyW: let the retreat finish together instead of walking back into the patrol', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, helpers, state } = world();
+  let walks = 0, checks = 0, follows = 0;
+  const skill = async (name, args) => {
+    if (name === 'go_to') {
+      assert.equal(++walks, 1);
+      return { arrived: false, reason: 'interrupted: retreating from a nearby threat' };
+    }
+    if (walks && name === 'observe') {
+      checks++;
+      state.player = [-checks, 64, 0];
+      state.dog = [2 - checks, 64, 0];
+      const threats = checks === 4 ? [{ type: 'minecraft:pillager', lineOfSight: true, distance: 15.9 }] : [];
+      return { ...await action(name, args), health: 8, threats };
+    }
+    if (walks && name === 'get_entities') {
+      assert.ok(checks >= 6);
+      follows++;
+    }
+    return action(name, args);
+  };
+  assert.ok(await playLikeNoelle(skill, UUID, [0, 64, 0], 'pet-marathon', helpers));
+  assert.equal(state.pets, 20);
+  assert.equal(follows, 2);
+});
+
+test('3mKdyW: a retreat cannot stand in for safety, movement, or Mushroom following', async () => {
+  const { playLikeNoelle } = await load();
+  for (const blocked of ['patrol', 'stationary', 'alone']) {
+    const { action, helpers, state } = world();
+    let fleeing = false;
+    const skill = async (name, args) => {
+      if (name === 'go_to') {
+        fleeing = true;
+        if (blocked !== 'stationary') state.player = [-12, 64, 0];
+        if (blocked !== 'alone') state.dog = state.player;
+        return { arrived: false, reason: 'interrupted: retreating from a nearby threat' };
+      }
+      if (fleeing && name === 'observe') {
+        const threats = blocked === 'patrol' ? [{ type: 'minecraft:pillager', distance: 10, lineOfSight: true }] : [];
+        return { ...await action(name, args), threats };
+      }
+      return action(name, args);
+    };
+    await assert.rejects(playLikeNoelle(skill, UUID, [0, 64, 0], 'pet-marathon', helpers),
+      blocked === 'alone' ? /did not follow/ : /get clear of danger/);
+  }
+});
+
+test('3mKdyW: getting away from danger does not complete a fixed circle waypoint', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, helpers, state } = world();
+  const skill = async (name, args) => {
+    if (name !== 'go_to') return action(name, args);
+    state.player[0] -= 4;
+    return { arrived: false, reason: 'interrupted: retreating from a nearby threat' };
+  };
+  await assert.rejects(playLikeNoelle(skill, UUID, [0, 64, 0], 'circle-run', helpers), /Reached no circle waypoint/);
+});
+
 test('a blocked next play spot uses a surveyed dry route with Mushroom', async () => {
   const { playLikeNoelle } = await load();
   const { action, state, helpers } = world();
