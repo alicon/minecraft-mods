@@ -5820,6 +5820,20 @@ test('a flower that finishes the available color is preferred over a closer new 
   assert.equal(target.name, 'minecraft:poppy');
 });
 
+test('LNC0U0: turn toward a nearer rose bush omitted from the first wide scan', async () => {
+  const { findDyeSource } = await import('./expedition-home.mjs');
+  const player = { position: { x: -37.5, y: 85, z: 38.52 } };
+  const stock = { slots: ['black', 'light_gray', 'white'].map(color => ({ id: `minecraft:${color}_wool`, count: 1 })) };
+  const name = 'minecraft:rose_bush';
+  const current = { name, color: 'red', dyeYield: 2, pos: [-26, 86, 29], distance: 25.615 };
+  const near = [-29, 86, 30];
+  const action = async (_, { radius }) => ({
+    matches: radius >= 9 && radius < 24 ? [{ name, positions: [near] }] : [],
+  });
+  const target = await findDyeSource(action, player, stock, new Set(), current);
+  assert.deepEqual(target.pos, near);
+});
+
 test('the wool scout harvests the last dye beside it when the wide scan truncates it in siEeiN', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const bluet = 'minecraft:azure_bluet';

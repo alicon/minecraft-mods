@@ -289,7 +289,14 @@ export async function findDyeSource(action, player, stock, tried, currentTarget)
       && !tried.has(String(item.pos))).sort((a, b) => score(a) - score(b))[0];
   };
   // siEeiN: check harvest distance before taking another step toward a distant dye source.
-  return await scan(Math.ceil(DYE_HARVEST_REACH), DYE_HARVEST_REACH) ?? currentTarget ?? await scan(24);
+  const reachable = await scan(Math.ceil(DYE_HARVEST_REACH), DYE_HARVEST_REACH);
+  if (reachable) return reachable;
+  if (!currentTarget) return scan(24);
+  // LNC0U0: a capped wide scan can miss a closer flower. Switch only for a better approach.
+  const [fx, fy, fz] = currentTarget.pos;
+  const distance = Math.hypot(fx + 0.5 - x, fy - y, fz + 0.5 - z);
+  const nearby = await scan(11);
+  return nearby && score(nearby) < score({ ...currentTarget, distance }) - 0.75 ? nearby : currentTarget;
 }
 
 async function collectDyeSource(action, source) {
@@ -3398,9 +3405,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         await collectDyeSource(action, dyeSource);
         continue;
       } else {
-        // The small scan can change as we move along a hillside. Keep using the
-        // observed position until we reach it or stop getting any closer.
-        const improved = distance < (dyeTarget?.best ?? Infinity) - 0.75;
+        // Measure progress against the best distance to this flower only.
+        const improved = dyeSource !== dyeTarget || distance < dyeTarget.best - 0.75;
         const stalled = improved ? 0 : (dyeTarget?.stalled ?? 0) + 1;
         if (stalled >= 6) {
           // pGkQja: when a dry approach stalls, cross surveyed water to gain ground on the target.
