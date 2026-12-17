@@ -1,6 +1,29 @@
 import json,sys,collections,os,math
 from datetime import datetime
 t=lambda s: datetime.fromisoformat(s.replace('Z','+00:00')).timestamp()
+def daylight_before_sleep(rows):
+    # vxMXNy: a player waiting for night cannot finish before the bed opens.
+    # Match EARLIEST_NATIVE_BEDTIME in the player and cap the credit at real elapsed time.
+    first = None
+    waiting = False
+    for row in rows:
+        obs = row.get('observation') or {}
+        if not isinstance(obs, dict):
+            continue
+        if row.get('action') == 'observe' and obs.get('inWorld') and type(obs.get('timeOfDay')) is int:
+            clock = obs['timeOfDay']
+            if first is None:
+                first, began = clock, t(row['at'])
+            if clock < first:
+                return 0
+        elif row.get('action') == 'stationary_activity' and row.get('activity') == 'before-bed':
+            waiting = True
+        elif row.get('action') == 'interact_block' and obs.get('screenOpened') == 'InBedChatScreen':
+            if first is None or not waiting or not obs.get('success'):
+                return 0
+            return max(0, min((min(clock, 12_542) - first) / 20, t(row['at']) - began))
+    return 0
+
 def trapped(pts):
     tr=0;i=0
     while i<len(pts):
@@ -86,4 +109,4 @@ for d in sys.argv[1:]:
     stage=next((d.split(f'/{k}/')[1].split('/')[1] for k in ('runs','creative') if f'/{k}/' in d),'?')
     wb=wellbeing(d)
     brk=sum(1 for r in rows if r.get('action')=='break_block')
-    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trapped(pts):5.0f} circ{circ:4.0f} brk{brk:3} watch{drive:5.0f} jit{jitter(rows):4.0f} mhp{wb[0]:3.0f} far{wb[1]:4.0f} dead{wb[2]:2} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")
+    print(f"{d.rsplit('.',1)[1]} {stage[:18]:18} {st:9} span{span:5.0f} trap{trapped(pts):5.0f} circ{circ:4.0f} brk{brk:3} watch{drive:5.0f} daylight {daylight_before_sleep(rows):.0f} jit{jitter(rows):4.0f} mhp{wb[0]:3.0f} far{wb[1]:4.0f} dead{wb[2]:2} eyes{(str(ec[0])+'>'+str(ec[-1])) if ec else '-':6} fr{fr:4} {fnd}")

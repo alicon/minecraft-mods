@@ -29,6 +29,9 @@ class ProgressReviewTests(unittest.TestCase):
                 rows.append(dict(at=at, action='go_to', observation=dict(position=position)))
             if count is not None:
                 rows.append(dict(at=at, action='objective_progress', objective='walk', completed=count))
+        return self.stats(rows)
+
+    def stats(self, rows):
         with tempfile.TemporaryDirectory() as root:
             trial = Path(root, 'expedition-survival.sample')
             trial.mkdir()
@@ -37,6 +40,31 @@ class ProgressReviewTests(unittest.TestCase):
             stats = subprocess.check_output([sys.executable, '-I', str(Path(__file__).with_name('sweep.py')),
                                              str(trial)], text=True)
         return tl.parse_review('REVIEW ' + stats.strip() + ' | no error | sheet: none')
+
+    def test_first_night_wait_only_offsets_elapsed_time_when_the_bed_opens(self):
+        # vxMXNy slept as soon as the sun set. Keep raw wall time in the report.
+        def check(start=78, end=645, screen='InBedChatScreen', waited=True, sleep_at=625):
+            def row(second, action, **fields):
+                at = datetime.fromtimestamp(second, timezone.utc).isoformat()
+                return dict(at=at, action=action, **fields)
+
+            return self.stats([
+                row(0, 'observe', observation=dict(timeOfDay=start, inWorld=True)),
+                row(300, 'stationary_activity', activity='before-bed' if waited else 'cooking'),
+                row(sleep_at, 'observe', observation=dict(timeOfDay=12565, inWorld=True)),
+                row(sleep_at, 'interact_block', observation=dict(success=True, screenOpened=screen)),
+                row(end, 'observe', observation=dict(timeOfDay=61, inWorld=True)),
+            ])
+
+        on_time = check()
+        self.assertEqual(on_time['span'], 645)
+        self.assertIsNone(tl.worth_a_look('finished', on_time))
+        self.assertEqual(tl.worth_a_look('failed', on_time), 'failed')
+        for signal in ['trap', 'circ']:
+            self.assertEqual(tl.worth_a_look('finished', dict(on_time, **{signal: 100})), 'stuck')
+        for slow in [check(start=12000), check(end=950), check(screen=None), check(waited=False),
+                     check(sleep_at=305), dict(on_time, findings=['pacing'])]:
+            self.assertEqual(tl.worth_a_look('finished', slow), 'slow')
 
     def test_outings_completed_together_do_not_add_up_to_one_stall(self):
         # TjK9aQ, BjWeDs and EGOxSg each made six verified returns with Mushroom.

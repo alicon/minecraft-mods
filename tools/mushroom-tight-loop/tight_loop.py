@@ -157,7 +157,7 @@ def trial_parts(trial: Path):
 def parse_review(line: str):
     """Numbers out of review_trial.sh's line: span, trap and circ seconds, the findings and the error."""
     out = {}
-    for key in ('span', 'trap', 'circ', 'jit', 'dead', 'far'):
+    for key in ('span', 'trap', 'circ', 'jit', 'dead', 'far', 'daylight'):
         found = re.search(rf'\b{key}\s+(\d+)', line)
         out[key] = int(found.group(1)) if found else 0
     findings = re.search(r'fr\s+\d+\s+([^|]*)\|', line)
@@ -178,7 +178,8 @@ def worth_a_look(status: str, review: dict):
         return 'mushroom-died'
     if review.get('far', 0) >= 180:
         return 'left-behind'
-    if review.get('span', 0) >= SLOW_SPAN_S:
+    daylight = 0 if review.get('findings') or review.get('error') else review.get('daylight', 0)
+    if review.get('span', 0) - daylight >= SLOW_SPAN_S:
         return 'slow'
     if review.get('trap', 0) >= 90 or review.get('circ', 0) >= 90:
         return 'stuck'
