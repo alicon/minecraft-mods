@@ -2803,6 +2803,13 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
       if (width === 63 && route?.bank) widerCells = cells;
+      // EDkJOq: the swim can end with the player balancing on an isolated lip. Finish that last step.
+      if (overWater && !leaveShelf && !acceptBank && !route?.waypoint && cells) {
+        const lip = plan(cells);
+        const [x, z] = lip?.waypoint ?? [];
+        if (Math.hypot(x + 0.5 - player.position.x, z + 0.5 - player.position.z) < 1
+            && cells.some(b => b.x === x && b.z === z && b.y === lip.surface && hasDrySupport(b.b))) route = lip;
+      }
       if ((fromShore || overWater) && !route?.waypoint) {
         if (!acceptBank) return false;
         widerCells ??= await surveyOpenWater(action, center);
