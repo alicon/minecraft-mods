@@ -634,7 +634,10 @@ test('62lYp2: clear the feeding line before sleep even when adoption needs no su
 
 test('3K7scS, 9Sy2NK, ZWYyz8: eat below the regeneration threshold at camp and keep Mushroom’s last meal', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
-  for (const { startFood, portions, raw, tick, eat, id = 'minecraft:cooked_mutton', gain = 6 } of [
+  for (const { startFood, portions, raw, tick, eat, threats = [], id = 'minecraft:cooked_mutton', gain = 6 } of [
+    // KC4fYJ: two spiders out of sight at camp.
+    { startFood: 17, portions: 24, raw: 0, tick: 8043, eat: true, id: 'minecraft:cooked_beef', gain: 8,
+      threats: [526, 453].map(id => ({ id, type: 'minecraft:spider', distance: 14.7, lineOfSight: false })) },
     { startFood: 5, portions: 3, raw: 0, tick: 3192, eat: true, id: 'minecraft:apple', gain: 4 },
     { startFood: 5, portions: 1, raw: 0, tick: 3192, eat: false, id: 'minecraft:apple' },
     { startFood: 14, portions: 3, raw: 1, tick: 5353, eat: true, id: 'minecraft:bread', gain: 5 },
@@ -651,7 +654,7 @@ test('3K7scS, 9Sy2NK, ZWYyz8: eat below the regeneration threshold at camp and k
     let food = startFood;
     let time = tick;
     const action = async (name, args) => {
-      if (name === 'observe') return pose(time, { timeOfDay: time, food, pitch: 4,
+      if (name === 'observe') return pose(time, { timeOfDay: time, food, threats, pitch: 4,
         position: { x: 71.482, y: 78, z: 177.580 } });
       if (name === 'get_inventory') return { slots };
       if (name === 'scan_blocks') return { matches: [] };
