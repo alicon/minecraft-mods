@@ -434,6 +434,46 @@ test('1nSRTb: resume the interrupted pond waypoint after the ranged threat clear
   }
 });
 
+test('g3SaAD: after a hit in the pond, keep swimming away from the archer', async () => {
+  const { playLikeNoelle } = await load();
+  const home = [-224, 98, -176];
+  const center = [-203, 98, -176];
+  const shooter = { id: 526, type: 'minecraft:pillager', distance: 10.2, lineOfSight: true };
+  for (const mode of ['away', 'toward', 'crossfire', 'dry', 'hidden', 'lost', 'hit again']) {
+    const { action, state, helpers } = world();
+    state.player = home;
+    let attempts = 0;
+    const skill = async (name, args) => {
+      if (name === 'go_to' && args.pos[0] === center[0] && state.walks.some(([x]) => x === -196)) {
+        assert.deepEqual(args.pos, center);
+        if (++attempts === 1 || mode === 'hit again') {
+          assert.ok(attempts <= 2, 'no endless retries under fire');
+          return { arrived: false, reason: 'interrupted: took damage from unknown (fall, projectile or effect) (health 15.0)' };
+        }
+      }
+      if (attempts === 1 && name === 'observe') {
+        return { inWorld: true, inWater: mode !== 'dry', health: 15, position: { x: -200.05, y: 97.58, z: -175.38 },
+          threats: mode === 'crossfire' ? [shooter, { ...shooter, id: 527 }] : [{ ...shooter, lineOfSight: mode !== 'hidden' }] };
+      }
+      if (attempts === 1 && name === 'get_entities' && !args.type) {
+        const behind = [-189.95, 98, -177.95];
+        const ahead = [-210, 98, -176];
+        return { entities: [{ id: 526, pos: mode === 'toward' ? ahead : mode === 'lost' ? null : behind },
+          { id: 527, pos: ahead }] };
+      }
+      return action(name, args);
+    };
+    const play = playLikeNoelle(skill, UUID, home, 'pond-swim', helpers);
+    if (mode === 'away') {
+      assert.equal(await play, true);
+      assert.deepEqual(state.walks.slice(3, 6), [center, [-209, 98, -176], home]);
+    } else {
+      await assert.rejects(play, /could not return to the home bank/);
+    }
+    assert.equal(attempts, ['away', 'hit again'].includes(mode) ? 2 : 1, mode);
+  }
+});
+
 test('Me3EDC: finish the swim after repeated defense without restarting the wait budget', async () => {
   const { playLikeNoelle } = await load();
   const home = [-48, 135, 64];
