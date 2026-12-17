@@ -1485,6 +1485,18 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!exactTargets && (!pos || repeated || repeatsDeadEnd || openExit)) {
     let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined,
       openExit ? { toward: destination, rejectedSteps } : undefined);
+    // gDp1bm: walk across level leaves. Cutting them can disconnect our own footing from the tree.
+    if (obstruction?.[1] === y - 1) {
+      const leafAt = (tx, tz) => volume.cells.some(cell => cell.x === tx && cell.y === y - 1 && cell.z === tz
+        && cell.b.endsWith('_leaves'));
+      if (leafAt(x, z) && leafAt(obstruction[0], obstruction[2])) {
+        const across = [obstruction[0], y, obstruction[2]];
+        if (!pos && !volume.stats?.unloadedChunks) {
+          pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, avoid, [across], footing);
+        }
+        obstruction = undefined;
+      }
+    }
     // GQHykP: cut a cactus at the base only if losing that column opens a safe walk.
     if (!pos && !obstruction && player.onGround && !player.inWater && !player.onFire && !volume.stats?.unloadedChunks) {
       for (const plant of volume.cells) {
