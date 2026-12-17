@@ -8186,6 +8186,11 @@ test('dgdmdl: finish a dugout stair over a boxed-in lip instead of pacing back d
   assert.deepEqual(plan([]).exit.at(-1), { landing: [3, 65, -1], clear: [[3, 65, -1]] });
   assert.equal(plan([cell(3, 65, -2, 'water')]).exit.length, 3, 'keep the wall holding back water');
   assert.equal(plan([cell(3, 66, -1, 'gravel')]).exit.length, 3, 'keep the support under gravel');
+  // iYADkA: both the feet and head of the last step were buried under terracotta.
+  const upper = cell(3, 66, -1, 'orange_terracotta');
+  assert.deepEqual(plan([upper]).exit.at(-1), { landing: [3, 65, -1], clear: [[3, 65, -1], [3, 66, -1]] });
+  assert.equal(plan([upper, cell(3, 66, -2, 'lava')]).exit.length, 3, 'the head cut could flood the stair');
+  assert.equal(plan([upper, cell(3, 67, -1, 'stone')]).exit.length, 3, 'leave space for the jump');
 });
 
 test('an emergency dugout requires solid ground and leaves a three-step exit after its cap is removed', async () => {
