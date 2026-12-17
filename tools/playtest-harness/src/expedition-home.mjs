@@ -3690,6 +3690,11 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     let spots = spotsAt(view.cells, player.position);
     // pmTk72: a narrow perch can have room for the workbench just beside the player.
     if (table && !spots.length) spots = spotsAt(view.cells, player.position, true);
+    // QfFAIt: prefer a spot we can walk into when we pack the table back up.
+    if (table && spots.length > 1) {
+      const low = new Set(view.cells.filter(cell => !gap(cell.b)).map(({ x, y, z }) => String([x, y - 1, z])));
+      spots.sort((a, b) => Number(low.has(String(a.pos))) - Number(low.has(String(b.pos))));
+    }
     if (table && required) spots.push(...workbenchNotches(view.cells, player.position).filter(allowed));
     return spots;
   };
