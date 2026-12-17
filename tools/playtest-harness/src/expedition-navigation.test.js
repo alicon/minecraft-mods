@@ -10715,6 +10715,11 @@ test('Ou1fIq: approach visible livestock inside the shelter radius before wander
   assert.ok(first[2] > 47, 'Turn toward the chicken before following the empty grass trail');
 });
 
+test('FqWpoJ: keep heading up to visible sheep across a dip near the village bed', async () => {
+  const [first] = await scoutForMeal({ type: 'minecraft:sheep', distance: 9.4, pos: [-95.5, 78, 55.93] });
+  assert.ok(first[2] > 47, 'Stay on the approach while the sheep are above attack height');
+});
+
 test('walk toward a dropped camp meal beyond pickup range', async () => {
   const [first] = await scoutForMeal({ item: { id: 'minecraft:apple', count: 2 },
     distance: 19.5, pos: [-95.5, 74, 67] });

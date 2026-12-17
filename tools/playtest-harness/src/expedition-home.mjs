@@ -4815,8 +4815,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
   const safeAround = position => !hostiles.some(threat => Math.hypot(...threat.pos.map((axis, index) =>
     axis - position[index])) < 8);
   const heightGap = entity => entity.pos[1] - player.position.y;
-  const inForageRange = entity => !stayNearby || Math.abs(heightGap(entity)) < 3
-    && (shelterEntrance ? nearShelter(entity.pos, shelterEntrance) : entity.distance <= 6);
+  // FqWpoJ: keep approaching visible food inside camp through a dip in the ground.
+  const inForageRange = entity => !stayNearby || (shelterEntrance
+    ? nearShelter(entity.pos, shelterEntrance) : entity.distance <= 6 && Math.abs(heightGap(entity)) < 3);
   const isMeal = entity => !attempts.drops.has(entity.id)
     && inForageRange(entity) && (!shelterEntrance || safeAround(entity.pos))
     && (DOG_FOOD.includes(entity.item?.id) || hayForFood && entity.item?.id === HAY_BALE);
