@@ -3286,8 +3286,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       pursuit = undefined;
       if (earned) continue;
       const heightGap = player.position.y - target.pos[1];
-      if (target === sheep && heightGap > 2
-          && nearby.entities.some(entity => entity.id !== sheep.id && canPursue(entity, 8))) {
+      // ofhhdz: after a failed descent, wait for a better approach even if this is the only sheep in sight.
+      if (target === sheep && heightGap > 2) {
         const afterHunt = await action('observe');
         if (afterHunt?.onGround && afterHunt.position.y > player.position.y - 2) {
           deferredAnimals.set(sheep.id, { pos: sheep.pos, distance: sheep.distance, heightGap });
