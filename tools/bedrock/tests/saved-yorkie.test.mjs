@@ -124,6 +124,7 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
   let placements = 0;
   let bump = false;
   let obstruct = true;
+  let emptyAxis = false;
   let uses = 0;
   const guest = {
     id: "guest", typeId: "minecraft:player",
@@ -144,6 +145,11 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
       }
       // #1809 returned no entity even one tick after both players were in position.
       if (tick <= staged + 2) return [];
+      if (emptyAxis && this.location.x === dog.location.x) return [];
+      if (emptyAxis && this.location.x < dog.location.x && guest.location.x > this.location.x
+          && guest.location.x < dog.location.x && guest.location.z === dog.location.z) {
+        return [{ entity: guest }, { entity: dog }];
+      }
       const blocking = obstruct && guest.location.x === dog.location.x
         && this.location.x === dog.location.x && this.location.z < dog.location.z;
       return blocking ? [{ entity: guest }, { entity: dog }] : [{ entity: dog }];
@@ -168,6 +174,14 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
   await assert.rejects(use(owner, dog, leather, guest), /guest did not block.*"first":"dog".*"owner":.*"guest":.*"dog":/);
   assert.ok(tick - staged <= 8, "A missing guest must fail within the aim budget");
   assert.equal(uses, 2, "A missing obstruction must fail the setup before use");
+  // #2446 returned an empty ray for the entire first bearing with the guest between owner and dog.
+  obstruct = true;
+  emptyAxis = true;
+  const before = tick;
+  await use(owner, dog, leather, guest);
+  assert.equal(uses, 3);
+  assert.ok(staged - before <= 7, "Restage within the original aim budget");
+  assert.equal(messages.filter(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_BLOCKED ")).length, 3);
 });
 
 test("a missed vest input can reacquire the same Yorkie without replacing or using the item twice", async () => {
