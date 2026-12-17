@@ -2474,11 +2474,12 @@ test('dS3JZv: a step down during the turn needs a fresh aim at the birch', async
   assert.equal(job?.logs, 1);
 });
 
-test('tTHCWc: chop the uphill oak from the lower grass step inside the camp radius', async () => {
+for (const foot of [68, 66]) test(`tTHCWc: chop the oak at height ${foot} from the adjacent grass step`, async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(2080, { position: { x: 11.52, y: 65, z: -14.5 } });
-  const cells = [68, 69, 70, 71, 72, 73].map(y => ({ x: 8, y, z: -45, b: 'minecraft:oak_log' }));
-  cells.push({ x: 8, y: 67, z: -45, b: 'minecraft:dirt' });
+  const cells = Array.from({ length: 6 }, (_, i) => ({ x: 8, y: foot + i, z: -45, b: 'minecraft:oak_log' }));
+  cells.push({ x: 8, y: foot - 1, z: -45, b: 'minecraft:dirt' },
+    { x: 8, y: foot + 6, z: -45, b: 'minecraft:oak_leaves' });
   for (let z = -44; z <= -12; z++) {
     for (let x = 8; x <= 11; x++) cells.push({ x, y: z < -35 ? 66 : z < -25 ? 65 : 64, z, b: 'minecraft:grass_block' });
   }
@@ -2502,6 +2503,6 @@ test('tTHCWc: chop the uphill oak from the lower grass step inside the camp radi
     due: 12542, tried: new Set(['look', 'sapling']), leash: 4 });
   assert.equal(job?.job, 'gather-wood');
   assert.ok(steps.some(pos => String(pos) === '8,67,-44'));
-  assert.ok(steps.some(pos => String(pos) === '8,68,-45'), 'collect at the trunk base');
+  assert.ok(steps.some(pos => String(pos) === `8,${foot},-45`), 'collect at the trunk base');
   assert.deepEqual(steps.at(-1), [11, 65, -15]);
 });

@@ -435,12 +435,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .map(log => ({ log, foot: footing(log) }))
       .filter(({ log, foot }) => foot !== undefined && log.y - foot <= groundReach)
       .flatMap(({ log, foot }) => [[1, 0], [-1, 0], [0, 1], [0, -1]]
-        .map(([dx, dz]) => {
-          // tTHCWc: stand on the adjacent ground, even one step below the trunk.
-          const x = log.x + dx, z = log.z + dz;
-          const y = hasDrySupport(blocks.get(String([x, foot - 1, z])) ?? '') ? foot : foot - 1;
-          return { log, foot, stance: [x, y, z] };
-        }))
+        // tTHCWc: a safe step beside the trunk can be above or below its base.
+        .flatMap(([dx, dz]) => [foot, foot - 1, foot + 1]
+          .map(y => ({ log, foot, stance: [log.x + dx, y, log.z + dz] }))))
+      .filter(({ stance: [x, y, z] }) => hasDrySupport(blocks.get(String([x, y - 1, z])))
+        && !hasDrySupport(blocks.get(String([x, y, z]))))
       .filter(({ stance }) => range(tileCenter(stance), anchor) <= supplyWalk)
       .map(visit => ({ ...visit, targets: reachableFrom(view.cells, visit) }))
       .filter(visit => visit.targets.length > 0)
