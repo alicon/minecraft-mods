@@ -2083,6 +2083,40 @@ test('8eW2j8: walk to a tree and back from a village path just below ground leve
   assert.deepEqual(route.at(-1), [44, 63, -3]);
 });
 
+for (const rise of [-1, 1]) test(`tTHCWc: chop from the step beside a tree and collect at its base (rise ${rise})`, async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(2400, { position: { x: 0.5, y: 65, z: 0.5 } });
+  const cells = Array.from({ length: 9 }, (_, x) => ({ x, y: 64, z: 0, b: 'minecraft:grass_block' }));
+  cells.push({ x: 9, y: 64 + rise, z: 0, b: 'minecraft:dirt' },
+    { x: 9, y: 65 + rise, z: 0, b: 'minecraft:oak_log' },
+    { x: 9, y: 67 + rise, z: 0, b: 'minecraft:oak_leaves' });
+  const route = [];
+  let target;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: args.size[0] > 9 ? cells : cells.slice(0, 5) };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [] };
+      case 'go_to':
+        route.push(args.pos);
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: 0.5 };
+        return { arrived: true };
+      case 'observe': return { ...player, crosshair: { pos: target } };
+      case 'look': target = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, [9, 65 + rise, 0]);
+        cells.splice(cells.findIndex(c => c.b === 'minecraft:oak_log'), 1);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor: [0.5, 65, 0.5],
+    due: 12542, tried: new Set(['look']) });
+  assert.equal(work?.logs, 1);
+  assert.deepEqual(route.slice(0, 2), [[8, 65, 0], [9, 65 + rise, 0]]);
+  assert.deepEqual(route.at(-1), [0, 65, 0]);
+});
+
 test('Zxcb95: cut the nearby birch before walking across the forest for a larger oak', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(9429, { position: { x: -68.76, y: 69, z: -81.5 } });
