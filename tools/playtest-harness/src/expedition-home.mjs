@@ -1081,18 +1081,16 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       }
     }
     if (masonry && allowReposition) {
-      // Reposition only when an observed opening or safe cut will advance the leg.
-      // A nearby iron door can otherwise pin the search one tile from a usable route.
-      const stance = inspectLandings(sides).find(({ landing, clear }) => {
-        return !clear.length && !rejected.has(`flank:${center}>${landing}`)
-          && inspectLandings(adjacent(landing)).some(exit => distance(exit.landing) < distance(center)
-            && exit.clear.every(pos => terrain(blocks.get(String(pos)))));
-      });
+      // 8F8yO5: go around a blocked face if the next column leads forward. Prefer an open side.
+      const stance = inspectLandings(sides).sort((a, b) => a.clear.length - b.clear.length)
+        .find(side => !rejected.has(`flank:${center}>${side.landing}`) && usableCut(side)
+          && inspectLandings(adjacent(side.landing)).some(exit => distance(exit.landing) < distance(center)
+            && usableCut(exit)));
       if (stance) {
         // The walk guard may have rejected this safe tile as an aimless revisit.
         // Try it once as part of the newly verified route around the obstruction.
         rejected.add(`flank:${center}>${stance.landing}`);
-        if (await walkOpening(stance.landing)) {
+        if (stance.clear.length ? await traverseCut(stance, center) : await walkOpening(stance.landing)) {
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
             method: 'reposition', from: center, toward: stance.landing, traversed: true }));
           const back = dryStepKey(stance.landing, center);
@@ -1429,6 +1427,17 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
   const previous = avoidReversal ?? visited.at(-2);
   const turnsBack = pos && previous && dryStepKey(center, pos) === dryStepKey(center, previous);
+  // AA40uI: before doubling back on a pursuit, swim to a surveyed bank closer to the goal.
+  if (turnsBack && destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
+      && player.onGround && !player.inWater && player.air >= 270 && player.health >= 12 && player.food > 6
+      && !isBedtime(player) && !scoutBears.length && !player.threats?.some(t => t.distance <= 12)
+      && !volume.stats?.unloadedChunks) {
+    const distance = tile => Math.hypot(...tile.map((value, axis) => value - destination[axis]));
+    const acceptBank = tile => distance(tile) < distance(center) && !visited.some(step => String(step) === String(tile));
+    if (waterExitWaypoint(volume.cells, center, y + 6, { fromShore: true, toward: destination, acceptBank })?.waypoint) {
+      return swimToDryGround(action, player, true, destination, { acceptBank });
+    }
+  }
   const retracing = turnsBack && pos[1] <= y;
   // HhWhXC: When scouting freely, take a dry shelter exit before retracing the hall.
   if (retracing && !destination && !exactTargets && !avoid && !stayNear && !requireStoneFace
@@ -4410,7 +4419,10 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
             }
           }
         }
-        await stepOut(action, player, visited, dog.pos, vertical >= 0.75 ? 'elevation' : undefined, rejectedSteps);
+        // AIL60F: walk down to Mushroom instead of pacing the rim above him.
+        const downhill = player.position.y - dog.pos[1] >= 1.75 && safeCompanionWait(player);
+        await stepOut(action, player, visited, dog.pos, vertical >= 0.75 ? 'elevation' : undefined, rejectedSteps,
+          undefined, undefined, 90, { allowTwoBlockDrop: downhill, checkDropExit: downhill, longDryRoute: downhill });
       } else if (fromCamp > 3) {
         await stepOut(action, player, visited, bed, false, rejectedSteps);
       }
@@ -5356,10 +5368,12 @@ export async function walkBackToShelterEntrance(action, entrance) {
     }
     visited.push(center);
     // aJY3eQ: the way back up can start by walking away from the house. Aim for the actual doorway.
-    const volume = await action('get_blocks', { center, size: [33, 19, 33], format: 'json' });
+    // 2lqNYW: a supply trip can end 32 blocks from the door. Include it in the route search.
+    const span = axis => 2 * Math.min(32, Math.max(16, Math.abs(center[axis] - entrance[axis]))) + 1;
+    const volume = await action('get_blocks', { center, size: [span(0), 19, span(2)], format: 'json' });
     if (volume?.cells && !volume.stats?.unloadedChunks
         && await stepOut(action, current, visited, entrance, 'surface', rejected, undefined, undefined, 90,
-          { volume, exactTargets: [entrance] })) continue;
+          { volume, exactTargets: [entrance], longDryRoute: true })) continue;
     await stepOut(action, await action('observe'), visited, entrance, 'surface', rejected);
   }
 }
@@ -6113,8 +6127,8 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   if (![RAW_IRON, COBBLESTONE].includes(item.item.id)) return;
   // The first approach can use up its time budget while the player is still landing from a step.
   if (/^timed out /.test(outcome?.reason ?? '')) {
-    if (outcome.player?.onGround === false) await setTimeout(250);
-    if (safeCompanionWait(await action('observe'))) {
+    // NLoX4f: Judge pickup progress on settled footing, even when the walk times out mid-jump.
+    if (safeCompanionWait(await settledQuarryPlayer(action, await action('observe')))) {
       const nearby = await action('get_entities', { type: 'item', radius: 4 });
       const drop = nearby?.entities?.find(entity => entity.id === item.id && entity.item?.id === item.item.id);
       if (drop?.distance < Math.min(3.5, item.distance - 0.5)) outcome = await approach();

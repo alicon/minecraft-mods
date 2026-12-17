@@ -70,13 +70,13 @@ const walkTicks = (from, to) => 30 + 8 * Math.ceil(range(from, to));
 
 // DoCzZO: plan camp walks with the canopy intact. A low branch can block a jump
 // even when the walker reports only the ledge at its feet.
-function walkLegs(cells, from, to) {
+function walkLegs(cells, from, to, plannedRoute) {
   const legs = [];
   for (let here = from; String(here) !== String(to); legs.push(here)) {
     // 0OeSns: five minutes at the bed with the quarry just dug 6 blocks away, because the stair back to it
     // turned more than three times. The errand's distance limits the walk; the turns don't.
     // Twelve matches the steps dryWaypoint searches.
-    here = legs.length < 12 && dryWaypoint(cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1 });
+    here = legs.length < 12 && dryWaypoint(cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1, plannedRoute });
     if (!here) return;
   }
   return legs;
@@ -310,9 +310,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
   }
   // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
-  function supplyRoute(cells, stance) {
+  function outboundLegs(cells, stance) {
     const legs = walkLegs(cells, origin, stance);
-    if (legs && !legs.some(leg => tried.has(`blocked:${leg}`)) && walkLegs(cells, stance, home)) return legs;
+    if (legs && !legs.some(leg => tried.has(`blocked:${leg}`))) return legs;
   }
   async function fetchOre({ tag, ore: wanted, drop, reserve, job }) {
     const half = (oreBelow + oreAbove) / 2;
@@ -344,8 +344,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // Each spot with no way there costs a path search, so try a few dozen.
     const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
     for (const stance of [...spots.values()].slice(0, stanceTries)) {
-      const legs = supplyRoute(view.cells, stance);
+      const legs = outboundLegs(view.cells, stance);
       if (!legs) continue;
+      // HWZq7H: leave every block under the walk home, including stairs between waypoints.
+      const protectedGround = new Set();
+      const keepFloor = ([x, y, z]) => protectedGround.add(String([x, y - 1, z]));
+      keepFloor(stance);
+      if (!walkLegs(view.cells, stance, home, steps => steps.forEach(keepFloor))) continue;
       for (const [index, leg] of legs.entries()) {
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
         const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });
@@ -373,7 +378,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
         const before = mined.size;
         await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
-          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']));
+          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']), protectedGround);
         if (mined.size === before) break;
       }
       // Stone is plentiful: keep coming back while the pickaxe is still getting some.
@@ -411,8 +416,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .filter(visit => visit.targets.length > 0)
       .sort((a, b) => walkPerLog(a) - walkPerLog(b));
     for (const visit of visits) {
-      const legs = supplyRoute(view.cells, visit.stance);
-      if (!legs) continue;
+      const legs = outboundLegs(view.cells, visit.stance);
+      if (!legs || !walkLegs(view.cells, visit.stance, home)) continue;
       const stock = await action('get_inventory');
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
         .reduce((sum, item) => sum + item.count, 0);
