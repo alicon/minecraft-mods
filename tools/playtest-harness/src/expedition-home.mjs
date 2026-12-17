@@ -1426,7 +1426,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
   const previous = avoidReversal ?? visited.at(-2);
-  const retracing = pos && previous && pos[1] <= y && dryStepKey(center, pos) === dryStepKey(center, previous);
+  const turnsBack = pos && previous && dryStepKey(center, pos) === dryStepKey(center, previous);
+  const retracing = turnsBack && pos[1] <= y;
   // HhWhXC: When scouting freely, take a dry shelter exit before retracing the hall.
   if (retracing && !destination && !exactTargets && !avoid && !stayNear && !requireStoneFace
       && player.onGround && !player.inWater && !volume.stats?.unloadedChunks) {
@@ -1480,8 +1481,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
     { survey: volume, allowHandRock: true, searched: visited })) return true;
   // bYGnM8: nothing to cut either? Then get our feet wet before pacing the same patch again.
-  if (repeated && rejectedClimbs && !avoid && !exactTargets && !stayNear && !volume.stats?.unloadedChunks) {
-    const searched = !destination && pos && visited.some(([vx, , vz]) => vx === pos[0] && vz === pos[2]);
+  // KWWxP5: try a short crossing to fresh ground before scouting back along the approach.
+  const backtracking = preferPasture && !destination && turnsBack && !scoutBears.length;
+  if ((repeated || backtracking) && rejectedClimbs && !avoid && !exactTargets && !stayNear && !volume.stats?.unloadedChunks) {
+    const searched = backtracking || (!destination && pos && visited.some(([vx, , vz]) => vx === pos[0] && vz === pos[2]));
     const waded = await wadeOut(action, player, volume.cells, surveyedFeet, searched ? visited : []);
     if (waded !== undefined) return waded;
   }
@@ -2395,7 +2398,7 @@ function recentScoutingReversal(trail) {
   return dryStepKey(turn, start) === dryStepKey(turn, current) ? turn : undefined;
 }
 
-export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
+export function timberScoutingRecovery(trail, target, walksWithoutTimber, rejectedAscents) {
   if (!target && walksWithoutTimber < 12) return null;
   const detour = scoutingDetour(trail, { minRise: 2 });
   if (detour?.anchor) return detour;
@@ -2403,8 +2406,10 @@ export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
   // With no tree in sight and no trail to climb back to, a player digs a stair up toward the sky.
   if (detour && !target && trail.slice(-8).every(([x, y, z]) => Math.abs(y - detour.origin[1]) <= 1
       && Math.hypot(x - detour.origin[0], z - detour.origin[2]) <= 3)) {
-    const [x, y, z] = detour.origin;
-    return { ...detour, anchor: [x, y + 10, z] };
+    // GS11z5: moving around the same floor doesn't give a failed climb a new destination.
+    const overhead = ([x, y, z]) => [x, y + 10, z];
+    if (trail.slice(-8).some(tile => rejectedAscents?.has(String(overhead(tile))))) return null;
+    return { ...detour, anchor: overhead(detour.origin) };
   }
   return null;
 }
