@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, hold, mineVisible, settleOnDryStep } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, mineVisible, settleOnDryStep } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
@@ -234,13 +234,22 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return y === footY && area.cells.some(c => c.x === x && c.z === z && c.y === y - 1 && hasDrySupport(c.b))
       && pickupNeighbors(landing, tileCenter(landing), adjacentStop).some(tile => viable(tile));
   });
+  // 9RoxBK: clear soft vegetation hiding the log, then check the crosshair again.
+  async function aimAtLog(tile) {
+    await action('look', { at: tile });
+    const aimed = await action('observe');
+    if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && SOFT_VEGETATION.test(aimed.crosshair?.block)) {
+      await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
+      return action('observe');
+    }
+    return aimed;
+  }
   if (tree) {
     const tile = [tree.x, tree.y, tree.z];
     const fresh = await action('observe');
     if (!safeIdleWork(fresh)) return;
     tried.add(String(tile));
-    await action('look', { at: tile });
-    const aimed = await action('observe');
+    const aimed = await aimAtLog(tile);
     if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && String(aimed.crosshair?.pos) === String(tile)) {
       const broken = await action('break_block', { pos: tile, maxTicks: logTicks });
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };
@@ -389,12 +398,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const columns = new Map();
       for (const target of targets) {
         const tile = [target.x, target.y, target.z];
-        await action('look', { at: tile });
-        let aimed = await action('observe');
-        if (safeIdleWork(aimed) && aimed.crosshair?.block?.endsWith('_leaves')) {
-          await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
-          aimed = await action('observe');
-        }
+        const aimed = await aimAtLog(tile);
         if (!safeIdleWork(aimed) || aimed.gameTime + logTicks >= due) break;
         if (String(aimed.crosshair?.pos) !== String(tile)) continue;
         tried.add(String(tile));
