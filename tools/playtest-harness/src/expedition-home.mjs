@@ -1,4 +1,4 @@
-import { askReach } from './expedition-target-reach.mjs';
+import { askReach, needsClearance } from './expedition-target-reach.mjs';
 import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -3775,7 +3775,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     return result;
   };
   const dug = new Set();
-  for (const { pos, clear, maxTicks = 25 } of spots) {
+  for (const { pos, clear, maxTicks = 25, stayPut = table } of spots) {
     // Rpqsv1: a bed notch in a hillside needs the same sight and tools as a quarry cut.
     let blocked = false;
     let mining = false;
@@ -3800,7 +3800,12 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       await setTimeout(175);
       await click('interact_block', { pos: support, face: 'up' }, { allowPillar: false });
     } else {
-      const result = await click('place_block', { pos });
+      // KvX9y4: try all the table spots within reach before walking around an obstruction.
+      const result = await click('place_block', { pos }, { stayPut });
+      if (stayPut && needsClearance(result)) {
+        spots.push({ pos, clear: [], stayPut: false });
+        continue;
+      }
       const wallTorch = item === 'minecraft:torch' && result?.blockAtPos === 'minecraft:wall_torch';
       if (!gravel && (!result?.placed || (result.blockAtPos !== item && !wallTorch))) continue;
       if (!table && !gravel) return pos;
