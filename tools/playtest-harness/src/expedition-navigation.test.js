@@ -24983,3 +24983,31 @@ test('r7tEwS: leave the soil cap alone when another column blocks the stone', as
   assert.equal(await mineVisible(action, [190, 104, 140], new Set(), new Set(['minecraft:stone']),
     new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true }), false);
 });
+
+test('O5iAtf skips an already attempted quarry drop across camp errands but walks for a fresh one', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const triedDrops = new Set();
+  const walks = [];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const drop = { id: 1721, pos: [-56.68, 60, 1.56], distance: 2.37, item: { id: 'minecraft:cobblestone', count: 1 } };
+  for (const stone of [[-56, 60, -2], [-57, 59, -1]]) {
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x: -55.48, y: stone[1] + 1, z: -0.22 }, crosshair: { pos: stone, block: 'minecraft:stone' } };
+        case 'get_blocks': return { cells: [cell(...stone, 'stone')] };
+        case 'get_inventory': return { mainHand: pick, slots: [pick] };
+        case 'look': return {};
+        case 'break_block': return { broken: true };
+        case 'get_entities': return { entities: stone[1] === 60 ? [drop] : [drop, { ...drop, id: 2084 }] };
+        case 'go_to':
+          walks.push(args.entityId);
+          return { arrived: false, reason: 'timed out 0.86 blocks away' };
+        default: assert.fail(name);
+      }
+    };
+    await mineVisible(action, [-57, 66, -7], new Set(), new Set(['minecraft:stone']),
+      new Set(['minecraft:cobblestone']), new Set(), { triedDrops });
+  }
+  assert.deepEqual(walks, [1721, 2084]);
+});

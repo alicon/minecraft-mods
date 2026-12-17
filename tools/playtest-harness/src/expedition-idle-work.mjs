@@ -334,7 +334,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (inventory?.slots && campMiningPick(inventory)) {
         const mined = new Set();
         await mineVisible(action, anchor.map(Math.floor), mined, iron, new Set(['minecraft:raw_iron']),
-          new Set(), { guardExposures: true });
+          new Set(), { guardExposures: true, triedDrops: tried });
         if (mined.size) {
           tried.delete(ironHere);
           return { job: 'mine-iron', mined: mined.size };
@@ -426,7 +426,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
         const before = mined.size;
         await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
-          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']), protectedGround);
+          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']), protectedGround, { triedDrops: tried });
         if (mined.size === before) break;
       }
       // Stone is plentiful: keep coming back while the pickaxe is still getting some.
