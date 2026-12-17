@@ -263,10 +263,13 @@ class Backlog:
             return definition
         environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **definition.get('environment', {}),
                        'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}
-        # Keep the live view and focused recordings. Near the Mac admission limit,
-        # use the Linux sampling rate for long background runs on the same disk.
-        if (trial.heartbeat_only or trial.label == 'world-exploration') and (
-                host == 'linux' or (host == 'mac' and not volume_has_room(self.qa, MAC_DISK_CEILING_PERCENT - 1))):
+        # Both hosts send their recordings to the Mac. Sample background scouts
+        # budgeted for more than a Minecraft day when the collection disk is tight.
+        background = trial.heartbeat_only or trial.label == 'world-exploration'
+        long_scout = trial.label == 'creative-scout' and definition.get('max_ticks', 0) > 24000
+        if (background and host == 'linux') or (
+                (background or long_scout) and host in ('mac', 'linux')
+                and not volume_has_room(self.qa, MAC_DISK_CEILING_PERCENT - 1)):
             environment.setdefault('MUSHROOM_DEEP_DIVE_PERIOD', '12')
         pin = getattr(self, 'pins', {}).get(host, {})
         if ((pin.get('exact_revision') == trial.revision or host in getattr(self, 'practice_hosts', set()))
