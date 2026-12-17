@@ -995,12 +995,20 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
     .map(({ x, y, z }) => [x, y + 1, z]);
   const destinations = onCanopyExit ? targets.filter(reachesGround) : targets;
   if (!destinations.length) return;
-  const routeOut = (terrain, from, plannedRoute) => dryWaypoint(terrain, from, [], undefined,
-    onCanopyExit ? undefined : 'surface', new Set(), undefined, destinations, { longDryRoute: true, survey, plannedRoute });
-  // KLJ7bi: a scout breaking a loop can take the route that proved no digging was needed.
-  if (onlyIfTrapped && routeOut(cells, start, onWalkExit)) return onWalkExit ? [] : undefined;
-  const dogTile = protectedDog?.map(Math.floor);
   const queue = [{ cells, pos: start, steps: [] }];
+  const routeOut = (terrain, from, plannedRoute, onReach) => dryWaypoint(terrain, from, [], undefined,
+    onCanopyExit ? undefined : 'surface', new Set(), undefined,
+    // The new stair can itself be six blocks out. Prove a route beyond the landing.
+    destinations.filter(([x, y, z]) => x !== from[0] || y !== from[1] || z !== from[2]),
+    { longDryRoute: true, survey, plannedRoute, onReach });
+  // vbGFAL: if the only way up starts across the hollow, walk to the foot of those stairs.
+  const approach = route => {
+    // Reserve most of the search for proving the climb, even on a broad floor.
+    if (queue.length < 32) queue.push({ cells, pos: route.at(-1), steps: [], approach: route });
+  };
+  // KLJ7bi: a scout breaking a loop can take the route that proved no digging was needed.
+  if (onlyIfTrapped && routeOut(cells, start, onWalkExit, onWalkExit && approach)) return onWalkExit ? [] : undefined;
+  const dogTile = protectedDog?.map(Math.floor);
   for (const [surveyed, entry] of queue.entries()) {
     if (surveyed >= 128) break;
     if (entry.steps.length && routeOut(entry.cells, entry.pos, onCanopyExit)) return entry.steps;
@@ -1015,7 +1023,7 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
         x === dogTile[0] && z === dogTile[2] && Math.abs(y - dogTile[1]) <= 1)) continue;
       const removed = new Set(step.clear.map(String));
       queue.push({ cells: entry.cells.filter(({ x, y, z }) => !removed.has(`${x},${y},${z}`)),
-        pos: step.landing, steps: [...entry.steps, step] });
+        pos: step.landing, steps: [...entry.steps, entry.approach ? { ...step, approach: entry.approach } : step] });
     }
   }
 }
@@ -1174,7 +1182,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       stayNear, longDryRoute = false, preferInland = false, checkBranches = false,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
       stayOutsideHazards = false, smoothFrom,
-      searchSteps = 12, minimumRange = 0, plannedRoute, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
+      searchSteps = 12, minimumRange = 0, plannedRoute, onReach, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
       minimumHazardClearance = 0, checkDropExit = false, requireStoneFace = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
@@ -1476,6 +1484,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           seen.add(key);
         }
         if (!targets?.has(key)) {
+          onReach?.(route);
           queue.push({ pos: step, path: route, repeatCost: routeRepeatCost, shoreCost: routeShoreCost,
             zoneCost: routeZoneCost, routeCost: cost });
         }

@@ -2741,7 +2741,11 @@ async function escapeScoutingLedge(action, player, rejectedClimbs, {
   if (!stairs) return false;
 
   let expected = start;
-  for (const { landing, clear } of stairs) {
+  for (const { landing, clear, approach } of stairs) {
+    if (approach) {
+      expected = await walkScoutingRoute(action, expected, approach, searched);
+      if (expected !== approach.at(-1)) break;
+    }
     const current = await action('observe');
     if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)) break;
     if (allowHandRock && clear.some(([x, y, z]) => survey.cells.some(c =>

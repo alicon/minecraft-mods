@@ -1511,19 +1511,18 @@ test('a ravine scout cuts a way out when the walkable route stays on searched gr
   assert.deepEqual(exit?.map(step => step.landing), stairs);
 });
 
-test('the wool scout cuts a surveyed exit when it keeps circling on an isolated ledge', async () => {
+async function climbWoolLedge(start, floor, history = []) {
   const { gatherWool } = await import('./expedition-home.mjs');
-  const start = [0, 64, 0];
   const top = [2, 66, 0];
   let blocks = [
-    cell(0, 63, 0), cell(0, 63, 1),
+    cell(0, 63, 0), ...floor,
     ...[64, 65, 66].map(y => cell(1, y, 0, 'dirt')),
     ...[65, 66, 67].map(y => cell(2, y, 0, 'dirt')),
     ...Array.from({ length: 7 }, (_, index) => cell(index + 3, 66, 0)),
   ];
   let position = start;
   let aimedAt;
-  let walks = 0;
+  const walks = [];
   const cuts = [];
   const action = async (name, args) => {
     switch (name) {
@@ -1542,14 +1541,27 @@ test('the wool scout cuts a surveyed exit when it keeps circling on an isolated 
         blocks = blocks.filter(({ x, y, z }) => String([x, y, z]) !== String(args.pos));
         return { broken: true };
       case 'go_to':
-        assert.ok(++walks < 26, 'The scout never escaped the two landing tiles');
+        walks.push(args.pos);
+        assert.ok(walks.length < 26, 'The scout never escaped the ledge');
         position = args.pos;
         return { arrived: true, position };
       default: assert.fail(name);
     }
   };
-  assert.equal(await gatherWool(action, async () => false), 'white');
+  assert.equal(await gatherWool(action, async () => false, undefined, undefined, undefined, history), 'white');
   assert.deepEqual(cuts, [[1, 65, 0], [1, 66, 0], [2, 66, 0], [2, 67, 0]]);
+  return walks;
+}
+
+test('the wool scout cuts a surveyed exit when it keeps circling on an isolated ledge', async () => {
+  await climbWoolLedge([0, 64, 0], [cell(0, 63, 1)]);
+});
+
+test('vbGFAL: cross the hollow to the only stair instead of pacing in the middle', async () => {
+  const floor = [-1, -2, -3, -4, -5, -6].map(x => cell(x, 64, 0, 'stone'));
+  const history = [-4, -5, -6, -5, -4, -5, -6, -5].map(x => [x, 65, 0]);
+  const walks = await climbWoolLedge([-4, 65, 0], floor, history);
+  assert.deepEqual(walks, [[-3, 65, 0], [-2, 65, 0], [-1, 65, 0], [0, 64, 0], [1, 65, 0], [2, 66, 0]]);
 });
 
 test('the wool scout cuts a snow-covered step back to dry ground on 09EZBf', async () => {
