@@ -1178,6 +1178,88 @@ test('a scout can cut the pit wall beside supported sand, never under it (ksZ1it
   }
 });
 
+function stonePit() {
+  const cells = [];
+  for (let x = -1; x <= 1; x++) {
+    for (let z = -1; z <= 1; z++) {
+      cells.push(cell(x, 59, z, 'stone'), cell(x, 58, z, 'dirt'), cell(x, 57, z, 'dirt'));
+    }
+  }
+  for (let y = 59; y <= 63; y++) cells.push(cell(2, y, 0, 'stone'));
+  for (let x = 3; x <= 8; x++) {
+    cells.push(cell(x, 63, 0, 'ice'), cell(x, 62, 0, 'water'), cell(x, 61, 0, 'water'), cell(x, 60, 0, 'water'));
+  }
+  return { cells, origin: [-10, 53, -10], size: [23, 15, 23] };
+}
+
+test('JrLDoV: only borrow enough dirt for a reachable rim when the whole stair is dry', async () => {
+  const { pillarDirtSteps } = await import('./expedition-navigation.mjs');
+  const { cells, ...bounds } = stonePit();
+  const plan = (area, dirt = 0) => pillarDirtSteps({ ...bounds, cells: area }, [1, 60, 0], dirt);
+  assert.deepEqual(plan(cells).cuts.map(c => c.pos), [[0, 59, 0], [-1, 59, 0],
+    [-1, 58, 0], [-1, 58, -1], [-1, 58, 1]]);
+  assert.equal(plan(cells, 2).cuts.length, 3);
+  assert.equal(plan(cells, 3), undefined);
+  assert.equal(plan(cells.filter(t => t.x < 3)), undefined, 'nowhere to go from the rim');
+  assert.equal(plan(cells.filter(t => t.y !== 57)), undefined, 'no bottom support');
+  assert.equal(plan([...cells, cell(-2, 58, 1, 'water')]), undefined);
+  assert.equal(plan([...cells, cell(0, 59, 1, 'lava')]), undefined);
+  assert.equal(pillarDirtSteps({ ...stonePit(), stats: { unloadedChunks: 1 } }, [1, 60, 0], 0), undefined);
+});
+
+test('X8vpGq: return up the trench and stack the recovered dirt without breaking the river wall', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const volume = stonePit();
+  const start = [1, 60, 0];
+  let position = start;
+  let aim;
+  let dirt = 0;
+  const walks = [];
+  const placed = [];
+  const state = () => ({ inWorld: true, onGround: true, health: 20,
+    position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
+    crosshair: aim && { pos: aim, block: find(aim)?.b } });
+  const find = pos => volume.cells.find(t => String([t.x, t.y, t.z]) === String(pos));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return state();
+      case 'get_blocks': return volume;
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': {
+        const stack = dirt && { id: 'minecraft:dirt', count: dirt, slot: 0 };
+        return { slots: stack ? [stack] : [], mainHand: stack, selectedSlot: 0 };
+      }
+      case 'select_slot': return { mainHand: { id: 'minecraft:dirt', count: dirt } };
+      case 'look': aim = args.at; return {};
+      case 'break_block': {
+        const target = find(args.pos);
+        assert.ok(target.y < 60 && (target.x !== position[0] || target.z !== position[2]));
+        if (target.b === 'minecraft:dirt') dirt++;
+        volume.cells.splice(volume.cells.indexOf(target), 1);
+        return { broken: true };
+      }
+      case 'go_to':
+        assert.ok(args.stopDistance >= 0.3);
+        walks.push(args.pos);
+        position = args.pos;
+        return { arrived: true, position };
+      case 'place_block':
+        assert.ok(dirt > 0);
+        dirt--;
+        placed.push(args.pos);
+        volume.cells.push(cell(...args.pos, 'dirt'));
+        position = [position[0], position[1] + 1, position[2]];
+        return { placed: true };
+      default: assert.fail(name);
+    }
+  };
+  const visits = [start, [0, 60, 0], start, [1, 60, 1], start];
+  await stepOut(action, state(), visits, undefined, 'timber', new Set(), undefined, undefined, 90,
+    { rejectedClimbs: new Set() });
+  assert.deepEqual(walks, [[0, 59, 0], [-1, 58, 0], [0, 59, 0], start, [2, 64, 0]]);
+  assert.deepEqual(placed, [start, [1, 61, 0], [1, 62, 0]]);
+});
+
 for (const searchedSpur of [false, true]) test(searchedSpur
   ? 'a timber scout cuts an exit when the only walk leads to searched ground'
   : 'a timber scout revisiting the stone pit cuts steps to reachable ground', async () => {

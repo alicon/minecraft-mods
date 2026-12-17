@@ -877,6 +877,39 @@ export function scoutingPillarExit(survey, [x, y, z], dirt, loose = 0) {
   return softExit;
 }
 
+// JrLDoV: when the walls hold water back, leave them intact. Borrow dirt from
+// a shallow stair in the floor and walk back up to a checked pillar exit.
+export function pillarDirtSteps(survey, start, dirt) {
+  const [x, y, z] = start;
+  const exit = scoutingPillarExit(survey, start, dirt + 3);
+  if (!exit || exit.top <= y + dirt || dryWaypoint(survey.cells, start, [], undefined, 'surface',
+    undefined, undefined, undefined, { survey, minimumRange: 5 })) return;
+  const blocks = new Map(survey.cells.map(c => [String([c.x, c.y, c.z]), c.b]));
+  const at = (a, h, b) => blocks.get(String([a, h, b]));
+  const earth = b => /^minecraft:(?:dirt|grass_block)$/.test(b);
+  const solid = b => SCOUTING_ROCK.test(b) || earth(b);
+  const dry = (a, h, b) => !CARDINAL.some(([dx, dz]) => isQuarryHazard(at(a + dx, h, b + dz)));
+  for (const [dx, dz] of CARDINAL) {
+    const step = [x + dx, y - 1, z + dz];
+    const bottom = [x + 2 * dx, y - 2, z + 2 * dz];
+    if (![step, bottom].every(([a, h, b]) => gap(at(a, y, b)) && gap(at(a, y + 1, b))
+        && solid(at(a, y - 1, b)) && solid(at(a, h - 1, b))
+        && dry(a, y - 1, b) && dry(a, h, b))) continue;
+    const [a, h, b] = bottom;
+    if (!earth(at(a, h, b))) continue;
+    const cuts = [step, [a, h + 1, b], bottom];
+    // Stand in the bottom step to reach the last blocks without deepening the stair.
+    const needed = exit.top - y - dirt - cuts.filter(pos => earth(at(...pos))).length;
+    const sides = [1, -1].map(n => [a + n * dz, h, b + n * dx])
+      .filter(([tx, , tz]) => earth(at(tx, h, tz)) && dry(tx, h, tz)
+        && solid(at(tx, h - 1, tz)) && solid(at(tx, h + 1, tz)));
+    if (sides.length >= needed) {
+      cuts.push(...sides.slice(0, Math.max(0, needed)));
+      return { step, bottom, cuts: cuts.map(pos => ({ pos, block: at(...pos) })) };
+    }
+  }
+}
+
 export function scoutingStairExit(cells, start, rejected, protectedDog,
   { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [], canopyHealth = 14, onCanopyExit, onWalkExit } = {}) {
   const reachesGround = tile => {
