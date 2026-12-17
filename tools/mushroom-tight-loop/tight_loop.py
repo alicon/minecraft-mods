@@ -533,18 +533,31 @@ def worker_rung_fix(job, folder):
     return None
 
 
-def reclaim_completed_checkout(tree, public_only):
-    if not (tree / '.git').is_file():
+def reclaim_completed_checkout(tree, *, refresh_main, keep_ignored=False):
+    if tree.is_symlink() or not (tree / '.git').is_file():
         return
     try:
-        if git(tree, 'status', '--porcelain'):
+        if git(tree, 'status', '--porcelain', *(['--ignored'] if keep_ignored else [])):
             return
-        if not public_only:
+        if refresh_main:
             git(REPO, 'fetch', '--quiet', 'origin', 'main')
-            git(tree, 'merge-base', '--is-ancestor', 'HEAD', 'origin/main')
+        git(tree, 'merge-base', '--is-ancestor', 'HEAD', 'origin/main')
         git(REPO, 'worktree', 'remove', str(tree))
     except (OSError, subprocess.SubprocessError):
         # Keep the checkout when Git cannot verify that it is safe to remove.
+        return
+
+
+def reclaim_expired_checkout(claim):
+    # A requeued claim can still have an earlier attempt's checkout or a live worker.
+    if not re.fullmatch(r'[0-9a-f]{24}', claim) or not (WORKTREES / claim / '.git').is_file():
+        return
+    try:
+        with (STATE / 'workers' / claim / 'lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # worker_checkout fetched main before creating the tree. Expire offline.
+            reclaim_completed_checkout(WORKTREES / claim, refresh_main=False, keep_ignored=True)
+    except OSError:
         return
 
 
@@ -764,6 +777,7 @@ class Loop:
                 continue
             if not item.get('measurement') and not item.get('bug') and time.time() - item['queued'] > 6 * 3600:
                 self.put(item, state='expired', reason='queued over six hours', owner='none')
+                reclaim_expired_checkout(item['claim'])
                 continue
             if paused or len(active) >= limit:
                 break
@@ -977,7 +991,7 @@ class Loop:
                         revision=job.get('revision'),
                         summary=str(result.get('result', ''))[:160],
                     )
-                reclaim_completed_checkout(WORKTREES / job['claim'], job['public_only'])
+                reclaim_completed_checkout(WORKTREES / job['claim'], refresh_main=not job['public_only'])
                 return
             if not allowed:
                 return
