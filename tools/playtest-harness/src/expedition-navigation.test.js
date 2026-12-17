@@ -2915,6 +2915,23 @@ test('a cave mouth stays in the ascent plan until it has multiple open exits', a
   assert.equal(hasOpenTerrace([...shelf, cell(2, 72, -9, 'grass_block')], here), true);
 });
 
+test('8YUaym: step back onto the exposed log within the native walking tolerance', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  let player = { inWorld: true, onGround: true, health: 20, position: { x: 567.813, y: 70, z: 764.872 } };
+  const cells = [cell(567, 68, 764, 'dark_oak_log'), cell(567, 69, 765, 'orange_terracotta')];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [567, 69, 764]);
+    assert.ok(args.stopDistance >= 0.3, 'The native bridge rejects smaller stopping distances');
+    player = { ...player, position: { x: 567.55, y: 69, z: 764.55 } };
+    return { arrived: true };
+  };
+  const landed = await descendExpeditionCanopy(action, player);
+  assert.equal(landed?.position.y, 69);
+});
+
 test('P82Ls3: finish a canopy drop before handing movement back to the watcher', async () => {
   const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
   const { controllerWheelReason } = await import('./expedition-wheel.mjs');
