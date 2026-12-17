@@ -371,6 +371,24 @@ test('VhKwmu: turn uphill after backing out of a dead end under fire', async () 
   assert.deepEqual(walks[1], [17, 69, -96], 'Keep the only safe retreat if there is no turn');
 });
 
+test('RJ3IHh: follow the bank instead of retreating back into the same pocket', async () => {
+  const { giveBearsSpace } = await import('./expedition-home.mjs');
+  const bear = { id: 3045, type: 'minecraft:polar_bear', pos: [-681.14, 63, 179.89], distance: 11.54 };
+  const player = { inWorld: true, position: { x: -692.6, y: 63, z: 178.4 }, health: 20, onGround: true };
+  const cells = [cell(-694, 62, 178, 'ice'), cell(-694, 62, 182, 'ice'),
+    ...[178, 179, 180, 181, 182, 183].map(z => cell(-693, 62, z, 'ice'))];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [bear] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_inventory') return { slots: [] };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [-693, 63, 183]);
+    return { arrived: true, position: args.pos };
+  };
+  assert.equal(await giveBearsSpace(action, player, [[-693, 63, 178], [-694, 63, 178]], new Set()), true);
+});
+
 test('sOJj3Q: sidestep a trunk to get farther from a lone pursuer on a narrow bank', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 12, type: 'minecraft:pillager', hostile: true,
