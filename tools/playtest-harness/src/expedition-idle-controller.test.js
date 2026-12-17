@@ -174,7 +174,7 @@ test('9JGbCu: a watcher survey leaves the bedside work for the next safe pulse',
   assert.equal(scans, finished, 'stop scanning after checking all reachable work');
 });
 
-async function clearedBedsideGrass(player, cells, anchor, attempts = 1, hit = aim => aim) {
+async function clearedBedsideGrass(player, cells, anchor, attempts = 1, hit = aim => aim, activity = 'before-bed') {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const cleared = [];
   let aim;
@@ -188,10 +188,22 @@ async function clearedBedsideGrass(player, cells, anchor, attempts = 1, hit = ai
       default: assert.fail(name);
     }
   };
-  const options = { activity: 'before-bed', anchor, due: 11_500, leash: 4, tried: new Set() };
+  const options = { activity, anchor, due: 11_500, leash: 4, tried: new Set() };
   for (let i = 0; i < attempts; i++) await doIdleWork(action, player, options);
   return cleared;
 }
+
+test('JaYjpO: clear the grass beside the working furnace while dinner cooks', async () => {
+  const player = pose(7074, { position: { x: -151.3, y: 63, z: 84.8 } });
+  const cells = [
+    { x: -153, y: 63, z: 84, b: 'minecraft:furnace' },
+    { x: -154, y: 63, z: 84, b: 'minecraft:short_grass' },
+    { x: -154, y: 63, z: 86, b: 'minecraft:short_grass' },
+  ];
+  const anchor = [-152.5, 63, 84.5];
+  assert.deepEqual(await clearedBedsideGrass(player, cells, anchor, 2, undefined, 'cooking'), [[-154, 63, 84]]);
+  assert.deepEqual(await clearedBedsideGrass(player, cells, anchor, 1, () => [-153, 63, 84], 'cooking'), []);
+});
 
 test('HtPCO2: clear the nearer tuft before aiming through it at the far side of the bed', async () => {
   const player = pose(2749, { timeOfDay: 2749, position: { x: 14.776, y: 69, z: -176.601 } });

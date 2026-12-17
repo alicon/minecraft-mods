@@ -556,18 +556,19 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
     return false;
   }
-  // n9KANp: clear adjacent grass before sleep so it won't intercept feeding or calling Mushroom.
-  if (activity === 'before-bed' && !dog && pose.gameTime + 30 < due) {
-    // yefqaK: the wake-up area includes both halves of the bed as well as the player's stance.
+  // n9KANp, JaYjpO: clear grass that could intercept a camp interaction while waiting for dinner or night.
+  if ((activity === 'before-bed' || activity === 'cooking') && !dog && pose.gameTime + 30 < due) {
+    // yefqaK: include both halves of the bed as well as the player's stance.
     const bedside = [origin];
     for (const { x, y, z, b } of area.cells) {
       if (/^minecraft:\w+_bed$/.test(b) && range(tileCenter([x, y, z]), anchor) <= 1) bedside.push([x, y, z]);
     }
+    const workArea = activity === 'cooking' ? [...bedside, anchor.map(Math.floor)] : bedside;
     // 0VaiJi: grass on a step beside the bed can block the first look at Mushroom at eye level.
     // HtPCO2: clear nearer grass first so it cannot block the next bedside target.
     const grass = area.cells.filter(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
       // qnxvQu: use full Survival block reach for grass. The crosshair confirms a clear hit.
-      && inReach(x, y, z) && bedside.some(([bx, by, bz]) => y >= by && y <= by + 1
+      && inReach(x, y, z) && workArea.some(([bx, by, bz]) => y >= by && y <= by + 1
         && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
       && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])))
       .sort((a, b) => eyeDistance(a) - eyeDistance(b))[0];
@@ -585,7 +586,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       return { job: 'clear-grass', block: grass.b, broken: broken?.broken === true };
     }
     // eitNrd: give the next visit a source of wood. Keep the tree off both the bed and our stance.
-    if (bedside.length >= 3 && !tried.has('sapling') && pose.gameTime + 200 < due) {
+    if (activity === 'before-bed' && bedside.length >= 3 && !tried.has('sapling') && pose.gameTime + 200 < due) {
       // AnBKg4: keep replanting on separate open sites while we have spare saplings.
       const clearOf = bedside.concat(area.cells.filter(cell => cell.b.endsWith('_sapling'))
         .map(({ x, y, z }) => [x, y, z]));
