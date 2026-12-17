@@ -6261,6 +6261,8 @@ async function uncoverObservedStone(action, player, bed, volume, stone, protecte
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
   { uncoverShallowStone = false, stairs, saveQuarry, guardExposures = false, chooseMiningTarget, interruptedDigs } = {}) {
+  // KWalgU: collecting drops can take us into darkness without a waypoint arrival.
+  await action.lightAtWaypoint?.();
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
