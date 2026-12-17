@@ -3,7 +3,7 @@ package dev.alicon.mushroomyorkie.entity;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 
-/** Version-specific registration for shared terrain pickup regressions. */
+/** Version-specific registration for shared terrain regressions. */
 public final class FetchTerrainGameTests {
 	/** A planned dry shoreline endpoint must be close enough to collect the floating toy. */
 	@GameTest
@@ -27,5 +27,11 @@ public final class FetchTerrainGameTests {
 	@GameTest
 	public void fetchKeepsEachOwnersToy(GameTestHelper helper) {
 		FetchTerrainScenarios.fetchKeepsEachOwnersToy(helper);
+	}
+
+	/** The dog needs a safe landing for its whole body when descending a ledge. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 180)
+	public void expeditionLandsClearOfLava(GameTestHelper helper) {
+		ExpeditionFootingScenarios.landsClearOfLava(helper);
 	}
 }
