@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { ARCHER, breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
-  settleOnDryStep, stepOut } from './expedition-home.mjs';
+  selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
@@ -302,6 +302,11 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed) {
         shotAt.set(shooter.id, shooter.health);
+        // vbcdyL: keep facing the archer and block the reply while our arrow is in flight.
+        if (ARCHER.test(shooter.type) && player.threats.every(t => t.distance > 6)
+            && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)) {
+          await action('use_item', { ticks: 20 });
+        }
         continue;
       }
       stock = await action('get_inventory');

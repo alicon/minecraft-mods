@@ -7280,10 +7280,12 @@ async function recoverAtShelter(action, player) {
   return false;
 }
 
-async function selectShieldUseSlot(action) {
+export async function selectShieldUseSlot(action) {
   const inventory = await action('get_inventory');
-  if (!inventory?.slots.some(stack => stack.slot === 40 && stack.id === SHIELD && durability(stack) > 0)) return false;
-  const slot = Array.from({ length: 9 }, (_, index) => index).find(index =>
+  const shield = inventory?.slots.find(stack => stack.id === SHIELD && durability(stack) > 0
+    && (stack.slot === 40 || stack.slot < 9));
+  if (!shield) return false;
+  const slot = shield.slot !== 40 ? shield.slot : Array.from({ length: 9 }, (_, index) => index).find(index =>
     !inventory.slots.some(stack => stack.slot === index && !/_(?:sword|pickaxe|shovel|axe|hoe)$/.test(stack.id)));
   if (slot === undefined) return false;
   if (inventory.selectedSlot !== slot) await action('select_slot', { slot });
