@@ -22273,6 +22273,18 @@ test('a sheep scout leaves a searched patch instead of turning back to grass ins
   assert.ok(out(route.at(-1)) > out(start) + 5, `route ended at ${route.at(-1)}`);
 });
 
+test('NEgeNS: follow fresh sand inland when the outward timber search reaches water', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const visited = [[242, 73, 241], [312, 67, 241], [372, 64, 241], [380, 63, 241],
+    [380, 63, 240], [380, 64, 232], [386, 63, 232], [384, 63, 232], [384, 64, 230]];
+  const cells = Array.from({ length: 11 }, (_, i) => cell(383 - i, i === 10 ? 64 : 63, 231, 'sand'));
+  cells.push(cell(384, 63, 230, 'sand'), cell(384, 62, 231, 'sand'), cell(385, 62, 231, 'sand'));
+  let route;
+  dryWaypoint(cells, visited.at(-1), visited, undefined, 'timber', new Set(), undefined, undefined,
+    { preferPasture: true, plannedRoute: path => { route = path; } });
+  assert.ok(route.at(-1)[0] <= 374, `scout stopped at ${route.at(-1)}`);
+});
+
 test('a timber scout with no tree in sight leaves its searched patch (rSsg6w)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Logged stops on a treeless desert, from the spawn at 240,65,225 to the walk back west.

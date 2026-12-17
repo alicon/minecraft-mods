@@ -1358,7 +1358,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
         const gapFromTrail = earlier.length ? trailGap(tx, tz) : 0;
         const reach = earlier.length ? Math.min(reachLimit, gapFromTrail) - searchSteps : 0;
-        const outward = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
+        // NEgeNS: reward outward timber scouting without penalizing a fresh detour back along the bank.
+        const radialGain = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
+        const outward = preferredGround === 'timber' ? Math.max(0, radialGain) : radialGain;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
