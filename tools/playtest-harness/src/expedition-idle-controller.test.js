@@ -2834,6 +2834,7 @@ test('6vduwB: set down the carried table to replace a broken axe before more cam
     if (name === 'select_slot') return { mainHand: slots[args.slot] };
     if (name === 'place_block') {
       assert.deepEqual(args.pos, [10, 69, -46]);
+      slots[0].count--;
       cells.push({ x: 10, y: 69, z: -46, b: table });
       return { placed: true, blockAtPos: table };
     }
@@ -2849,5 +2850,5 @@ test('6vduwB: set down the carried table to replace a broken axe before more cam
     crafts.push(id);
     slots.push({ id, count });
   }, { prepareStoneKit: false }), done);
-  assert.deepEqual(crafts, ['minecraft:dark_oak_planks', 'minecraft:wooden_axe']);
+  assert.deepEqual(crafts, ['minecraft:dark_oak_planks', 'minecraft:wooden_axe', table]);
 });

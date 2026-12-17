@@ -5933,8 +5933,12 @@ export async function adoptAtNight(action, camp, craft,
           const sword = count(stock, 'minecraft:wooden_sword') && !durableExpeditionSword(stock)
             && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick');
           const upgrade = sword ? STONE_SWORD : campAxe(stock);
+          // Keep four camp planks after replacing the travel table and paying for the tool.
+          const canReplaceTable = count(stock, 'minecraft:crafting_table')
+            && carriedWoodInPlanks(stock) >= 4 + 4 + (upgrade === 'minecraft:wooden_axe' ? 3 : 0);
           if (upgrade && count(stock, STONE_PICKAXE) && count(stock, FURNACE)
-              && await openUpgradeTable(action, camp, stock)) {
+              && await openNearbyExpeditionTable(action, { spareTableCamp: canReplaceTable ? camp : undefined })) {
+            idleJobs.delete('quarry-kit');
             try {
               await craftCampTool(action, craft, upgrade);
             } catch (error) {
@@ -6965,7 +6969,7 @@ async function reenterQuarry(action, stairs, landing) {
   return retraced;
 }
 
-export async function openNearbyExpeditionTable(action, { tryShelterExit = false } = {}) {
+export async function openNearbyExpeditionTable(action, { tryShelterExit = false, spareTableCamp } = {}) {
   const player = await action('observe');
   // aafRM8: a table four blocks away can still be within reach across camp.
   const area = await action('get_blocks', { center: feet(player), size: [9, 5, 9], format: 'json' });
@@ -6980,6 +6984,11 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
     if (!tryShelterExit || area.stats?.unloadedChunks || !safeCompanionWait(player) || !(player.timeOfDay < 11_000)) continue;
     const exit = shelterExitBeside(area.cells, feet(player), pos);
     if (exit && await leaveShelter(action, exit) && await open(pos)) return pos;
+  }
+  // 6vduwB: set down a replaceable travel table when camp has room but no usable bench.
+  if (spareTableCamp && area?.cells && nearbyBuildingSpots(area.cells, player.position, false, true).length) {
+    const table = await placeCampWorkbench(action, spareTableCamp, false);
+    if (table && await openWorkbench(action, table)) return table;
   }
 }
 
@@ -8775,14 +8784,6 @@ export function usablePortalPickaxe(inventory) {
 export function earnStoneKit(action, craft, camp, policy) {
   // uAwmim: Keep quarry work on the materials we came for. A structure lead can wait.
   return withScentTargets([], () => quarryStoneKit(action, craft, camp, policy));
-}
-
-async function openUpgradeTable(action, camp, stock) {
-  if (await openNearbyExpeditionTable(action)) return true;
-  // 6vduwB: when no workbench opens at camp, set down the one we carried back.
-  if (!count(stock, 'minecraft:crafting_table')) return false;
-  const table = await placeCampWorkbench(action, camp, false);
-  return table && await openWorkbench(action, table);
 }
 
 function campAxe(stock, stone = count(stock, COBBLESTONE)) {
