@@ -5934,7 +5934,7 @@ export async function adoptAtNight(action, camp, craft,
             && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick');
           const upgrade = sword ? STONE_SWORD : campAxe(stock);
           if (upgrade && count(stock, STONE_PICKAXE) && count(stock, FURNACE)
-              && await openNearbyExpeditionTable(action)) {
+              && await openUpgradeTable(action, camp, stock)) {
             try {
               await craftCampTool(action, craft, upgrade);
             } catch (error) {
@@ -8775,6 +8775,14 @@ export function usablePortalPickaxe(inventory) {
 export function earnStoneKit(action, craft, camp, policy) {
   // uAwmim: Keep quarry work on the materials we came for. A structure lead can wait.
   return withScentTargets([], () => quarryStoneKit(action, craft, camp, policy));
+}
+
+async function openUpgradeTable(action, camp, stock) {
+  if (await openNearbyExpeditionTable(action)) return true;
+  // 6vduwB: when no workbench opens at camp, set down the one we carried back.
+  if (!count(stock, 'minecraft:crafting_table')) return false;
+  const table = await placeCampWorkbench(action, camp, false);
+  return table && await openWorkbench(action, table);
 }
 
 function campAxe(stock, stone = count(stock, COBBLESTONE)) {
