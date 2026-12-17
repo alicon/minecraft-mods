@@ -2746,3 +2746,33 @@ test('xlwq5D: finish a birch stump under its separated crown while cooking', asy
     due: 5841, tried: new Set(['look']) });
   assert.equal(job?.broken, true);
 });
+
+test('n3NFb7: clearing a leaf turns the camera away from the spruce log while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5365, { position: { x: -54.478, y: 68, z: 13.522 } });
+  const log = [-54, 71, 13], leaf = [-55, 70, 13];
+  const cells = [[...log, 'spruce_log'], [...leaf, 'spruce_leaves'], [-55, 72, 13, 'spruce_leaves'],
+    [-55, 67, 13, 'grass_block'], [-54, 67, 13, 'grass_block']]
+    .map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
+  const cuts = [];
+  let crosshair;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return { ...player, crosshair };
+    if (name === 'look') {
+      assert.deepEqual(args.at, log);
+      crosshair = cuts.length ? { pos: log, block: 'minecraft:spruce_log' }
+        : { pos: leaf, block: 'minecraft:spruce_leaves' };
+      return;
+    }
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    crosshair = { pos: [-55, 71, 13], block: 'minecraft:spruce_leaves' };
+    return { broken: true };
+  };
+  await doIdleWork(action, player, { activity: 'cooking', anchor: [-54.5, 68, 14.5],
+    due: 5876, tried: new Set(['look']) });
+  assert.deepEqual(cuts, [leaf, log]);
+});

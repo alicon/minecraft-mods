@@ -293,7 +293,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       // ZNJSaU: the walk can end on the canopy. Never clear the block supporting the player.
       const [x, y, z] = standingTile(coords(aimed));
       if (String(aimed.crosshair.pos) === String([x, y - 1, z])) return aimed;
-      await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
+      const cleared = await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
+      // n3NFb7: breaking the obstruction can turn the camera. Aim back at the log once.
+      aimed = await action('observe');
+      if (!cleared?.broken || !safeIdleWork(aimed) || aimed.gameTime + logTicks >= due
+          || String(aimed.crosshair?.pos) === String(tile)) return aimed;
+      await action('look', { at: tile });
       return action('observe');
     }
     return aimed;
