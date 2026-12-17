@@ -5952,8 +5952,12 @@ export async function adoptAtNight(action, camp, craft,
           const upgrade = sword ? STONE_SWORD : campAxe(stock);
           // cmmTbN: reserve supplies for the stone kit only when we plan to build it.
           const kitPending = prepareStoneKit && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE));
+          // Keep four camp planks after replacing the travel table and paying for the tool.
+          const canReplaceTable = count(stock, 'minecraft:crafting_table')
+            && carriedWoodInPlanks(stock) >= 4 + 4 + (upgrade === 'minecraft:wooden_axe' ? 3 : 0);
           if (upgrade && !kitPending
-              && await openNearbyExpeditionTable(action)) {
+              && await openNearbyExpeditionTable(action, { spareTableCamp: canReplaceTable ? camp : undefined })) {
+            idleJobs.delete('quarry-kit');
             try {
               await craftCampTool(action, craft, upgrade);
             } catch (error) {
@@ -6986,7 +6990,7 @@ async function reenterQuarry(action, stairs, landing) {
   return retraced;
 }
 
-export async function openNearbyExpeditionTable(action, { tryShelterExit = false } = {}) {
+export async function openNearbyExpeditionTable(action, { tryShelterExit = false, spareTableCamp } = {}) {
   const player = await action('observe');
   // aafRM8: a table four blocks away can still be within reach across camp.
   const area = await action('get_blocks', { center: feet(player), size: [9, 5, 9], format: 'json' });
@@ -7001,6 +7005,11 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
     if (!tryShelterExit || area.stats?.unloadedChunks || !safeCompanionWait(player) || !(player.timeOfDay < 11_000)) continue;
     const exit = shelterExitBeside(area.cells, feet(player), pos);
     if (exit && await leaveShelter(action, exit) && await open(pos)) return pos;
+  }
+  // 6vduwB: set down a replaceable travel table when camp has room but no usable bench.
+  if (spareTableCamp && area?.cells && nearbyBuildingSpots(area.cells, player.position, false, true).length) {
+    const table = await placeCampWorkbench(action, spareTableCamp, false);
+    if (table && await openWorkbench(action, table)) return table;
   }
 }
 
