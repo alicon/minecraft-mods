@@ -62,7 +62,9 @@ export function planEndCamp(cells, dogPosition, player) {
           && !blocked.has(String(above(pos, 1))) && neighbors(pos).some(isOutside));
         if (!hasExit) continue;
         const placements = [...new Map([...cover, ...roof]
-          .filter(pos => !at(pos)).map(pos => [String(pos), pos])).values()];
+          .filter(pos => !at(pos)).map(pos => [String(pos), pos])).values()]
+          // XR2ldk: finish both walls one layer at a time before the near corner blocks the far one.
+          .sort((a, b) => a[1] - b[1]);
         const threshold = sill.filter(pos => !blocked.has(String(pos)));
         // 6JMX5K: put low crossings under cover. Landing water can spill off a roof straight onto a bare sill.
         const exposed = dryEdge.filter(pos => !blocked.has(String(above(pos, 1)))
@@ -272,6 +274,8 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
     await hold(action, COBBLE);
     let scaffold;
     const restoreFloor = async () => {
+      // NealIp: reaching a far roof face can walk us onto another wall. Return to the step before digging.
+      await reachEndCampEntrance(action, offset(scaffold.base, 0, 1, 0), (await observeDog())?.pos);
       const restored = await dismantleCrystalPillar(action, await action('observe'), scaffold.base, COBBLE, scaffold.pickaxe);
       assert.ok(restored, 'Could not clear the temporary End camp step');
       scaffold = undefined;
@@ -385,9 +389,10 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
     await reachEntrance();
     const mat = await markExpeditionCamp(action, plan.mat);
     await reachEntrance();
-    await buildCover(plan.placements, reachEntrance, plan);
-    await reachEntrance();
+    // oj4L4G, ZLqLl2: finish the low perimeter before walls hide it. Keep the way in open.
     await buildCover(plan.threshold.slice(0, -1), reachEntrance);
+    await reachEntrance();
+    await buildCover(plan.placements, reachEntrance, plan);
     if (plan.threshold.length) {
       await reachEntrance();
       await buildCover(plan.threshold.slice(-1), reachEntrance);

@@ -92,7 +92,7 @@ test('the End camp leaves its closest threshold open until the far side is built
   assert.deepEqual(distances, [...distances].sort((a, b) => b - a));
 });
 
-async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false, fromSide = false } = {}) {
+async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false, fromSide = false, moveForRoof = false } = {}) {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   const cells = platform();
   const dog = { uuid: 'original', id: 12, health: 12, sitting: startsSeated, pos: [100.5, 49, 0.5], distance: 2 };
@@ -145,6 +145,8 @@ async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false,
             lowerAngleNeeded = true;
             return { status: 'blocked' };
           }
+          // Reaching the other roof face can carry the player onto a different low wall.
+          if (firstHighBlock && moveForRoof && position.y === 50) position = { x: 101.5, y: 50, z: -0.5 };
           firstHighBlock = true;
         }
         if (String(args.pos) === String([position.x, position.y, position.z].map(Math.floor))) {
@@ -161,6 +163,7 @@ async function buildCamp(startsSeated, hasRoof = true, { returnToGround = false,
       case 'break_block':
         assert.deepEqual(args.pos, [scaffold.x, scaffold.y, scaffold.z]);
         if (fromSide) assert.deepEqual(args.pos, [99, 49, 2]);
+        if (moveForRoof) assert.deepEqual([Math.floor(position.x), position.y - 1, Math.floor(position.z)], args.pos);
         assert.equal(selected.id, 'minecraft:diamond_pickaxe');
         position = { ...position, y: position.y - 1 };
         removedScaffold = true;
@@ -185,6 +188,8 @@ test('End camp waits for a delayed sit and builds around the new footing', () =>
 test('End camp steps up to place a blocked roof and removes its temporary step', () => buildCamp(true, false));
 test('End camp returns to the ground when a finished roof block hides the next face', () =>
   buildCamp(true, false, { returnToGround: true }));
+test('NealIp: return to the temporary step after reaching the far roof from another tile', () =>
+  buildCamp(true, false, { moveForRoof: true }));
 test('SWIXf8: step up beside the entrance and remove the same scaffold after finishing the roof', () =>
   buildCamp(true, false, { fromSide: true }));
 
@@ -253,7 +258,7 @@ test('GQPl28: come back to the entrance when the far wall is out of reach after 
         return { mainHand: selected };
       case 'place_block':
         if (String(args.pos) === '55,58,-2') position = { x: 57.35, y: 57, z: -2.49 };
-        if (String(args.pos) === '52,56,-2') {
+        if (String(args.pos) === '52,58,-2') {
           positions.push(position.x);
           if (position !== entrance) return { status: 'out_of_range' };
         }
@@ -557,5 +562,46 @@ test('rVFtDM, tvWl3A, GEjkHI, m6fIWN, QOC7AT: break an Enderman chase with water
     if (['downstream', 'beside', 'late-launch'].includes(hit)) assert.equal(landed, lower);
     assert.deepEqual(inputs, hit === 'none' ? ['walk']
       : ['during', 'beside'].includes(hit) ? ['walk', 'pour', 'refill', 'walk'] : ['walk', 'pour', 'refill']);
+  }
+});
+
+test('oj4L4G and ZLqLl2: place the far sill before the walls hide it and keep the entrance open', async () => {
+  const { planEndCamp, shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
+  for (const [pos, player] of [
+    [[69.64, 57, 1.5], [69, 57, 0]],
+    [[65.44, 57, 2.48], [66, 57, 1]],
+  ]) {
+    const cells = Array.from({ length: 121 }, (_, i) => ({
+      x: player[0] - 5 + i % 11, y: 56, z: player[2] - 5 + Math.floor(i / 11), b: 'minecraft:end_stone',
+    }));
+    const plan = planEndCamp(cells, pos, player);
+    const dog = { uuid: 'original', health: 12, sitting: true, pos, distance: 2 };
+    const slots = [{ slot: 0, id: 'minecraft:cobblestone', count: 64 },
+      { slot: 1, id: 'mushroom_yorkie:camp_mat', count: 1 }];
+    let selected, here = player;
+    const placed = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20,
+          position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+        case 'get_entities': return { entities: [dog] };
+        case 'get_blocks': return { cells };
+        case 'set_reflexes': return {};
+        case 'get_inventory': return { slots, mainHand: selected };
+        case 'select_slot': selected = slots[args.slot]; return { mainHand: selected };
+        case 'go_to': here = args.pos; return { arrived: true };
+        case 'place_block':
+          placed.push(args.pos);
+          return { blockAtPos: selected.id };
+        case 'interact_block': return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    await shelterAtEndArrival(action, dog.uuid, () => {});
+    assert.ok(plan.threshold.length > 1);
+    const middle = placed.slice(plan.threshold.length, -1);
+    assert.deepEqual(placed, [plan.mat, ...plan.threshold.slice(0, -1), ...middle, plan.threshold.at(-1)]);
+    assert.deepEqual(middle, [...plan.placements].sort((a, b) => a[1] - b[1]),
+      'XR2ldk: finish the bottom of both walls before hiding the far corner');
   }
 });
