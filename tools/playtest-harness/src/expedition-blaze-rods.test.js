@@ -619,6 +619,11 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
   for (const [threats, clear, expected, shield, blocks = 0, beyond] of [
     // 7BPtry: fireballs reached the landing from beyond the nearby threat list.
     [[], true, 1, undefined, 0, distant],
+    // C8zwQW: after our shot, the reply came from 58 blocks away before the next step.
+    [[], true, 1, 3, 1, { ...distant, distance: 58 }],
+    [[], false, 0, 3, 0, distant],
+    [[{ ...archer, type: 'minecraft:blaze' }], true, 1, 40, 1],
+    [[{ type: 'minecraft:hoglin', distance: 4 }], true, 1, 3, 0, distant],
     [[], false, 0, undefined, 0, distant],
     [[{ type: 'minecraft:hoglin', distance: 2 }], true, 0, undefined, 0, distant],
     [[archer], true, 1],
