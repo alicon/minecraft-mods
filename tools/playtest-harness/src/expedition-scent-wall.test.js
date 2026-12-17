@@ -83,3 +83,45 @@ test('mineScentDigCue never breaks a looted chest the nose points at (IeJ7YS)', 
   assert.equal(await mineScentDigCue(action, dog), false);
   assert.deepEqual(broken, []);
 });
+
+test('snAcS7: hold the low block until the last gravel above Mushroom has landed and been cleared', async () => {
+  const { mineScentDigCue } = await import('./expedition-scent-wall.mjs');
+  const spot = [-328, -33, 1902];
+  const head = [-328, -32, 1902];
+  for (const roof of ['deepslate', 'lava']) {
+    const cuts = [];
+    let loose = 3;
+    let falling = false;
+    let crosshair;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': {
+          const cells = [cell(...spot, 'deepslate')];
+          if (!falling) {
+            if (loose) cells.push(cell(...head, 'gravel'));
+            // rZ4zDH: the next falling block was still in the air as its predecessor landed.
+            if (loose !== 2) cells.push(cell(-328, -31, 1902, loose > 1 ? 'gravel' : roof));
+          }
+          falling = false;
+          return { cells };
+        }
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x: -330.5, y: -33, z: 1902.5 }, crosshair };
+        case 'get_inventory': return { selectedSlot: 0, mainHand: { id: 'minecraft:iron_pickaxe' },
+          slots: [{ slot: 0, id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 }] };
+        case 'look':
+          crosshair = { pos: args.at, block: args.at[1] === head[1] ? 'minecraft:gravel' : 'minecraft:deepslate' };
+          return { crosshair };
+        case 'break_block':
+          cuts.push(args.pos);
+          if (args.pos[1] === head[1]) falling = --loose > 0;
+          else assert.equal(loose, 0, 'the dog could enter while gravel is falling');
+          return { broken: true };
+        default: assert.fail(name);
+      }
+    };
+    const opened = await mineScentDigCue(action, { distance: 2.17 }, { noticedSpot: spot });
+    assert.equal(opened, roof === 'deepslate');
+    assert.deepEqual(cuts, opened ? [head, head, head, spot] : [head, head]);
+  }
+});
