@@ -21403,6 +21403,17 @@ test('a starter scout takes the new bearing off a barren ridge without campaign 
   assert.deepEqual(route(2), [5, 81, 174]);
 });
 
+test('zkredp: turn off a searched ledge even when the next walk stops between earlier stops', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const approach = [[18, 72, 105], [18, 72, 115]];
+  const ledge = [[18, 68], [24, 67], [14, 69], [11, 68], [16, 69], [21, 68], [17, 68], [15, 69]]
+    .map(([x, y]) => [x, y, 118]);
+  const trail = [...approach, ...ledge];
+  assert.deepEqual(scoutingDetour(trail)?.anchor, approach[0]);
+  assert.equal(scoutingDetour([...trail.slice(0, -1), [15, 72, 118]]), null, 'another level is fresh ground');
+  assert.equal(scoutingDetour([...trail.slice(0, -1), [15, 69, 120]]), null, 'a turn away is progress');
+});
+
 test('312vL5: repeating a level shoreline walk one block over triggers a detour', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const trail = [
