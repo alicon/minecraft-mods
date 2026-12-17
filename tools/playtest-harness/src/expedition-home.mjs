@@ -3688,14 +3688,16 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   const inspect = async () => {
     view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
     let spots = spotsAt(view.cells, player.position);
-    // pmTk72: a narrow perch can have room for the workbench just beside the player.
-    if (table && !spots.length) spots = spotsAt(view.cells, player.position, true);
-    // QfFAIt: prefer a spot we can walk into when we pack the table back up.
-    if (table && spots.length > 1) {
-      const low = new Set(view.cells.filter(cell => !gap(cell.b)).map(({ x, y, z }) => String([x, y - 1, z])));
-      spots.sort((a, b) => Number(low.has(String(a.pos))) - Number(low.has(String(b.pos))));
+    if (table) {
+      // QfFAIt, 7USm8o: put the table where we can stand to pick it back up.
+      const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+      const walkable = ({ pos: [x, y, z] }) => gap(blocks.get(String([x, y + 1, z])))
+        && !blocks.get(String([x, y - 1, z]))?.endsWith('_leaves');
+      // pmTk72: a narrow perch may only have solid footing just beside us.
+      if (!spots.some(walkable)) spots = spotsAt(view.cells, player.position, true);
+      spots.sort((a, b) => Number(walkable(b)) - Number(walkable(a)));
+      if (required) spots.push(...workbenchNotches(view.cells, player.position).filter(allowed));
     }
-    if (table && required) spots.push(...workbenchNotches(view.cells, player.position).filter(allowed));
     return spots;
   };
   let spots = await inspect();

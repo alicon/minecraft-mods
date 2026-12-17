@@ -21246,13 +21246,21 @@ test('camp placement releases the last meal input before selecting the workbench
   assert.deepEqual(await placeBeside(action, table), pos);
 });
 
-test('QfFAIt: leave headroom to collect a packed table under a mineshaft beam', async () => {
+test('QfFAIt and 7USm8o: pack the table on stable ground with room to walk into its spot', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const table = 'minecraft:crafting_table';
-  const position = { x: 129.97, y: 71, z: 15.29 };
+  const shaft = { x: 129.97, y: 71, z: 15.29 };
   const beam = [cell(130, 70, 16, 'terracotta'), cell(130, 72, 16, 'dark_oak_planks')];
   const open = cell(131, 70, 15, 'terracotta');
-  for (const [cells, expected] of [[[...beam, open], [131, 71, 15]], [beam, [130, 71, 16]]]) {
+  const canopy = { x: -4.57, y: 84, z: -3.51 };
+  const leaves = cell(-3, 84, -3, 'oak_leaves');
+  const trunk = cell(-6, 84, -4, 'oak_log');
+  for (const [position, cells, expected] of [
+    [shaft, [...beam, open], [131, 71, 15]],
+    [shaft, beam, [130, 71, 16]],
+    [canopy, [leaves, trunk], [-6, 85, -4]],
+    [canopy, [leaves], [-3, 85, -3]],
+  ]) {
     const action = async (name, args) => {
       switch (name) {
         case 'observe': return { inWorld: true, onGround: true, health: 20, position };
