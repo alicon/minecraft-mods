@@ -3519,7 +3519,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const downhillPursuit = Boolean(goal && here.health >= 8 && goal[1] < tile[1] - 1);
     const beyondSurvey = goal && Math.max(Math.abs(goal[0] - tile[0]), Math.abs(goal[2] - tile[2])) > 11;
     // erjJAl: when the ordinary walk stalls, check a short descent and the dry path beyond it.
-    const checkedDescent = here.health >= 8 && (downhillPursuit || beyondSurvey || stalls > 0);
+    // EdWRa2: circling back without a sighting is a stall even when every walk succeeded.
+    const revisiting = canWalk && !target && !lastSeen && visited.slice(-8, -1).some(step => String(step) === String(tile));
+    const checkedDescent = here.health >= 8 && (downhillPursuit || beyondSurvey || stalls > 0 || revisiting);
     // bD2qGQ: after returning from a one-step excursion, try another surveyed exit.
     const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
     // 7jQkWy: the next open scouting walk should keep moving clear of the threat we just fled.

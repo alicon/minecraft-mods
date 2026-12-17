@@ -5967,6 +5967,35 @@ test('the wool scout takes the other surveyed exit after repeating a ledge switc
   assert.equal(walks, 4);
 });
 
+test('EdWRa2: revisit a snowy shelf and take the checked drop onto open ice', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[80, 66, 278], [85, 67, 278], [81, 67, 278], [80, 66, 278]];
+  const cells = [65, 66, 66, 66, 66, 66].map((y, i) => cell(80 + i, y, 278, 'grass_block'));
+  for (let x = 69; x <= 91; x++) {
+    for (let z = x < 80 ? 278 : 279; z <= 289; z++) cells.push(cell(x, 62, z, 'ice'));
+  }
+  const walked = new Error('descent');
+  let i = 0;
+  const action = async (name, args) => {
+    const [x, y, z] = trail[i];
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 7,
+      position: { x: x + 0.5, y, z: z + 0.5 }, threats: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    if (i + 1 < trail.length) {
+      assert.deepEqual(args.pos, trail[++i]);
+      return { arrived: true, position: args.pos, player: { onGround: true } };
+    }
+    assert.deepEqual(args.pos, [79, 63, 278]);
+    throw walked;
+  };
+  await assert.rejects(gatherWool(action, async () => false),
+    error => error === walked);
+});
+
 test('the wool scout leaves a ledge after the first return from a dead end (bD2qGQ)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ledge = [1, 75, 5];
