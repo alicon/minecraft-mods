@@ -5239,6 +5239,23 @@ async function workOutsideShelter(action, [x, y, z]) {
   }
 }
 
+export async function walkBackToShelterEntrance(action, entrance) {
+  const visited = [];
+  const rejected = new Set();
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const current = await action('observe');
+    if (atShelterEntrance(current, entrance)) break;
+    const center = feet(current);
+    visited.push(center);
+    // aJY3eQ: the way back up can start by walking away from the house. Aim for the actual doorway.
+    const volume = await action('get_blocks', { center, size: [33, 19, 33], format: 'json' });
+    if (volume?.cells && !volume.stats?.unloadedChunks
+        && await stepOut(action, current, visited, entrance, 'surface', rejected, undefined, undefined, 90,
+          { volume, exactTargets: [entrance] })) continue;
+    await stepOut(action, await action('observe'), visited, entrance, 'surface', rejected);
+  }
+}
+
 async function prepareCampWithCover(action, craft, camp,
   { reportScouting, chooseCampSupplies, chooseMiningTarget, prepareStoneKit = true } = {}) {
   const player = await action('observe');
@@ -5258,16 +5275,6 @@ async function prepareCampWithCover(action, craft, camp,
   const { bed, door, entrance } = camp;
   const inside = [2 * door[0] - entrance[0], door[1], 2 * door[2] - entrance[2]];
   if (!await leaveShelter(action, camp)) return;
-  const returnToEntrance = async () => {
-    const visited = [];
-    const rejected = new Set();
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const current = await action('observe');
-      if (atShelterEntrance(current, entrance)) break;
-      visited.push(feet(current));
-      await stepOut(action, current, visited, entrance, 'surface', rejected);
-    }
-  };
   try {
     await reportScouting?.(prepareStoneKit
       ? 'Use daylight to collect food and stone near the shelter.'
@@ -5297,11 +5304,11 @@ async function prepareCampWithCover(action, craft, camp,
     // Ya9hjk: no dog food packed, a 30-second food trip found none, and the player watched the door for eight
     // minutes with two spruces and stone a short walk away. Leftover daylight is for camp work either way.
     if (needFood) {
-      await returnToEntrance();
+      await walkBackToShelterEntrance(action, entrance);
       await workOutsideShelter(action, entrance);
     }
   } finally {
-    await returnToEntrance();
+    await walkBackToShelterEntrance(action, entrance);
     assert.ok(await enterShelter(action, { door, inside }), 'Could not return through the shelter door before bedtime');
   }
 }

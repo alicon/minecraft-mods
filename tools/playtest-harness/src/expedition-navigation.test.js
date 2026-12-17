@@ -9287,6 +9287,35 @@ test('zGdSX1: a surface-only stone search yields at the quarry decision', async 
   assert.ok(Math.hypot(...at.map((coordinate, axis) => coordinate - porch[axis])) <= 3);
 });
 
+test('aJY3eQ: walk out from under the hillside before returning to the village door', async () => {
+  const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
+  const entrance = [-139, 87, -59];
+  const floor = [
+    ...Array.from({ length: 9 }, (_, dx) => cell(-131 + dx, 80, -63)),
+    ...[81, 82, 83, 84].map((height, dz) => cell(-123, height, -62 + dz)),
+    cell(-124, 85, -59),
+    ...Array.from({ length: 15 }, (_, dx) => cell(-125 - dx, 86, -59)),
+  ];
+  const route = [[-128, 81, -63]];
+  const action = async (name, args) => {
+    const [x, y, z] = route.at(-1);
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 15,
+        position: { x: x + 0.5, y, z: z + 0.5 } };
+      case 'get_blocks': return { cells: floor.filter(c => [c.x, c.y, c.z].every((n, i) =>
+        Math.abs(n - args.center[i]) <= args.size[i] / 2)) };
+      case 'look': return {};
+      case 'go_to':
+        route.push(args.pos);
+        return { arrived: true, position: args.pos, player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await walkBackToShelterEntrance(action, entrance);
+  assert.deepEqual(route[1], [-123, 81, -63]);
+  assert.deepEqual(route.at(-1), entrance);
+});
+
 test('a village camp harvests a nearby crop before bedtime and returns through its door', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const inside = [0, 64, 0];
