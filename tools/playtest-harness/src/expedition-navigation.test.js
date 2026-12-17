@@ -25196,3 +25196,46 @@ test('U5FcCv: cut a step toward the flock before dropping farther away', async (
     'elevation', new Set(), undefined, undefined, 90, { maxDrop: 3, checkDropExit: true, rejectedClimbs: new Set() }));
   assert.deepEqual(cuts, [[93, 93, 1], [93, 92, 1]]);
 });
+
+test('o14kV2: finish a weak attacker under the sword before backing toward a drop', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const piglin = { type: 'minecraft:piglin', id: 706, health: 3, hostile: true, lineOfSight: true,
+    pos: [99.64, 41.43, 20.46], distance: 1.74 };
+  const archer = { type: 'minecraft:skeleton', id: 705, distance: 13, hostile: true, pos: [91, 40, 28] };
+  const player = { inWorld: true, health: 12, position: { x: 101.4, y: 41.4, z: 20.6 },
+    threats: [piglin, archer], crosshair: { type: 'entity', id: piglin.id },
+    mainHand: { id: 'minecraft:iron_sword' }, attackStrength: 0.44,
+    events: ['took 8.0 damage from minecraft:piglin #706, health 12.0/20'] };
+  const escape = new Error('escape');
+  for (const [change, clear, expected] of [
+    [{}, true, 1],
+    [{}, false, 0],
+    [{ events: ['took 4.0 damage from minecraft:piglin #7061, health 16.0/20'] }, true, 0],
+    [{ mainHand: { id: 'minecraft:cooked_beef' } }, true, 0],
+    [{ threats: [{ ...piglin, health: 9 }, archer] }, true, 0],
+  ]) {
+    let strikes = 0;
+    let strength = player.attackStrength;
+    const current = { ...player, ...change };
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: current.threats };
+      if (name === 'look') return {};
+      if (name === 'observe') {
+        strength = Math.min(1, strength + 0.2);
+        return { ...current, attackStrength: strength, crosshair: clear ? player.crosshair : { id: 94 } };
+      }
+      if (name === 'attack_entity') {
+        assert.equal(args.entityId, piglin.id);
+        assert.ok(strength >= 0.9);
+        strikes++;
+        return { attackStrength: strength };
+      }
+      if (name === 'set_reflexes' || name === 'get_blocks') throw escape;
+      assert.fail(name);
+    };
+    const reply = retreatFromNearbyMob(action, current, [], new Set());
+    if (expected) assert.equal(await reply, true);
+    else await assert.rejects(reply, e => e === escape);
+    assert.equal(strikes, expected);
+  }
+});
