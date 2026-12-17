@@ -5,7 +5,7 @@ import { eatExpeditionMeal, hold, PREPARED_PLAYER_FOOD, stepOut, visible } from 
 import { bowAim } from './expedition-ballistics.mjs';
 import { askReach, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { catchEndFall, openCrystalCage } from './expedition-end-cage.mjs';
-import { keepLandingBucketOnHotbar, swimOutOfEndRunoff } from './expedition-end-water.mjs';
+import { keepLandingBucketOnHotbar, refillEndBucket, swimOutOfEndRunoff } from './expedition-end-water.mjs';
 import { hasDrySupport, hazardClearance, isWaterColumnBlock, saferHazardStep } from './expedition-navigation.mjs';
 
 const CRYSTAL = 'minecraft:end_crystal';
@@ -433,12 +433,8 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       endermanAttacker = undefined;
       const activeThreat = player.threats?.some(threat => threat.distance < 5 && threat.type !== ENDERMAN);
       if (player.inWater && !activeThreat) {
-        const stock = await action('get_inventory');
-        if (stock.slots.some(stack => stack.id === 'minecraft:bucket')) {
-          await hold(action, 'minecraft:bucket');
-          await action('look', { pitch: 90 });
-          await action('use_item');
-        }
+        // 11wo6s: the current can carry us downstream while waiting out the Enderman.
+        await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
       }
     }
     if (player.health < 16 && player.gameTime >= nextRecovery) {
