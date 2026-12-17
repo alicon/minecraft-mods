@@ -5,7 +5,7 @@ import { digOutIfBuried } from './expedition-dig-out.mjs';
 import { duringWalkRecovery } from './walk-progress.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
-import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
+import { createIdleController, pauseBetweenObjectives, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
 import { openWorkbench, recoverBlockedCraft } from './expedition-crafting.mjs';
@@ -1772,8 +1772,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     }
   };
   const reviewFleetJob = async () => {
-    const idlePose = await action('observe');
-    await action.idlePulse('between-objectives', idlePose, { leash: 3, due: idlePose?.gameTime + 22 });
+    await pauseBetweenObjectives(action);
     if (!fleetReview && !designHome) return;
     const pose = await action('observe');
     if (fleetReview && await reviewFleetBoundary(pose)) return;
