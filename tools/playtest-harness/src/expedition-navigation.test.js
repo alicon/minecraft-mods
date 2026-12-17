@@ -21366,6 +21366,7 @@ test('keep mining until three consecutive quarries yield no more cobblestone (Qq
         { id: 'minecraft:cobblestone', count: exits.at(-1) ?? 0 }] };
       case 'observe': return { ...player, crosshair: { pos: aimed,
         block: aimed?.[1] === 99 ? 'minecraft:short_grass' : 'minecraft:grass_block' } };
+      case 'get_entities': return { entities: [] };
       case 'select_slot': return {};
       case 'get_blocks':
         if (args.size[0] !== 7) return { cells: [] };
