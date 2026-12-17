@@ -316,13 +316,15 @@ export async function hold(action, item, { allowConsumed = false } = {}) {
     const carried = menu?.slots.find(entry => entry.section === 'player' && entry.invSlot === slot);
     if (!carried && allowConsumed && !count(await action('get_inventory'), item)) return false;
     assert.ok(carried, `Cannot move ${item} to the hotbar`);
-    // Keep tools and combat gear ready when swapping in anything from the pack.
-    // VY5KkT lost the pickaxe to a block. G5VuR0 lost the sword to a shovel mid-fight.
+    // Keep a weapon ready over tools (G5VuR0), and tools over ordinary blocks (VY5KkT).
+    // Equal priority can reuse the working slot, e.g. a full bucket replacing an empty one.
     const taken = new Map(inventory.slots.filter(entry => entry.slot < 9).map(entry => [entry.slot, entry.id]));
-    const keep = id => /_(pickaxe|axe|shovel|sword|hoe)$|ender_eye|torch|bucket|shield/.test(id ?? '');
+    const priority = id => /_(sword|axe)$|:shield$/.test(id) ? 2
+      : /_(pickaxe|shovel|hoe)$|ender_eye|torch|bucket/.test(id) ? 1 : 0;
     const hotbar = Array.from({ length: 9 }, (_, index) => index);
-    slot = !keep(taken.get(inventory.selectedSlot)) ? inventory.selectedSlot
-      : hotbar.find(index => !taken.has(index)) ?? hotbar.find(index => !keep(taken.get(index))) ?? inventory.selectedSlot;
+    slot = priority(item) >= priority(taken.get(inventory.selectedSlot)) ? inventory.selectedSlot
+      : hotbar.find(index => !taken.has(index)) ?? hotbar.find(index => !priority(taken.get(index)))
+        ?? hotbar.find(index => priority(taken.get(index)) < 2) ?? inventory.selectedSlot;
     await action('click_slot', { slot: carried.slot, action: 'swap', hotbar: slot });
   }
   let selected = await action('select_slot', { slot });
