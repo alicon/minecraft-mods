@@ -2913,6 +2913,26 @@ test('iySSqQ: descend a stalk one verified bamboo segment at a time', async () =
   assert.equal(canopyLanding([cell(-48, 70, -16, 'lava'), bamboo[2]], start, 20), null);
 });
 
+test('yLgBmJ: a wool scout takes the checked step down a root before walking back across the canopy', async () => {
+  const { stepOut, descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const cells = [cell(-193, 68, 546, 'mangrove_roots'), cell(-192, 68, 546, 'mangrove_roots'),
+    cell(-192, 67, 546, 'mangrove_roots'), cell(-192, 66, 546, 'mangrove_roots'), cell(-191, 62, 546, 'water')];
+  const moves = [];
+  let y = 69;
+  const pose = () => ({ inWorld: true, onGround: true, health: 20, position: { x: -191.66, y, z: 546.57 } });
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return pose();
+    moves.push([name, args.pos]);
+    if (name === 'break_block') { y--; return { broken: true }; }
+    return { arrived: false };
+  };
+  await stepOut(action, pose(), [[-193, 69, 546], [-192, 69, 546]], undefined, 'grass', new Set(),
+    undefined, undefined, 90, { leaveCanopy: current => descendExpeditionCanopy(action, current) });
+  assert.deepEqual(moves, [['break_block', [-192, 68, 546]]]);
+  assert.equal(y, 68);
+});
+
 test('NjIPTc: step down solid mangrove roots and stop above the water', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const { finishStarterCanopyDescent } = await import('./expedition-home.mjs');
