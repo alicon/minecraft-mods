@@ -2331,3 +2331,31 @@ test('OL9mIK: land beside the oak before aiming at the trunk', async () => {
     due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
   assert.equal(job?.logs, 1);
 });
+
+test('rUPOJf: another spruce beyond the same unsafe step does not send us back to the drop', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(8322, { timeOfDay: 8322, position: { x: 48.28, y: 91, z: 30.57 } });
+  const cells = [[48, 30], [47, 30], [46, 30], [45, 30], [45, 31], [44, 31], [43, 31], [44, 32]]
+    .map(([x, z]) => ({ x, y: 90, z, b: 'minecraft:grass_block' }));
+  for (const [x, z] of [[43, 31], [44, 32]]) {
+    cells.push({ x, y: 91, z, b: 'minecraft:spruce_log' }, { x, y: 92, z, b: 'minecraft:spruce_leaves' });
+  }
+  let stops = 0;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return player;
+    if (name === 'go_to') {
+      if (String(args.pos) !== '45,91,31') return { arrived: true };
+      stops++;
+      return { arrived: false, position: [45.5, 91, 31.12], reason: 'drop of more than 3 blocks ahead, stopped' };
+    }
+  };
+  const tried = new Set(['look', 'sapling', 'coal', 'stone']);
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [47.5, 91, 31.5], due: 12542, tried });
+  await pulse();
+  assert.equal(stops, 1);
+  await pulse();
+  assert.equal(stops, 1);
+});

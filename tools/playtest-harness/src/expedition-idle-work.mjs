@@ -309,6 +309,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (job) return job;
     }
   }
+  // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
+  function supplyRoute(cells, stance) {
+    const legs = walkLegs(cells, origin, stance);
+    if (legs && !legs.some(leg => tried.has(`blocked:${leg}`)) && walkLegs(cells, stance, home)) return legs;
+  }
   async function fetchOre({ tag, ore: wanted, drop, reserve, job }) {
     const half = (oreBelow + oreAbove) / 2;
     const center = [origin[0], origin[1] + oreAbove - half, origin[2]];
@@ -339,9 +344,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // Each spot with no way there costs a path search, so try a few dozen.
     const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
     for (const stance of [...spots.values()].slice(0, stanceTries)) {
-      const legs = walkLegs(view.cells, origin, stance);
-      // OYWnRC: a blocked step rules out walks through it, not the whole quarry.
-      if (!legs || legs.some(leg => tried.has(`blocked:${leg}`)) || !walkLegs(view.cells, stance, home)) continue;
+      const legs = supplyRoute(view.cells, stance);
+      if (!legs) continue;
       for (const [index, leg] of legs.entries()) {
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
         const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });
@@ -407,8 +411,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .filter(visit => visit.targets.length > 0)
       .sort((a, b) => walkPerLog(a) - walkPerLog(b));
     for (const visit of visits) {
-      const legs = walkLegs(view.cells, origin, visit.stance);
-      if (!legs || !walkLegs(view.cells, visit.stance, home)) continue;
+      const legs = supplyRoute(view.cells, visit.stance);
+      if (!legs) continue;
       const stock = await action('get_inventory');
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
         .reduce((sum, item) => sum + item.count, 0);
@@ -432,7 +436,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     let arrived = true;
     for (const leg of legs) {
       arrived = await walk(leg);
-      if (!arrived) break;
+      if (!arrived) {
+        tried.add(`blocked:${leg}`);
+        break;
+      }
       walked.push(leg);
     }
     // OL9mIK: finish stepping down before aiming at the trunk from the new footing.
