@@ -17,6 +17,25 @@ export const needsClearance = result => ['blocked', 'out_of_range'].includes(res
 const missingReach = observation => observation?.error === 'unknown tool: can_reach';
 const uncheckedReach = new WeakSet();
 
+export function checkStepArrival(perchedOn, args, observation) {
+  const at = observation?.position;
+  if (!observation?.arrived || !Array.isArray(args.pos) || !Array.isArray(at)
+      || (args.stopDistance ?? 1) > 0.5) return observation;
+  const key = String(args.pos);
+  const height = Math.floor(at[1] + 0.01);
+  // rjBkP9: reaching the quarry stair proves earlier high landings no longer count against it.
+  if (height === args.pos[1]) perchedOn.delete(key);
+  // CSrf5p: three arrivals on top of the same step mean the route needs to dig or go around.
+  if (height - args.pos[1] >= 1) {
+    perchedOn.set(key, (perchedOn.get(key) ?? 0) + 1);
+    if (perchedOn.get(key) >= 3) {
+      return { ...observation, arrived: false,
+        reason: `landed at y ${height} on top of ${args.pos} instead of in it` };
+    }
+  }
+  return observation;
+}
+
 export function bridgeActionObservation(name, result, observation) {
   if (name === 'go_to' && result.isError && /^action still running after \d+ ms\b/.test(observation?.error ?? '')) {
     return { arrived: false, bridgeTimeout: true, reason: `Native bridge movement unavailable: ${observation.error}` };
