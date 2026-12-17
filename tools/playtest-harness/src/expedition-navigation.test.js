@@ -16888,8 +16888,16 @@ test('NBlC7w: a healthy unshielded scout retreats from a visible skeleton before
       default: assert.fail(name);
     }
   };
-  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  const trail = [];
+  assert.equal(await retreatFromNearbyMob(action, player, trail, new Set()), true);
   assert.deepEqual(walks, [[-236, 87, -272]]);
+  // JaD80V: a ridge hid the pursuing archer for one step before it caught the scout.
+  const behindRidge = { ...player, threats: [{ ...threat, lineOfSight: false }] };
+  assert.equal(await retreatFromNearbyMob(action, behindRidge, trail, new Set()), true);
+  assert.equal(walks.length, 2);
+  assert.equal(await retreatFromNearbyMob(action, { ...behindRidge,
+    threats: [{ ...behindRidge.threats[0], distance: 19 }] }, trail, new Set()), false);
+  assert.equal(await retreatFromNearbyMob(action, behindRidge, trail, new Set()), false);
   assert.equal(await retreatFromNearbyMob(action, {
     ...player, threats: [{ ...threat, lineOfSight: false }],
   }, [], new Set()), false);
