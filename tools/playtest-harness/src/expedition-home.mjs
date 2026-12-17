@@ -7,7 +7,7 @@ import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { hasCompanionWalkRoute, standingTile } from './expedition-companion-tether.mjs';
 import { clearPowderSnow } from './expedition-dig-out.mjs';
-import { doIdleWork, safeIdleWork } from './expedition-idle-work.mjs';
+import { doIdleWork, IDLE_WORK_THREAT_RANGE, safeIdleWork } from './expedition-idle-work.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
@@ -5825,9 +5825,10 @@ export async function adoptAtNight(action, camp, craft,
       return pup.uuid;
     }
     if (attemptsRemaining === 0) break;
-    // Get out of sight before waiting at a field bed or retrying sleep while wounded.
+    // 4FPWlV: retreat before waiting when a visible creeper makes field work unsafe.
     if (!door && (!bedtime || player.health <= 14) && player.threats?.some(threat =>
-      isRangedThreat(threat) && threat.distance <= EXTENDED_RETREAT_DISTANCE && threat.lineOfSight === true)
+      threat.lineOfSight === true && ((isRangedThreat(threat) && threat.distance <= EXTENDED_RETREAT_DISTANCE)
+        || (threat.type === 'minecraft:creeper' && threat.distance <= IDLE_WORK_THREAT_RANGE)))
       && await retreatFromNearbyMob(action, player, bedApproach, rejectedBedSteps)) {
       attemptsRemaining--;
       continue;

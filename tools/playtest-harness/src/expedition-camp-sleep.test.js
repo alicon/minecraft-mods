@@ -477,3 +477,20 @@ test('VHAbxO: reconsider spare cooking after gathering fuel before bed', async (
   await assert.rejects(adoptAtNight(action, { bed: [-80, 88, -1] }, assert.fail,
     { prepareStoneKit: false }), error => error === ready);
 });
+
+test('4FPWlV: seek an escape step before waiting in sight of a creeper on the way back to bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const threat = { id: 926, type: 'minecraft:creeper', distance: 7.4, lineOfSight: true };
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, raining: false, gameTime: 7207, timeOfDay: 7207,
+      position: { x: -4.52, y: 118, z: -38.78 }, threats: [threat] };
+    if (name === 'get_entities') return { entities: args.type === threat.type
+      ? [{ ...threat, hostile: true, pos: [-4.52, 118, -46.18] }] : [] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') throw new Error('surveying escape');
+    assert.fail(name);
+  };
+  action.idlePulse = () => assert.fail('waited in sight of the creeper');
+  await assert.rejects(adoptAtNight(action, { bed: [-1, 124, -28] }, undefined, { sleepStarted: true }),
+    /surveying escape/);
+});

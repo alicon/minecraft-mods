@@ -51,6 +51,8 @@ function surveyHeadings(pose, cells) {
 
 // 4wlzKy: camp work stopped at 17:30 and the player stared at a torch until the bed opened at 18:32.
 // A player waiting for bed keeps busy until the bed is usable.
+export const IDLE_WORK_THREAT_RANGE = 10;
+
 export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
     && !pose.screen && !pose.inWater && !pose.onFire && !pose.sleeping && pose.health >= 14 && pose.food >= 8
@@ -59,7 +61,7 @@ export function safeIdleWork(pose) {
     // MwHXbC: 37 seconds standing at the bed over a zombie 8 to 10 blocks away that nobody could see.
     // Work goes on around a hidden mob until it is close. Every step looks again.
     // SQZpes: keep working past distant daylight spiders just as we do while scouting.
-    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10 && !isDistantDaylightSpider(pose, threat)
+    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= IDLE_WORK_THREAT_RANGE && !isDistantDaylightSpider(pose, threat)
       && (threat.lineOfSight !== false || threat.distance <= 7));
 }
 
