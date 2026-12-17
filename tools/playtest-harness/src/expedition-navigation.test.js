@@ -21217,6 +21217,16 @@ test('a starter scout takes the new bearing off a barren ridge without campaign 
   assert.deepEqual(route(2), [5, 81, 174]);
 });
 
+test('312vL5: repeating a level shoreline walk one block over triggers a detour', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const trail = [
+    [-149, 63, -22], [-149, 63, -24], [-150, 63, -29], [-149, 63, -29],
+    [-146, 63, -32], [-146, 63, -27], [-147, 63, -32], [-147, 63, -28],
+  ];
+  assert.deepEqual(scoutingDetour(trail)?.origin, trail.at(-1));
+  assert.equal(scoutingDetour([...trail.slice(0, -1), [-147, 64, -28]]), null);
+});
+
 test('Ahr2ek: returning to the same footholds on a slope triggers scouting recovery', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const upper = [-542, 108, -2];

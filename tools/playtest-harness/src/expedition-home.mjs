@@ -2416,7 +2416,12 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   const older = new Set(trail.slice(-12, -8).map(String));
   const retraced = recent.slice(4).every(([x, y, z]) => older.has(String([x, y, z]))
     || earlier.some(([px, py, pz]) => Math.abs(x - px) <= 1 && Math.abs(y - py) <= 1 && Math.abs(z - pz) <= 1));
-  if (!retraced && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
+  // 312vL5: walking the same level stretch twice one block over is already a loop.
+  const [from, to, back, again] = recent.slice(-4);
+  const beside = ([x, , z], [px, , pz]) => Math.abs(x - px) <= 1 && Math.abs(z - pz) <= 1;
+  const repeatedWalk = recent.slice(-4).every(([, y]) => y === origin[1])
+    && Math.hypot(from[0] - to[0], from[2] - to[2]) > 4 && beside(from, back) && beside(to, again);
+  if (!retraced && !repeatedWalk && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
     // A longer loop can still revisit the same small patch while each short walk looks different.
     const loop = trail.slice(-16);
     if (loop.length < 16 || loop.some(([, y]) => Math.abs(y - origin[1]) > 2)) return null;
