@@ -262,7 +262,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if ((x === startX && z === startZ) || viable(landing, area.cells.filter(cell => cell !== log))) return true;
     // gCZPSI: a supported drop can be collected beside a trunk even when the next log blocks headroom.
     return y === footY && area.cells.some(c => c.x === x && c.z === z && c.y === y - 1 && hasDrySupport(c.b))
-      && pickupNeighbors(landing, tileCenter(landing), adjacentStop).some(tile => viable(tile));
+      // POP27N: a pickup stance we're already standing in needs no walking route.
+      && pickupNeighbors(landing, tileCenter(landing), adjacentStop).some(tile =>
+        (inBounds(tile) && range(coords(pose), tileCenter(tile)) <= adjacentStop) || viable(tile));
   });
   // 9RoxBK: clear soft vegetation hiding the log, then check the crosshair again.
   async function aimAtLog(tile) {
