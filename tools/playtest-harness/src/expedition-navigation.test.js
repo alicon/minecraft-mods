@@ -1732,6 +1732,26 @@ test('jc8jUy: an open mineshaft is wood when no tree is in the survey', async ()
   assert.equal(await chooseDistantStarterLog(action, [buried], player, new Map()), undefined);
 });
 
+test('Kamdyu: pass over a flooded timber post when scouting from shore', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const player = { x: 222.5, y: 63, z: 178.5 };
+  const logs = [51, 52, 53].map(y => [227, y, 191]);
+  const samples = [];
+  const cache = new Map();
+  const action = async (name, { center }) => {
+    assert.equal(name, 'get_blocks');
+    samples.push(center);
+    const cells = [...logs.map(p => cell(...p, 'spruce_log')),
+      cell(227, 54, 191, 'spruce_planks'), cell(227, 55, 191, 'jungle_planks'),
+      cell(227, 56, 191, 'seagrass'), ...[57, 58, 59, 60, 61, 62].map(y => cell(227, y, 191, 'water'))];
+    return { cells, stats: { unloadedChunks: 0 } };
+  };
+  assert.equal(await chooseDistantStarterLog(action, logs, player, cache), undefined);
+  assert.equal(await chooseDistantStarterLog(action, [logs[2]], player, cache), undefined);
+  assert.deepEqual(await chooseDistantStarterLog(action, [logs[2]], { x: 226, y: 53, z: 191 }, cache), logs[2]);
+  assert.deepEqual(samples, [[227, 59, 191]]);
+});
+
 test('starter scouting skips a mineshaft support and keeps the lower hillside tree', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const player = { x: -469, y: 67, z: -114 };

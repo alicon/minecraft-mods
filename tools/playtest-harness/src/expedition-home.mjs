@@ -1973,8 +1973,10 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
       let top = logY;
       while (column.get(top + 1) === log) top++;
       if (top === logY + 2 * rise) return pos;
-      post = /^minecraft:\w+_planks$/.test(column.get(top + 1) ?? '') && (overhead.cells.some(cell => cell.y > top
-        && hasDrySupport(cell.b) && !/(_planks|_log|_fence|rail)$/.test(cell.b)) ? 'buried' : 'open');
+      // Kamdyu: a post under a flooded deck is as inaccessible from shore as a buried one.
+      const covered = overhead.cells.some(cell => cell.y > top && (isWaterColumnBlock(cell.b)
+        || (hasDrySupport(cell.b) && !/(_planks|_log|_fence|rail)$/.test(cell.b))));
+      post = /^minecraft:\w+_planks$/.test(column.get(top + 1) ?? '') && (covered ? 'buried' : 'open');
       for (let height = logY; height <= top; height++) {
         surveyedCaps.set(String([logX, height, logZ]), post);
       }
