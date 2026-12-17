@@ -68,7 +68,7 @@ const IRON_SWORD = 'minecraft:iron_sword';
 const STONE_SWORD = 'minecraft:stone_sword';
 const EXPEDITION_SWORD_DURABILITY = 40;
 export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
-const ARCHER_WARNING_DISTANCE = 16;
+export const ARCHER_WARNING_DISTANCE = 16;
 const EXTENDED_RETREAT_DISTANCE = 16;
 const isRangedThreat = threat => ARCHER.test(threat.type) || threat.type === 'minecraft:witch';
 const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
