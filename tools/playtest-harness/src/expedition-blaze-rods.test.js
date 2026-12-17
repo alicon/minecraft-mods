@@ -689,6 +689,32 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
   }
 });
 
+test('c7gDPx: check on Mushroom sooner without turning back toward the approaching mob', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const dog = { uuid: original, health: 12, distance: 1.47, pos: [31.4, 40, -12.48] };
+  const piglin = { id: 182, type: 'minecraft:piglin', distance: 7.5, lineOfSight: true };
+  const cells = Array.from({ length: 9 }, (_, i) => ({ x: 32 + i, y: 39, z: -12, b: 'minecraft:netherrack' }));
+  for (const [threats, ticks] of [[[piglin], 18], [[], 90], [[{ ...piglin, lineOfSight: false }], 90],
+    [[{ ...piglin, distance: 14 }], 90]]) {
+    const walked = new Error('first step');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, threats,
+        position: { x: 32.51, y: 40, z: -11.56 }, gameTime: 500 };
+      if (name === 'get_entities') return { entities: [dog] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'go_to') {
+        assert.deepEqual(args.pos, [40, 40, -12]);
+        assert.equal(args.maxTicks, ticks);
+        throw walked;
+      }
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: [32, 40, -12] }), e => e === walked);
+  }
+});
+
 test('WryeRo: offer the wounded dog in reach a meal before retreating from distant fire', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   for (const [distance, clear, expected] of [[8.8, true, 1], [8.8, false, 0], [2, true, 0]]) {
