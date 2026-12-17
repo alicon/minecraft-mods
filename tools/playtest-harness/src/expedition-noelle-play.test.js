@@ -1558,9 +1558,50 @@ test('day out cannot count a running game with no reachable circle points', asyn
   assert.equal(state.pets, 1);
 });
 
-test('the meadow pond holds its water (uTgeqi)', () => {
-  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../mods/mushroom-the-yorkie/src/'
+function meadowScenario() {
+  return require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../mods/mushroom-the-yorkie/src/'
     + 'versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionNoellePlayClientScenario.java'), 'utf8');
+}
+
+test('xFI2t8: Noelle can walk 40 blocks away from a pillager on the meadow and come back for Mushroom', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  const source = meadowScenario();
+  const radius = Number(source.match(/int radius = (\d+);/)?.[1]);
+  assert.ok(radius >= 40, 'the meadow must fit a full walk away from home');
+  assert.match(source, /meadowMin = start\.offset\(-radius, 0, -radius\)/);
+  assert.match(source, /meadowMax = start\.offset\(radius, 0, radius\)/);
+  const play = async (name, args) => {
+    if (name === 'get_blocks') {
+      const [cx, , cz] = args.center;
+      const [rx, , rz] = args.size.map(n => Math.floor(n / 2));
+      const cells = [];
+      for (let x = Math.max(-radius, cx - rx); x <= Math.min(radius, cx + rx); x++) {
+        for (let z = Math.max(-radius, cz - rz); z <= Math.min(radius, cz + rz); z++) {
+          const pond = x >= 18 && x <= 24 && Math.abs(z) <= 3;
+          cells.push({ x, y: 63, z, b: pond ? 'minecraft:water' : 'minecraft:grass_block' });
+        }
+      }
+      return { cells, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'get_entities' && !args.type) return { entities: [{ id: 411, pos: [11.47, 64, -1.5] }] };
+    const answer = await action(name, args);
+    if (name === 'observe' && state.sitting) {
+      const distance = Math.hypot(11.47 - answer.position.x, -1.5 - answer.position.z);
+      return { ...answer, threats: [{ id: 411, type: 'minecraft:pillager', lineOfSight: true, distance }] };
+    }
+    return answer;
+  };
+  await playLikeNoelle(play, UUID, [0, 64, 0], 'stay-wander', helpers);
+  const out = state.walks.findIndex(([x]) => x <= -40);
+  assert.ok(out >= 0);
+  assert.ok(state.walks.slice(0, out).every(([x]) => x <= 0));
+  assert.ok(state.walks.slice(out).some(([x, , z]) => x === 0 && z === 0));
+  assert.equal(state.sitting, false);
+});
+
+test('the meadow pond holds its water (uTgeqi)', () => {
+  const source = meadowScenario();
   // Replay the fixture's fills in order. Heights are relative to home, so the one meadow layer is y=-1.
   const fills = [...source.matchAll(
     /betweenClosed\(home\.offset\(([-\d, ]+)\), home\.offset\(([-\d, ]+)\)\)\) \{\s*level\.setBlockAndUpdate\(pos, Blocks\.(\w+)/g)];
