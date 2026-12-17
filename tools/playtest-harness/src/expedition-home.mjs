@@ -3648,12 +3648,14 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   throw new Error('Sheep search ended before earning three matching wool blocks');
 }
 
-export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed, replaceTable, relocatedForBed = false } = {}) {
+export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed, canContinue, replaceTable, relocatedForBed = false } = {}) {
   const table = item === 'minecraft:crafting_table';
   const gravel = item === 'minecraft:gravel';
   let defensePolls = 20;
   const equipForPlacement = async () => {
     let state = await action('observe');
+    // z3eaox: cover can disappear between choosing a torch and switching hands.
+    if (canContinue && !canContinue(state)) return false;
     // dRTMO1: lingering meal input placed the workbench as soon as it entered the player's hand.
     if (state?.agent?.useTicksLeft > 0) await action('stop');
     // 2Iahrm: give native defense time to finish a close fight before switching away from the sword.
@@ -3663,10 +3665,12 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       state = await action('observe');
     }
     await hold(action, item);
+    return true;
   };
-  await equipForPlacement();
+  if (!await equipForPlacement()) return;
   const before = gravel ? count(await action('get_inventory'), item) : 0;
   let player = await action('observe');
+  if (canContinue && !canContinue(player)) return;
   if (table && player.inWater) {
     // Drops can take the player off a bank just before setting up the table.
     await swimToDryGround(action, player);
@@ -7286,7 +7290,7 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
   }
   if (nearby || !canPlace(await action('observe')) || !count(await action('get_inventory'), torch)) return;
   const spot = placeTorch ? await placeTorch(action, here, area.cells)
-    : await placeBeside(action, torch, { required: false });
+    : await placeBeside(action, torch, { required: false, canContinue: canPlace });
   if (!spot) return;
   const proof = await action('get_blocks', { center: spot, size: [1, 1, 1], format: 'json' });
   if (proof?.cells.some(block => block.b === torch || block.b === 'minecraft:wall_torch')) return spot;
