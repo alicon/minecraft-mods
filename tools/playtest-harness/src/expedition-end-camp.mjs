@@ -385,9 +385,10 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
     await reachEntrance();
     const mat = await markExpeditionCamp(action, plan.mat);
     await reachEntrance();
-    await buildCover(plan.placements, reachEntrance, plan);
-    await reachEntrance();
+    // oj4L4G, ZLqLl2: finish the low perimeter before walls hide it. Keep the way in open.
     await buildCover(plan.threshold.slice(0, -1), reachEntrance);
+    await reachEntrance();
+    await buildCover(plan.placements, reachEntrance, plan);
     if (plan.threshold.length) {
       await reachEntrance();
       await buildCover(plan.threshold.slice(-1), reachEntrance);

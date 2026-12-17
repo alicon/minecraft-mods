@@ -559,3 +559,41 @@ test('rVFtDM, tvWl3A, GEjkHI, m6fIWN, QOC7AT: break an Enderman chase with water
       : ['during', 'beside'].includes(hit) ? ['walk', 'pour', 'refill', 'walk'] : ['walk', 'pour', 'refill']);
   }
 });
+
+test('oj4L4G and ZLqLl2: place the far sill before the walls hide it and keep the entrance open', async () => {
+  const { planEndCamp, shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
+  for (const [pos, player] of [
+    [[69.64, 57, 1.5], [69, 57, 0]],
+    [[65.44, 57, 2.48], [66, 57, 1]],
+  ]) {
+    const cells = Array.from({ length: 121 }, (_, i) => ({
+      x: player[0] - 5 + i % 11, y: 56, z: player[2] - 5 + Math.floor(i / 11), b: 'minecraft:end_stone',
+    }));
+    const plan = planEndCamp(cells, pos, player);
+    const dog = { uuid: 'original', health: 12, sitting: true, pos, distance: 2 };
+    const slots = [{ slot: 0, id: 'minecraft:cobblestone', count: 64 },
+      { slot: 1, id: 'mushroom_yorkie:camp_mat', count: 1 }];
+    let selected, here = player;
+    const placed = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20,
+          position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+        case 'get_entities': return { entities: [dog] };
+        case 'get_blocks': return { cells };
+        case 'set_reflexes': return {};
+        case 'get_inventory': return { slots, mainHand: selected };
+        case 'select_slot': selected = slots[args.slot]; return { mainHand: selected };
+        case 'go_to': here = args.pos; return { arrived: true };
+        case 'place_block':
+          placed.push(args.pos);
+          return { blockAtPos: selected.id };
+        case 'interact_block': return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    await shelterAtEndArrival(action, dog.uuid, () => {});
+    assert.ok(plan.threshold.length > 1);
+    assert.deepEqual(placed, [plan.mat, ...plan.threshold.slice(0, -1), ...plan.placements, plan.threshold.at(-1)]);
+  }
+});
