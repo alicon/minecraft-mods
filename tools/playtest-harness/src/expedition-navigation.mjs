@@ -1456,7 +1456,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const feet = block(tx, ty, tz);
         // Slabs and stairs are footing wherever they are, not only in strongholds.
         const supported = hasStrongholdSupport(support);
-        const branch = solidFooting && /_(?:leaves|log)$/.test(support);
+        // xdxkdl: step down onto a live branch when solid ground is directly underneath.
+        const lowLeaf = !avoidCanopy && checkDropExit && ty < y && LEAVES.test(support)
+          && hasDrySupport(block(tx, ty - 2, tz)) && !canopyBlock(block(tx, ty - 2, tz))
+          && attachedLeaf(block, tx, ty - 1, tz);
+        const branch = solidFooting && !lowLeaf && /_(?:leaves|log)$/.test(support);
         if (seen.has(key) || hazardMargins.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
             || (knownAir && (!knownAir.has(key) || !knownAir.has(String([tx, ty + 1, tz]))
               || ty > y && !knownAir.has(String([x, ty + 1, z]))
