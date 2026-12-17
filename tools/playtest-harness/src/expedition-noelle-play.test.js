@@ -606,6 +606,30 @@ test('the sheep chase fails if Cupcake was never seen or no chase waypoint was r
   await assert.rejects(playLikeNoelle(blockedPath, UUID, [0, 64, 0], 'sheep-chase', helpers), /no waypoint/);
 });
 
+test('jp2E3O: do not chase Cupcake over the edge or count a turn above empty air', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  const home = [0, 74, -240];
+  state.player = home;
+  state.dog = [2, 74, -240];
+  const scored = [];
+  const play = async (name, args) => {
+    if (name === 'get_entities' && args.type === 'minecraft:sheep') {
+      return { entities: [{ uuid: 'cupcake', name: 'Cupcake', pos: [-12.64, 74, -254.75] }] };
+    }
+    if (name === 'get_blocks') {
+      const result = await action(name, args);
+      result.cells = result.cells.filter(c => c.z >= -256);
+      return result;
+    }
+    if (name === 'go_to') assert.ok(args.pos[2] >= -256, 'ran off the edge at ' + args.pos);
+    return action(name, args);
+  };
+  play.reportObjectiveProgress = (_, n) => scored.push(n);
+  assert.equal(await playLikeNoelle(play, UUID, home, 'sheep-chase', helpers), true);
+  assert.deepEqual(scored, [1, 2, 3, 4, 5]);
+});
+
 test('an elevated chase waypoint outside the survey does not send Noelle off the ledge', async () => {
   const { playLikeNoelle } = await load();
   const { state, action, helpers } = world();
@@ -1068,7 +1092,7 @@ test('UEvWpT: after regrouping below the laps, leave by the surveyed play route 
   const scored = [];
   let attempts = 0;
   const play = async (name, args) => {
-    if (name === 'get_blocks') {
+    if (name === 'get_blocks' && attempts >= 4) {
       assert.deepEqual(args.center, reunion);
       return { cells, stats: { unloadedChunks: 0 } };
     }
@@ -1113,7 +1137,7 @@ test('FPTQqh: the next play spot opens the gap from a visible creeper', async ()
       return { inWorld: true, onGround: true, position: { x, y, z }, threats: [creeper] };
     }
     if (name === 'get_entities' && args.type === creeper.type) return { entities: [creeper] };
-    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'get_blocks' && lapSteps === laps.length) return { cells, stats: { unloadedChunks: 0 } };
     if (name === 'go_to') {
       if (lapSteps < laps.length) {
         assert.deepEqual(args.pos, laps[lapSteps++]);
