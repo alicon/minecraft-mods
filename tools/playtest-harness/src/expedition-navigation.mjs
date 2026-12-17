@@ -317,7 +317,7 @@ export function adjacentCanopyExit(cells, [x, y, z], rejected) {
 }
 
 // NjIPTc: a mangrove's exposed roots are part of the tree. Muddy roots are ground.
-const canopyBlock = id => id === 'minecraft:mangrove_roots' || /_(?:leaves|log)$/.test(id ?? '');
+export const canopyBlock = id => id === 'minecraft:mangrove_roots' || /_(?:leaves|log)$/.test(id ?? '');
 
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false, openStep = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);

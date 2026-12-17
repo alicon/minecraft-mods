@@ -11,7 +11,7 @@ import { doIdleWork, safeIdleWork } from './expedition-idle-work.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -1308,10 +1308,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const defaultDropCanopy = !leaveCanopy && preferredGround === 'surface' && !avoid && !exactTargets
     ? current => descendExpeditionCanopy(action, current, { maxDrop: 3, visited, toward: destination, rejected: rejectedSteps })
     : undefined;
-  const canopyPattern = leaveCanopy ? /_(?:leaves|log)$/ : /_leaves$/;
+  // yLgBmJ: use the same tree supports as the checked descent, including exposed roots.
+  const canDescend = leaveCanopy ? canopyBlock : block => /_leaves$/.test(block);
   const dropCanopy = leaveCanopy ?? defaultDropCanopy;
   const onCanopy = dropCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
-    && cell.y === y - 1 && canopyPattern.test(cell.b));
+    && cell.y === y - 1 && canDescend(cell.b));
   // PCUAli: walk toward a level or higher sighting before cutting the branch beneath us.
   const crossCanopy = destination?.[1] >= y;
   if (onCanopy && !crossCanopy && await dropCanopy(player)) return true;
