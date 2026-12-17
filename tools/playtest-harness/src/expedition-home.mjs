@@ -316,15 +316,15 @@ export async function hold(action, item, { allowConsumed = false } = {}) {
     const carried = menu?.slots.find(entry => entry.section === 'player' && entry.invSlot === slot);
     if (!carried && allowConsumed && !count(await action('get_inventory'), item)) return false;
     assert.ok(carried, `Cannot move ${item} to the hotbar`);
-    // A tool comes into the working slot. Anything else comes in there unless that slot holds a tool; then into an
-    // empty slot, then any non-tool slot. Never push the pickaxe off the hotbar to hold a block (VY5KkT:
-    // hold('cobblestone') swapped into the pickaxe's slot, the pickaxe went to slot 12, and 46 stone breaks timed out
-    // bare-handed until the run ended).
+    // Keep a weapon ready over tools (G5VuR0), and tools over ordinary blocks (VY5KkT).
+    // Equal priority can reuse the working slot, e.g. a full bucket replacing an empty one.
     const taken = new Map(inventory.slots.filter(entry => entry.slot < 9).map(entry => [entry.slot, entry.id]));
-    const keep = id => /_(pickaxe|axe|shovel|sword|hoe)$|ender_eye|torch|bucket/.test(id ?? '');
+    const priority = id => /_(sword|axe)$|:shield$/.test(id) ? 2
+      : /_(pickaxe|shovel|hoe)$|ender_eye|torch|bucket/.test(id) ? 1 : 0;
     const hotbar = Array.from({ length: 9 }, (_, index) => index);
-    slot = keep(item) || !keep(taken.get(inventory.selectedSlot)) ? inventory.selectedSlot
-      : hotbar.find(index => !taken.has(index)) ?? hotbar.find(index => !keep(taken.get(index))) ?? inventory.selectedSlot;
+    slot = priority(item) >= priority(taken.get(inventory.selectedSlot)) ? inventory.selectedSlot
+      : hotbar.find(index => !taken.has(index)) ?? hotbar.find(index => !priority(taken.get(index)))
+        ?? hotbar.find(index => priority(taken.get(index)) < 2) ?? inventory.selectedSlot;
     await action('click_slot', { slot: carried.slot, action: 'swap', hotbar: slot });
   }
   let selected = await action('select_slot', { slot });
@@ -2807,6 +2807,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     { tendShelter, tendSupplies } = {}) {
   // 4ZA72r: keep the wheel while dry steps close on a live target. A stalled or abandoned approach can take fresh advice.
   let pursuit;
+  let lastClimb;
   let checkingFreshGround = false;
   const action = Object.assign((...args) => pursuit?.advancing || checkingFreshGround
     ? withControllerWheel(checkingFreshGround ? 'checking fresh scouting ground' : 'closing on a live target for the wool search',
@@ -3214,6 +3215,20 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         if (detour && target && !scoutApproachStalled(scoutingTrail.slice(-8), target.pos, here.position)) {
           detour = undefined;
         }
+        // Ezmvml, LST70E, ADcZ9O: once a climb breaks a loop, keep cutting closer steps while gaining height.
+        const climbing = lastClimb?.round === round - 1 && lastClimb.id === target?.id && tile[1] > lastClimb.y;
+        if ((detour || climbing) && target?.pos[1] > tile[1] + 1
+            && await cutScoutingFoothold(action, here, {
+              anchor: target.pos, rejectedClimbs, maxAnchorDistance: target.distance,
+            })) {
+          lastClimb = { round, id: target.id, y: tile[1] };
+          pursuit = undefined;
+          detour = undefined;
+          scoutingTrail.length = 0;
+          stalls = 0;
+          await reportScouting?.('Cut a supported step toward the animal above the ledge.');
+          continue;
+        }
         if (detour) {
           pursuit = undefined;
           // 2tVu3B: lower the edge of a surveyed drop before giving up on the flock.
@@ -3223,17 +3238,6 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
             scoutingTrail.length = 0;
             stalls = 0;
             await reportScouting?.('Dug a safe step down toward the animal below.');
-            continue;
-          }
-          // Ezmvml, LST70E: when an uphill chase loops, cut a supported step closer before retracing.
-          if (target?.pos[1] > tile[1] + 1
-              && await cutScoutingFoothold(action, here, {
-                anchor: target.pos, rejectedClimbs, maxAnchorDistance: target.distance,
-              })) {
-            detour = undefined;
-            scoutingTrail.length = 0;
-            stalls = 0;
-            await reportScouting?.('Cut a supported step toward the animal above the ledge.');
             continue;
           }
           const flock = target === sheep ? sheep : undefined;
@@ -3410,6 +3414,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         anchor: climbGoal, rejectedClimbs,
         maxAnchorDistance: target ? target.distance : Math.hypot(...tile.map((value, axis) => value - climbGoal[axis])),
       });
+    if (climbedToward && target) lastClimb = { round, id: target.id, y: tile[1] };
     if (moved || climbedToward || await leaveCanopy(here)) {
       stalls = 0;
     } else {
@@ -5619,6 +5624,20 @@ export async function adoptAtNight(action, camp, craft,
           // qY1OyJ: a stone pick can also wear out away from the camp workbench.
           if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && quarryCraftingSupplies(stock).planksNeeded
               && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) continue;
+          // 0sUYdf: once the stone kit is complete, upgrade a wooden sword with spare stone at a reachable table.
+          if (count(stock, STONE_PICKAXE) && count(stock, FURNACE) && count(stock, 'minecraft:wooden_sword')
+              && !durableExpeditionSword(stock) && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick')
+              && await openNearbyExpeditionTable(action)) {
+            try {
+              await craft(STONE_SWORD, 1);
+            } catch (error) {
+              if (error.code !== 'ERR_ASSERTION') throw error;
+              console.warn('Skipped the sword upgrade:', error.message);
+            } finally {
+              await action('stop', { closeScreen: true });
+            }
+            continue;
+          }
         }
         // Z7L3qH: a zombie hit (8 HP) ended the daylight quarry after two seconds, and the healed player
         // stood by the bed for nine minutes, then ran out of time making the same stone kit after sleeping.
@@ -5647,7 +5666,7 @@ export async function adoptAtNight(action, camp, craft,
       due: player.gameTime + Math.max(0, EARLIEST_NATIVE_BEDTIME - player.timeOfDay), tried: idleJobs,
     });
     // TfWiGt: new supplies can make a previously unaffordable field kit craftable.
-    if ((job?.job === 'gather-wood' && job.broken) || job?.gathered > 0) idleJobs.delete('quarry-kit');
+    if ((job?.job === 'gather-wood' && job.broken) || job?.gathered > 0 || job?.mined > 0) idleJobs.delete('quarry-kit');
     if (job) continue;
     // The next observation still owns sleeping or reacting to Mushroom.
     await setTimeout(player.timeOfDay >= 23_460 || !dogs ? 500 : 4500);
