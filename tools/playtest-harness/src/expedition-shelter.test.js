@@ -1005,3 +1005,22 @@ test('iUzpFU: short grass on both sides of the village door leaves the bed acces
   });
   assert.equal(shelteredBed([...cells, cell(181, 69, 81, 'stone')], target), undefined);
 });
+
+test('fU8ogt leaves through the oak door without handing its frame to digging recovery', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  let open = false;
+  const action = async (name, args, options) => {
+    if (name === 'go_to') {
+      assert.equal(options?.nativeWalkOnly, true);
+      return open ? { arrived: true } : { arrived: false,
+        reason: 'blocked by minecraft:cobblestone at 512,66,-144 (above head (blocks jumping)); break it or go around' };
+    }
+    if (name === 'observe') return { onGround: true, position: { x: 512.5002, y: 64, z: -143.5125 },
+      crosshair: { pos: [512, 65, -144], block: 'minecraft:oak_door', face: 'south' } };
+    assert.equal(name, 'interact_block');
+    assert.deepEqual(args.pos, [512, 65, -144]);
+    open = true;
+    return { success: true };
+  };
+  assert.equal(await leaveShelter(action, { door: [512, 64, -144], entrance: [512, 63, -146] }), true);
+});

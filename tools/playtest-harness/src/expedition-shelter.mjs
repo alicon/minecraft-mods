@@ -179,7 +179,8 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   const [x, y, z] = door;
   let blockedByThisDoor = false;
   const walk = async () => {
-    const result = await action('go_to', { pos, stopDistance, maxTicks });
+    // fU8ogt: let the door handler open the way before path recovery can mine the frame.
+    const result = await action('go_to', { pos, stopDistance, maxTicks }, { nativeWalkOnly: true });
     const reason = result?.reason ?? '';
     // SpUjt9: from a path just below floor level the walker reports the sill instead of the door.
     const frame = reason.includes(` at ${x},${y - 1},${z} (feet)`)
