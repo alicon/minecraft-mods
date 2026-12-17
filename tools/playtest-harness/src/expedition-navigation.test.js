@@ -24933,3 +24933,16 @@ test('liGCTI: descend the trunk to collect loose logs beside it', async () => {
   });
   assert.deepEqual(cuts, [[0, 101, 0], [0, 100, 0]]);
 });
+
+test('ORJ0LN: walk down the stone steps through glow lichen on the way back to shelter', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [58, 97, 47];
+  const exit = [58, 95, 44];
+  const floor = [cell(58, 96, 47, 'stone'), cell(58, 94, 45, 'stone'), cell(58, 94, 44, 'stone')];
+  const route = blocks => dryWaypoint([...floor, ...blocks], start, [start], exit, 'surface',
+    undefined, undefined, [exit]);
+  const step = cell(58, 95, 46, 'stone');
+  const lichen = cell(58, 96, 46, 'glow_lichen');
+  assert.deepEqual(route([step, lichen]), exit);
+  assert.equal(route([lichen]), null, 'Lichen cannot support a step across a hole');
+});
