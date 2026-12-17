@@ -537,7 +537,11 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         continue;
       }
     }
-    const segment = goals && dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, goals);
+    // SkLlIx: a level portal can be across a lower aisle. Prefer a level route, then check the way back up.
+    const segment = goals && (dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, goals)
+      || (player.health >= 16 && !room.stats?.unloadedChunks
+        && dryWaypoint(room.cells, here, visited, undefined, 'stronghold', rejected, undefined, goals,
+          { survey: room, maxDrop: 3, checkDropExit: true })));
     if (segment) {
       if (await advance(segment)) continue;
     }
