@@ -458,7 +458,7 @@ function pickupRidgeStep(volume, here, targets, rejected, remaining) {
   return { step, cap };
 }
 
-export async function collectLivestockDrop(action, drop, canContinue, maxTicks,
+export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
     { safeToCollect = player => player.health >= 8, solo = false } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -632,7 +632,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       for (const drop of drops.entities.filter(drop => dropMatches(drop.item?.id))) {
         if (paired && !await canContinue()) return false;
         if (livestock) {
-          await collectLivestockDrop(action, drop, canContinue, paired ? 22 : 65, { solo: !paired });
+          await collectItemOnFoot(action, drop, canContinue, paired ? 22 : 65, { solo: !paired });
         } else {
           await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: paired ? 22 : 65 });
         }
@@ -3859,6 +3859,23 @@ async function headroomLeaf(action, result, triedLeaves, drop) {
   return null;
 }
 
+export async function collectLooseLogs(action) {
+  const loose = await action('get_entities', { type: 'item', radius: 6 });
+  for (const entity of loose?.entities.filter(item => WOOD_LOGS.includes(item.item?.id.replace(/^minecraft:/, ''))) ?? []) {
+    // wHXK4d: a dropped log can be on a different tree across a canopy gap.
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || !player.onGround || player.inWater) return;
+    const [x, y, z] = feet(player);
+    const floor = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
+    if (!floor?.cells || floor.stats?.unloadedChunks) return;
+    if (!floor.cells.length || floor.cells.some(cell => canopyBlock(cell.b))) {
+      await collectItemOnFoot(action, entity, undefined, 40, { solo: true });
+    } else {
+      await collectDroppedLog(action, entity, 40);
+    }
+  }
+}
+
 export async function collectDroppedLog(action, log, maxTicks = 55) {
   const approach = { entityId: log.id, stopDistance: 0.3, maxTicks };
   const triedLeaves = new Set();
@@ -4620,7 +4637,7 @@ async function gatherDaylightFood(action, attempted = new Set()) {
       && Math.hypot(...entity.pos.map((axis, index) => axis - origin[index])) <= 5);
     if (item) {
       attempted.add(item.id);
-      await collectLivestockDrop(action, item, undefined, 22, { safeToCollect: nearAndSafe });
+      await collectItemOnFoot(action, item, undefined, 22, { safeToCollect: nearAndSafe });
     } else if (!await forageBlocks(action, player, [], new Set(), attempted, {
       stayNearby: async () => nearAndSafe(await action('observe')), safeToHarvest: nearAndSafe,
     })) break;
@@ -5933,10 +5950,12 @@ export async function adoptAtNight(action, camp, craft,
           const sword = count(stock, 'minecraft:wooden_sword') && !durableExpeditionSword(stock)
             && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick');
           const upgrade = sword ? STONE_SWORD : campAxe(stock);
+          // cmmTbN: reserve supplies for the stone kit only when we plan to build it.
+          const kitPending = prepareStoneKit && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE));
           // Keep four camp planks after replacing the travel table and paying for the tool.
           const canReplaceTable = count(stock, 'minecraft:crafting_table')
             && carriedWoodInPlanks(stock) >= 4 + 4 + (upgrade === 'minecraft:wooden_axe' ? 3 : 0);
-          if (upgrade && count(stock, STONE_PICKAXE) && count(stock, FURNACE)
+          if (upgrade && !kitPending
               && await openNearbyExpeditionTable(action, { spareTableCamp: canReplaceTable ? camp : undefined })) {
             idleJobs.delete('quarry-kit');
             try {

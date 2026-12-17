@@ -2636,6 +2636,31 @@ for (const foot of [68, 66]) test(`tTHCWc: chop the oak at height ${foot} from t
   assert.deepEqual(steps.at(-1), [11, 65, -15]);
 });
 
+test('cmmTbN: make an axe before cutting camp logs when no stone kit is planned', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [233, 65, -114], table: [235, 64, -117] };
+  const slots = Object.entries({ jungle_log: 7, stick: 5, wooden_pickaxe: 1, crafting_table: 1, mutton: 5 })
+    .map(([item, count]) => ({ id: 'minecraft:' + item, count }));
+  const crafts = [];
+  const done = new Error('First idle job');
+  const action = async name => {
+    if (name === 'observe') return pose(9541, { timeOfDay: 9541, food: 18,
+      position: { x: 233.47, y: 65, z: -114.77 }, crosshair: { pos: camp.table } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [{ x: 235, y: 64, z: -117, b: 'minecraft:crafting_table' }] };
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    assert.fail(name);
+  };
+  action.idlePulse = async () => { throw done; };
+  await assert.rejects(adoptAtNight(action, camp, async (id, count) => {
+    crafts.push(id);
+    slots.push({ id, count });
+  }, { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:jungle_planks', 'minecraft:wooden_axe']);
+});
+
 test('zAan8G: make an axe when timber arrives after the stone kit', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [100, 65, -132], table: [99, 65, -133] };
