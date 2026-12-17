@@ -2964,13 +2964,23 @@ for (const [trial, time, logs] of [['5tjz8X', 11_613, 57], ['4ywcBS', 11_419, 14
 }
 
 test('a9mW3M: use replenished sticks for an axe after making a sword before bed', async () => {
+  const crafts = await campSwordCrafts(8846, 50, 2);
+  assert.deepEqual(crafts, ['stone_sword', 'oak_planks', 'stick', 'stone_axe']);
+});
+
+test('NHLjlA: use spare sticks for an axe before closing the sword workbench', async () => {
+  const crafts = await campSwordCrafts(8058, 49, 5);
+  assert.deepEqual(crafts, ['stone_sword', 'stone_axe']);
+});
+
+async function campSwordCrafts(timeOfDay, cobblestone, stick) {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [50, 64, 30], door: [48, 64, 31], table: [49, 64, 30] };
-  const stock = { cobblestone: 50, oak_log: 16, oak_planks: 1, crafting_table: 1,
-    wooden_sword: 1, wooden_pickaxe: 1, stick: 2 };
+  const stock = { cobblestone, oak_log: 16, oak_planks: 1, crafting_table: 1,
+    wooden_sword: 1, wooden_pickaxe: 1, stick };
   const crafts = [];
   const action = async name => {
-    if (name === 'observe') return pose(8846, { timeOfDay: 8846, food: 17,
+    if (name === 'observe') return pose(timeOfDay, { timeOfDay, food: 17,
       position: { x: 50.42, y: 64, z: 31.48 }, crosshair: { pos: camp.table } });
     if (name === 'get_inventory') return { slots: Object.entries(stock).map(([item, count]) => ({
       id: 'minecraft:' + item, count, ...(item === 'stone_sword' && { damage: 0, maxDamage: 131 }),
@@ -2992,8 +3002,8 @@ test('a9mW3M: use replenished sticks for an axe after making a sword before bed'
     }
     stock[item] = (stock[item] ?? 0) + count;
   }, { prepareStoneKit: false }), done);
-  assert.deepEqual(crafts, ['stone_sword', 'oak_planks', 'stick', 'stone_axe']);
-});
+  return crafts;
+}
 
 test('JV31RP: cut and collect birch beside a one-block rise while cooking', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');

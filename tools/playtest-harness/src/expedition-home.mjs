@@ -8987,6 +8987,11 @@ function campAxe(stock, stone = count(stock, COBBLESTONE)) {
 async function finishCampUpgrade(action, craft, upgrade) {
   try {
     await craftCampTool(action, craft, upgrade);
+    // NHLjlA: use spare materials for an axe before closing the sword workbench.
+    if (upgrade === STONE_SWORD) {
+      const axe = campAxe(await action('get_inventory'));
+      if (axe) await craftCampTool(action, craft, axe);
+    }
   } catch (error) {
     if (error.code !== 'ERR_ASSERTION') throw error;
     console.warn('Skipped the camp upgrade:', error.message);
