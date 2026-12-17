@@ -1205,7 +1205,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const trail = [...visited, ...crossed];
   // sRcOuP, U0uS1b, 6wGARq: carry the same trail over the ridge when scouting for open ground.
   // XHGu0y: a deliberate change of bearing can require retracing the climbable shelf.
-  const earlier = preferPasture && !explorationSector && !destination && !exactTargets
+  const scouting = preferredGround === 'grass' || preferredGround === 'timber'
+    || (preferredGround === 'downhill' && !explorationSector);
+  const earlier = preferPasture && scouting && !destination && !exactTargets
     ? visited.filter(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= searchSteps) : [];
   const trailGap = (x, z) => Math.min(2 * searchSteps, ...earlier.map(([tx, , tz]) => Math.hypot(x - tx, z - tz)));
   // MHPKkM: sheep show from much farther off than one walk reaches, so ten minutes of
