@@ -23973,13 +23973,15 @@ test('esdiWH: open a level approach beneath a grass lip only with a dry escape b
   ]);
 });
 
-test('rVFtDM: in the End, look down before waiting to see an angry Enderman', async () => {
-  const { lookAlongWalk } = await import('./expedition-home.mjs');
-  const calls = [];
-  await lookAlongWalk(async (name, args) => calls.push([name, args]),
-    { dimension: 'minecraft:the_end', threats: [], pitch: 0 });
-  assert.deepEqual(calls, [['look', { pitch: 26 }]]);
-});
+for (const dimension of ['minecraft:the_end', 'minecraft:the_nether']) {
+  test(`rVFtDM, zD6bF7: watch the ground before an Enderman comes into view in ${dimension}`, async () => {
+    const { lookAlongWalk } = await import('./expedition-home.mjs');
+    const calls = [];
+    await lookAlongWalk(async (name, args) => calls.push([name, args]),
+      { dimension, threats: [], pitch: 0 });
+    assert.deepEqual(calls, [['look', { pitch: 26 }]]);
+  });
+}
 
 test('51qdH2: keep scouting west after climbing out of the bamboo hollow', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
