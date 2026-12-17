@@ -2443,3 +2443,33 @@ test('POP27N: cut the adjacent jungle log from the furnace stance without walkin
     due: 8178 + 600, tried: new Set(['look']) });
   assert.equal(job?.broken, true);
 });
+
+test('dS3JZv: a step down during the turn needs a fresh aim at the birch', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(11807, { timeOfDay: 11807, position: { x: 52.5, y: 87, z: 30.5 } });
+  const cells = Array.from({ length: 10 }, (_, i) => ({ x: 44 + i, y: 86, z: 30, b: 'minecraft:dirt' }));
+  cells.push({ x: 44, y: 87, z: 30, b: 'minecraft:birch_log' },
+    { x: 44, y: 88, z: 30, b: 'minecraft:birch_log' }, { x: 44, y: 89, z: 30, b: 'minecraft:birch_leaves' });
+  const heights = [88, 87.76637];
+  let walked = false, y = 88, hit;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      walked = true;
+      return { arrived: true };
+    }
+    if (name === 'look') hit = y === 87 ? args.at : [44, 88, 30];
+    if (name === 'observe' && walked) {
+      y = heights.shift() ?? 87;
+      return pose(12063, { timeOfDay: 12063, position: { x: 45.36, y, z: 30.5 },
+        onGround: Number.isInteger(y), crosshair: { pos: hit } });
+    }
+    if (name === 'observe') return player;
+    if (name === 'break_block') return { broken: y === 87 && String(args.pos) === '44,87,30' };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [52.5, 87, 30.5],
+    due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
+  assert.equal(job?.logs, 1);
+});

@@ -269,7 +269,14 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   // 9RoxBK: clear soft vegetation hiding the log, then check the crosshair again.
   async function aimAtLog(tile) {
     await action('look', { at: tile });
-    const aimed = await action('observe');
+    let aimed = await action('observe');
+    // dS3JZv: a step down during the turn changes eye height. Aim again from safe footing.
+    if (aimed?.onGround === false) {
+      const landed = await observeAfterLanding(action, aimed);
+      if (!safeIdleWork(landed) || landed.gameTime + logTicks >= due) return landed;
+      await action('look', { at: tile });
+      aimed = await action('observe');
+    }
     if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && SOFT_VEGETATION.test(aimed.crosshair?.block)) {
       // ZNJSaU: the walk can end on the canopy. Never clear the block supporting the player.
       const [x, y, z] = standingTile(coords(aimed));
