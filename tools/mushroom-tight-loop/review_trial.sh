@@ -3,7 +3,27 @@
 d="$1"; here="${0:A:h}"; out="${TIGHT_LOOP_HOME:-$HOME/Library/Application Support/MushroomQA}/tight-loop/sheets"; mkdir -p "$out"
 id="${d##*.}"
 stats=$(python3 -I "$here/sweep.py" "$d" 2>/dev/null)
-err=$(grep -m1 -h -E "^[A-Za-z]*Error|AssertionError" "$d/controller.log" 2>/dev/null | cut -c1-140)
+# JXa7Ao: a disconnected controller can be the consequence of a native timeout.
+err=""
+if [[ -f "$d:h:h/scored.json" && ! -L "$d:h:h/scored.json" ]]; then
+  err=$(python3 -I - "$d" <<'SCORE'
+import json, sys
+from pathlib import Path
+trial = Path(sys.argv[1])
+job = trial.parent.parent
+try:
+    row = json.loads((job / 'scored.json').read_bytes())
+    if (isinstance(row, dict) and row.get('report') == str(trial.relative_to(job))
+            and row.get('outcome') != 'pass' and isinstance(row.get('category'), str)):
+        print(' '.join(row['category'].split()).replace('|', '/').replace('sheet:', 'sheet')[:140])
+except (OSError, ValueError):
+    pass
+SCORE
+)
+fi
+if [[ -z "$err" ]]; then
+  err=$(grep -m1 -h -E "^[A-Za-z]*Error|AssertionError" "$d/controller.log" 2>/dev/null | cut -c1-140)
+fi
 if [[ -z "$err" ]]; then
   err=$(sed -n 's/^.* Result | //p' "$d/playtest.log" 2>/dev/null | tail -n 1 | sed -n 's/^Run stopped\. //p' | cut -c1-140)
 fi

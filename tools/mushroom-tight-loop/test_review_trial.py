@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -8,6 +9,28 @@ import unittest
 
 @unittest.skipUnless(shutil.which('zsh'), 'The trial reviewer runs under zsh')
 class ReviewTrialTests(unittest.TestCase):
+    def test_matching_native_score_explains_a_disconnected_controller(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            trial = root / 'reports' / 'expedition-survival.JXa7Ao'
+            trial.mkdir(parents=True)
+            (trial / 'controller.log').write_text('TypeError: fetch failed\n')
+            script = Path(__file__).with_name('review_trial.sh')
+
+            def review():
+                return subprocess.check_output(['zsh', str(script), str(trial)], text=True,
+                                               env={**os.environ, 'TIGHT_LOOP_HOME': directory})
+
+            score = root / 'scored.json'
+            reason = 'The Survival controller did not finish the selected stage within its window'
+            row = {'report': str(trial.relative_to(root)), 'outcome': 'timeout', 'category': reason}
+            score.write_text(json.dumps(row))
+            self.assertIn(f' | {reason} | sheet: none', review())
+            for invalid in ('{', json.dumps({**row, 'report': 'reports/expedition-survival.other'}),
+                            json.dumps({**row, 'outcome': 'pass', 'category': None})):
+                score.write_text(invalid)
+                self.assertIn(' | TypeError: fetch failed | sheet: none', review())
+
     def test_native_sequence_fills_an_empty_recording(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
