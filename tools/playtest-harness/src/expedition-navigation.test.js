@@ -22616,3 +22616,43 @@ test('a timber scout follows the level rim past a deep opening (1vS2Qv)', async 
     undefined, undefined, { preferPasture: true, allowTwoBlockDrop: true, checkDropExit: true });
   assert.ok(step[0] > here[0] && step[1] === here[1], String(step));
 });
+
+test('keep climbing a supported staircase toward the same sheep (ADcZ9O)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[-16, 90, -51], [-15, 89, -51], [-15, 89, -52], [-14, 88, -52],
+    [-14, 90, -54], [-13, 89, -54], [-14, 90, -54]];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20,
+    position: { x: -13.47, y: 89, z: -52.27 } };
+  const cells = [cell(-14, 88, -53), cell(-15, 89, -53, 'stone'), cell(-15, 90, -53, 'dirt'),
+    cell(-15, 91, -53), cell(-15, 88, -52, 'dirt'), cell(-16, 90, -53, 'stone'),
+    cell(-16, 91, -53, 'stone'), cell(-16, 92, -53, 'dirt'), cell(-16, 93, -53)];
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:wooden_pickaxe', count: 1, slot: 6, damage: 1, maxDamage: 59 }] };
+      case 'observe': return player;
+      case 'get_entities': return { entities: args.type === 'sheep' ? [{ id: 1, type: 'minecraft:sheep',
+        pos: [-23.19, 94, -48.75], distance: steps.length ? 10.28 : 11.48 }] : [] };
+      case 'get_blocks': return { cells };
+      case 'look':
+        player.crosshair = { pos: args.at, block: cells.find(c => String([c.x, c.y, c.z]) === String(args.at))?.b };
+        return {};
+      case 'select_slot': return { mainHand: { id: 'minecraft:wooden_pickaxe' } };
+      case 'break_block':
+        cells.splice(cells.findIndex(c => String([c.x, c.y, c.z]) === String(args.pos)), 1);
+        return { broken: true };
+      case 'go_to': {
+        steps.push(args.pos);
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(player.position), player: { onGround: true } };
+      }
+      default: assert.fail(name);
+    }
+  };
+  const done = new Error('Two steps');
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, () => {
+    if (steps.length === 2) throw done;
+  }, trail), error => error === done);
+  assert.deepEqual(steps, [[-15, 90, -53], [-16, 91, -53]]);
+});
