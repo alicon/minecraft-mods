@@ -1,4 +1,6 @@
+import { setTimeout } from 'node:timers/promises';
 import { breakVisible } from './expedition-home.mjs';
+import { GRAVITY_BLOCK } from './expedition-mine-route.mjs';
 
 const HAZARD = /:(?:lava|water|powder_snow|fire|soul_fire|magma_block)$/;
 const UNBREAKABLE = /:(?:bedrock|end_portal_frame|end_portal|barrier|spawner|reinforced_deepslate)$/;
@@ -21,17 +23,41 @@ export async function mineScentDigCue(action, dog, { maxDistance = 6.5, noticedS
   const spot = scentDigCueTarget(dog, maxDistance, noticedSpot);
   if (!spot) return false;
   const [x, y, z] = spot;
-  const survey = await action('get_blocks', { center: spot, size: [3, 5, 3], format: 'json' });
-  if (!survey?.cells || survey.stats?.unloadedChunks) return false;
-  const blocks = new Map(survey.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
-  const targets = [
-    [x, y + 1, z],
-    [x, y, z],
-  ].filter(pos => {
-    const id = blocks.get(String(pos));
-    return id && !AIR.test(id);
-  });
-  if (!targets.length) return false;
+  const head = [x, y + 1, z];
+  // snAcS7: keep the low block in place until the last falling block has landed and been cleared.
+  // Mushroom can walk into the gap before the gravel does.
+  for (let layer = 0; layer < 12; layer++) {
+    const blocks = await surveyWall(action, spot, layer > 0);
+    if (!blocks) return false;
+    const targets = [head, spot].filter(pos => {
+      const id = blocks.get(String(pos));
+      return id && !AIR.test(id);
+    });
+    if (!targets.length || !safeWall(blocks, targets)) return false;
+    const falling = GRAVITY_BLOCK.test(blocks.get(String([x, y + 2, z])));
+    if (falling && !targets.includes(head)) return false;
+    for (const pos of targets) {
+      const cut = await breakVisible(action, pos, { at: pos }, { expectedBlock: blocks.get(String(pos)) });
+      if (!cut?.broken) return false;
+      if (falling) break;
+    }
+    if (!falling) return true;
+  }
+  return false;
+}
+
+async function surveyWall(action, spot, expectLanding) {
+  const [x, y, z] = spot;
+  for (let check = 0; check < 10; check++) {
+    if (expectLanding) await setTimeout(100);
+    const survey = await action('get_blocks', { center: spot, size: [3, 5, 3], format: 'json' });
+    if (!survey?.cells || survey.stats?.unloadedChunks) return;
+    const blocks = new Map(survey.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+    if (!expectLanding || GRAVITY_BLOCK.test(blocks.get(String([x, y + 1, z])))) return blocks;
+  }
+}
+
+function safeWall(blocks, targets) {
   for (const [tx, ty, tz] of targets) {
     const id = blocks.get(String([tx, ty, tz]));
     if (!id || UNBREAKABLE.test(id) || STORAGE.test(id) || HAZARD.test(id)) return false;
@@ -40,11 +66,5 @@ export async function mineScentDigCue(action, dog, { maxDistance = 6.5, noticedS
       if (neighbor && HAZARD.test(neighbor)) return false;
     }
   }
-  let brokenAny = false;
-  for (const pos of targets) {
-    const res = await breakVisible(action, pos);
-    if (!res?.broken) return brokenAny;
-    brokenAny = true;
-  }
-  return brokenAny;
+  return true;
 }
