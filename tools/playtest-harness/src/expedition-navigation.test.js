@@ -12498,6 +12498,30 @@ test('a recorded quarry exit with no footing can be restored from a dry adjacent
   assert.equal(missingQuarryExitSupport(floor.slice(1), target), null);
 });
 
+test('dZ7POU: waiting to land after knockback does not use up climbs out of a cave', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const stair = [-577, 75, -138];
+  let jumps = 0;
+  let airborne = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const onGround = airborne === 0;
+      if (!onGround) airborne--;
+      return { inWorld: true, onGround, health: 15, threats: [],
+        position: jumps === 3 ? { x: -576.5, y: 75, z: -137.5 }
+          : { x: -577.7, y: onGround ? 74 : 74.5, z: -137.5 } };
+    }
+    assert.equal(name, 'go_to');
+    assert.equal(airborne, 0);
+    assert.deepEqual(args.pos, stair);
+    if (++jumps === 3) return { arrived: true };
+    airborne = 4;
+    return { arrived: false, reason: 'interrupted: committed to minecraft:skeleton' };
+  };
+  assert.ok(await climbQuarry(action, stair));
+  assert.equal(jumps, 3);
+});
+
 test('a dry two-block quarry stair can be climbed by building one block under the player', async () => {
   const { climbQuarry } = await import('./expedition-home.mjs');
   const lower = [439, -14, -281];

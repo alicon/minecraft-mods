@@ -6397,17 +6397,15 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
     return Boolean((await breakVisible(action, headroom, undefined, { expectedBlock: block.b }))?.broken);
   };
   for (let attempt = 0; attempt < 8; attempt++) {
-    let before = await action('observe');
+    // dZ7POU: count climbs, not the airborne samples while a hit is knocking us back.
+    let before = await observeAfterLanding(action);
     if (!before?.inWorld || before.dead || before.health < 8) return false;
     if (before.inWater) {
       if (!await swimToDryGround(action, before)) return false;
       before = await action('observe');
       if (!before?.inWorld || before.dead || !before.onGround || before.inWater || before.health < 8) return false;
       returnedFromWater = true;
-    } else if (before.onGround === false) {
-      await setTimeout(125);
-      continue;
-    }
+    } else if (before.onGround === false) return false;
     if (returnedFromWater) {
       const here = feet(before);
       if (String(here) === String(pos)) return true;
