@@ -5623,7 +5623,7 @@ async function lightFieldBed(action, player, bed) {
 
 export async function adoptAtNight(action, camp, craft,
     { fallen, priorDog, confirmReplacement, prepareStoneKit = true, sleepStarted = false,
-      shelterPolicy, beforeLeavingShelter, replaceFieldCamp, housePlanks = 0 } = {}) {
+      shelterPolicy, offerShelterMeal, replaceFieldCamp, housePlanks = 0 } = {}) {
   if (!sleepStarted) await prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit, housePlanks);
 
   const idleJobs = new Set();
@@ -5693,7 +5693,8 @@ export async function adoptAtNight(action, camp, craft,
     if (inventory && (priorDog || inventory.slots.some(stack => stack.id === FIELD_GUIDE))) {
       assert.ok(pup.uuid, 'Rebuild the expedition bridge with companion identity support');
       if (door) {
-        await beforeLeavingShelter?.(pup.uuid);
+        // AI7b9A: give a passing villager time to clear the sightline before leaving the room.
+        await offerShelterMeal?.(pup.uuid, bed, 6, { inPlace: true });
         assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
       }
       return pup.uuid;

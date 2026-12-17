@@ -11112,7 +11112,7 @@ test('adoption tries the other observed bed half when Use leaves the player stan
   assert.deepEqual(clicks, [bed, foot]);
 });
 
-test('o3W8U9: feed the newly adopted dog before walking out of the shelter', async () => {
+test('o3W8U9, AI7b9A: let a villager pass before feeding the newly adopted dog indoors', async () => {
   const { adoptAtNight, feedAdoptedDog } = await import('./expedition-home.mjs');
   const bed = [117, 78, 58];
   const door = [118, 78, 56];
@@ -11121,15 +11121,17 @@ test('o3W8U9: feed the newly adopted dog before walking out of the shelter', asy
     health: 12, distance: 1.45 };
   const food = 'minecraft:mutton';
   let meals = 4;
-  let aimed = false;
+  let aims = 0;
   const action = async (name, args) => {
     switch (name) {
       case 'look':
-        aimed = args.entityId === dog.id;
+        if (args.entityId === dog.id) aims++;
         return {};
       case 'observe':
         return { inWorld: true, onGround: true, health: 20,
-          position: { x: 118.7, y: 78, z: 59.38 }, crosshair: aimed ? { id: dog.id } : { type: 'miss' } };
+          position: { x: 118.7, y: 78, z: 59.38 },
+          crosshair: !aims ? { type: 'miss' } : aims === 1
+            ? { type: 'entity', id: 13, entity: 'minecraft:villager' } : { type: 'entity', id: dog.id } };
       case 'get_entities': return { entities: [dog] };
       case 'get_inventory': return { mainHand: { id: food },
         slots: [{ id: food, count: meals }, { id: 'mushroom_yorkie:field_guide', count: 1 }] };
@@ -11145,9 +11147,10 @@ test('o3W8U9: feed the newly adopted dog before walking out of the shelter', asy
     }
   };
   const original = await adoptAtNight(action, { bed, door, entrance }, undefined, {
-    beforeLeavingShelter: async uuid => assert.equal(await feedAdoptedDog(action, uuid, bed, 1, { inPlace: true }), true),
+    offerShelterMeal: async (...args) => assert.equal(await feedAdoptedDog(action, ...args), true),
   });
   assert.equal(original, dog.uuid);
+  assert.equal(aims, 2);
 });
 
 test('xnuGEQ: a daytime interruption returns to the field bed and declares the safe wait', async () => {

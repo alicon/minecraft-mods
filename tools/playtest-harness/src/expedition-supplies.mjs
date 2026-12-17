@@ -2181,9 +2181,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
             if (saveProgress) await writeCheckpoint(checkpoint);
           },
           // o3W8U9: offer the first meal while Mushroom is still on this side of the door.
-          beforeLeavingShelter: async uuid => {
-            fedAtBed = await feedMushroom(uuid, checkpoint.camp.bed, 1, { inPlace: true });
-          },
+          offerShelterMeal: async (...args) => { fedAtBed = await feedMushroom(...args); },
         });
         companion = checkpoint.dog;
         if (checkpoint.fieldRecovery) {
