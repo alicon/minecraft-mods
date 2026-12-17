@@ -3775,16 +3775,18 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     return true;
   };
   if (!spots.length && bed && required && safeCompanionWait(player)) await relocate(3, 4, false);
+  const dug = new Set();
   const click = async (name, args, options) => {
-    const result = await action(name, args, options);
-    // WzSNzE: clear vegetation blocking the click once, keeping both bed supports intact.
+    let result = await action(name, args, options);
+    // WzSNzE, mM27lA: clear each plant in the way once, keeping both bed supports intact.
     const minY = bed ? Math.max(feet(player)[1], args.pos[1] + 1) : feet(player)[1];
-    if ((table || bed) && await clearBlockingPlant(action, result, args.pos, view, minY)) {
-      return action(name, args, options);
+    while ((table || bed) && !dug.has(String(result?.blockedAt))
+        && await clearBlockingPlant(action, result, args.pos, view, minY)) {
+      dug.add(String(result.blockedAt));
+      result = await action(name, args, options);
     }
     return result;
   };
-  const dug = new Set();
   for (const { pos, clear, maxTicks = 25, stayPut = table } of spots) {
     // Rpqsv1: a bed notch in a hillside needs the same sight and tools as a quarry cut.
     let blocked = false;
