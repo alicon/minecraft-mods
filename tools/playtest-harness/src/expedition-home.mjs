@@ -1010,8 +1010,15 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
           const block = observed.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos))?.b;
           if (air(block)) break;
           // A compounded obstruction such as a door can lose both halves on the first break.
-          if (!terrain(block) || !(await breakVisible(action, pos, undefined,
-            { requirePickaxe: !WOODEN_DOOR.test(block) && !falling(block) }))?.broken) return null;
+          if (!terrain(block)) return null;
+          const result = await breakVisible(action, pos, undefined,
+            { requirePickaxe: !WOODEN_DOOR.test(block) && !falling(block) });
+          if (!result?.broken) {
+            // l6Mrtc: combat interrupted the swing. Survey this route again once we're safe.
+            if (!result?.reason?.startsWith('interrupted:')) return null;
+            rejected.delete(cut);
+            return false;
+          }
           blocks.delete(String(pos));
           // FLOBBE: the gap is briefly air while the gravel above is an entity.
           // Keep the bottom block in place until the next block has landed.
