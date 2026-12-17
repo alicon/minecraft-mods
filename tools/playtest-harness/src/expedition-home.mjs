@@ -13,7 +13,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
+  hazardClearance, saferHazardStep, scoutingDescent, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -1366,11 +1366,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
         pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, hazards, exactTargets, routeFooting);
       }
       // i7YnGx: when flanked, take a clear lane that opens distance from every pursuer on this walk.
-      if (!pos && allowRetreatGap && !destination && hazards.length > 1 && !volume.stats?.unloadedChunks) {
-        const opensSpace = step => (step[0] === x || step[2] === z)
+      if (!pos && allowRetreatGap && hazards.length > 1 && !volume.stats?.unloadedChunks) {
+        // t5kchV: inside five blocks, gain clearance on each step until the lane gets us clear.
+        const clear = step => hazards.every(hazard => hazardClearance(hazard, blockCenter(step)) >= 5);
+        const opensSpace = step => (step[0] === x || step[2] === z) && clear(step)
           && hazards.every(hazard => saferHazardStep([hazard], blockCenter(center), blockCenter(step)));
         const lane = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, rejectedSteps, hazards,
-          undefined, { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: 5, acceptEndpoint: opensSpace });
+          undefined, { ...routeFooting, stayOutsideHazards: clear(center), minimumHazardClearance: 5, acceptEndpoint: opensSpace });
         if (lane && opensSpace(lane)) pos = lane;
       }
       pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,

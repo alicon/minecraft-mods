@@ -1736,6 +1736,35 @@ test('UQ2bi8: with minutes to kill, walk down the slope to the oak 32 blocks fro
   assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [43, 156], 'back at camp');
 });
 
+test('0sUYdf: turn newly mined stone into a sword at the camp table before bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [232, 69, 384], table: [232, 68, 387] };
+  const slots = ['stone_pickaxe', 'wooden_sword', 'stick', 'furnace', 'cooked_mutton']
+    .map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  const done = new Error('Waiting for bedtime');
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return pose(5693, { timeOfDay: 5693, food: 20,
+      position: { x: 230.58, y: 68, z: 385.5 }, crosshair: { pos: camp.table } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [{ x: 232, y: 68, z: 387, b: 'minecraft:crafting_table' }] };
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, camp.table);
+      return { screenOpened: 'CraftingScreen' };
+    }
+    assert.fail(name);
+  };
+  action.idlePulse = async () => {
+    if (slots.some(stack => stack.id === 'minecraft:cobblestone')) throw done;
+    slots.push({ id: 'minecraft:cobblestone', count: 2 });
+    return { job: 'mine-stone', mined: 2 };
+  };
+  await assert.rejects(adoptAtNight(action, camp, async id => crafts.push(id), { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:stone_sword']);
+});
+
 test('TfWiGt: pack the field kit when wood arrives during the bed wait', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [16, 64, -91], table: [18, 64, -92] };
@@ -1884,31 +1913,34 @@ test('ZNJSaU: leave the canopy underfoot intact when aiming down at a birch', as
   assert.deepEqual(cuts, []);
 });
 
-test('0sUYdf: turn newly mined stone into a sword at the camp table before bed', async () => {
-  const { adoptAtNight } = await import('./expedition-home.mjs');
-  const camp = { bed: [232, 69, 384], table: [232, 68, 387] };
-  const slots = ['stone_pickaxe', 'wooden_sword', 'stick', 'furnace', 'cooked_mutton']
-    .map(item => ({ id: 'minecraft:' + item, count: 1 }));
-  const done = new Error('Waiting for bedtime');
-  const crafts = [];
+test('8eW2j8: walk to a tree and back from a village path just below ground level', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(2649, { position: { x: 44.76, y: 62.9375, z: -2.54 } });
+  const cells = Array.from({ length: 8 }, (_, i) => ({ x: 44 + i, y: 62, z: -3,
+    b: i === 0 ? 'minecraft:dirt_path' : 'minecraft:grass_block' }));
+  cells.push({ x: 51, y: 63, z: -3, b: 'minecraft:acacia_log' },
+    { x: 51, y: 64, z: -3, b: 'minecraft:acacia_leaves' });
+  const route = [];
+  let target;
   const action = async (name, args) => {
-    if (name === 'observe') return pose(5693, { timeOfDay: 5693, food: 20,
-      position: { x: 230.58, y: 68, z: 385.5 }, crosshair: { pos: camp.table } });
-    if (name === 'get_inventory') return { slots };
-    if (name === 'get_entities') return { entities: [] };
-    if (name === 'get_blocks') return { cells: [{ x: 232, y: 68, z: 387, b: 'minecraft:crafting_table' }] };
-    if (name === 'look' || name === 'stop') return {};
-    if (name === 'interact_block') {
-      assert.deepEqual(args.pos, camp.table);
-      return { screenOpened: 'CraftingScreen' };
+    switch (name) {
+      case 'observe': return { ...player, crosshair: { pos: target } };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:acacia_planks', count: 3 }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: args.size[0] > 9 ? cells : cells.slice(0, 5) };
+      case 'go_to':
+        route.push(args.pos);
+        return { arrived: true };
+      case 'look': target = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, [51, 63, -3]);
+        return { broken: true };
+      default: assert.fail(name);
     }
-    assert.fail(name);
   };
-  action.idlePulse = async () => {
-    if (slots.some(stack => stack.id === 'minecraft:cobblestone')) throw done;
-    slots.push({ id: 'minecraft:cobblestone', count: 2 });
-    return { job: 'mine-stone', mined: 2 };
-  };
-  await assert.rejects(adoptAtNight(action, camp, async id => crafts.push(id), { prepareStoneKit: false }), done);
-  assert.deepEqual(crafts, ['minecraft:stone_sword']);
+  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor: [44.5, 63, -2.5],
+    leash: 6, due: 9000, tried: new Set() });
+  assert.equal(work?.job, 'gather-wood');
+  assert.equal(work.logs, 1);
+  assert.deepEqual(route.at(-1), [44, 63, -3]);
 });
