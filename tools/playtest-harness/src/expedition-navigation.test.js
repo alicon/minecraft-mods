@@ -22302,6 +22302,53 @@ test('harvestReachableLog stops chasing a permanently blocked dropped log instea
   assert.ok(dropWalks <= 3, `Expected blocked drop pursuit to stop quickly, got ${dropWalks} go_to calls`);
 });
 
+test('X86xDp: fight a lone archer at close range instead of leading it away from Mushroom', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const archer = { id: 215, type: 'minecraft:skeleton', hostile: true, health: 19, distance: 5.73,
+    lineOfSight: true, pos: [-1579.3, 66, 216.16] };
+  const player = { inWorld: true, onGround: true, health: 17.1,
+    position: { x: -1573.54, y: 66, z: 217.5 }, threats: [archer] };
+  const sword = { id: 'minecraft:iron_sword', slot: 3, count: 1 };
+  let holding, strikes = 0;
+  const movingAway = new Error('retreat');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: player.threats };
+      case 'get_inventory': return { slots: [sword] };
+      case 'select_slot': holding = args.slot; return { mainHand: sword };
+      case 'stop': case 'look': return {};
+      case 'observe': return player;
+      case 'go_to':
+        assert.equal(args.entityId, archer.id);
+        archer.distance = 2.91;
+        return { arrived: true };
+      case 'attack_entity':
+        assert.equal(holding, sword.slot);
+        assert.equal(args.entityId, archer.id);
+        strikes++;
+        archer.distance = 9;
+        return {};
+      case 'set_reflexes': case 'get_blocks': throw movingAway;
+      default: assert.fail(name);
+    }
+  };
+  const retreat = () => retreatFromNearbyMob(action, player, [], new Set());
+  assert.equal(await retreat(), true);
+  assert.equal(strikes, 1);
+  // No pursuit at bow range, through a wall, while wounded, or into a group.
+  await assert.rejects(retreat(), movingAway);
+  archer.distance = 5.73;
+  archer.lineOfSight = false;
+  await assert.rejects(retreat(), movingAway);
+  archer.lineOfSight = true;
+  player.health = 12;
+  await assert.rejects(retreat(), movingAway);
+  player.health = 20;
+  player.threats.push({ ...archer, id: 216 });
+  await assert.rejects(retreat(), movingAway);
+  assert.equal(strikes, 1);
+});
+
 test('a mounted spear zombie closing on an unarmored player triggers stand-and-fight instead of walking away (#648)', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   let riderHp = 20;
