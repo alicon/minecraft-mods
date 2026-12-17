@@ -21211,6 +21211,38 @@ test('a scout takes a dry shelter exit before retracing the hall (HhWhXC)', asyn
   assert.deepEqual(await scout('water'), [[267, 63, 251]]);
 });
 
+test('a stone scout with no walkable step cuts a dry exit before scanning again (bLvW1F)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const camp = { table: [-14, 77, 34], bed: [-14, 77, 36] };
+  const dirt = [-13, 79, 35];
+  const cells = [cell(-14, 77, 35, 'coal_ore'), cell(...camp.table, 'crafting_table'),
+    cell(...camp.bed, 'white_bed'), cell(-13, 78, 35, 'dirt'), cell(...dirt, 'dirt'),
+    cell(-13, 80, 35, 'dirt'), ...Array.from({ length: 8 }, (_, i) => cell(-12 + i, 79, 35, 'stone'))];
+  const pick = { id: 'minecraft:wooden_pickaxe', count: 1, maxDamage: 59, damage: 1, slot: 7 };
+  let scans = 0;
+  const cut = new Error('cut the exit');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 2700,
+        position: { x: -13.5, y: 78, z: 35.223 }, crosshair: { pos: dirt, block: 'minecraft:dirt' } };
+      case 'get_blocks':
+        if (args.size[0] === 11) scans++;
+        return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'look':
+      case 'select_slot': return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, dirt);
+        throw cut;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnStoneKit(action, () => assert.fail('No stone yet'), camp,
+    { beforeNight: true }), error => error === cut);
+  assert.equal(scans, 1);
+});
+
 test('starter stone scouting cuts a dry exit from a two-tile camp ledge', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const bed = [487, 70, 30];
