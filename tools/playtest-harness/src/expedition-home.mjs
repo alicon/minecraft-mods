@@ -4717,7 +4717,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
 }
 
 function forageAttempts() {
-  return { drops: new Set(), blocks: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
+  return { drops: new Set(), leaves: new Set(), blocks: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
 }
 
 async function openForageFence(action, player, animal, reason, attempts) {
@@ -4858,6 +4858,10 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
   const drop = mealDrops?.find(entity => entity.distance < (stayNearby ? 6 : 12) && Math.abs(heightGap(entity)) < 3);
   if (drop) {
     const walk = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: keepCompanion ? 22 : 50 });
+    // BQsJ9w: clear leaves blocking a meal pickup, then check for the drop again on the next scan.
+    if (!walk?.arrived && /^blocked by minecraft:\w+_leaves /.test(walk?.reason)
+        && safeCompanionWait(await action('observe'))
+        && await clearPickupLeaves(action, walk, attempts.leaves)) return;
     const closer = walk?.position
       && Math.hypot(...walk.position.map((axis, index) => axis - drop.pos[index])) + 0.6 < drop.distance;
     if (stayNearby || walk?.arrived || !closer) attempts.drops.add(drop.id);
