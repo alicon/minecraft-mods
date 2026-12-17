@@ -879,6 +879,44 @@ test('camp recall uses the confirmed sightline before a second aim catches tall 
   assert.equal(departureAims, 1);
 });
 
+for (const [block, height] of [['dirt_path', 70.9375], ['mud', 70.875]]) {
+  test(`DOri1U: call Mushroom as soon as the owner reaches the stance on ${block}`, async () => {
+    const { practiceCampRecall } = await import('./expedition-gear.mjs');
+    const dog = { id: 2197, uuid: 'original', health: 12, pos: [-402.02, 71, 62.76] };
+    const cells = [60, 61, 62].map(z => ({ x: -401, y: 70, z, b: `minecraft:${block}` }));
+    for (const x of [-403, -402]) {
+      for (const z of [62, 63]) cells.push({ x, y: 70, z, b: 'minecraft:grass_block' });
+    }
+    const walks = [];
+    const proofs = [];
+    let owner = [-400.49, height, 62.5];
+    let sitting = false;
+    const action = async (name, args) => {
+      const [x, y, z] = owner;
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x, y, z },
+          crosshair: { type: 'entity', id: dog.id } };
+        case 'get_entities': return { entities: [{ ...dog, sitting, distance: Math.hypot(x - dog.pos[0], z - dog.pos[2]) }] };
+        case 'get_blocks': return { cells };
+        case 'get_inventory': return { selectedSlot: 0, slots: [] };
+        case 'look': return {};
+        case 'go_to':
+          walks.push(args.pos);
+          owner = [args.pos[0] + 0.5, height, args.pos[2] + 0.5];
+          return { arrived: true };
+        case 'interact_entity':
+          sitting = !sitting;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await practiceCampRecall(action, dog.uuid, [-401, 71, 62], async step => proofs.push(step)), true);
+    assert.deepEqual(proofs, ['ready', 'seated', 'waiting-at-distance', 'followed']);
+    assert.deepEqual(walks, [[-401, 71, 60]]);
+    assert.equal(sitting, false);
+  });
+}
+
 test('camp recall empties the hand after the watcher selects a stick', async () => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const dog = { id: 2114, uuid: 'original', health: 12, pos: [5.8, 71, -5.83] };

@@ -425,6 +425,17 @@ const supportReach = 0.5 + Math.fround(0.6) / 2;
 const touchesFeet = ({ x, z }, tx, tz) => Math.abs(x - tx - 0.5) <= supportReach
   && Math.abs(z - tz - 0.5) <= supportReach;
 
+// PudjDJ, ysGHCm: count the same shallow support when leaving and landing on a step.
+export function routeFeet(pose, volume, tile = feet(pose)) {
+  const height = pose.position.y - tile[1];
+  if (pose.onGround && !pose.inWater && height > 0
+      && volume.cells.some(cell => cell.y === tile[1] && height >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1)
+        && touchesFeet(pose.position, cell.x, cell.z))) {
+    return [tile[0], tile[1] + 1, tile[2]];
+  }
+  return tile;
+}
+
 // Wt6S2F, 3AuWV7: only trim a ridge or a low branch when it opens a short walk to the drop.
 function pickupRidgeStep(volume, here, targets, rejected, remaining) {
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
@@ -1280,16 +1291,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (!volume) return false;
   // IKQBsu: use the same terrain survey to take cover before running past a safe spot.
   if (preferShelter && await shelterUnderRangedFire(action, player, { volume })) return true;
-  // PudjDJ, ysGHCm: count the same shallow support when leaving and landing on a step.
-  function surveyedFeet(pose, tile = feet(pose)) {
-    const height = pose.position.y - tile[1];
-    if (pose.onGround && !pose.inWater && height > 0
-        && volume.cells.some(cell => cell.y === tile[1] && height >= (FRACTIONAL_ROUTE_SUPPORT.get(cell.b) ?? 1)
-          && touchesFeet(pose.position, cell.x, cell.z))) {
-      return [tile[0], tile[1] + 1, tile[2]];
-    }
-    return tile;
-  }
+  const surveyedFeet = (pose, tile) => routeFeet(pose, volume, tile);
   const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
   // NbJZyL: get out of powder snow before choosing the next walking direction.
