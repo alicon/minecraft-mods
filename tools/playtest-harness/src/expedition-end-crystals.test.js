@@ -867,7 +867,7 @@ test('the archer removes only his own pillar and stops on the original ground', 
   assert.equal(await dismantleCrystalPillar(action, state(58), [-8, 56, 39], material), false);
 });
 
-test('clearing crystals keeps refuge water until the Enderman that hit has broken off', async () => {
+test('11wo6s: wait out the Enderman, then reclaim refuge water after drifting downstream', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const dog = { uuid: 'original', health: 12, pos: [0, 60, 8] };
   const crystal = { uuid: 'distant-crystal', pos: [24, 80, 0] };
@@ -876,10 +876,14 @@ test('clearing crystals keeps refuge water until the Enderman that hit has broke
   let selectedSlot = 0;
   let inWater = false;
   let step = 0;
+  const source = [-33, 58, 11];
+  let aimedAt;
+  let upstream = false;
   const action = async (name, args) => {
     switch (name) {
       case 'set_reflexes': return {};
       case 'get_entities':
+        assert.ok(args.type !== 'minecraft:end_crystal' || step < 6, 'refill before resuming crystal work');
         return { entities: ({
           'mushroom_yorkie:mushroom_yorkie': [dog], 'minecraft:end_crystal': [crystal],
         })[args.type] ?? [] };
@@ -889,7 +893,8 @@ test('clearing crystals keeps refuge water until the Enderman that hit has broke
         if (step === 2) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 17, food: 20, gameTime: 105, position: { x: 0.5, y: 60, z: 0.5 }, threats: [{ id: 12, type: 'minecraft:enderman', distance: 2 }] };
         if (step === 3) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true, health: 20, food: 20, gameTime: 106, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
         return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater, health: 20, food: 20,
-          gameTime: step === 4 ? 300 : step === 5 ? 400 : 490, position: { x: 0.5, y: 60, z: 0.5 },
+          gameTime: step === 4 ? 300 : step === 5 ? 400 : 490,
+          position: { x: -32.5, y: 58, z: upstream ? 8.3 : 6.73 },
           threats: [
             ...(step === 4 ? [{ id: 12, type: 'minecraft:enderman', distance: 4 }] : []),
             { id: 99, type: 'minecraft:enderman', distance: 3 },
@@ -897,7 +902,14 @@ test('clearing crystals keeps refuge water until the Enderman that hit has broke
       case 'get_blocks': return { cells: [{ x: 0, y: 61, z: 0, b: 'minecraft:water' }] };
       case 'get_inventory': return { selectedSlot, slots };
       case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
-      case 'look': return {};
+      case 'look': aimedAt = args.at; return {};
+      case 'scan_blocks':
+        assert.equal(args.waterSourcesOnly, true);
+        return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
+      case 'move':
+        assert.ok(args.forward && args.jump && Math.abs(args.yaw) < 1);
+        upstream = true;
+        return {};
       case 'use_item':
         if (!inWater) {
           inWater = true;
@@ -905,7 +917,12 @@ test('clearing crystals keeps refuge water until the Enderman that hit has broke
           return { success: true };
         }
         assert.equal(selectedSlot, 3);
-        assert.equal(step, 6, 'wait through the quiet period while ignoring the neutral Enderman');
+        if (!aimedAt) {
+          assert.equal(step, 6, 'wait through the quiet period while ignoring the neutral Enderman');
+          return { success: false };
+        }
+        assert.ok(upstream);
+        assert.deepEqual(aimedAt, source);
         throw reclaimed;
       default: assert.fail(`Unexpected action before reclaiming water: ${name}`);
     }
