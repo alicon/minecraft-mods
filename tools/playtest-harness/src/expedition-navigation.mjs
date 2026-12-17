@@ -371,6 +371,25 @@ export function adjacentCanopyExit(cells, [x, y, z], rejected) {
 // NjIPTc: a mangrove's exposed roots are part of the tree. Muddy roots are ground.
 export const canopyBlock = id => id === 'minecraft:mangrove_roots' || GIANT_MUSHROOM.test(id) || /_(?:leaves|log)$/.test(id ?? '');
 
+// krrCjK: an entire clump can decay together. Natural leaves need wood within six face-to-face steps.
+const WOOD = /_(?:log|wood)$/;
+function attachedLeaf(block, x, y, z) {
+  const seen = new Set([String([x, y, z])]);
+  const queue = [[x, y, z, 0]];
+  for (const [a, h, b, distance] of queue) {
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const next = [a + dx, h + dy, b + dz];
+      const id = block(...next);
+      if (WOOD.test(id)) return true;
+      if (distance < 5 && LEAVES.test(id) && !seen.has(String(next))) {
+        seen.add(String(next));
+        queue.push([...next, distance + 1]);
+      }
+    }
+  }
+  return false;
+}
+
 // gDp1bm, kzZJ0B: a leaf can decay under us if a cut removes its last connection to the tree.
 export function isolatesLeaf(cells, [x, y, z], [cx, cy, cz]) {
   if (!cells.some(cell => cell.x === x && cell.y === y && cell.z === z && LEAVES.test(cell.b))) return false;
@@ -1416,6 +1435,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty <= y - 2 && !gap(block(tx, y, tz)))
             || (ty === y - 3 && (!gap(block(tx, y - 1, tz))
               || knownAir && (!knownAir.has(String([tx, y, tz])) || !knownAir.has(String([tx, y - 1, tz])))))) continue;
+        // When harvesting timber, keep the stable log underfoot until we can trust the next branch.
+        if (LEAVES.test(support) && WOOD.test(block(x, y - 1, z)) && !attachedLeaf(block, tx, ty - 1, tz)) continue;
         if (checkDropExit && ty <= y - 2 && !hasDropExit(step)) continue;
         const covered = avoidOverheadCover && hasOverheadCover(tx, ty, tz);
         if (covered && !leavingCover) continue;

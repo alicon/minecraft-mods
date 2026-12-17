@@ -3559,6 +3559,29 @@ test('a stranded starter crosses surveyed canopy footing after dusk (IFxRfN)', a
   }), arrived);
 });
 
+test('krrCjK: stay on a log when the only way across a drop is a detached clump of leaves', async () => {
+  const { stepOffStarterCanopy } = await import('./expedition-home.mjs');
+  const start = [2, 87, -2];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 2.5, y: 87, z: -1.5 } };
+  const leaves = Array.from({ length: 6 }, (_, i) => cell(2 + i, 87, -1, 'jungle_leaves'));
+  const cells = [cell(2, 86, -2, 'jungle_log'), cell(2, 86, -1, 'vine'), ...leaves];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  const walk = () => stepOffStarterCanopy(action, player, [start], [2, 88, 1], new Set());
+  assert.equal(await walk(), false);
+  cells.push(cell(8, 88, -1, 'jungle_log'));
+  assert.equal(await walk(), false, 'a diagonal neighbor does not hold up the leaves');
+  cells.push(cell(8, 87, -1, 'jungle_log'));
+  assert.equal(await walk(), true);
+  assert.deepEqual(walks, [[2, 88, -1]]);
+});
+
 test('a starter stranded over a long drop walks onto a surveyed branch toward timber', async () => {
   const { stepOffStarterCanopy } = await import('./expedition-home.mjs');
   const here = [16, 76, 0];
