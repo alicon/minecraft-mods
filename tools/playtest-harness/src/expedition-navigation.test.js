@@ -13170,7 +13170,7 @@ for (const { trial, sheep, wool, landing, floor, start, settled } of [
 });
 
 test('3AuWV7: reach a wool drop by clearing only the low leaves over a dry path', async () => {
-  const { collectLivestockDrop } = await import('./expedition-home.mjs');
+  const { collectItemOnFoot } = await import('./expedition-home.mjs');
   const scenarios = [null, 'water', 'gravel', 'gap', 'miss', 'paired'].map(hazard => ({
     hazard, pos: [-676.49, 69, -488.87], cover: [cell(-678, 67, -489, 'short_grass')],
     steps: [[-679, 67, -487], [-679, 67, -488], [-679, 67, -489], [-678, 67, -489]],
@@ -13209,7 +13209,7 @@ test('3AuWV7: reach a wool drop by clearing only the low leaves over a dry path'
         default: assert.fail(name);
       }
     };
-    await collectLivestockDrop(action, wool, undefined, 65, { solo: hazard !== 'paired' });
+    await collectItemOnFoot(action, wool, undefined, 65, { solo: hazard !== 'paired' });
     assert.deepEqual(cuts, !hazard ? leaves : [], hazard);
     if (!hazard) assert.deepEqual(here, steps.at(-1));
   }
@@ -22339,6 +22339,36 @@ test('Mushroom on a mineshaft fence post right beside the owner counts as regrou
   assert.equal(reunited.uuid, dog.uuid);
 });
 
+test('wHXK4d: check the path to every loose log before crossing a canopy gap', async () => {
+  const { collectLooseLogs } = await import('./expedition-home.mjs');
+  const oak = { id: 476, pos: [-2.21, 84.43, -3.79], item: { id: 'minecraft:oak_log' } };
+  const jungle = { id: 408, pos: [0.13, 87, -4.72], item: { id: 'minecraft:jungle_log' } };
+  const cells = [cell(-2, 85, -2, 'oak_leaves'), cell(0, 86, -5, 'jungle_log'), cell(-2, 86, -4, 'oak_leaves')];
+  const calls = [];
+  let here = [-2, 86, -2];
+  let logs = [oak, jungle];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: logs };
+    if (name === 'get_blocks') return { cells: args.size[0] === 1
+      ? cells.filter(c => String([c.x, c.y, c.z]) === String(args.center)) : cells };
+    if (name === 'observe') return { inWorld: true, health: 20, onGround: true,
+      position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+    assert.equal(name, 'go_to');
+    assert.ok(args.pos, 'use a checked step, never chase the drop over a hole');
+    calls.push(args.pos);
+    here = args.pos;
+    if (here[2] === -5) logs = [];
+    return { arrived: true, position: here };
+  };
+  await collectLooseLogs(action);
+  assert.deepEqual(calls, [], 'both drops hang across open air');
+  logs = [jungle];
+  cells.splice(1, cells.length, ...[-3, -4, -5].map(z => cell(-2, 85, z)),
+    cell(-1, 85, -5), cell(0, 86, -5));
+  await collectLooseLogs(action);
+  assert.deepEqual(calls, [[-2, 86, -5]], 'step off the canopy toward a reachable log');
+});
+
 test('collectDroppedLog clears a feet-level leaf obstruction once and collects the log (#508)', async () => {
   const { collectDroppedLog } = await import('./expedition-home.mjs');
   const log = { id: 810, pos: [2.5, 64, 0.5], item: { id: 'minecraft:oak_log' } };
@@ -23029,7 +23059,8 @@ test('the scout steps back before breaking the edge and checks both landings sep
   const player = { inWorld: true, health: 20, onGround: true, position: { x: 0.5, y: 73, z: 0.5 } };
   const action = async (name, args) => {
     if (name === 'observe') return player;
-    if (name === 'get_blocks') return { cells };
+    if (name === 'get_blocks') return { cells: args.size[0] === 1
+      ? cells.filter(c => String([c.x, c.y, c.z]) === String(args.center)) : cells };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'get_inventory') return { slots: [] };
     if (name === 'go_to') {
@@ -23210,7 +23241,8 @@ test('NGKY9G: leave the line between pursuers and another bear across open ice',
   const action = async (name, args) => {
     if (name === 'get_entities') return { entities };
     if (name === 'set_reflexes') return {};
-    if (name === 'get_blocks') return { cells };
+    if (name === 'get_blocks') return { cells: args.size[0] === 1
+      ? cells.filter(c => String([c.x, c.y, c.z]) === String(args.center)) : cells };
     if (name === 'observe') return player;
     if (name === 'look') return {};
     assert.equal(name, 'go_to');
@@ -24100,7 +24132,8 @@ test('ysgm6J: step onto the camp table on the way to bed when the jump is clear'
     const steps = [];
     const action = async (name, args) => {
       if (name === 'observe') return { inWorld: true, onGround: true, position: { x: -8.675, y: 71, z: -23.497 } };
-      if (name === 'get_blocks') return { cells };
+      if (name === 'get_blocks') return { cells: args.size[0] === 1
+      ? cells.filter(c => String([c.x, c.y, c.z]) === String(args.center)) : cells };
       if (name === 'get_inventory') return { slots: [] };
       if (name === 'break_block') return broken.push(args.pos);
       if (name === 'go_to') { steps.push(args.pos); return { arrived: true }; }
