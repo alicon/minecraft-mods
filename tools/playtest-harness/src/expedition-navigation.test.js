@@ -23748,3 +23748,31 @@ test('a quarry stair can cut through a dirt path onto solid ground (Y33Oac)', as
   assert.deepEqual(step(bank), { landing: [183, 69, 418], clear: [[183, 70, 418], [183, 69, 418]] });
   assert.equal(step(bank.slice(0, 2)), null);
 });
+
+test('Fy3XZN: take exposed stone on a quiet wool scout only until the kit is covered', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:wooden_pickaxe', count: 1, damage: 1, maxDamage: 59 };
+  const face = [209, 65, 247];
+  for (const [prepareStoneKit, count, expected] of [[true, 0, [face]], [true, 11, []], [false, 0, []]]) {
+    const cuts = [];
+    let walked = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { mainHand: pick, slots: [pick,
+          { id: 'minecraft:cobblestone', count: count + cuts.length },
+          { id: 'minecraft:white_wool', count: walked ? 3 : 2 }] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 16, timeOfDay: 6117,
+          dimension: 'minecraft:overworld', position: { x: 210.69, y: 64, z: 247.46 },
+          crosshair: cuts.length ? { type: 'miss' } : { type: 'block', pos: face, block: 'minecraft:stone' } };
+        case 'get_entities': return { entities: [] };
+        case 'get_blocks': return { cells: [cell(...face, 'stone'), ...[247, 248, 249].map(z => cell(210, 63, z))] };
+        case 'look': return {};
+        case 'break_block': cuts.push(args.pos); return { broken: true };
+        case 'go_to': walked = true; return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    await gatherWool(action, async () => false, undefined, undefined, undefined, [], { prepareStoneKit });
+    assert.deepEqual(cuts, expected);
+  }
+});
