@@ -371,7 +371,7 @@ export async function cameAlong(action, uuid, {
 // Seated Mushroom gets one empty-hand press to stand back up (the kid's "come on, boy").
 async function release(action, uuid, press) {
   const dog = await findMushroom(action, uuid, 12);
-  if (dog?.sitting) await press();
+  return dog && (!dog.sitting || press());
 }
 
 export function playLikeNoelle(action, uuid, start, profile, helpers) {
@@ -475,12 +475,14 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       throw new Error('Mushroom did not take the follow cue');
     }
   } else if (profile === 'feed-spam') {
-    // Treats, pats, more treats. A full dog should politely refuse, never break.
-    for (let round = 0; round < 3; round++) {
-      await feed();
-      await pet();
+    // Walking together cannot prove that the food or the empty-hand cues reached Mushroom.
+    for (let round = 1; round <= 3; round++) {
+      if (!await feed()) throw new Error(`Mushroom missed his meal in round ${round}`);
+      const cue = { inPlace: true, confirmSitChange: true };
+      if (!await pet(cue)) throw new Error(`Mushroom missed his pat in round ${round}`);
       await wait(400);
-      await release(action, uuid, pet);
+      if (!await release(action, uuid, () => pet(cue))) throw new Error(`Mushroom did not follow in round ${round}`);
+      action.reportObjectiveProgress?.(profile, round);
     }
     log('Fed and petted Mushroom three times in a row');
   } else if (profile === 'pond-swim') {

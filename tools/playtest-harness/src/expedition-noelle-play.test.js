@@ -359,6 +359,35 @@ test('0igC8q: closing the gap after a missed stay cue lets Noelle retry it once'
   assert.equal(cueCount, 1);
 });
 
+test('Noelle counts only confirmed meals and pats before running off together', async () => {
+  const { playLikeNoelle } = await load();
+  for (const missed of ['feed', 'pet', 'follow', undefined]) {
+    const { state, action, helpers } = world();
+    const progress = [];
+    action.reportObjectiveProgress = (activity, finished) => progress.push([activity, finished]);
+    const { pet, feed } = helpers;
+    helpers.feed = async () => !(missed === 'feed' && state.feeds === 1) && feed();
+    helpers.pet = async options => {
+      assert.equal(options.confirmSitChange, true);
+      const cue = state.sitting ? 'follow' : 'pet';
+      if (state.feeds === 2 && missed === cue) return false;
+      return pet(options);
+    };
+    const play = playLikeNoelle(action, UUID, [0, 64, 0], 'feed-spam', helpers);
+    if (missed) {
+      await assert.rejects(play, /round 2/);
+      assert.deepEqual(progress, [['feed-spam', 1]]);
+      assert.equal(state.walks.length, 0);
+    } else {
+      assert.equal(await play, true);
+      assert.equal(state.feeds, 3);
+      assert.equal(state.pets, 6);
+      assert.deepEqual(progress, [1, 2, 3].map(count => ['feed-spam', count]));
+      assert.equal(state.sitting, false);
+    }
+  }
+});
+
 test('a Mushroom who does not follow fails the run', async () => {
   const { playLikeNoelle } = await load();
   const { action, helpers } = world({ follows: false });
