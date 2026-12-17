@@ -119,6 +119,27 @@ class StandingBacklogTests(unittest.TestCase):
                 self.assertEqual(environment['MUSHROOM_EXPEDITION_LIVE_VIEW'], '1')
                 self.assertEqual(backlog.definitions['S1']['environment'], source)
 
+    def test_long_scout_recordings_share_the_collection_disk_on_both_hosts(self):
+        revision = 'a' * 40
+        backlog = Backlog.__new__(Backlog)
+        backlog.qa = Path('qa')
+        backlog.creative = CreativeRotation(backlog.qa, {'revision': revision, 'seed': 14721})
+        backlog.native_revisions = {revision: revision}
+        for host in ('mac', 'linux'):
+            for room, scenario, expected in (
+                (False, 'creative-archipelago-equipped', '12'),
+                (True, 'creative-archipelago-equipped', None),
+                (False, 'noelle-sheep-chase', None),
+                (False, 'creative-cave-expedition', None),
+            ):
+                with self.subTest(host=host, room=room, scenario=scenario):
+                    trial = backlog.creative_trial(scenario, kit_cycle=0)
+                    with patch('standing.volume_has_room', return_value=room):
+                        env = backlog.definition(trial, host)['environment']
+                    self.assertEqual(env.get('MUSHROOM_DEEP_DIVE_PERIOD'), expected)
+                    self.assertEqual(env['MUSHROOM_EXPEDITION_LIVE_VIEW'], '1')
+                    self.assertEqual(env['MUSHROOM_EXPEDITION_HUD_DEBUG'], '1')
+
     def test_linux_background_survival_keeps_a_sampled_film(self):
         revision = 'a' * 40
         backlog = Backlog.__new__(Backlog)
