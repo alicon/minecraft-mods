@@ -294,9 +294,14 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
     for (const stance of [...spots.values()].slice(0, stanceTries)) {
       const legs = walkLegs(view.cells, origin, stance);
-      if (!legs || !walkLegs(view.cells, stance, origin)) continue;
+      // OYWnRC: a blocked step rules out walks through it, not the whole quarry.
+      if (!legs || legs.some(leg => tried.has(`blocked:${leg}`)) || !walkLegs(view.cells, stance, origin)) continue;
       for (const leg of legs) {
-        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) return { job, mined: 0 };
+        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) {
+          tried.add(`blocked:${leg}`);
+          tried.delete(tag);
+          return { job, mined: 0 };
+        }
       }
       await hold(action, pickaxe);
       // Follow the vein while it keeps showing. The bed's footing stays put.
