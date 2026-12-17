@@ -479,15 +479,21 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // OL9mIK: finish stepping down before aiming at the trunk from the new footing.
     if (arrived && safeIdleWork(await observeAfterLanding(action))) {
       const columns = new Map();
-      for (const target of targets) {
-        const tile = [target.x, target.y, target.z];
-        const aimed = await aimAtLog(tile);
+      const cuts = targets.map(({ x, y, z }) => [x, y, z]);
+      while (cuts.length) {
+        const aimed = await aimAtLog(cuts[0]);
         if (!safeIdleWork(aimed) || aimed.gameTime + logTicks >= due) break;
-        if (String(aimed.crosshair?.pos) !== String(tile)) continue;
+        // dwgoAb: if another planned log hides this one, cut it first and look again.
+        const hit = cuts.findIndex(tile => String(tile) === String(aimed.crosshair?.pos));
+        if (hit < 0 || (aimed.crosshair.block && aimed.crosshair.block !== b)) {
+          cuts.shift();
+          continue;
+        }
+        const [tile] = cuts.splice(hit, 1);
         tried.add(String(tile));
         if (!(await action('break_block', { pos: tile, maxTicks: logTicks }))?.broken) continue;
         logs++;
-        columns.set(String([target.x, target.z]), [target.x, foot, target.z]);
+        columns.set(String([tile[0], tile[2]]), [tile[0], foot, tile[2]]);
       }
       // Step under each cut to sweep up what fell there.
       for (const under of columns.values()) {

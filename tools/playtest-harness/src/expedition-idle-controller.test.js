@@ -1841,7 +1841,12 @@ test('UQ2bi8: with minutes to kill, walk down the slope to the oak 32 blocks fro
     if (name === 'get_entities') return { entities: [] };
     if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stick', count: 1 }] };
     if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
-    if (name === 'look') return void (aimed = args.at);
+    if (name === 'look') {
+      // dwgoAb: at arm's length the next log hides the foot of the trunk.
+      const middle = [46, 71, 122];
+      aimed = String(args.at) === '46,70,122' && !broken.has(String(middle)) ? middle : args.at;
+      return;
+    }
     if (name === 'go_to') {
       const [x, y, z] = args.pos;
       player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
@@ -1854,6 +1859,7 @@ test('UQ2bi8: with minutes to kill, walk down the slope to the oak 32 blocks fro
   const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [44.5, 72, 154.5],
     due: 12_542, tried: new Set(['look', 'sapling']), leash: 4 });
   assert.equal(job?.job, 'gather-wood');
+  assert.ok(broken.has('46,70,122'), 'take the stump after clearing the log in front');
   assert.ok(job.logs >= 4, `felled ${job.logs}`);
   assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [43, 156], 'back at camp');
 });
