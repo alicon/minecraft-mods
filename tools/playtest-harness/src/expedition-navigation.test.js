@@ -3923,6 +3923,31 @@ test('the wool scout switches flocks after an unsuccessful hunt below a ledge', 
   assert.equal(await gatherWool(action, () => assert.fail('The player is on dry ground')), 'white');
 });
 
+test('ofhhdz: scout new ground after failing to descend to the only visible sheep', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 10, type: 'minecraft:sheep', pos: [145.54, 64, -377.26], distance: 5.33, color: 'white' };
+  let hunted = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18,
+        position: { x: 141.38, y: 67, z: -375.52 } };
+      case 'get_entities':
+        if (args.type === 'minecraft:sheep') hunted = true;
+        return { entities: args.type?.endsWith('sheep') ? [sheep] : [] };
+      case 'get_blocks': return { cells: [cell(141, 66, -376)] };
+      case 'look': return {};
+      default: assert.fail(name);
+    }
+  };
+  const decision = new Error('first scouting decision');
+  await assert.rejects(gatherWool(action, () => assert.fail('dry ground'), undefined, undefined, message => {
+    assert.ok(hunted);
+    assert.match(message, /Looking for another flock/);
+    throw decision;
+  }), decision);
+});
+
 test('an empty early-game food reserve can reroute the search toward a distant pig', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 20, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };
