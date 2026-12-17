@@ -2,7 +2,7 @@ import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { aimAtEntity, companionRecallFood, eatExpeditionMeal, ensurePlanks, feedFieldCompanion, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
-  possibleCompanionObstruction, regroupExpeditionCompanion, retreatFromNearbyMob, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
+  possibleCompanionObstruction, regroupExpeditionCompanion, retreatFromNearbyMob, routeFeet, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
@@ -549,7 +549,8 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     if (!safeFooting(player) || !dog) return false;
   }
   if (!supportedDog(dog.pos) || dog.distance > 3.6) return false;
-  const here = feet(player);
+  // DOri1U: a village path is just below the route's tile, both here and at the recall stance.
+  const here = routeFeet(player, area);
   const walkingArea = ([x, y, z]) => {
     // A standing player's route must not push a seated dog across a block edge.
     const occupied = new Map();
@@ -608,7 +609,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         current = await action('observe');
       }
       if (!canWalk(current)) return false;
-      const at = feet(current);
+      const at = routeFeet(current, area);
       // WbUI4S: as soon as the dog is in reach on the walk back, release him before danger closes in.
       if (String(at) === String(target) || await canStop?.(current)) return true;
       if (attempt === 4) return false;
