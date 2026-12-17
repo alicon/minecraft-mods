@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
-import { breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
+import { ARCHER, breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
   settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
@@ -260,6 +260,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   let blocked = 0;
   let regroupChecks = 0;
   let lastDogPosition;
+  const shotAt = new Map();
   for (let attempt = 0; attempt < 120; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 10 && !player.onFire, 'Fortress scouting became unsafe');
@@ -285,7 +286,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       continue;
     }
     regroupChecks = 0;
-    const stock = await action('get_inventory');
+    let stock = await action('get_inventory');
     if (dog.health <= 9 && player.gameTime >= nextMeal && dogMealCount(stock)) {
       await feedAdoptedDog(action, uuid, here, 10);
       nextMeal = player.gameTime + 180;
@@ -293,6 +294,18 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     }
     const meal = FOOD.find(item => hasItem(stock, item));
     if (meal && player.food < 18 && player.health < 16 && await eatExpeditionMeal(action, player, meal)) continue;
+    // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
+    const shooter = player.threats?.find(t => t.lineOfSight && Number.isInteger(t.id)
+      && (ARCHER.test(t.type) || t.type === BLAZE || t.type === 'minecraft:ghast'));
+    if (shooter && player.threats.every(t => t.distance > 3) && hasItem(stock, BOW) && hasItem(stock, ARROW)
+        && (!shotAt.has(shooter.id) || shooter.health < shotAt.get(shooter.id))) {
+      const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
+      if (shot?.completed) {
+        shotAt.set(shooter.id, shooter.health);
+        continue;
+      }
+      stock = await action('get_inventory');
+    }
     // JUibPu: after feeding Mushroom, put the sword back in hand before scouting onward.
     await readySword(action, stock);
     const fortress = await observedFortress(action, here);
