@@ -111,6 +111,31 @@ final class ExpeditionCampScenarios {
 				});
 	}
 
+	static void rejoinsOwnerInReach(GameTestHelper helper) {
+		buildHostileArena(helper);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		// hIlYxd: the owner fed Mushroom from 2.29 blocks away after the threat passed.
+		owner.setPos(helper.absoluteVec(new Vec3(5.21, 1, 4.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 7, 1, 4);
+		dog.claimFor(owner);
+		dog.expeditionCamp.setHolding(true);
+		helper.setBlock(6, 1, 4, Blocks.STONE);
+		helper.setBlock(6, 2, 4, Blocks.STONE);
+		helper.startSequence()
+				.thenExecuteAfter(10, () -> {
+					helper.assertTrue(dog.isHoldingExpeditionShelter(), "Mushroom left cover through a wall");
+					helper.setBlock(6, 1, 4, Blocks.AIR);
+					helper.setBlock(6, 2, 4, Blocks.AIR);
+				})
+				.thenExecuteAfter(10, () -> {
+					helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner) && !dog.isOrderedToSit()
+							&& !dog.isHoldingExpeditionShelter(), "Mushroom kept waiting with his owner in reach");
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+				})
+				.thenSucceed();
+	}
+
 	static void retreatsFromHostileWithoutMat(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
 		buildHostileArena(helper);
 		var level = helper.getLevel();

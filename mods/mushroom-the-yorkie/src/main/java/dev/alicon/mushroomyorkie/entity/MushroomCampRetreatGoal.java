@@ -73,20 +73,28 @@ final class MushroomCampRetreatGoal extends Goal {
 		}
 		var attacker = this.hostileAttacker(level);
 		boolean attackerNearby = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_CLEARANCE_SQR;
-		boolean woundedThreat = MushroomYorkieStateQueries.badlyHurt(this.dog) && attacker != null
-				&& this.dog.distanceToSqr(attacker) <= VISIBLE_THREAT_RANGE_SQR;
+		boolean attackerInRange = attacker != null && this.dog.distanceToSqr(attacker) <= VISIBLE_THREAT_RANGE_SQR;
+		boolean woundedThreat = MushroomYorkieStateQueries.badlyHurt(this.dog) && attackerInRange;
 		boolean danger = unsafeGround || (this.dog.hurtTime > 0 && (camp.anchor() != null || attackerNearby))
 				|| woundedThreat || this.creeperInWarningRange(attacker);
 		if (!camp.holding()) {
 			return danger;
 		}
 		BlockPos mat = markedMat(level, this.dog);
-		if (!danger && !attackerNearby && this.dog.getOwner() instanceof Player owner && owner.isAlive() && this.dog.distanceToSqr(owner) <= 4
+		if (!danger && !attackerInRange && this.dog.getOwner() instanceof Player owner && owner.isAlive()
+				&& this.withinReachOf(owner)
 				&& (mat == null || this.at(level, mat))) {
 			camp.setHolding(false);
 			return false;
 		}
 		return true;
+	}
+
+	private boolean withinReachOf(Player owner) {
+		double reach = owner.entityInteractionRange();
+		return owner.level() == this.dog.level()
+				&& this.dog.getBoundingBox().distanceToSqr(owner.getEyePosition()) <= reach * reach
+				&& owner.hasLineOfSight(this.dog);
 	}
 
 	@Override

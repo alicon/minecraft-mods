@@ -34,4 +34,10 @@ public final class FetchTerrainGameTests {
 	public void expeditionLandsClearOfLava(GameTestHelper helper) {
 		ExpeditionFootingScenarios.landsClearOfLava(helper);
 	}
+
+	/** A safe shelter releases the dog when his owner reaches him. */
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 60)
+	public void expeditionRejoinsOwnerInReach(GameTestHelper helper) {
+		ExpeditionCampScenarios.rejoinsOwnerInReach(helper);
+	}
 }
