@@ -5568,6 +5568,16 @@ export async function adoptAtNight(action, camp, craft,
         continue;
       }
     }
+    // kOI9D6, 9Ls1tv, lGvuCu: pack carried wood at the bed even when going outside is unsafe.
+    if (craft && !fallen && inReach && !bedtime && !idleJobs.has('quarry-kit')
+        && player.dimension === 'minecraft:overworld' && player.timeOfDay < FIELD_CAMP_WORK_END
+        && safeCompanionWait(player, { inPlace: true }) && !player.threats?.some(threat => threat.distance <= 8)) {
+      idleJobs.add('quarry-kit');
+      const stock = await action('get_inventory');
+      // qY1OyJ: a stone pick can also wear out away from the camp workbench.
+      if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && quarryCraftingSupplies(stock).planksNeeded
+          && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) continue;
+    }
     if (canUseBed) {
       // Return to the placed bed while the route is still dry and light (xnuGEQ).
       if (!door && !nearBed) {
@@ -5640,13 +5650,9 @@ export async function adoptAtNight(action, camp, craft,
             console.warn('Skipped a camp torch:', error.message);
           }
         }
-        // 9Ls1tv, lGvuCu: pack tomorrow's kit from carried wood even when gathering is off.
-        if (craft && !fallen && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('quarry-kit')) {
-          idleJobs.add('quarry-kit');
+        if (craft && !fallen && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('sword-upgrade')) {
+          idleJobs.add('sword-upgrade');
           const stock = await action('get_inventory');
-          // qY1OyJ: a stone pick can also wear out away from the camp workbench.
-          if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE)) && quarryCraftingSupplies(stock).planksNeeded
-              && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) continue;
           // 0sUYdf: once the stone kit is complete, upgrade a wooden sword with spare stone at a reachable table.
           if (count(stock, STONE_PICKAXE) && count(stock, FURNACE) && count(stock, 'minecraft:wooden_sword')
               && !durableExpeditionSword(stock) && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick')
@@ -5691,6 +5697,7 @@ export async function adoptAtNight(action, camp, craft,
     // TfWiGt, EMp7fp: new supplies can make both the field kit and camp lighting affordable.
     if ((job?.job === 'gather-wood' && job.broken) || job?.gathered > 0 || job?.mined > 0) {
       idleJobs.delete('quarry-kit');
+      idleJobs.delete('sword-upgrade');
       idleJobs.delete('camp-light');
     }
     if (job) continue;
