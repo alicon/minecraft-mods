@@ -17142,6 +17142,39 @@ test('Gn5SBC: open a blocked stair before placing its support and trying to walk
   }
 });
 
+test('VIi7Ar: extend the floor across an open gap before climbing back to bed', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const goal = [25.5, 70, -69.5];
+  const cells = [cell(25, 65, -60, 'cobblestone'), cell(25, 64, -61, 'coal_ore'),
+    cell(25, 65, -62, 'stone'), cell(25, 67, -62, 'dirt')];
+  const stock = { id: 'minecraft:cobblestone', slot: 0, count: 63 };
+  const placed = [], steps = [];
+  let position = { x: 25.51, y: 66, z: -59.43 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [], position };
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [stock] };
+      case 'select_slot': return { mainHand: stock };
+      case 'place_block':
+        placed.push(args.pos);
+        cells.push(cell(...args.pos, 'cobblestone'));
+        return { placed: true };
+      case 'break_block': return { broken: true };
+      case 'go_to': {
+        steps.push(args.pos);
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await tunnelTowardCompanion(action, async () => ({ pos: goal, distance: 10 }), 2);
+  assert.deepEqual(placed, [[25, 65, -61], [25, 66, -62]]);
+  assert.deepEqual(steps, [[25, 66, -61], [25, 67, -62]]);
+});
+
 test('TQrMzh: cross the existing bridge, extend it over air, then descend onto solid stairs', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   const goal = [823, -1, 1297];

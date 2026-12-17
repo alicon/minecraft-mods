@@ -8573,8 +8573,11 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     if (!volume?.cells || volume.stats?.unloadedChunks) return null;
     const footing = () => volume.cells.find(cell => cell.x === next[0] && cell.y === next[1] - 1 && cell.z === next[2])?.b;
     const missingStep = climb < 0 && !hasStrongholdSupport(footing());
+    // VIi7Ar: a stair needs a face to build against. Bridge level until there is one.
+    const floatingStep = climb > 0 && gap(footing()) && !volume.cells.some(({ x, y, z, b }) =>
+      Math.abs(x - next[0]) + Math.abs(y - (next[1] - 1)) + Math.abs(z - next[2]) === 1 && !gap(b));
     // TQrMzh: stay level across a gap. Digging downhill here would remove the bridge itself.
-    if (missingStep && lean.some(Boolean)) {
+    if ((missingStep || floatingStep) && lean.some(Boolean)) {
       climb = 0;
       next[1] = here[1];
     }
