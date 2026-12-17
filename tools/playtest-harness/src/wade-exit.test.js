@@ -105,3 +105,32 @@ test('KWWxP5: cross a short channel before walking back along the approach', asy
     new Set(), undefined, undefined, 90, { preferPasture: true, rejectedClimbs: new Set() });
   assert.equal(strokes, 6);
 });
+
+test('AA40uI: cross toward the flock before walking back up the same bank', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = [];
+  const block = (x, y, z, b) => cells.push({ x, y, z, b: 'minecraft:' + b });
+  block(-103, 63, 106, 'grass_block');
+  block(-104, 62, 106, 'grass_block');
+  for (let x = -112; x <= -104; x++) {
+    for (let z = 107; z <= 115; z++) block(x, 62, z, x === -112 && z === 115 ? 'grass_block' : 'water');
+  }
+  block(-112, 63, 116, 'grass_block');
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20, food: 20, air: 300,
+    timeOfDay: 5800, position: { x: -103.74, y: 63, z: 106.52 } };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'move' || name === 'go_to') {
+      moves.push(name);
+      player.position = { x: -111.5, y: 63, z: 115.5 };
+      return { arrived: true };
+    }
+    return {};
+  };
+  await stepOut(action, player, [[-103, 64, 106], [-104, 63, 106]], [-124.82, 105, 141.18],
+    'elevation', new Set(), undefined, undefined, 90, { rejectedClimbs: new Set(), maxDrop: 3, checkDropExit: true });
+  assert.deepEqual(moves, ['move']);
+});

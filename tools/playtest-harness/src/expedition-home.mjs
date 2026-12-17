@@ -1429,6 +1429,17 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
   const previous = avoidReversal ?? visited.at(-2);
   const turnsBack = pos && previous && dryStepKey(center, pos) === dryStepKey(center, previous);
+  // AA40uI: before doubling back on a pursuit, swim to a surveyed bank closer to the goal.
+  if (turnsBack && destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
+      && player.onGround && !player.inWater && player.air >= 270 && player.health >= 12 && player.food > 6
+      && !isBedtime(player) && !scoutBears.length && !player.threats?.some(t => t.distance <= 12)
+      && !volume.stats?.unloadedChunks) {
+    const distance = tile => Math.hypot(...tile.map((value, axis) => value - destination[axis]));
+    const acceptBank = tile => distance(tile) < distance(center) && !visited.some(step => String(step) === String(tile));
+    if (waterExitWaypoint(volume.cells, center, y + 6, { fromShore: true, toward: destination, acceptBank })?.waypoint) {
+      return swimToDryGround(action, player, true, destination, { acceptBank });
+    }
+  }
   const retracing = turnsBack && pos[1] <= y;
   // HhWhXC: When scouting freely, take a dry shelter exit before retracing the hall.
   if (retracing && !destination && !exactTargets && !avoid && !stayNear && !requireStoneFace
