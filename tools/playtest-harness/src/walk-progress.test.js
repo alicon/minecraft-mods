@@ -885,3 +885,39 @@ test('YKQXdg checks the wall ahead before walking one block back down a blind tu
   await assert.rejects(stepOut(action, player, [[-1207, 38, 1419], here], goal, 'stronghold',
     new Set(), undefined, undefined, 45, { volume: { cells }, guardProgress: true, finalGoal: [goal] }), aimed);
 });
+
+test('5MLs2g: back away along dry ground once to let Mushroom clear the bridge edge', async () => {
+  const { recoverWalkRoute } = await import('./expedition-home.mjs');
+  const cells = [436, 437, 438].map(z => ({ x: -1496, y: 10, z, b: 'minecraft:stone_bricks' }));
+  const dog = { pos: [-1495.37, 11, 436.01], sitting: false, sleeping: false };
+  const stack = { id: 'minecraft:cobblestone', count: 3, slot: 6 };
+  const start = { x: -1495.58, y: 11, z: 436.62 };
+  let position = start;
+  const walks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [stack] };
+      case 'get_entities': return { entities: [dog] };
+      case 'go_to':
+        walks.push(args.pos);
+        position = { x: -1495.5, y: 11, z: 438.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const rejected = new Set();
+  const tryEdge = () => recoverWalkRoute(action, [[-1496, 10, 429]], [], rejected, 'stronghold');
+  cells.push({ x: -1495, y: 11, z: 438, b: 'minecraft:lava' });
+  assert.equal(await tryEdge(), false, 'do not back up against lava');
+  cells.pop();
+  dog.sitting = true;
+  assert.equal(await tryEdge(), false, 'a seated dog will not follow');
+  dog.sitting = false;
+  assert.equal(await tryEdge(), true);
+  position = start;
+  assert.equal(await tryEdge(), false, 'do not pace when the dog stays at the edge');
+  assert.deepEqual(walks, [[-1496, 11, 438]]);
+  assert.ok(!rejected.has('support:-1496,10,435'), 'keep the opening available for the next approach');
+});
