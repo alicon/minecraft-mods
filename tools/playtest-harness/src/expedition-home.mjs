@@ -2988,7 +2988,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const nearVillage = (sighting?.village || sighting?.bed)
       && Math.hypot(...feet(player).map((value, i) => value - sighting.pos[i])) <= 16;
     if (craft && !shelter && (nearVillage || round % 8 === 0)) {
-      if (nearVillage) sighting = undefined;
+      if (nearVillage) {
+        if (sighting.village) checkedVillages.push({ pos: sighting.pos });
+        sighting = undefined;
+      }
       // HirNWY: a sheltered bed in sight stays the destination, even before a dry walk reaches its door.
       shelter = await findShelteredBed(action, player, blockedShelters, { allowOpen: true,
         onSighted: ({ entrance }) => {
@@ -3294,15 +3297,16 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
       if (!target && !lastRetreat) sighting = bedGoal;
     }
-    // kaPVbP: a villager is a clue to nearby beds. Check that neighborhood once
-    // using the same dry approach and progress limit as a lost flock.
+    // kaPVbP, x8urJE: a blocked approach rules out only that starting area.
+    // Once close enough to check for beds, retire the whole neighborhood.
     if (craft && !target && !lastRetreat && !(sighting?.expires >= round)) {
       const villagers = await action('get_entities', { type: 'minecraft:villager', radius: 96, max: 16 });
       const village = villagers?.entities?.find(({ type, distance, pos }) =>
         type === 'minecraft:villager' && distance > 16
-        && !checkedVillages.some(([x, , z]) => Math.hypot(x - pos[0], z - pos[2]) <= 32));
+        && !checkedVillages.some(({ pos: [x, , z], from }) => Math.hypot(x - pos[0], z - pos[2]) <= 32
+          && (!from || Math.hypot(tile[0] - from[0], tile[2] - from[2]) < SHELTER_SCOUT_RADIUS)));
       if (village) {
-        checkedVillages.push(village.pos);
+        checkedVillages.push({ pos: village.pos, from: tile });
         sighting = { village: true, pos: village.pos, best: village.distance, expires: round + SCOUT_SIGHTING_ROUNDS };
       }
     }
