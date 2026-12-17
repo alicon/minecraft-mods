@@ -5,7 +5,7 @@
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { safeInteractionFooting, showCompanionRecallFood } from './expedition-gear.mjs';
-import { companionWaterAtFeet, isDistantDaylightSpider, settleOnDryStep } from './expedition-home.mjs';
+import { ARCHER, companionWaterAtFeet, isDistantDaylightSpider, settleOnDryStep } from './expedition-home.mjs';
 import { headingError, headingTo } from './expedition-agility.mjs';
 import { clearWalkingLine, dryWaypoint, hasDrySupport, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
@@ -49,8 +49,27 @@ async function waitForPlayToResume(action, wait, ready) {
   return false;
 }
 
+const visiblePlayThreats = player => player.threats?.filter(t => t.lineOfSight && t.distance <= PLAY_THREAT_RANGE);
+
+// g3SaAD: stopping in the water gives an archer a second shot. Keep swimming only away from danger.
+async function swimmingAway(action, [tx, , tz]) {
+  const player = await action('observe');
+  if (!player?.inWorld || player.dead || !player.inWater || player.onFire) return false;
+  const visible = visiblePlayThreats(player);
+  if (!visible?.some(t => ARCHER.test(t.type))) return false;
+  const nearby = await action('get_entities', { radius: 24, max: 128 });
+  const { x, z } = player.position;
+  return visible.every(threat => {
+    const pos = nearby?.entities?.find(e => e.id === threat.id)?.pos;
+    return pos && (tx + 0.5 - x) * (x - pos[0]) + (tz + 0.5 - z) * (z - pos[2]) > 0;
+  });
+}
+
 async function moveForPlay(action, waypoint, wait) {
   let result = await action('go_to', waypoint);
+  if (!result?.arrived && result?.reason?.startsWith('interrupted: took damage') && await swimmingAway(action, waypoint.pos)) {
+    result = await action('go_to', waypoint);
+  }
   const interruptedBy = () => !result?.arrived
     && result?.reason?.match(/^interrupted: (?:committed to|defending against) (\S+)$/)?.[1];
   // Me3EDC: defense can resume mid-crossing. Keep the waypoint and share one recovery window.
@@ -133,7 +152,7 @@ function includeFallingWater(cells, bottom) {
 // An optional outing should turn back while the way home is clear (VKzIBm).
 async function dangerAhead(action, next) {
   const player = await action('observe');
-  const visible = player.threats?.filter(t => t.lineOfSight && t.distance <= PLAY_THREAT_RANGE);
+  const visible = visiblePlayThreats(player);
   if (!visible?.length) return false;
   const { entities } = await action('get_entities', { radius: 24, max: 128 });
   const nearby = entities.filter(entity => entity.pos && visible.some(t => t.id === entity.id));
