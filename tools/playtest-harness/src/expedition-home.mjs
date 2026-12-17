@@ -3545,10 +3545,12 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     return true;
   };
   if (!spots.length && bed && required && safeCompanionWait(player)) await relocate(3, 4, false);
-  const click = async (name, args) => {
-    const result = await action(name, args);
-    if (table && await clearBlockingPlant(action, result, args.pos, view, feet(player)[1])) {
-      return action(name, args);
+  const click = async (name, args, options) => {
+    const result = await action(name, args, options);
+    // WzSNzE: clear vegetation blocking the click once, keeping both bed supports intact.
+    const minY = bed ? Math.max(feet(player)[1], args.pos[1] + 1) : feet(player)[1];
+    if ((table || bed) && await clearBlockingPlant(action, result, args.pos, view, minY)) {
+      return action(name, args, options);
     }
     return result;
   };
@@ -3559,7 +3561,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       const support = [pos[0], pos[1] - 1, pos[2]];
       await action('look', { at: support });
       await setTimeout(175);
-      await action('interact_block', { pos: support, face: 'up' }, { allowPillar: false });
+      await click('interact_block', { pos: support, face: 'up' }, { allowPillar: false });
     } else {
       const result = await click('place_block', { pos });
       const wallTorch = item === 'minecraft:torch' && result?.blockAtPos === 'minecraft:wall_torch';
