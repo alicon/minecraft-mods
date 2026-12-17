@@ -4956,6 +4956,41 @@ test('YGXUiM: short steps toward a visible sheep outlast a fixed finish window, 
   }
 });
 
+test('L5uE6C: count a settled three-block descent toward a sheep on the last search step', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 3973, type: 'minecraft:sheep', pos: [-549.8, 73, 555.19], distance: 51.11 };
+  const cells = [
+    [71, 70, 70, 70, 70, 69, 69, 69, 68],
+    [71, 71, 70, 70, 70, 69, 69, 69, 69],
+    [71, 72, 70, 70, 70, 70, 70, 69, 69],
+    [72, 71, 71, 70, 70, 70, 70, 70, 69],
+    [72, 71, 71, 70, 70, 70, 70, 70, 70],
+  ].flatMap((row, dx) => row.map((y, dz) => cell(-540 + dx, y, 604 - dz, 'sand')));
+  let rounds = 0;
+  let landed = false;
+  let position = { x: -536.5, y: 73, z: 604.42 };
+  const resumed = new Error('Resumed search from lower ground');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 9, position };
+      case 'get_entities':
+        if (landed) throw resumed;
+        return { entities: args.type === 'sheep' ? [sheep] : [] };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        assert.deepEqual(args.pos, [-537, 70, 596]);
+        landed = true;
+        position = { x: -536.5, y: 70, z: 596.3 };
+        return { arrived: true, position: [-536.5, 71, 596.64], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, [],
+    { tendSupplies: async () => ++rounds < 400 }), resumed);
+  assert.equal(rounds, 401);
+});
+
 test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   for (const [dx, dz] of [[0, 1], [1, 0], [0, 0]]) {
