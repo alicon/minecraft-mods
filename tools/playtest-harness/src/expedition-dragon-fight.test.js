@@ -1102,3 +1102,41 @@ test('Y7KxBN: eat the baked potatoes in the pack once the hotbar meals are gone'
   };
   await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === eating);
 });
+
+test('dgsx39 stays at bow range after two missed refills with arrows left', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 6 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 18,
+    position: { x: 0.5, y: 61, z: 10.5 }, gameTime: 9167, mainHand: sword, pitch: 26 };
+  const slots = [sword, { id: 'minecraft:bucket', slot: 0, count: 2 },
+    { id: 'minecraft:bow', slot: 7 }, { id: 'minecraft:arrow', slot: 2, count: 4 }];
+  const dragon = { uuid: 'original', health: 112, perched: true,
+    parts: [{ name: 'head', id: 101, center: [0.5, 63, 3.5] }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const cells = Array.from({ length: 23 }, (_, i) => Array.from({ length: 23 }, (_, j) =>
+    ({ x: i - 11, y: 60, z: j - 1, b: 'minecraft:end_stone' }))).flat();
+  let scans = 0;
+  const done = new Error('Moved to bow range');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon' ? [dragon] : [] };
+    if (name === 'scan_blocks') {
+      if (args.blocks[0] === 'bedrock') return { matches: [{ name: 'minecraft:bedrock',
+        positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+      scans++;
+      return { waterSourcesOnly: true, matches: [] };
+    }
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      if (scans === 1) { player.gameTime += 80; return {}; }
+      assert.equal(scans, 2);
+      assert.ok(args.pos[2] > 10, 'Closed on the perch with empty buckets');
+      throw done;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { nativeWaterLanding: true, shootWhileFlying: true }),
+    error => error === done);
+});
