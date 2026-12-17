@@ -3806,6 +3806,8 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     }
     const approached = await approachHarvestLog(action, { ...knobs, pos: tree.pos });
     if (!approached?.arrived) {
+      // h1OU3j: turn back at a dangerous drop when gathering extra camp timber.
+      if (options.optional && approached?.reason?.startsWith('drop of more than ')) return;
       if (detoured.has(column)) continue;
       detoured.add(column);
       for (let detour = 0; detour < knobs.detours; detour++) {
@@ -4128,7 +4130,7 @@ async function provisionCampBeforeSleep(action, craft, camp, prepareStoneKit, ho
       }
     }
     if (!prepareStoneKit) break;
-    if ((timber >= 32 && !needsHouseWood) || !await harvestReachableLog(action, bed)) break;
+    if ((timber >= 32 && !needsHouseWood) || !await harvestReachableLog(action, bed, undefined, { optional: true })) break;
   }
   if (prepareStoneKit && !stocked) await cookAtCamp(action, craft);
 }
