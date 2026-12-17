@@ -23546,3 +23546,26 @@ test('a blocked canopy placement can use a notch in the adjacent trunk (PdQqNC)'
   };
   assert.deepEqual(await placeBeside(action, table), spot);
 });
+
+test('KWalgU: check the light before mining again after a pickup under cover', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
+  const events = [];
+  let aimed;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: 70.32, y: 96, z: 2.7 }, crosshair: { pos: aimed, block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(70, 98, 2, 'dirt'), cell(70, 96, 3, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick, { id: 'minecraft:torch', count: 3 }] };
+      case 'look': aimed = args.at; return {};
+      case 'break_block': events.push(args.pos); return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  action.lightAtWaypoint = () => events.push('check light');
+  await mineVisible(action, [77, 95, -12], new Set(['69,97,3']), new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']));
+  assert.deepEqual(events, ['check light', [70, 96, 3]]);
+});
