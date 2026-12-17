@@ -68,19 +68,20 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
     if (paused) {
       return (await afterPause?.(await action('observe'))) ?? walked;
     }
-    if (status.state !== 'arrived') {
+    if (status.state !== 'arrived' && status.state !== 'failed') return walked;
+    const current = await action('observe');
+    if (!safe(current)) return walked;
+    // dmrGvt: after moving to another block, retry from there before digging a stale obstruction.
+    const feet = [current.position.x, current.position.y, current.position.z].map(Math.floor);
+    if (status.state === 'failed' && feet.every((value, i) => value === from[i])) {
       // The mover already named the block in the way ("blocked by minecraft:stone at x,y,z; break it or go around").
       // When Baritone can't clear it in time, break that block and step again, as a player would (kQMCZc: 25
       // 4-second Baritone timeouts in a row, each followed by a sidestep, left the player tunnelling along a hillside
       // for ten minutes 20 blocks from the stronghold).
       const named = walked.reason.match(/ at (-?\d+),(-?\d+),(-?\d+) /)?.slice(1).map(Number);
-      if (!dig || status.state !== 'failed' || !named || !safe(await action('observe'))
-          || !(await dig(named))?.broken) return walked;
+      if (!dig || !named || !(await dig(named))?.broken) return walked;
       record('path-dug', { from, target: [x, y, z], block: named });
-      return await action('go_to', { ...args, maxTicks: Math.min(args.maxTicks, 20) });
     }
-    const arrived = await action('observe');
-    if (!safe(arrived)) return walked;
     // The native mover owns the exact stop distance and final arrival check.
     return await action('go_to', { ...args, maxTicks: Math.min(args.maxTicks, 20) });
   };
