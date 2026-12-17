@@ -23045,3 +23045,11 @@ test('h1OU3j: abandon optional timber at a dangerous drop beside the bed', async
   await harvestReachableLog(action, [160, 72, -680], undefined, { optional: true });
   assert.deepEqual(walks, [[163, 75, -682]]);
 });
+
+test('a failed climb over the pit floor stays rejected one step away (GS11z5)', async () => {
+  const { timberScoutingRecovery } = await import('./expedition-home.mjs');
+  const trail = [[0, 117, -1], [-1, 117, -1], [-1, 117, 0], [-1, 117, 0],
+    [-1, 117, 1], [0, 117, 1], [-1, 117, 1], [-1, 117, 1]];
+  assert.deepEqual(timberScoutingRecovery(trail, undefined, 12)?.anchor, [-1, 127, 1]);
+  assert.equal(timberScoutingRecovery(trail, undefined, 12, new Set(['-1,127,0'])), null);
+});

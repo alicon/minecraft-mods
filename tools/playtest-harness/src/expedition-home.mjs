@@ -2388,7 +2388,7 @@ function recentScoutingReversal(trail) {
   return dryStepKey(turn, start) === dryStepKey(turn, current) ? turn : undefined;
 }
 
-export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
+export function timberScoutingRecovery(trail, target, walksWithoutTimber, rejectedAscents) {
   if (!target && walksWithoutTimber < 12) return null;
   const detour = scoutingDetour(trail, { minRise: 2 });
   if (detour?.anchor) return detour;
@@ -2396,8 +2396,10 @@ export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
   // With no tree in sight and no trail to climb back to, a player digs a stair up toward the sky.
   if (detour && !target && trail.slice(-8).every(([x, y, z]) => Math.abs(y - detour.origin[1]) <= 1
       && Math.hypot(x - detour.origin[0], z - detour.origin[2]) <= 3)) {
-    const [x, y, z] = detour.origin;
-    return { ...detour, anchor: [x, y + 10, z] };
+    // GS11z5: moving around the same floor doesn't give a failed climb a new destination.
+    const overhead = ([x, y, z]) => [x, y + 10, z];
+    if (trail.slice(-8).some(tile => rejectedAscents?.has(String(overhead(tile))))) return null;
+    return { ...detour, anchor: overhead(detour.origin) };
   }
   return null;
 }

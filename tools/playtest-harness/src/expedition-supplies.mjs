@@ -3617,7 +3617,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       const descendingTowardTree = target && recent[0][1] > y
         && trunkRange(target, positionAtStart.position) <= Math.hypot(target[0] - recent[0][0], target[2] - recent[0][2]) - 1;
       const higherTrail = !ascent && !companion
-        ? timberScoutingRecovery(visited, target, walksWithoutTimber)?.anchor : undefined;
+        ? timberScoutingRecovery(visited, target, walksWithoutTimber, rejectedAscents)?.anchor : undefined;
       const ascentAnchor = higherTrail ?? target;
       // iH7ipC: steps aimed at the previous tree cannot establish a loop on this approach.
       if (!ascent && !companion && ascentAnchor && !descendingTowardTree && !rejectedAscents.has(String(ascentAnchor))
