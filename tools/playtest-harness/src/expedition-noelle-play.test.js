@@ -1535,3 +1535,34 @@ test('jLwUdU: resume the walk home after backing away from a creeper at the pond
   assert.equal(await playLikeNoelle(swim, UUID, home, 'pond-swim', helpers), true);
   assert.equal(backed, 1);
 });
+
+test('GPbxiS: walk into feeding reach when Mushroom stays 8.27 blocks away', async () => {
+  const { playLikeNoelle } = await load();
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const { state, action, helpers } = world();
+  state.player = [32, 70, 48];
+  const dog = { id: 278, uuid: UUID, health: 12, distance: 8.27, pos: [35.23, 70, 56.31] };
+  const meat = { id: 'minecraft:mutton', count: 6, slot: 3 };
+  const offer = async (name, args) => {
+    if (name === 'get_inventory') return { mainHand: meat, slots: [meat] };
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'go_to') {
+      assert.equal(args.entityId, dog.id);
+      state.player = [35, 70, 54];
+      state.dog = dog.pos;
+      dog.distance = 1.83;
+      return { arrived: true, ticks: 32 };
+    }
+    if (name === 'observe') return { ...await action(name), crosshair: dog.distance < 3 ? { id: dog.id } : { type: 'miss' } };
+    if (name === 'look') return {};
+    if (name === 'interact_entity') {
+      assert.equal(args.entityId, dog.id);
+      meat.count--;
+      return { success: true };
+    }
+    return action(name, args);
+  };
+  helpers.feed = (...args) => feedAdoptedDog(offer, ...args);
+  await playLikeNoelle(action, UUID, state.player, 'feed-spam', helpers);
+  assert.equal(meat.count, 3);
+});

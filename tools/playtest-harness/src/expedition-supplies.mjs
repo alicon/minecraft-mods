@@ -1148,11 +1148,7 @@ try {
         confirmWalkable: true,
         reachRetreatedDog: Boolean(await recentCampRetreat()),
       }),
-      feed: async () => {
-        const here = (await action('observe'))?.position;
-        const at = here ? [here.x, here.y, here.z].map(Math.floor) : home.map(Math.floor);
-        return feedMushroom(companion, at, 6, { inPlace: true }).catch(() => false);
-      },
+      feed: feedMushroom,
       log: message => narrate('Decision', message),
     });
   }
