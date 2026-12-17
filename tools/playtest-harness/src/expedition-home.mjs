@@ -2931,7 +2931,7 @@ async function enterBedShelter(action, player, site) {
 }
 
 export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
-    { tendShelter, tendSupplies } = {}) {
+    { tendShelter, tendSupplies, prepareStoneKit = false } = {}) {
   // 4ZA72r: keep the wheel while dry steps close on a live target. A stalled or abandoned approach can take fresh advice.
   let pursuit;
   let lastClimb;
@@ -3446,6 +3446,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const lastSeen = !target && sighting?.expires >= round
       && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE
       ? sighting.pos : undefined;
+    // Fy3XZN: take exposed stone on a quiet scouting step before digging a quarry at camp.
+    if (prepareStoneKit && !target && !lastSeen && !lastRetreat && here.crosshair?.block === 'minecraft:stone'
+        && here.timeOfDay < FIELD_CAMP_WORK_END && safeToLightShelter(here) && campMiningPick(inventory)
+        && count(inventory, COBBLESTONE) < stoneForKit(inventory, !usableQuarryPickaxe(inventory))
+        && await mineVisible(action, tile, new Set(), new Set(['minecraft:stone']), new Set([COBBLESTONE]),
+          new Set(), { guardExposures: true })) {
+      await reportScouting?.('Picked up exposed stone for camp.');
+      continue;
+    }
     const next = lastSeen && sighting.bed ? 'I can see a bed. Making a way up to the house.'
       : lastSeen && sighting.village ? 'Spotted a villager. Looking for a bed near the houses.'
       : lastSeen && sighting.remembered ? 'Heading back toward the other sheep I saw.'
@@ -5261,7 +5270,7 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   }
   if (!bedPos) {
     const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
-      { tendShelter, tendSupplies });
+      { tendShelter, tendSupplies, prepareStoneKit });
     if (typeof bedding !== 'string') {
       if (bedding.table) return { bed: bedding.bed, table: bedding.table };
       return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
