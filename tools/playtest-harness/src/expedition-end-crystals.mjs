@@ -375,6 +375,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   let destination;
   let detourSteps = 0;
   let nextRecovery = 0;
+  let restingSince;
   let nextCageAttempt = 0;
   let lastHealth;
   let groundY;
@@ -399,6 +400,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       threat.id === endermanAttacker && threat.type === ENDERMAN && threat.distance < 8 && threat.lineOfSight !== false)) {
       refugeUntil = player.gameTime + 180;
     }
+    if (lastHealth !== player.health) restingSince = undefined;
     lastHealth = player.health;
     if (!player.onGround && !player.inWater) {
       if (groundY !== undefined && Math.abs(player.position.y - groundY) >= 4) {
@@ -472,9 +474,17 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       if (!await settleInEndWater(action, player, camp ? [...clouds, camp] : clouds)) await setTimeout(350);
       continue;
     }
-    if (player.health < 16 && player.food >= 18 && !player.threats?.some(threat => threat.distance <= 5)) {
-      await setTimeout(600);
-      continue;
+    // 4izIGO: a full food bar can outlast regeneration. If health stops rising for
+    // five seconds, walk the next safe route while recovering, keeping the bow down.
+    const recovering = player.health < 16 && player.food >= 18
+      && !player.threats?.some(threat => threat.distance <= 5);
+    if (!recovering) restingSince = undefined;
+    else {
+      restingSince ??= player.gameTime;
+      if (player.gameTime - restingSince < 100) {
+        await setTimeout(600);
+        continue;
+      }
     }
 
     const group = [Math.floor(here[0] / 6), Math.floor(here[2] / 6)].join(',');
@@ -516,10 +526,10 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     const vantage = firing?.line;
     const xzToLine = vantage ? Math.hypot(vantage[0] + 0.5 - player.position.x,
       vantage[2] + 0.5 - player.position.z) : Infinity;
-    const exposed = !firing && candidates.find(candidate => !cageStatus.get(candidate.crystal.uuid) && candidate.aim
+    const exposed = !recovering && !firing && candidates.find(candidate => !cageStatus.get(candidate.crystal.uuid) && candidate.aim
       && candidate.range >= 14 && !positionsTried.has(candidate.key));
     let shot = firing
-      ? xzToLine <= 12 && await surveyedCrystalShot(action, player, activeWindow.crystal, firing.heights, positionsTried)
+      ? !recovering && xzToLine <= 12 && await surveyedCrystalShot(action, player, activeWindow.crystal, firing.heights, positionsTried)
       : exposed;
     if (exposed && (tallestOnly || (misses.get(exposed.crystal.uuid) ?? 0) >= 2)) {
       shot = await surveyedCrystalShot(action, player, exposed.crystal, [], positionsTried, true);

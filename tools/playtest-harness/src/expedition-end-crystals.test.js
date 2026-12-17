@@ -232,6 +232,39 @@ test('a fighter landing in water beside camp swims away before fighting', async 
   assert.equal(await moveAwayFromEndCamp(action, player, camp), true);
 });
 
+test('4izIGO: when healing stalls, move to a new angle before taking another shot', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [0.5, 59, 0.5] };
+  const crystal = { uuid: 'exposed', pos: [-20, 84, 32] };
+  const floor = Array.from({ length: 23 * 23 }, (_, i) =>
+    ({ x: -57 + i % 23, y: 57, z: 16 + Math.floor(i / 23), b: 'minecraft:end_stone' }));
+  const route = new Error('Moving on safe ground while recovering');
+  const samples = [[5600, 8.67], [5680, 9.67], [5750, 9.67], [5790, 9.67]];
+  let gameTime;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      assert.ok(samples.length, 'waited in the open after health stopped rising');
+      const [tick, health] = samples.shift();
+      gameTime = tick;
+      return { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health, food: 20,
+        saturation: 9.536743e-7, position: { x: -45.3, y: 58, z: 27.5 }, gameTime };
+    }
+    if (name === 'set_reflexes' || name === 'look') return {};
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:cooked_beef', count: 14 }] };
+    if (name === 'get_entities') return { entities: {
+      'mushroom_yorkie:mushroom_yorkie': [dog], 'minecraft:end_crystal': [crystal],
+    }[args.type] ?? [] };
+    if (name === 'get_blocks') return { cells: args.size[0] === 5 ? [] : floor };
+    if (name === 'go_to') {
+      assert.equal(gameTime, 5790, 'finish healing while health is rising');
+      assert.ok(floor.some(t => t.x === args.pos[0] && t.z === args.pos[2] && t.y + 1 === args.pos[1]));
+      throw route;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => {}), error => error === route);
+});
+
 test('a crystal detour does not walk back through the cleared camp radius', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20, food: 20,
