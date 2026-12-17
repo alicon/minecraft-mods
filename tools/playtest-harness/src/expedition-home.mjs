@@ -6617,7 +6617,9 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
         pitch: Math.atan2(player.position.y + 1.62 - (y + 0.98), Math.hypot(dx, dz)) * 180 / Math.PI },
       { expectedBlock: block });
     }
-    if (!result && uncoverShallowStone && block === 'minecraft:stone'
+    // r7tEwS: stripping the cap won't open a sightline through another solid column.
+    const blockedByColumn = hit?.pos && (hit.pos[0] !== x || hit.pos[2] !== z) && hasDrySupport(hit.block);
+    if (!result && uncoverShallowStone && block === 'minecraft:stone' && !blockedByColumn
         && await uncoverObservedStone(action, player, bed, volume, pos, protectedGround)) {
       minedAt = pos;
       result = await breakVisible(action, pos);
