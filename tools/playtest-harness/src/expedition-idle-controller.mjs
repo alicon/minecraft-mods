@@ -144,14 +144,13 @@ export function createIdleController(action, { report, enabled = () => process.e
 
 /** Keep a known deadline or readiness check outside the job runner. */
 export async function scheduledIdleWait(action, start, {
-  activity, due, ready, canContinue, wallDeadline = Infinity, leash = 3, delay = sleep,
+  activity, due, ready, canContinue, wallDeadline = Infinity, anchor = point(start), leash = 3, delay = sleep,
 }) {
   const local = createIdleController(action, { notice: async () => undefined });
   const restart = action.idleRestart ?? local.restart;
   const see = action.idleObserve ?? local.observe;
   const pulse = action.idlePulse ?? local.pulse;
   restart(start);
-  const anchor = point(start);
   const tried = new Set();
   let pose;
   for (;;) {

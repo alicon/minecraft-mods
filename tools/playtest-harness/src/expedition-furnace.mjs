@@ -30,8 +30,9 @@ async function scheduleFurnace(action, menu, pos, { input, output, amount, canCo
   await action('stop', { closeScreen: true });
   // XMaody: keep the player within reach of a running furnace even when a scout asks to walk away.
   pose = await withControllerWheel('waiting for the furnace', () => scheduledIdleWait(action, { ...pose, screen: undefined }, {
-    // bsDoXD: do waiting chores within one block of the stance that opened the furnace.
-    activity, due, canContinue, leash: 1, wallDeadline: performance.now() + amount * 16_000,
+    // PZQ5js: keep chores within three blocks of the furnace, wherever we opened it from.
+    anchor: [pos[0] + 0.5, pos[1], pos[2] + 0.5],
+    activity, due, canContinue, wallDeadline: performance.now() + amount * 16_000,
   }));
   if (!pose?.inWorld || pose.dead || pose.onFire || pose.inWater
       || pose.threats?.some(threat => threat.distance <= 6) || canContinue && !await canContinue()) return null;
