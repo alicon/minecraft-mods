@@ -3382,6 +3382,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
     }
     sheep ??= pickWoolSheep(inventory, await reachableSheep());
+    // ch3JL4: a blocked walk to visible sheep can still guide a crossing to fresh ground.
+    const visibleSheep = sheep ?? pickWoolSheep(inventory, nearby.entities);
     if (sheep) sighting = sheep.distance > LIVESTOCK_HUNT_RANGE
       ? { pos: sheep.pos, best: sheep.distance, expires: round + SCOUT_SIGHTING_ROUNDS } : undefined;
     // jh5wzC: while hunting one sheep, three more showed 73 blocks off. They left
@@ -3545,7 +3547,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
             // Require a wider gap from the trail only when exploring without a target.
             const clearance = flock ? 1 : 8;
             // fHPYeJ: the walk to the water may already have beaten the proposed landing.
-            if (await crossScoutingShore(here, flock?.pos, ([x, y, z], departureDistance = Infinity) =>
+            if (await crossScoutingShore(here, visibleSheep?.pos, ([x, y, z], departureDistance = Infinity) =>
               (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
                 < Math.min(flock.distance, departureDistance))
               && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= clearance))) {
@@ -3628,6 +3630,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       : lastSeen && sighting.village ? 'Spotted a villager. Looking for a bed near the houses.'
       : lastSeen && sighting.remembered ? 'Heading back toward the other sheep I saw.'
       : lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
+      : !target && visibleSheep ? 'The sheep are still in sight. Looking for another way to reach them.'
       : target === sheep ? 'No sheep nearby. Looking for open grassland.'
       : dyeSource === target ? 'Looking for dye to make the wool match.'
         : 'Looking for food before continuing the wool search.';

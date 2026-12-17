@@ -6972,7 +6972,7 @@ test('a stalled ravine approach defers the distant flock together (XJrGFT)', asy
   };
   const report = message => {
     if (backedAway) {
-      assert.match(message, /^No sheep nearby/);
+      assert.match(message, /^The sheep are still in sight/);
       throw beganNewSearch;
     }
     assert.match(message, /^The route keeps returning/);
@@ -7253,6 +7253,40 @@ test('a4DwBy: a wool scout takes a fresh bank when the dry backtrack leads into 
   };
   await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail),
     error => error === resumed);
+});
+
+test('ch3JL4: a stalled dry approach leaves the visible flock as a bearing for the next crossing', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[30, 63, 20], [32, 63, 20], [32, 63, 21], [31, 63, 21],
+    [32, 63, 21], [32, 63, 20], [33, 63, 20]];
+  const flock = { id: 99, pos: [36, 63, 73], distance: 53, color: 'white' };
+  const terrain = Array.from({ length: 41 }, (_, i) => cell(24, 62, i + 2,
+    i < 8 || i > 32 || i === 18 ? 'grass_block' : 'water'));
+  let deferred = false;
+  let walks = 0;
+  const swimming = new Error('heading to the next bank');
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, air: 300, food: 18, timeOfDay: 1400,
+      position: { x: deferred ? 24.5 : 34.4, y: 63, z: 20.5 } };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: args.type === 'sheep' ? [flock] : [] };
+    if (name === 'get_blocks') {
+      if (!deferred) return { cells: [] };
+      if (args.size[0] >= 35 || args.size[0] === 1) return { cells: terrain };
+      return { cells: [cell(24, 62, 20), cell(25, 62, 20), cell(23, 62, 20)] };
+    }
+    if (name === 'look') return {};
+    if (name === 'go_to') { walks++; return { arrived: true }; }
+    assert.equal(name, 'move');
+    assert.ok(Math.abs(args.yaw) < 1, 'swim south toward the sheep, past the nearer north bank');
+    throw swimming;
+  };
+  const report = line => {
+    if (line.startsWith('The route keeps returning')) deferred = true;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report, trail),
+    error => error === swimming);
+  assert.ok(deferred && walks > 0);
 });
 
 test('a wool scout crosses to a bank closer to the flock after a dry loop (P3tmBP)', async () => {
