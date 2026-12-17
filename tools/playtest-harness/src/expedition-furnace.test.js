@@ -331,3 +331,39 @@ test('f9WaGq: four leaf litter cook two portions without spending the three stic
   assert.deepEqual(campCookingFuel(slots, meat.count - 1),
     { stack: litter, items: 4, meals: 2, capacity: 2 });
 });
+
+test('PZQ5js: pick up a stick within furnace reach while three meals cook', async () => {
+  const { cookExpeditionMutton } = await import('./expedition-furnace.mjs');
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const furnace = [-224, 68, 213];
+  const cells = [{ x: -224, y: 68, z: 213, b: 'minecraft:furnace' }];
+  for (let x = -225; x <= -222; x++) for (let z = 213; z <= 216; z++) {
+    cells.push({ x, y: 67, z, b: 'minecraft:grass_block' });
+  }
+  const stick = { id: 1, pos: [-224.93, 68, 215.71], item: { id: 'minecraft:stick', count: 1 } };
+  let finished = false, target;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, food: 20, gameTime: finished ? 8414 : 7814, timeOfDay: 7814, threats: [],
+        position: target ? { x: target[0] + 0.5, y: 68, z: target[2] + 0.5 } : { x: -221.497, y: 68, z: 213.665 } };
+      case 'get_container': return { type: 'minecraft:furnace', containerId: 5, slots: finished
+        ? [{ section: 'result', id: 'minecraft:cooked_mutton', count: 3 }]
+        : [{ section: 'player', slot: 5, id: 'minecraft:mutton', count: 4 },
+          { section: 'player', slot: 29, id: 'minecraft:oak_planks', count: 2 }] };
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: args.radius >= 4 ? [stick] : [] };
+      case 'get_inventory': return { slots: target?.[0] === -225 ? [stick.item] : [] };
+      case 'go_to': target = args.pos; return { arrived: true };
+      default: return {};
+    }
+  };
+  action.idlePulse = async (activity, pose, options) => {
+    const job = await doIdleWork(action, pose, { activity, ...options });
+    assert.equal(job?.gathered, 1);
+    finished = true;
+    return true;
+  };
+  await cookExpeditionMutton(action, furnace);
+  assert.deepEqual(target, [-225, 68, 215]);
+});
