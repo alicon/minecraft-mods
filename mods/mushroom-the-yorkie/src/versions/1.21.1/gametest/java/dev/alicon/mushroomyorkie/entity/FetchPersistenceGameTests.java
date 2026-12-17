@@ -286,6 +286,11 @@ public final class FetchPersistenceGameTests {
 
 	/** Mushroom escapes an advancing fire front without contact and regroups when the owner moves clear. */
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 240)
+	public void escapesFlowingLava(GameTestHelper helper) {
+		FireEscapeScenarios.escapesFlowingLava(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 240)
 	public void escapesFireFrontAndRegroups(GameTestHelper helper) {
 		FireEscapeScenarios.escapesFireFrontAndRegroups(helper);
 	}

@@ -4,10 +4,33 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.phys.Vec3;
 
 final class FireEscapeScenarios {
 	private FireEscapeScenarios() {
+	}
+
+	static void escapesFlowingLava(GameTestHelper helper) {
+		// A new flow crossed the Nether bank in ten ticks while the owner waited by the portal.
+		buildClearing(helper);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var center = new BlockPos(10, 1, 10);
+		owner.setPos(helper.absoluteVec(Vec3.atBottomCenterOf(center.north())));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 10, 1, 10);
+		dog.claimFor(owner);
+		float initial = dog.getHealth();
+		var front = center.west(2);
+		helper.setBlock(front.west(), Blocks.LAVA);
+		helper.setBlock(front, Blocks.LAVA.defaultBlockState().setValue(LiquidBlock.LEVEL, 1));
+		helper.startSequence().thenExecuteAfter(16, () -> {
+			helper.assertTrue(horizontalDistance(dog.position(), helper.absolutePos(front)) >= 4.0D,
+					"Mushroom waited in the path of flowing lava at " + dog.position());
+			helper.assertTrue(dog.getHealth() == initial && !dog.isOnFire(), "Lava reached Mushroom before he escaped");
+			dog.discard();
+			helper.getLevel().getServer().getPlayerList().remove(owner);
+			helper.succeed();
+		});
 	}
 
 	static void escapesFireFrontAndRegroups(GameTestHelper helper) {
