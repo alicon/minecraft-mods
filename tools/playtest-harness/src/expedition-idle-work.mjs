@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, mineVisible, settleOnDryStep } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, settleOnDryStep } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
@@ -59,7 +59,8 @@ export function safeIdleWork(pose) {
     && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
     // MwHXbC: 37 seconds standing at the bed over a zombie 8 to 10 blocks away that nobody could see.
     // Work goes on around a hidden mob until it is close. Every step looks again.
-    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10
+    // SQZpes: keep working past distant daylight spiders just as we do while scouting.
+    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10 && !isDistantDaylightSpider(pose, threat)
       && (threat.lineOfSight !== false || threat.distance <= 7));
 }
 

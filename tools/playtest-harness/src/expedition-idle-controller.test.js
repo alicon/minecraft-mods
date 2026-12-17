@@ -1913,6 +1913,16 @@ test('ZNJSaU: leave the canopy underfoot intact when aiming down at a birch', as
   assert.deepEqual(cuts, []);
 });
 
+test('SQZpes: keep working at camp while a daylight spider stays beyond three blocks', async () => {
+  const { safeIdleWork } = await import('./expedition-idle-work.mjs');
+  const nearSpider = (timeOfDay, distance) => pose(timeOfDay, { timeOfDay,
+    threats: [{ type: 'minecraft:spider', distance, lineOfSight: true }] });
+  assert.equal(safeIdleWork(nearSpider(8632, 7.7)), true);
+  assert.equal(safeIdleWork(nearSpider(9272, 5.2)), true);
+  assert.equal(safeIdleWork(nearSpider(9272, 3)), false);
+  assert.equal(safeIdleWork(nearSpider(13000, 7.7)), false);
+});
+
 test('8eW2j8: walk to a tree and back from a village path just below ground level', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(2649, { position: { x: 44.76, y: 62.9375, z: -2.54 } });
