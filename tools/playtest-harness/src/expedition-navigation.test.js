@@ -4815,6 +4815,23 @@ test('sRcOuP: take the clearing that extends the search past the old trail', asy
   assert.deepEqual(scout(trail, [14, 70, -346]), [16, 70, -342]);
 });
 
+test('6omImc: a wool scout leaves the ice for the unsearched bank', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [70, 63, -98];
+  const visited = [[54, 63, -86], [64, 63, -86], [70, 63, -86], [70, 63, -97], start];
+  const ice = [];
+  for (let z = -98; z >= -109; z--) ice.push(cell(70, 62, z, 'ice'));
+  ice.push(cell(71, 62, -109, 'ice'));
+  for (let x = 71; x <= 80; x++) ice.push(cell(x, 62, -98, 'ice'));
+  ice.push(cell(80, 62, -97, 'ice'));
+  const bank = [...ice, cell(80, 63, -96), cell(80, 64, -96, 'snow')];
+  const scout = (cells, goal) => dryWaypoint(cells, start, visited, goal, 'grass', undefined, undefined, undefined,
+    { preferPasture: true, minimumRange: 4 });
+  assert.deepEqual(scout(bank), [80, 63, -98]);
+  assert.deepEqual(scout(ice), [70, 63, -108], 'keep crossing when only ice is visible');
+  assert.deepEqual(scout(bank, [70, 63, -109]), [70, 63, -108], 'follow a known target across the ice');
+});
+
 test('HXaKpC: take the snowy exit instead of circling back to grass by the ravine', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Two dry routes from the 07:58:58.415 survey. The grass at [119,62,37] is beside the old trail.
