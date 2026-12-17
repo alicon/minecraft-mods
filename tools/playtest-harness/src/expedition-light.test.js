@@ -89,6 +89,7 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
   const cases = [
     { trial: 'f0AnHA', start: 4673, planks: 2, sticks: 3, lit: true },
     { trial: 'f0AnHA', start: 11101, planks: 2, sticks: 3, lit: false },
+    { trial: 'NwWBXz', start: 9091, sticks: 3, logs: 4, lit: true },
     { trial: 'AjZ2cf', start: 8417, sticks: 3, lit: true },
     { trial: 'AjZ2cf with no spare log', start: 8417, sticks: 2, logs: 1, lit: false },
     { trial: 'U1wwKF', start: 8252, sticks: 0, logs: 5, oak: 3, lit: true },
@@ -111,6 +112,8 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
     if (logs) slots[3] = { id: 'minecraft:birch_log', count: logs, slot: 10 };
     else if (ravine) slots.push({ id: 'minecraft:birch_log', count: 4, slot: 12 });
     if (oak) slots.push({ id: 'minecraft:oak_log', count: oak, slot: 11 });
+    const restock = trial === 'NwWBXz';
+    if (restock) slots.push({ id: 'minecraft:crafting_table', count: 1, slot: 12 });
     const [bedX, bedY, bedZ] = bed;
     const cells = [bedX, bedX + 1].map(x => ({ x, y: bedY, z: bedZ,
       b: ravine ? 'minecraft:red_bed' : 'minecraft:brown_bed' }));
@@ -188,7 +191,9 @@ test('f0AnHA and AjZ2cf: light the field bed when a complete charcoal batch fits
       time = ravine ? 12604 : 12597;
       return { job: 'survey' };
     };
-    assert.equal(await adoptAtNight(action, { bed }, undefined, { prepareStoneKit: false }), 'pup');
+    const craft = restock ? (item, count) => action('craft', { item, count }) : undefined;
+    assert.equal(await adoptAtNight(action, { bed }, craft, { prepareStoneKit: false }), 'pup');
+    if (restock) assert.equal(slots.find(stack => stack.id === 'minecraft:stick').count, 4);
   });
 });
 
