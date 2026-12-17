@@ -1895,7 +1895,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     // ohSDdb: measure mob clearance at the block centers the player walks to.
     // NGKY9G: drop the escape bearing if it would leave us closer to another threat.
     const bearing = !stalled && saferHazardStep(hazards, blockCenter(here), blockCenter(away)) ? away : undefined;
-    const preferShelter = exposedToRangedThreat && allowRetreatGap && threats.every(t => t.distance > 7);
+    // z794Xz: when the wall breaks sight, use that cover to dig before stepping back into the same archer's view.
+    const underFire = exposedToRangedThreat || (wounded && fledArchers.get(visited)?.has(danger.id));
+    const preferShelter = underFire && allowRetreatGap && threats.every(t => t.distance > 7);
     const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, gaps,
       pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, preferShelter, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.
