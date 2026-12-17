@@ -5359,8 +5359,16 @@ async function stepBackTo(action, player, visited, block, reach, ground, rejecte
     || stepOut(action, player, visited, block, ground, rejectedSteps, undefined, undefined, 90, options);
 }
 
-// Walk to within two blocks of the bed. True when the player ended inside native bed reach.
-export async function walkIntoBedReach(action, bed) {
+// Recheck the player after entering the room or reaching the bed.
+export async function walkIntoBedReach(action, bed, { door, entrance } = {}, from) {
+  // EdeMKX: if pushed back outside, cross the doorway again before walking to the bed.
+  if (door && entrance && from) {
+    const [x, , z] = feet(from);
+    const dx = entrance[0] - door[0], dz = entrance[2] - door[2];
+    if ((x - door[0]) * dx + (z - door[2]) * dz > 0) {
+      return enterShelter(action, { door, inside: [door[0] - dx, door[1], door[2] - dz] });
+    }
+  }
   await action('go_to', { pos: [bed[0], bed[1], bed[2]], stopDistance: 1.8, maxTicks: 60 });
   const player = await action('observe');
   return Boolean(player?.inWorld && withinBedReach(player, bed));
@@ -5549,7 +5557,7 @@ export async function adoptAtNight(action, camp, craft,
           if (reached) continue;
         }
         if (await stepBackTo(action, player, bedApproach, bed, 2.5, 'surface', rejectedBedSteps)) continue;
-      } else if (door && !inReach && doorBedWalks++ < 12 && await walkIntoBedReach(action, bed)) {
+      } else if (door && !inReach && doorBedWalks++ < 12 && await walkIntoBedReach(action, bed, camp, player)) {
         // VXEsRf: a sheltered bed's first tile inside the door sat 3.2 blocks from the bed, so every
         // "use bed" answered "too far away" for 15 minutes. A player steps next to the bed first.
         continue;
