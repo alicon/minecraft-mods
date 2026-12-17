@@ -8,6 +8,7 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Checks whether Mushroom can safely walk across terrain or land after dimension travel. */
@@ -95,6 +96,28 @@ public final class MushroomExpeditionFooting {
 				return false;
 			}
 			if (state.getFluidState().is(FluidTags.WATER) || !state.getCollisionShape(level, pos).isEmpty()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// JUibPu, UdEdAv: the center can stay on dry stone while a paw touches lava beside it.
+	static boolean entersLava(ServerLevel level, MushroomYorkieEntity dog, Vec3 movement) {
+		var body = dog.getBoundingBox().deflate(COLLISION_EPSILON);
+		// Allow Mushroom to escape even if one step cannot get him clear.
+		return touchesLava(level, body.move(movement.x, 0, movement.z)) && !touchesLava(level, body);
+	}
+
+	private static boolean touchesLava(ServerLevel level, AABB body) {
+		var min = BlockPos.containing(body.minX, body.minY, body.minZ);
+		var max = BlockPos.containing(body.maxX, body.maxY, body.maxZ);
+		for (var pos : BlockPos.betweenClosed(min, max)) {
+			if (!level.hasChunkAt(pos)) {
+				continue;
+			}
+			var fluid = level.getFluidState(pos);
+			if (fluid.is(FluidTags.LAVA) && pos.getY() + fluid.getHeight(level, pos) > body.minY) {
 				return true;
 			}
 		}

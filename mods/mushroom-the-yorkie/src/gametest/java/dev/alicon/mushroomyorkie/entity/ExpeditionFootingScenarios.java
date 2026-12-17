@@ -157,6 +157,46 @@ final class ExpeditionFootingScenarios {
 				});
 	}
 
+	static void keepsPawsClearOfLava(GameTestHelper helper) {
+		// JUibPu: the center stayed on cobblestone while the edge of the dog reached flowing lava.
+		for (int x = 1; x <= 6; x++) {
+			for (int z = 2; z <= 5; z++) {
+				helper.setBlock(x, 5, z, Blocks.COBBLESTONE);
+			}
+		}
+		helper.setBlock(4, 6, 3, Blocks.LAVA);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(2.5, 6, 3.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 3, 6, 3);
+		dog.claimFor(owner);
+		dog.setNoAi(true);
+		var start = helper.absoluteVec(new Vec3(3.5, 6, 3.5));
+		var edge = helper.absoluteVec(new Vec3(3.96, 6, 3.5));
+		helper.startSequence().thenExecute(() -> {
+			var beside = helper.absoluteVec(new Vec3(3.5, 6, 2.5));
+			dog.setPos(beside);
+			dog.setOnGround(true);
+			dog.move(MoverType.SELF, start.subtract(beside));
+			helper.assertTrue(dog.position().distanceToSqr(start) < 0.001D, "Mushroom could not walk along the bank");
+			dog.setPos(start);
+			dog.setOnGround(true);
+			dog.move(MoverType.SELF, edge.subtract(start));
+			helper.assertTrue(dog.blockPosition().equals(BlockPos.containing(start)), "Unexpected step off the bank");
+		}).thenExecuteFor(4, () -> helper.assertTrue(!dog.isInLava() && !dog.isOnFire(),
+				"Lava touched Mushroom from the adjacent block at " + dog.position()))
+				.thenExecute(() -> {
+					dog.setPos(edge);
+					// The first step away can still leave part of the body in contact.
+					var retreat = start.subtract(edge).scale(0.2D);
+					dog.move(MoverType.SELF, retreat);
+					helper.assertTrue(dog.position().distanceToSqr(edge.add(retreat)) < 0.001D,
+							"Mushroom could not back away from lava");
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	static void cliffMomentumStopsOnFooting(GameTestHelper helper) {
 		for (int x = 1; x <= 7; x++) {
 			for (int z = 2; z <= 6; z++) {

@@ -232,6 +232,11 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 180)
+	public void expeditionKeepsPawsClearOfLava(GameTestHelper helper) {
+		ExpeditionFootingScenarios.keepsPawsClearOfLava(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 180)
 	public void expeditionBrakesAtCliffBend(GameTestHelper helper) {
 		ExpeditionFootingScenarios.cliffMomentumStopsOnFooting(helper);
 	}
