@@ -5762,7 +5762,7 @@ async function equipCarriedTool(action, stock, kind, tiers = TOOL_TIERS) {
   return true;
 }
 
-async function selectBreakingTool(action, block, requirePickaxe = false) {
+export async function selectBreakingTool(action, block, requirePickaxe = false) {
   const kind = DIGGABLE.test(block) ? 'shovel' : (requiresPickaxe(block) || requirePickaxe) ? 'pickaxe'
     : CHOPPABLE.test(block) || WOODEN_DOOR.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
   if (!kind && block !== 'minecraft:leaf_litter') return true;
