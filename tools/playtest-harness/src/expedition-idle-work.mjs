@@ -275,8 +275,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
 
     // ijfNB1: Only chop during a wait when the drop can land on reachable footing.
     const [startX, , startZ] = origin;
-    const footY = origin[1] + Number(y > origin[1] && area.cells.some(c =>
-      c.x === x && c.z === z && c.y === origin[1] && hasDrySupport(c.b)));
+    const raisedGround = y > origin[1] && area.cells.some(c =>
+      c.x === x && c.z === z && c.y === origin[1] && hasDrySupport(c.b) && !naturalLog.test(c.b));
+    const footY = raisedGround ? origin[1] + 1 : origin[1];
     if (y < footY || area.cells.some(cell => cell.x === x && cell.z === z && cell.y >= footY + 2 && cell.y < y)) {
       return false;
     }
