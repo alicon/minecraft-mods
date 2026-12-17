@@ -663,9 +663,11 @@ export async function fightEndDragon(action, report, progress = {},
     const head = dragon?.perched && dragon.parts.find(part => part.name === 'head');
     // Match the 16 HP meal threshold so 16-18 HP never stalls outside melee (#454).
     const minimum = 16;
+    // dgsx39: while refill attempts are paused, stay at bow range if we still have shots.
+    const canClose = !shots || player.gameTime >= rearmPauseUntil;
     const readyForPerch = player.onGround && !player.inWater && player.health >= minimum
       && player.food >= minimum && !endermanNearby;
-    if (dragon?.perched && (!shootWhileFlying || !shots || dragon.health <= 65 || readyForPerch)) {
+    if (dragon?.perched && canClose && (!shootWhileFlying || !shots || dragon.health <= 65 || readyForPerch)) {
       idleLoops = 0;
       const hit = await strikePerchedDragon(action, player, dragon, weapon);
       if (hit) {
@@ -698,7 +700,7 @@ export async function fightEndDragon(action, report, progress = {},
       continue;
     }
     // Stage toward a camp-clear inner flank with sword ready when the dragon descends to perch (#454).
-    if (dragon && !dragon.perched && readyForPerch
+    if (dragon && !dragon.perched && canClose && readyForPerch
         && isDragonDescendingToPerch(previousDragonFrame, dragonFrame, fountain)) {
       const innerFlanks = dragonReadyFlanks(fountain, player, 8, campShelter)
         .filter(spot => !breathBlocksWalk(player, spot, approachClouds));
