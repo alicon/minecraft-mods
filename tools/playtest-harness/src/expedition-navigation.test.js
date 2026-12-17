@@ -6709,6 +6709,27 @@ test('ESLAhj: a wool scout resumes searching when its backtrack circles the same
   assert.equal(walks, 7);
 });
 
+test('71Y1S7: keep moving away from an empty shore after stepping past the return tile', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const slope = [63, 63, 64, 65, 66].map((y, i) => cell(284, y - 1, -25 + i, 'sand'));
+  slope.push(cell(285, 64, -21, 'sand'));
+  const trail = [[284, 65, -22], [284, 63, -25], [284, 65, -22]];
+  const walked = new Error('first walk');
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      position: { x: 284.5, y: 66, z: -20.45 }, threats: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: slope };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [285, 65, -21]);
+    throw walked;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail),
+    error => error === walked);
+});
+
 test('bR8PmR: a wool scout takes a side route when its dry backtrack starts oscillating', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const south = [-2, 108, -36];
