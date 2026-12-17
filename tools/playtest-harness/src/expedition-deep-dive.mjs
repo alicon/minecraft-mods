@@ -68,14 +68,16 @@ export async function regroupOnPier(action, dry, uuid, wait = setTimeout) {
   if (!(dog?.health > 0) || dog.tameable?.ownedByPlayer === false) return false;
   // 3BU0js: finish a swim together, even when the player reaches the pier first.
   const near = 4;
-  if (dog.distance <= near) return true;
-  await showCompanionRecallFood(action);
-  return cameAlong(action, dog.uuid, { near, wait });
+  if (dog.distance > near) await showCompanionRecallFood(action);
+  // sw2aAK: a single stroke past the pier can put a swimmer briefly within reach.
+  return cameAlong(action, dog.uuid, { near, confirmations: 2, wait });
 }
 
 export async function runDeepDive(action, report, narrate, mark) {
   const config = JSON.parse(await readFile(join(report, 'deep-dive-fixture.json'), 'utf8'));
   const { profile, surface_y: surface, floor_y: floor, deck, entry, chest, prismarine, up, down, kelp_probe: kelpProbe, probes } = config;
+  // AzIU2V: keep control of the swim and the return to air when an archer appears.
+  await action('set_reflexes', { chargeRanged: false });
   const liveFile = join(report, 'deep-dive-live.json');
   let lastHud;
   let potionUsed = false;

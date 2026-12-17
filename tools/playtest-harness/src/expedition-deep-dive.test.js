@@ -60,18 +60,38 @@ test('1xA4Ed: check the original dog at the pier even when the bridge omits the 
   const check = (...entities) => regroupOnPier(async name => {
     assert.equal(name, 'get_entities');
     return { entities };
-  }, dry, original.uuid);
+  }, dry, original.uuid, async () => {});
   assert.equal(await check(original), true);
   assert.equal(await check(other), false);
   assert.equal(await check(other, { ...original, health: 0 }), false);
   assert.equal(await check({ ...original, tameable: { ownedByPlayer: false } }), false);
 });
 
+test('sw2aAK: watch Mushroom stay close at the pier instead of ending on a passing stroke', async () => {
+  const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
+  const dry = { onGround: true, inWater: false };
+  const gaps = [3.75, 3.9, 4.3, 3.8, 2.1];
+  const watched = [];
+  const action = (name, args) => {
+    if (name === 'look') return watched.push(args.entityId);
+    assert.equal(name, 'get_entities');
+    return { entities: [
+      { uuid: 'other', id: 8, health: 12, distance: 1 },
+      { uuid: 'dog', id: 9, health: 12, distance: gaps.shift() },
+    ] };
+  };
+  const pauses = [];
+  assert.ok(await regroupOnPier(action, dry, 'dog', async ms => pauses.push(ms)));
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(watched, [9, 9, 9, 9]);
+  assert.deepEqual(pauses, [1000, 1000, 1000]);
+});
+
 test('3BU0js recalls Mushroom from seven blocks away before finishing on dry planks', async () => {
   const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
   const dry = { inWorld: true, onGround: true, inWater: false, health: 20 };
   const cod = { id: 'minecraft:cooked_cod', slot: 7, count: 16 };
-  const gaps = [7, 5, 4];
+  const gaps = [7, 5, 4, 3];
   const selected = [];
   const action = (name, args) => {
     if (name === 'observe') return dry;
@@ -125,6 +145,8 @@ test('xNJLSN: swim level out of the pull before the next stroke can reach magma'
     strokes.push([name, args]);
     if (name === 'move') throw new Error('first stroke observed');
   }, report, kind => { if (kind === 'Decision') throw returning; }), returning);
+  assert.deepEqual(strokes.shift(), ['set_reflexes', { chargeRanged: false }],
+    'AzIU2V: keep swimming toward the wreck when an archer comes into view');
   assert.deepEqual(strokes.map(([name]) => name), ['look', 'move']);
   assert.equal(strokes[0][1].pitch, 0);
   const move = strokes[1][1];
@@ -139,6 +161,7 @@ test('qPi2Mf: rise over the glass around the kelp when swimming to the up column
   let returning = false;
   const moved = new Error('observed the first return stroke');
   await assert.rejects(runDeepDive(async (name, args) => {
+    if (name === 'set_reflexes') return;
     if (name === 'observe') return player;
     if (!returning) throw new Error('return from an interrupted dive');
     if (name === 'look') return;
