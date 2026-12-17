@@ -2395,6 +2395,22 @@ test('Wi7ss9: swim to new walking ground instead of a tiny island when exploring
   assert.deepEqual(waterExitWaypoint(survey, start, 69, { ...options, toward: [10, 63, 0] }).bank, [9, 63, 0]);
 });
 
+test('A9tnqS: a roofed cave is a rescue bank but not a way to open ground', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const cells = [cell(-206, 62, -71)];
+  for (let z = -70; z <= -58; z++) cells.push(cell(-206, 62, z, 'water'));
+  cells.push(cell(-207, 62, -58, 'water'));
+  for (let x = -208; x >= -214; x--) {
+    cells.push(cell(x, 62, -58, 'stone'), cell(x, 66, -58, 'stone'));
+  }
+  const acceptBank = ([x]) => x <= -208;
+  const cross = () => waterExitWaypoint(cells, [-206, 63, -71], 69, { fromShore: true, acceptBank });
+  assert.equal(cross().waypoint, null);
+  assert.ok(waterExitWaypoint(cells, [-207, 62, -58], 68, { acceptBank }).waypoint);
+  cells.pop(); // The far end opens to daylight.
+  assert.deepEqual(cross().bank, [-208, 63, -58]);
+});
+
 test('kMaSi6: crossing a sandbar from edge to edge is not an inland walk', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const start = [-72, 63, 27];
