@@ -294,7 +294,25 @@ export async function releaseSeatedCompanion(action, uuid, findOriginal, { inPla
   return false;
 }
 
-async function aimAtDogInPlace(action, uuid, { sleeping = false, inPlace = true } = {}) {
+async function changeDogStance(action, player, dog, sleeping, triedStances, rejectedSteps) {
+  if (!player?.onGround || player.inWater || player.onFire || !(player.health >= 12)
+      || player.threats?.some(threat => threat.distance <= 8)) return;
+  const here = feet(player);
+  triedStances.add(String(here));
+  const volume = await action('get_blocks', { center: here, size: [11, 9, 11], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return;
+  const [dx, dy, dz] = dog.pos;
+  const exactTargets = volume.cells.filter(({ x, y, z, b }) => {
+    const reach = Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz);
+    return hasDrySupport(b) && reach >= 1.3 && reach <= (sleeping ? 2.7 : 3.4)
+      && !triedStances.has(String([x, y + 1, z]));
+  }).map(({ x, y, z }) => [x, y + 1, z]);
+  const preferElevation = sleeping || Math.abs(player.position.y - dy) >= 0.75;
+  if (exactTargets.length) await stepOut(action, player, [], dog.pos, preferElevation ? 'elevation' : 'surface',
+    rejectedSteps, undefined, undefined, 32, { volume, exactTargets });
+}
+
+async function aimAtNearbyDog(action, uuid, { sleeping = false, inPlace = true } = {}) {
   const useRange = sleeping ? 3 : COMPANION_USE_RANGE;
   for (let attempt = 0; attempt < 3; attempt++) {
     const view = await action('get_entities', { type: DOG, radius: Math.ceil(useRange) });
@@ -305,13 +323,17 @@ async function aimAtDogInPlace(action, uuid, { sleeping = false, inPlace = true 
     const owner = await action('observe');
     if (!safeInteractionFooting(owner, { inPlace })) return;
     if (owner.crosshair?.id === dog.id) return { dog, owner };
+    // 67uzPr: another animal can walk into the last aim, even after we reached Mushroom.
+    if (!inPlace && owner.crosshair?.type === 'entity' && attempt === 1) {
+      await changeDogStance(action, owner, dog, sleeping, new Set(), new Set());
+    }
     // Retarget a dog that moved across the crosshair while the camera turned.
     await setTimeout(35);
   }
 }
 
 async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}) {
-  if (inPlace) return (await aimAtDogInPlace(action, uuid, { sleeping }))?.dog.id;
+  if (inPlace) return (await aimAtNearbyDog(action, uuid, { sleeping }))?.dog.id;
   const triedStances = new Set();
   const rejectedSteps = new Set();
   const approachVisits = new Map();
@@ -324,23 +346,7 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
     if (dog?.distance <= useRange && await visible(action, dog.id)) return dog.id;
     if (dog?.distance <= (sleeping ? 8 : useRange)) {
       const player = await action('observe');
-      if (player?.onGround && !player.inWater && player.health >= 12
-          && !player.threats?.some(threat => threat.distance <= 8)) {
-        const here = feet(player);
-        triedStances.add(String(here));
-        const volume = await action('get_blocks', { center: here, size: [11, 9, 11], format: 'json' });
-        if (volume && !volume.stats?.unloadedChunks) {
-          const [dx, dy, dz] = dog.pos;
-          const exactTargets = volume.cells.filter(({ x, y, z, b }) => {
-            const reach = Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz);
-            return hasDrySupport(b) && reach >= 1.3 && reach <= (sleeping ? 2.7 : 3.4)
-              && !triedStances.has(String([x, y + 1, z]));
-          }).map(({ x, y, z }) => [x, y + 1, z]);
-          const preferElevation = sleeping || Math.abs(player.position.y - dy) >= 0.75;
-          if (exactTargets.length) await stepOut(action, player, [], dog.pos, preferElevation ? 'elevation' : 'surface',
-            rejectedSteps, undefined, undefined, 32, { volume, exactTargets });
-        }
-      }
+      await changeDogStance(action, player, dog, sleeping, triedStances, rejectedSteps);
     }
     if (!sleeping && dog?.distance > useRange && dog.distance < 12) {
       const before = await action('observe');
@@ -702,7 +708,7 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
   await selectEmptyHand(action);
   if (confirmSitChange) {
     // VuOAb2: read Mushroom's pose before the final aim so Use follows the crosshair check immediately.
-    let target = await aimAtDogInPlace(action, uuid, { inPlace });
+    let target = await aimAtNearbyDog(action, uuid, { inPlace });
     if (typeof target?.dog.sitting !== 'boolean' || target.dog.sleeping || target.owner.onFire) return false;
     const { id, sitting } = target.dog;
     const cue = { entityId: id };
@@ -714,7 +720,7 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
       const player = await action('observe');
       if (!safeInteractionFooting(player) || player.onFire) return false;
       if (!(await action('go_to', { ...cue, ...COMPANION_APPROACH }))?.arrived) return false;
-      target = await aimAtDogInPlace(action, uuid, { inPlace });
+      target = await aimAtNearbyDog(action, uuid, { inPlace });
       if (target?.dog.id !== id || target.dog.sitting !== sitting || target.dog.sleeping || target.owner.onFire) {
         return false;
       }
@@ -771,7 +777,7 @@ export async function askCompanionToStay(action, uuid, { mat, seen } = {}) {
   for (let press = 0; press < (mat ? 2 : 1); press++) {
     // D5499F: use the pose we just aimed at. Rechecking the hand and finding
     // Mushroom again can leave him out of sight below the lip of the ravine.
-    const ready = mat ? await findDog() : (await aimAtDogInPlace(action, uuid))?.dog;
+    const ready = mat ? await findDog() : (await aimAtNearbyDog(action, uuid))?.dog;
     if (ready?.sleeping !== false || ready.health < 9 || ready.recentlyHurt || (mat && !onMat(ready))) return false;
     if (awakeAndSeated(ready)) return true;
     if (mat && !(ready.distance <= 3.3)) return false;
