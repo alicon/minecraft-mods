@@ -2529,6 +2529,44 @@ test('dS3JZv: a step down during the turn needs a fresh aim at the birch', async
   assert.equal(job?.logs, 1);
 });
 
+test('4XczcT: walk around the hole under a branch when collecting the cut logs', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4800, { position: { x: 31.5, y: 66, z: 149.5 } });
+  const cells = [];
+  for (let x = 30; x <= 34; x++) {
+    for (let z = 138; z <= 150; z++) {
+      if (x === 32 && z < 140) cells.push({ x, y: 62, z, b: 'minecraft:water' });
+      else cells.push({ x, y: 65, z, b: 'minecraft:grass_block' });
+    }
+  }
+  for (let y = 66; y <= 70; y++) cells.push({ x: 32, y, z: 140, b: 'minecraft:oak_log' });
+  cells.push({ x: 32, y: 71, z: 140, b: 'minecraft:oak_leaves' },
+    { x: 33, y: 69, z: 138, b: 'minecraft:oak_log' });
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(c => [c.x, c.y, c.z]
+      .every((v, i) => Math.abs(v - args.center[i]) <= args.size[i] / 2)) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    if (name === 'look') player.crosshair = { pos: args.at };
+    if (name === 'break_block') return { broken: true };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      steps.push(args.pos);
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [31.5, 66, 149.5],
+    due: 12542, tried: new Set(['look', 'sapling']), leash: 4 });
+  assert.equal(job?.logs, 6);
+  const pickup = steps.findIndex(step => String(step) === '33,66,138');
+  assert.ok(pickup > 0);
+  assert.equal(steps[pickup - 1][0], 33, 'round the corner before going under the far branch');
+  assert.deepEqual(steps.at(-1), [31, 66, 149]);
+});
+
 for (const foot of [68, 66]) test(`tTHCWc: chop the oak at height ${foot} from the adjacent grass step`, async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(2080, { position: { x: 11.52, y: 65, z: -14.5 } });

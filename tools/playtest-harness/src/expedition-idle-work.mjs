@@ -478,7 +478,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (!await selectBreakingTool(action, b)) return;
     const walked = [origin];
     const walk = async leg => pushThrough(leg, adjacentStop, walkTicks(walked.at(-1), leg));
-    let logs = 0;
+    const removed = new Set();
     let arrived = true;
     for (const leg of legs) {
       arrived = await walk(leg);
@@ -504,12 +504,16 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         const [tile] = cuts.splice(hit, 1);
         tried.add(String(tile));
         if (!(await action('break_block', { pos: tile, maxTicks: logTicks }))?.broken) continue;
-        logs++;
+        removed.add(String(tile));
         columns.set(String([tile[0], tile[2]]), [tile[0], foot, tile[2]]);
       }
-      // Step under each cut to sweep up what fell there.
+      // 4XczcT: a branch can hang over a pit. Take the dry route between pickups too.
+      cells = cells.filter(c => c.b !== b || !removed.has(String([c.x, c.y, c.z])));
       for (const under of columns.values()) {
-        if (await pushThrough(under, 0.35, pickupTicks)) walked.push(under);
+        for (const leg of walkLegs(cells, walked.at(-1), under) ?? []) {
+          if (!await pushThrough(leg, 0.35, pickupTicks)) break;
+          walked.push(leg);
+        }
       }
     }
     // Head back to where we were waiting.
@@ -517,7 +521,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (!await walk(leg)) break;
       walked.push(leg);
     }
-    return { job: 'gather-wood', block: b, broken: logs > 0, logs };
+    return { job: 'gather-wood', block: b, broken: removed.size > 0, logs: removed.size };
   }
   // A player punches through a low canopy to get to the trunk.
   async function pushThrough(pos, stopDistance, maxTicks) {
