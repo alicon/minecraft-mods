@@ -395,7 +395,13 @@ export function isolatesLeaf(cells, [x, y, z], [cx, cy, cz]) {
   if (!cells.some(cell => cell.x === x && cell.y === y && cell.z === z && LEAVES.test(cell.b))) return false;
   const links = cells.filter(cell => Math.abs(cell.x - x) + Math.abs(cell.y - y) + Math.abs(cell.z - z) === 1
     && /_(?:leaves|log|wood)$/.test(cell.b));
-  return links.length === 1 && links[0].x === cx && links[0].y === cy && links[0].z === cz;
+  if (links.length === 1 && links[0].x === cx && links[0].y === cy && links[0].z === cz) return true;
+  // qfYjRm: a whole branch can hinge on a log several leaves away.
+  const blocks = new Map(cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  const block = (...pos) => blocks.get(String(pos));
+  if (!attachedLeaf(block, x, y, z)) return false;
+  blocks.delete(String([cx, cy, cz]));
+  return !attachedLeaf(block, x, y, z);
 }
 
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false, openStep = false } = {}) {
