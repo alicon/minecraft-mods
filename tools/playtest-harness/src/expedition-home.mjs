@@ -5250,13 +5250,21 @@ export async function prepareShelteredCamp(action, craft, camp, options) {
 
 // 4rQjyM: nine minutes at a village window with a pickaxe, meals packed and a spruce 16 blocks away.
 // Daylight at a sheltered bed is for the same camp work as at a field bed: step out, do it, come back.
-async function workOutsideShelter(action, [x, y, z]) {
+export async function workOutsideShelter(action, [x, y, z]) {
+  const leash = BED_REACH + 2;
   const tried = new Set();
   for (let job = 0; job < 8; job++) {
-    const pose = await observeAfterLanding(action);
+    let pose = await observeAfterLanding(action);
     if (!safeIdleWork(pose) || pose.timeOfDay >= CAMP_DEPARTURE_CUTOFF) return;
+    // lD1tkx: a distant errand ends outside the work radius. Return to the entrance to choose the next job.
+    const here = pose.position;
+    if (Math.hypot(here.x - x - 0.5, here.y - y, here.z - z - 0.5) > leash) {
+      await walkBackToShelterEntrance(action, [x, y, z]);
+      pose = await observeAfterLanding(action);
+      if (!safeIdleWork(pose) || pose.timeOfDay >= CAMP_DEPARTURE_CUTOFF) return;
+    }
     const work = await doIdleWork(action, pose, { activity: 'before-bed', anchor: [x + 0.5, y, z + 0.5],
-      leash: BED_REACH + 2, tried, due: pose.gameTime + CAMP_DEPARTURE_CUTOFF - pose.timeOfDay });
+      leash, tried, due: pose.gameTime + CAMP_DEPARTURE_CUTOFF - pose.timeOfDay });
     if (!work || work.job === 'survey') return;
     await action.reportIdleWork?.('before-bed', work, pose.gameTime);
   }

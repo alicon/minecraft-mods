@@ -2177,3 +2177,41 @@ test('g1VoCx: give a ten-block stone walk enough time to finish the descent', as
   assert.deepEqual(walk.pos, [-617, 65, 382]);
   assert.ok(walk.maxTicks > 46, 'the player was still airborne at tick 46');
 });
+
+test('lD1tkx: reconsider camp supplies after mining beyond the five-block start radius', async () => {
+  const { workOutsideShelter } = await import('./expedition-home.mjs');
+  const entrance = [15, 89, 13];
+  const player = pose(6766, { timeOfDay: 6766, position: { x: 15.5, y: 89, z: 13.5 } });
+  const cells = [];
+  for (let x = 6; x <= 16; x++) {
+    for (let z = 8; z <= 14; z++) cells.push({ x, y: 88, z, b: 'minecraft:gravel' });
+  }
+  cells.push({ x: 8, y: 89, z: 10, b: 'minecraft:stone' });
+  let aimed;
+  const mined = [];
+  const action = async (name, args) => {
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') {
+      const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+      return { slots: [pick], mainHand: pick, selectedSlot: 0 };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    if (name === 'break_block') {
+      cells.pop();
+      mined.push(args.pos);
+      if (mined.length === 1) cells.push({ x: 15, y: 89, z: 9, b: 'minecraft:stone' });
+      return { broken: true };
+    }
+    assert.fail(name);
+  };
+  await workOutsideShelter(action, entrance);
+  assert.deepEqual(mined, [[8, 89, 10], [15, 89, 9]]);
+});
