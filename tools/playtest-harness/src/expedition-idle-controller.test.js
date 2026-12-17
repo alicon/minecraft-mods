@@ -2608,6 +2608,7 @@ test('tJRaKZ: retry the camp sword once grass stops blocking the table', async (
     if (name === 'get_inventory') return { slots };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'get_blocks') return { cells: [{ x: -45, y: 69, z: -82, b: 'minecraft:crafting_table' }] };
+    if (name === 'can_reach') return { ok: cleared };
     if (name === 'look' || name === 'stop') return {};
     if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
     assert.fail(name);
