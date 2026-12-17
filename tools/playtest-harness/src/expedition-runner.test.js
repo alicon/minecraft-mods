@@ -1547,8 +1547,8 @@ async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells,
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
   await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
-    // Leave startup time for the full suite's concurrent runners.
-    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+    // T3lv18 replays 110 landings through the bridge. Leave time for cleanup within the 25 s test.
+    cwd: root, timeout: replayedLandings.length ? 22_000 : 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
       MUSHROOM_EXPEDITION_STAGE: stage, MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '0',
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => /Recorded the first timber scouting step/.test(error.stderr));
