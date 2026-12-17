@@ -903,6 +903,18 @@ test('the starter scout keeps clear of pursuers when an oak comes into view (iTd
   assert.deepEqual(next, [-38, 66, 24]);
 });
 
+test('tl0XY8: a short step after retreat does not clear the pillager behind the scout', { timeout: 25_000 }, async t => {
+  const pillager = { id: 611, type: 'minecraft:pillager', hostile: true, lineOfSight: true,
+    pos: [159.7, 71, -213.3], distance: 8.3 };
+  const cells = Array.from({ length: 24 }, (_, i) => ({ x: 163 + i, y: 70, z: -208, b: 'minecraft:sand' }));
+  const replay = wildlife => firstStarterScoutStep(t, {
+    position: { x: 165.5, y: 71, z: -207.5 }, yaw: -90, food: 19,
+    threats: [pillager], cells, replayedLandings: [[175, 71, -208], [176, 71, -208]], oak: [162, 71, -208], wildlife,
+  });
+  assert.ok((await replay([{ ...pillager, distance: 17.8 }]))[0] > 176, 'stay out of crossbow range');
+  assert.ok((await replay([]))[0] < 176, 'resume the original approach when the coast is clear');
+});
+
 test('the first walk after fleeing a skeleton also keeps clear of the zombies (6Scp1K)', { timeout: 25_000 }, async t => {
   const threats = [
     { id: 601, type: 'minecraft:zombie', pos: [-31.5, 85.08, 22.83], distance: 8.43 },
