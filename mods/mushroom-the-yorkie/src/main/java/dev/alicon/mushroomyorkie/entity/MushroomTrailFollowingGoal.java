@@ -112,9 +112,11 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 					: Math.clamp(footY - owner.getY() + NEARBY_OWNER_SHELF_MARGIN,
 							NEARBY_OWNER_SHELF_MARGIN, MushroomExpeditionFooting.SAFE_DROP);
 		}
-		if (MushroomExpeditionFooting.hasSafeStrideLanding(level, x + movement.x, footY, z + movement.z,
-				fallDistance, allowedDrop) || !MushroomExpeditionFooting.hasSafeStrideLanding(level, x, footY, z,
-				fallDistance, MushroomExpeditionFooting.SAFE_DROP)) {
+		boolean safe = MushroomExpeditionFooting.hasSafeStrideLanding(level, x + movement.x, footY, z + movement.z,
+				fallDistance, allowedDrop);
+		if ((safe || !MushroomExpeditionFooting.hasSafeStrideLanding(level, x, footY, z, fallDistance,
+				MushroomExpeditionFooting.SAFE_DROP))
+				&& !MushroomExpeditionFooting.entersLava(level, this.dog, movement)) {
 			return movement;
 		}
 		if (!recentlyHit) {
