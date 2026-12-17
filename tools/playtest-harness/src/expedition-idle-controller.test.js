@@ -1034,6 +1034,25 @@ test('y4N8B8: turn around the bed to pick up seeds from beside it', async () => 
   assert.deepEqual(walks, [[-34, 66, 35], [-36, 66, 35]]);
 });
 
+test('yeypxV: finish a 62-tick birch log in one attempt while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5915, { timeOfDay: 5915, position: { x: -33.31, y: 64, z: -161.02 } });
+  const cells = [67, 68, 69, 70].map(y => ({ x: -34, y, z: -162,
+    b: y === 70 ? 'minecraft:birch_leaves' : 'minecraft:birch_log' }));
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { ...player, crosshair: { pos: [-34, 67, -162] } };
+    if (name === 'look') return;
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [-34, 67, -162]);
+    return { broken: args.maxTicks >= 62 };
+  };
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-33.31, 64, -161.02],
+    due: 6135, tried: new Set(['look']) });
+  assert.equal(job?.broken, true);
+});
+
 test('gCZPSI: collect the bottom oak log from beside the trunk during a bed wait', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(5746, { timeOfDay: 5746, health: 16, position: { x: 69.365, y: 104, z: 70.505 } });
