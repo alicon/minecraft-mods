@@ -36,6 +36,8 @@ function shouldIntercept(entity, dog, engaging = false) {
   const gap = distance(entity.pos, dog.pos);
   // Intercept a close hostile after even a glancing hit (ihg5gM: 12 to 10.6 with a spider two blocks away).
   if (gap <= 4.5 && (engaging || dog.recentlyHurt || dog.health < DOG_FULL_HEALTH)) return true;
+  // d6H4x1: step in when a hostile beside Mushroom takes a hit, even if he is still unhurt.
+  if (entity.recentlyHurt && gap <= 3 && dog.distance <= 12) return true;
   const heightGap = Math.abs(entity.pos[1] - dog.pos[1]);
   // Protect an injured dog while the hostile is still close and near its elevation
   // (expedition-survival.q5VVKH: the Drowned followed 9.7-HP Mushroom onto the beach).
