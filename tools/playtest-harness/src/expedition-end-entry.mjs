@@ -7,7 +7,7 @@ import {
   regroupExpeditionCompanion, retreatFromNearbyMob, settleOnDryStep, stepOut, strongholdFeet, takeWalkOpening, tunnelTowardCompanion, walkNeedsStair,
 } from './expedition-home.mjs';
 import { canOpenPassage, useShelterDoor } from './expedition-shelter.mjs';
-import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, hasDrySupport, hasStrongholdSupport, isQuarryHazard, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
+import { DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, gap, hasDrySupport, hasStrongholdSupport, isQuarryHazard, planStrongholdScout, STRONGHOLD_MASONRY } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 import { watchThrownEye } from './expedition-eye-route.mjs';
 import { creditScentTravel, observeWalk, resetWalkProgress, setWalkHandoffGoal, takeStalledHandoff, walkTowardGoal, withWalkHandoff } from './walk-progress.mjs';
@@ -60,9 +60,10 @@ export function findEndRing(cells, player) {
         const x = cx + 3 * ox + offset * oz;
         const z = cz + 3 * oz + offset * ox;
         if (!free(at(x - ox, y + 1, z - oz)) || !free(at(x - ox, y + 2, z - oz))) return [];
+        // OJTbyM: a torch on the landing leaves the same headroom as on the walk up.
         return [y, y + 1, y - 1, y - 2].filter(height =>
-          hasDrySupport(at(x, height - 1, z)) && free(at(x, height, z)) && free(at(x, height + 1, z))
-          && free(at(x, height + 2, z))).map(height => [x, height, z]);
+          hasDrySupport(at(x, height - 1, z)) && gap(at(x, height, z)) && gap(at(x, height + 1, z))
+          && gap(at(x, height + 2, z))).map(height => [x, height, z]);
       })).sort((a, b) => distance(a, player) - distance(b, player));
       if (approaches.length) found.push({ center, frame, approaches, lit });
     }
