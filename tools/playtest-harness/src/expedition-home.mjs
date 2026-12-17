@@ -12,7 +12,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
-  dugoutStone, gap, MAX_WALK_SEGMENT, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
+  dugoutStone, gap, MAX_WALK_SEGMENT, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, scoutingDescent, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -2453,7 +2453,9 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   if (recent.length < 8) return null;
   const origin = recent.at(-1);
   // Ahr2ek, 7Q3K0L: retracing a slope one block over is still pacing. Compare height too so switchbacks can climb.
+  // zkredp: the whole straight walk has been searched, including tiles between stops.
   const earlier = recent.slice(0, 4);
+  for (let i = 1; i < 4; i++) earlier.push(...walkedBetween(recent[i - 1], recent[i]));
   // EnoOhr: count exact returns from a longer lap without penalizing a fresh parallel path.
   const older = new Set(trail.slice(-12, -8).map(String));
   const retraced = recent.slice(4).every(([x, y, z]) => older.has(String([x, y, z]))

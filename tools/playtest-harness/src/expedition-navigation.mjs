@@ -1123,6 +1123,17 @@ export function missingQuarryExitSupport(cells, [x, y, z]) {
   return { stances, blocksToPlace };
 }
 
+// A straight walk also searches the tiles between stops. Estimate the height on slopes.
+export function* walkedBetween([x, y, z], [endX, endY, endZ]) {
+  const dx = endX - x;
+  const dz = endZ - z;
+  const length = Math.abs(dx) + Math.abs(dz);
+  if ((dx && dz) || length > MAX_WALK_SEGMENT) return;
+  for (let n = 1; n < length; n++) {
+    yield [x + n * Math.sign(dx), Math.round(y + (endY - y) * n / length), z + n * Math.sign(dz)];
+  }
+}
+
 export function dryStepKey(from, to) {
   const dx = Math.sign(to[0] - from[0]);
   const dz = Math.sign(to[2] - from[2]);
@@ -1367,15 +1378,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       highestScoutedY = Math.max(highestScoutedY, y);
     }
     if (!i || !previous) continue;
-    const [px, , pz] = visited[i - 1];
-    const dx = x - px;
-    const dz = z - pz;
-    const length = Math.abs(dx) + Math.abs(dz);
-    if ((dx && dz) || length > MAX_WALK_SEGMENT) continue;
-    for (let n = 1; n < length; n++) {
-      const tx = px + n * Math.sign(dx);
-      const tz = pz + n * Math.sign(dz);
-      crossed.push([tx, y, tz]);
+    const dx = x - visited[i - 1][0];
+    for (const tile of walkedBetween(visited[i - 1], visited[i])) {
+      const [tx, , tz] = tile;
+      crossed.push(tile);
       // yLE40r: count the trail when a scout would cross it from the side.
       // Walking back along the same ridge can still be the best route out.
       if (preferPasture) visit(`${tx},${tz},${dx ? 'z' : 'x'}`);
