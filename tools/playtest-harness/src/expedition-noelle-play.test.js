@@ -1566,3 +1566,39 @@ test('GPbxiS: walk into feeding reach when Mushroom stays 8.27 blocks away', asy
   await playLikeNoelle(action, UUID, state.player, 'feed-spam', helpers);
   assert.equal(meat.count, 3);
 });
+
+test('tpfUBw: walk around a visible archer only with a wide dry path on the same side of camp', async () => {
+  const { playLikeNoelle } = await load();
+  for (const width of [15, 8]) {
+    const { state, action, helpers } = world();
+    const archer = { id: 293, type: 'minecraft:skeleton', pos: [32.5, 57, 5.5] };
+    const cells = [];
+    for (let x = -14; x <= 47; x++) {
+      for (let z = -width; z <= 12; z++) cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+    }
+    const clearance = ([x, , z]) => Math.hypot(x - 32, z - 5);
+    const scout = async (name, args) => {
+      if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+      if (name === 'get_entities' && !args.type) return { entities: [archer] };
+      const answer = await action(name, args);
+      if (name === 'observe' && state.sitting) {
+        const distance = Math.hypot(clearance(state.player), 7);
+        return { ...answer, threats: [{ ...archer, lineOfSight: true, distance }] };
+      }
+      return answer;
+    };
+    const outing = playLikeNoelle(scout, UUID, [0, 64, 0], 'stay-wander', helpers);
+    if (width === 8) {
+      await assert.rejects(outing, /dry 40-block route/);
+      assert.ok(state.walks.every(([x]) => x <= 24));
+    } else {
+      await outing;
+      const home = state.walks.findIndex(([x, , z]) => x === 0 && z === 0);
+      assert.ok(home > 0);
+      const detour = state.walks.slice(home + 1);
+      assert.ok(detour.some(([x, , z]) => Math.hypot(x, z) >= 40));
+      assert.ok(detour.every(pos => clearance(pos) >= 16));
+      assert.equal(state.sitting, false);
+    }
+  }
+});
