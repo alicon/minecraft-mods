@@ -1361,6 +1361,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
     const hazards = avoid ?? (await scoutHazards(action, player)).concat(scoutBears);
     if (hazards.length) {
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
+      // Iz60p2: run down a two-block ledge when the landing has a surveyed way out.
+      if (allowRetreatGap && !volume.stats?.unloadedChunks) {
+        routeFooting.allowTwoBlockDrop = true;
+        routeFooting.checkDropExit = true;
+      }
       // VhKwmu: after backing out of a dead end, take a safer turn before retracing the same escape.
       const turn = allowRetreatGap && recentScoutingReversal(visited);
       if (turn) {

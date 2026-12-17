@@ -6979,6 +6979,33 @@ test('an unarmored scout runs away from a close skeleton along native dry waypoi
   assert.ok(stepped);
 });
 
+test('Iz60p2: flee down a dry ledge only when there is room to keep running', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const witch = { id: 41, type: 'minecraft:witch', distance: 13.5, hostile: true,
+    lineOfSight: true, pos: [65.5, 90, 29.71] };
+  const player = { position: { x: 65.5, y: 94, z: 42.35 }, onGround: true, health: 20, threats: [witch] };
+  const cells = [cell(65, 93, 42), cell(64, 94, 42), cell(65, 91, 43)];
+  const stats = { unloadedChunks: 0 };
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [witch] };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells, stats };
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  const flee = () => retreatFromNearbyMob(action, player, [], new Set());
+  assert.equal(await flee(), true);
+  assert.deepEqual(walks.pop(), [64, 95, 42], 'stay on the ridge above a pit');
+  cells.push(cell(66, 91, 43), cell(67, 91, 43), cell(67, 92, 44), cell(67, 93, 45), cell(67, 93, 46));
+  assert.equal(await flee(), true);
+  assert.deepEqual(walks.pop(), [65, 92, 43], 'drop to the path that opens away from the witch');
+  stats.unloadedChunks = 1;
+  assert.equal(await flee(), true);
+  assert.deepEqual(walks.pop(), [64, 95, 42], 'no drop through a partial survey');
+});
+
 test('a wounded scout retreats from a witch before entering melee range', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const witch = { id: 42, type: 'minecraft:witch', distance: 11.4, hostile: true, pos: [11.9, 63, 0.5] };
