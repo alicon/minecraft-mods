@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, campMiningPick, hold, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, hold, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
@@ -353,7 +353,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const job = await fetchOre(stoneErrand);
       if (job) return job;
     }
-    if (visit) return fellTree(visit);
+    // 5tjz8X: once field work ends, keep stocked players near the bed instead of starting another timber trip.
+    if (visit && pose.timeOfDay < FIELD_CAMP_WORK_END) return fellTree(visit);
   }
   // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
   function outboundLegs(cells, stance) {
