@@ -24685,6 +24685,26 @@ test('ysgm6J: step onto the camp table on the way to bed when the jump is clear'
   }
 });
 
+test('6mDedM: leave a searched gap in the roof through a passage to fresh open ground', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-846, 54, -74];
+  const back = [-846, 54, -73];
+  const floor = [cell(-846, 53, -74), cell(-846, 53, -73), cell(-847, 53, -74),
+    cell(-847, 53, -75), cell(-847, 53, -76), cell(-847, 53, -77)];
+  const roof = [-74, -75, -76].map(z => cell(-847, 56, z, 'diorite'));
+  const search = (trail, cells) => {
+    let path;
+    dryWaypoint(cells, start, trail, undefined, 'timber', new Set(), undefined, undefined,
+      { avoidOverheadCover: true, preferPasture: true, plannedRoute: route => { path = route; } });
+    return path;
+  };
+  const terrain = [...floor, ...roof];
+  assert.deepEqual(search([start], terrain), [back]);
+  const loop = [start, back, start, back, start];
+  assert.deepEqual(search(loop, terrain), [[-847, 54, -74], [-847, 54, -75], [-847, 54, -76], [-847, 54, -77]]);
+  assert.equal(search(loop, [...terrain, cell(-847, 56, -77, 'stone')]), undefined);
+});
+
 test('a scout follows fresh footing instead of returning to a searched ceiling gap (zEoKyP)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [-85, 43, -16];
