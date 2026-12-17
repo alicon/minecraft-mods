@@ -9642,6 +9642,31 @@ test('aJY3eQ: walk out from under the hillside before returning to the village d
   assert.deepEqual(route.at(-1), entrance);
 });
 
+test('2lqNYW: take the long way out of a quarry even when the village is beyond the near survey', async () => {
+  const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
+  const entrance = [-540, 65, -311];
+  const floor = [
+    ...Array.from({ length: 11 }, (_, dz) => cell(-555, 67, -330 - dz)),
+    ...Array.from({ length: 15 }, (_, dx) => cell(-554 + dx, 67, -340)),
+    ...Array.from({ length: 29 }, (_, dz) => cell(-540, Math.max(64, 67 - dz), -339 + dz)),
+  ];
+  const route = [[-555, 68, -332]];
+  const action = async (name, args) => {
+    const [x, y, z] = route.at(-1);
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 18,
+      position: { x: x + 0.5, y, z: z + 0.5 } };
+    if (name === 'get_blocks') return { cells: floor.filter(c => [c.x, c.y, c.z].every((n, i) =>
+      Math.abs(n - args.center[i]) <= args.size[i] / 2)) };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    route.push(args.pos);
+    return { arrived: true, position: args.pos, player: { onGround: true } };
+  };
+  await walkBackToShelterEntrance(action, entrance);
+  assert.ok(route[1][2] < route[0][2], 'walk away from the door to reach the exit');
+  assert.deepEqual(route.at(-1), entrance);
+});
+
 test('XJBwnh: keep following a winding uphill path through the final turn to the door', async () => {
   const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
   const stairs = Array.from({ length: 16 }, (_, i) => [Math.ceil(i / 2), 80 + Math.floor(i / 2), Math.floor(i / 2)]);

@@ -5359,10 +5359,12 @@ export async function walkBackToShelterEntrance(action, entrance) {
     }
     visited.push(center);
     // aJY3eQ: the way back up can start by walking away from the house. Aim for the actual doorway.
-    const volume = await action('get_blocks', { center, size: [33, 19, 33], format: 'json' });
+    // 2lqNYW: a supply trip can end 32 blocks from the door. Include it in the route search.
+    const span = axis => 2 * Math.min(32, Math.max(16, Math.abs(center[axis] - entrance[axis]))) + 1;
+    const volume = await action('get_blocks', { center, size: [span(0), 19, span(2)], format: 'json' });
     if (volume?.cells && !volume.stats?.unloadedChunks
         && await stepOut(action, current, visited, entrance, 'surface', rejected, undefined, undefined, 90,
-          { volume, exactTargets: [entrance] })) continue;
+          { volume, exactTargets: [entrance], longDryRoute: true })) continue;
     await stepOut(action, await action('observe'), visited, entrance, 'surface', rejected);
   }
 }
