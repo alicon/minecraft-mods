@@ -2552,6 +2552,8 @@ export async function climbWithEarth(action, player) {
 
 async function digForPillar(action, player, survey) {
   const start = feet(player);
+  if (!survey.origin || !survey.size || !survey.cells.some(({ x, y, z, b }) =>
+    x === start[0] && y === start[1] - 1 && z === start[2] && (SCOUTING_ROCK.test(b) || DIGGABLE.test(b)))) return false;
   const stock = await action('get_inventory');
   if (stock.slots.some(isReserveTool)) return false;
   const dirt = count(stock, 'minecraft:dirt');
