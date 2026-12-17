@@ -172,14 +172,17 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
       visited.add(key);
       const next = [...path, [tx, tz]];
       const support = at(tx, surface, tz);
-      if ((!fromShore || path.length) && hasDrySupport(support) && !support.endsWith('_leaves')
+      // eKD94r: step onto snow at the waterline only when solid ground supports it.
+      const floorY = support === 'minecraft:snow' ? surface - 1 : surface;
+      const floor = at(tx, floorY, tz);
+      if ((!fromShore || path.length) && hasDrySupport(floor) && !floor.endsWith('_leaves')
           && gap(at(tx, surface + 1, tz)) && gap(at(tx, surface + 2, tz))) {
         // Recheck the route on the next swim pulse instead of cutting a corner.
         const [firstX, firstZ] = next[0];
         const turn = next.findIndex(([a, b], i) => a !== x + (i + 1) * (firstX - x) || b !== z + (i + 1) * (firstZ - z));
         const [wx, wz] = next[Math.min(3, (turn < 0 ? next.length : turn) - 1)];
         const waypoint = [wx, wz];
-        const landing = [tx, surface + 1, tz];
+        const landing = [tx, floorY + 1, tz];
         if (retreat) return { surface, waypoint };
         if (bank) {
           if (String(landing) === String(bank) && dryWaypoint(cells, landing, [], undefined, 'surface')) {

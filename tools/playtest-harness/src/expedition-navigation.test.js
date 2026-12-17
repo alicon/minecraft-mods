@@ -2788,6 +2788,28 @@ test('a wool scout can finish a swim when surface bobs take extra observations',
   assert.equal(strokes, 26);
 });
 
+test('eKD94r: step from the water onto snow over solid ground', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const edge = { inWorld: true, health: 20, air: 300, onGround: true, inWater: false,
+    position: { x: 84.8519, y: 68, z: 765.294 } };
+  const cells = [cell(84, 67, 765, 'water'), cell(85, 67, 765, 'snow')];
+  const route = () => waterExitWaypoint(cells, [84, 68, 765], 74);
+  assert.equal(route().waypoint, null);
+  cells.push(cell(85, 66, 765));
+  assert.deepEqual(route().waypoint, [85, 765]);
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'observe') return { ...edge, position: { x: 85.5, y: 67, z: 765.5 } };
+    assert.fail(name);
+  };
+  assert.ok(await swimToDryGround(action, edge));
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0].forward && !moves[0].jump && moves[0].ticks <= 4);
+});
+
 test('EDkJOq: finish stepping onto a dry lip even when there is no walk from it toward the bed', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const edge = { inWorld: true, onGround: true, inWater: false, air: 300, health: 20,
