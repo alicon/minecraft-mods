@@ -22598,3 +22598,15 @@ test('a timber scout follows the level rim past a deep opening (1vS2Qv)', async 
     undefined, undefined, { preferPasture: true, allowTwoBlockDrop: true, checkDropExit: true });
   assert.ok(step[0] > here[0] && step[1] === here[1], String(step));
 });
+
+test('NEgeNS: follow fresh sand inland when the outward timber search reaches water', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const visited = [[242, 73, 241], [312, 67, 241], [372, 64, 241], [380, 63, 241],
+    [380, 63, 240], [380, 64, 232], [386, 63, 232], [384, 63, 232], [384, 64, 230]];
+  const cells = Array.from({ length: 11 }, (_, i) => cell(383 - i, i === 10 ? 64 : 63, 231, 'sand'));
+  cells.push(cell(384, 63, 230, 'sand'), cell(384, 62, 231, 'sand'), cell(385, 62, 231, 'sand'));
+  let route;
+  dryWaypoint(cells, visited.at(-1), visited, undefined, 'timber', new Set(), undefined, undefined,
+    { preferPasture: true, plannedRoute: path => { route = path; } });
+  assert.ok(route.at(-1)[0] <= 374, `scout stopped at ${route.at(-1)}`);
+});
