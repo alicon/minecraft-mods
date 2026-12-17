@@ -546,7 +546,7 @@ test('a daytime adoption wait yields to idle work and gives the bed priority at 
     calls.push(scope);
     assert.equal(scope, 'before-bed');
     assert.equal(player.timeOfDay, 4000);
-    assert.ok(options.due < 12_542);
+    assert.ok(options.due <= 12_542);
     daylight = false;
     return { job: 'survey' };
   };
@@ -634,6 +634,8 @@ test('62lYp2: clear the feeding line before sleep even when adoption needs no su
 test('3K7scS, 9Sy2NK, ZWYyz8: eat below the regeneration threshold at camp and keep Mushroom’s last meal', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   for (const { startFood, portions, raw, tick, eat, id = 'minecraft:cooked_mutton', gain = 6 } of [
+    { startFood: 5, portions: 3, raw: 0, tick: 3192, eat: true, id: 'minecraft:apple', gain: 4 },
+    { startFood: 5, portions: 1, raw: 0, tick: 3192, eat: false, id: 'minecraft:apple' },
     { startFood: 14, portions: 3, raw: 1, tick: 5353, eat: true, id: 'minecraft:bread', gain: 5 },
     { startFood: 14, portions: 1, raw: 0, tick: 5353, eat: false, id: 'minecraft:bread' },
     { startFood: 14, portions: 2, raw: 0, tick: 5353, eat: false, id: 'minecraft:chicken' },
@@ -726,6 +728,31 @@ test('KuS17p: advancing dusk at the placed bed keeps the first sleep attempt on 
   assert.equal(await adoptAtNight(action, { bed }, undefined, { fallen: 'older-dog', priorDog: 'mushroom' }),
     'mushroom');
   assert.ok(slept);
+});
+
+test('kOI9D6: pack a workbench in place only while a distant creeper stays behind cover', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  for (const [distance, lineOfSight, expected] of [[11.6, false, ['oak_planks', 'crafting_table']],
+    [11.6, true, []], [8, false, []]]) {
+    const slots = Object.entries({ stone_pickaxe: 1, oak_log: 14, oak_planks: 2, stick: 3 })
+      .map(([item, count]) => ({ id: 'minecraft:' + item, count }));
+    const crafts = [];
+    const action = async name => {
+      if (name === 'look') return {};
+      if (name === 'observe') return pose(7110, { timeOfDay: 7110, position: { x: 9.63, y: 70, z: 143.50 },
+        threats: [{ type: 'minecraft:creeper', distance, lineOfSight }] });
+      if (name === 'get_inventory') return { slots };
+      if (name === 'get_entities') return { entities: [] };
+      assert.fail(name);
+    };
+    const done = new Error('First wait');
+    action.idlePulse = async () => { throw done; };
+    await assert.rejects(adoptAtNight(action, { bed: [8, 70, 143] }, async (id, count) => {
+      crafts.push(id.slice(10));
+      slots.push({ id, count });
+    }), done);
+    assert.deepEqual(crafts, expected);
+  }
 });
 
 test('EXrQLd: pick up a reachable camp drop and get back to the bed at dusk', async () => {
@@ -1034,6 +1061,25 @@ test('y4N8B8: turn around the bed to pick up seeds from beside it', async () => 
   assert.deepEqual(walks, [[-34, 66, 35], [-36, 66, 35]]);
 });
 
+test('yeypxV: finish a 62-tick birch log in one attempt while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5915, { timeOfDay: 5915, position: { x: -33.31, y: 64, z: -161.02 } });
+  const cells = [67, 68, 69, 70].map(y => ({ x: -34, y, z: -162,
+    b: y === 70 ? 'minecraft:birch_leaves' : 'minecraft:birch_log' }));
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { ...player, crosshair: { pos: [-34, 67, -162] } };
+    if (name === 'look') return;
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [-34, 67, -162]);
+    return { broken: args.maxTicks >= 62 };
+  };
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-33.31, 64, -161.02],
+    due: 6135, tried: new Set(['look']) });
+  assert.equal(job?.broken, true);
+});
+
 test('gCZPSI: collect the bottom oak log from beside the trunk during a bed wait', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(5746, { timeOfDay: 5746, health: 16, position: { x: 69.365, y: 104, z: 70.505 } });
@@ -1116,7 +1162,8 @@ test('iTfLsi: finish a reachable birch above a dry pickup lane while waiting for
   const action = async (name, args) => {
     if (name === 'observe') return { ...player, crosshair: { pos: aim } };
     if (name === 'get_blocks') return { cells };
-    if (name === 'get_inventory') return { slots: [] };
+    // 60MSsz: with no dog food the wait goes to finding some first, so this player carries a meal.
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:mutton', count: 1, slot: 0 }] };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'look') return void (aim = args.at);
     assert.equal(name, 'break_block');
@@ -1207,27 +1254,788 @@ test('2zCkPP: continue a productive pickup walk, then stop if stalled', async ()
   assert.equal(walks.length, 2);
 });
 
-test('kOI9D6: pack a workbench in place only while a distant creeper stays behind cover', async () => {
-  const { adoptAtNight } = await import('./expedition-home.mjs');
-  for (const [distance, lineOfSight, expected] of [[11.6, false, ['oak_planks', 'crafting_table']],
-    [11.6, true, []], [8, false, []]]) {
-    const slots = Object.entries({ stone_pickaxe: 1, oak_log: 14, oak_planks: 2, stick: 3 })
-      .map(([item, count]) => ({ id: 'minecraft:' + item, count }));
-    const crafts = [];
-    const action = async name => {
-      if (name === 'look') return {};
-      if (name === 'observe') return pose(7110, { timeOfDay: 7110, position: { x: 9.63, y: 70, z: 143.50 },
-        threats: [{ type: 'minecraft:creeper', distance, lineOfSight }] });
-      if (name === 'get_inventory') return { slots };
-      if (name === 'get_entities') return { entities: [] };
-      assert.fail(name);
-    };
-    const done = new Error('First wait');
-    action.idlePulse = async () => { throw done; };
-    await assert.rejects(adoptAtNight(action, { bed: [8, 70, 143] }, async (id, count) => {
-      crafts.push(id.slice(10));
-      slots.push({ id, count });
-    }), done);
-    assert.deepEqual(crafts, expected);
+test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells it', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(5138, { timeOfDay: 5138, position: { x: -80.503, y: 69, z: -141.551 } });
+  const cells = [{ x: -81, y: 69, z: -143, b: 'minecraft:white_bed' }, { x: -80, y: 69, z: -143, b: 'minecraft:white_bed' },
+    { x: -85, y: 73, z: -138, b: 'minecraft:oak_leaves' }];
+  // The canopy starts at head height all around the trunk.
+  for (let x = -85; x <= -83; x++) {
+    for (let z = -140; z <= -138; z++) if (x !== -85 || z !== -138) cells.push({ x, y: 70, z, b: 'minecraft:oak_leaves' });
   }
+  for (let x = -86; x <= -77; x++) {
+    for (let z = -146; z <= -137; z++) cells.push({ x, y: 68, z, b: 'minecraft:grass_block' });
+  }
+  for (let y = 69; y <= 72; y++) cells.push({ x: -85, y, z: -138, b: 'minecraft:oak_log' });
+  let aimed;
+  const walks = [];
+  const broken = [];
+  const punched = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:birch_planks', count: 1 }] };
+    if (name === 'observe') {
+      const hidden = aimed?.[1] === 71 && !punched.includes(71);
+      return { ...player, crosshair: hidden ? { pos: [-84, 71, -138], block: 'minecraft:oak_leaves' } : { pos: aimed } };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, , z] = args.pos;
+      return !punched.length && x <= -83 && z >= -140
+        ? { arrived: false, reason: `blocked by minecraft:oak_leaves at ${x},70,${z} (head); break it or go around` }
+        : { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    (args.pos[0] === -85 && args.pos[2] === -138 ? broken : punched).push(args.pos[1]);
+    return { broken: true };
+  };
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-80.5, 69, -142.5],
+    due: 11_500, tried: new Set(['look', 'sapling']), leash: 5 });
+
+  assert.deepEqual(await pulse(), { job: 'gather-wood', block: 'minecraft:oak_log', broken: true, logs: 4 });
+  assert.deepEqual(broken, [69, 70, 71, 72]);
+  assert.deepEqual(punched, [70, 71], 'breaks the leaves in the way of the feet and the eyes');
+  const under = walks.findIndex(pos => String(pos) === '-85,69,-138');
+  assert.ok(under > 0, 'steps under the trunk for the drops');
+  assert.deepEqual(walks.at(-1), [-81, 69, -142], 'and goes back to where the wait was');
+  const [x, , z] = walks[under - 1];
+  assert.equal(Math.abs(x + 85) + Math.abs(z + 138), 1, 'chops from beside the trunk');
+});
+
+test('hlIMKt: a player waiting for bed walks down to coal showing near camp and mines it', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(7591, { timeOfDay: 7591, position: { x: -37.5, y: 72, z: -52.6 } });
+  const cells = [{ x: -38, y: 72, z: -51, b: 'minecraft:yellow_bed' }, { x: -33, y: 69, z: -51, b: 'minecraft:coal_ore' }];
+  // Camp at y=72 steps down one block at a time to a floor at y=69 beside the coal.
+  for (let x = -40; x <= -32; x++) {
+    for (let z = -55; z <= -50; z++) {
+      const floor = x <= -36 ? 71 : x === -35 ? 70 : x === -34 ? 69 : 68;
+      cells.push({ x, y: floor, z, b: 'minecraft:grass_block' });
+    }
+  }
+  let coal = 1;
+  let aimed;
+  const walks = [];
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 }, { id: 'minecraft:birch_log', slot: 1, count: 12 },
+        { id: 'minecraft:coal', slot: 2, count: coal }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:coal_ore' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-37.5, 72, -50.5],
+    due: 11_500, tried: new Set(['look', 'sapling']), leash: 5 });
+
+  coal = 8;
+  assert.notEqual((await pulse())?.job, 'mine-coal', 'a stocked player stays by the bed');
+  assert.deepEqual(walks, []);
+  coal = 1;
+  player = pose(7600, { timeOfDay: 7600, position: { x: -37.5, y: 72, z: -52.6 } });
+  assert.deepEqual(await pulse(), { job: 'mine-coal', mined: 1 });
+  assert.deepEqual(broken, ['-33,69,-51']);
+  assert.equal(walks.at(-1)[1], 69, 'ends on the floor beside the coal');
+});
+
+test('UUNiQu: with one cobblestone, no coal and no tree, mine the stone showing below camp instead of staring at the sky', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(4555, { timeOfDay: 4555, position: { x: 192.71, y: 71, z: 199.66 } });
+  const cells = [{ x: 192, y: 71, z: 200, b: 'minecraft:yellow_bed' }];
+  // The camp steps down one block at a time to the quarry floor beside the stone.
+  for (let x = 190; x <= 198; x++) {
+    for (let z = 198; z <= 201; z++) {
+      cells.push({ x, y: x <= 194 ? 70 : x === 195 ? 69 : x === 196 ? 68 : 67, z, b: 'minecraft:grass_block' });
+    }
+  }
+  cells.push({ x: 199, y: 68, z: 199, b: 'minecraft:stone' });
+  let cobblestone = 64;
+  let aimed;
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 },
+        { id: 'minecraft:cobblestone', slot: 1, count: cobblestone }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const tried = new Set(['look', 'sapling']);
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [192.5, 71, 200.5],
+    due: 12_542, tried, leash: 4.5 });
+
+  assert.notEqual((await pulse())?.job, 'mine-stone', 'a full stack is enough');
+  cobblestone = 1;
+  tried.delete('stone');
+  player = pose(4600, { timeOfDay: 4600, position: { x: 192.71, y: 71, z: 199.66 } });
+  assert.deepEqual(await pulse(), { job: 'mine-stone', mined: 1 });
+  assert.deepEqual(broken, ['199,68,199']);
+  assert.ok(!tried.has('stone'), 'free to go back for more');
+});
+
+test('0OeSns: walk back down a stair that keeps turning to mine the quarry 6 blocks from the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(6268, { timeOfDay: 6268, position: { x: -42.48, y: 82, z: -76.5 } });
+  // The only way from camp to the stone turns at every other block and drops four.
+  const stair = [[-43, 82, -77], [-43, 82, -78], [-42, 81, -78], [-42, 81, -79], [-41, 80, -79],
+    [-41, 80, -80], [-40, 79, -80], [-40, 79, -79], [-39, 78, -79]];
+  const cells = stair.map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' }));
+  const stone = [-39, 78, -81];
+  cells.push({ x: stone[0], y: stone[1], z: stone[2], b: 'minecraft:stone' });
+  const walked = [];
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      walked.push(args.pos);
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    return { broken: true };
+  };
+
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-42.48, 82, -76.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 3 });
+  assert.equal(job?.job, 'mine-stone');
+  assert.ok(walked.length > 4, 'the walk has more than four straight legs');
+});
+
+test('L6jcG5: with no wood and time to kill, walk back to the half-chopped oak 16 blocks away', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(4200, { timeOfDay: 4200, position: { x: -6.5, y: 88, z: 10.5 } });
+  const cells = [{ x: -6, y: 88, z: 10, b: 'minecraft:yellow_bed' }];
+  for (let x = -15; x <= -4; x++) {
+    for (let z = -9; z <= 13; z++) cells.push({ x, y: 87, z, b: 'minecraft:grass_block' });
+  }
+  // The bottom four logs went into the starter tools. These are what the first visit left.
+  const trunk = [[-10, 92, -6], [-9, 92, -5], [-10, 93, -6], [-9, 92, -4]];
+  cells.push(...trunk.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:oak_log' })),
+    { x: -9, y: 94, z: -5, b: 'minecraft:oak_leaves' }, { x: -10, y: 94, z: -5, b: 'minecraft:oak_leaves' });
+  let aimed;
+  const broken = [];
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:mutton', count: 3 }] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      walks.push(args);
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-5.5, 88, 10.5],
+    due: 11_500, tried: new Set(['look', 'sapling']), leash: 5 });
+  assert.equal(job.job, 'gather-wood');
+  assert.equal(job.logs, trunk.length);
+  assert.deepEqual([...broken].sort(), trunk.map(String).sort());
+  assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [-7, 10], 'back at camp');
+  // A ten-block leg needs more than the old fixed 45 ticks.
+  assert.ok(walks.some(walk => walk.maxTicks >= 100), 'long legs get time to finish');
+});
+
+test('hHr1jk: with enough wood and coal and minutes left before bed, fell the next tree anyway', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(7478, { timeOfDay: 7478, position: { x: -6.5, y: 103, z: -7.5 } });
+  const cells = [];
+  for (let x = -12; x <= 0; x++) {
+    for (let z = -13; z <= -3; z++) cells.push({ x, y: 102, z, b: 'minecraft:grass_block' });
+  }
+  const trunk = [103, 104, 105, 106].map(y => [-4, y, -6]);
+  cells.push(...trunk.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:birch_log' })),
+    { x: -4, y: 106, z: -5, b: 'minecraft:birch_leaves' });
+  let aimed;
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_log', count: 14 },
+      { id: 'minecraft:coal', count: 8 }, { id: 'minecraft:stone_pickaxe', count: 1 }] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-6.5, 103, -7.5],
+    due: 12_500, tried: new Set(['look', 'sapling']), leash: 3 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.equal(job.logs, trunk.length);
+});
+
+test('4wlzKy: camp work carries on past 17:30 until the bed opens', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  // 17:32 in game. The player stood at the field bed for another minute.
+  const player = pose(11_533, { timeOfDay: 11_533, position: { x: -46.5, y: 73, z: -287.5 } });
+  const cells = [{ x: -47, y: 72, z: -289, b: 'minecraft:white_bed' }, { x: -46, y: 72, z: -288, b: 'minecraft:grass_block' },
+    { x: -46, y: 73, z: -288, b: 'minecraft:short_grass' }];
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:short_grass' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'break_block') return { broken: true };
+    assert.fail(name);
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-46.5, 72, -288.5],
+    due: 12_542, tried: new Set(['coal', 'no-tree']), leash: 5 });
+  assert.deepEqual(job, { job: 'clear-grass', block: 'minecraft:short_grass', broken: true });
+});
+
+test('7u0h2l: fell the tall birch beside the bed, whose leaves start four blocks above its foot', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(6606, { timeOfDay: 6606, position: { x: 96.56, y: 80, z: -258.39 } });
+  const cells = [];
+  for (let x = 90; x <= 101; x++) {
+    for (let z = -266; z <= -255; z++) cells.push({ x, y: 79, z, b: 'minecraft:grass_block' });
+  }
+  cells.push(...[80, 81, 82, 83, 84, 85, 86].map(y => ({ x: 95, y, z: -263, b: 'minecraft:birch_log' })),
+    { x: 95, y: 87, z: -263, b: 'minecraft:birch_leaves' }, { x: 96, y: 84, z: -263, b: 'minecraft:birch_leaves' });
+  let aimed;
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:birch_planks', count: 2 }] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [96.56, 80, -258.39],
+    due: 12_542, tried: new Set(['look', 'sapling']), leash: 3 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.ok(broken.includes('95,80,-263'), 'starts at the foot of the trunk');
+  assert.ok(job.logs >= 5);
+});
+
+test('yAPKYO: a trunk that climbs out of view is a tree, though its leaves are out of sight', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  // The jungle trunk two blocks from the bed, as surveyed: logs to the top of the view, no leaves below that.
+  const work = async top => {
+    let player = pose(10_575, { timeOfDay: 10_575, position: { x: -64.72, y: 68, z: 54.3 } });
+    const cells = [{ x: -64, y: 68, z: 54, b: 'minecraft:brown_bed' }];
+    for (let x = -70; x <= -58; x++) {
+      for (let z = 48; z <= 60; z++) cells.push({ x, y: 67, z, b: 'minecraft:grass_block' });
+    }
+    for (let y = 68; y <= top; y++) cells.push({ x: -62, y, z: 54, b: 'minecraft:jungle_log' });
+    let aimed;
+    const broken = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+      if (name === 'look') return void (aimed = args.at);
+      if (name === 'go_to') {
+        const [x, y, z] = args.pos;
+        player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+        return { arrived: true };
+      }
+      assert.equal(name, 'break_block');
+      broken.push(String(args.pos));
+      return { broken: true };
+    };
+    const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-63.5, 68, 54.5],
+      due: 12_542, tried: new Set(['look', 'sapling']), leash: 5 });
+    return { job, broken };
+  };
+  const tall = await work(76);
+  assert.equal(tall.job?.job, 'gather-wood');
+  assert.ok(tall.broken.includes('-62,68,54'), 'starts at the foot of the trunk');
+  // A short bare post might be somebody's build. Leave it.
+  assert.deepEqual((await work(71)).broken, []);
+});
+
+test('MwHXbC: a hidden zombie past seven blocks does not stop work beside the bed', async () => {
+  const { safeIdleWork } = await import('./expedition-idle-work.mjs');
+  const near = (distance, lineOfSight) => pose(10_334, { timeOfDay: 10_334,
+    threats: [{ type: 'minecraft:zombie', distance, lineOfSight }] });
+  assert.equal(safeIdleWork(near(8.1, false)), true);
+  assert.equal(safeIdleWork(near(9.8, false)), true);
+  assert.equal(safeIdleWork(near(8.1, true)), false);
+  assert.equal(safeIdleWork(near(7, false)), false);
+});
+
+test('C5ukyA: with no wood and three minutes to kill, walk to the oak 22 blocks from the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(8309, { timeOfDay: 8309, position: { x: -33.5, y: 70, z: 166.5 } });
+  const cells = [{ x: -35, y: 70, z: 166, b: 'minecraft:white_bed' }];
+  for (let x = -38; x <= -30; x++) {
+    for (let z = 140; z <= 169; z++) cells.push({ x, y: 69, z, b: 'minecraft:grass_block' });
+  }
+  const trunk = [70, 71, 72, 73, 74, 75].map(y => [-33, y, 144]);
+  cells.push(...trunk.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:oak_log' })),
+    { x: -33, y: 76, z: 144, b: 'minecraft:oak_leaves' });
+  let aimed;
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(cell => Math.abs(cell.x - args.center[0]) <= (args.size[0] - 1) / 2
+        && Math.abs(cell.z - args.center[2]) <= (args.size[2] - 1) / 2 && !broken.includes(String([cell.x, cell.y, cell.z]))) };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stick', count: 1 }] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.push(String(args.pos));
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-33.5, 70, 166.5],
+    due: 12_542, tried: new Set(['look', 'sapling']), leash: 4.5 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.ok(job.logs >= 4, `felled ${job.logs}`);
+  assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [-34, 166], 'back at camp');
+});
+
+test('TlaVkg: take all the stone needed from a ledge 23 blocks from the bed before walking home', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(5000, { timeOfDay: 5000, position: { x: 283.5, y: 66, z: 100.5 } });
+  const cells = [{ x: 283, y: 66, z: 101, b: 'minecraft:white_bed' }];
+  for (let x = 282; x <= 305; x++) {
+    for (let z = 86; z <= 102; z++) cells.push({ x, y: 65, z, b: 'minecraft:grass_block' });
+  }
+  // Twelve stone showing in one face, with 8 cobblestone already carried.
+  for (let y = 66; y <= 69; y++) {
+    for (let z = 87; z <= 89; z++) cells.push({ x: 303, y, z, b: 'minecraft:stone' });
+  }
+  let aimed;
+  const broken = new Set();
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.has(String([cell.x, cell.y, cell.z]))) };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 },
+        { id: 'minecraft:cobblestone', slot: 1, count: 8 }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.add(String(args.pos));
+    return { broken: true };
+  };
+
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [283.5, 66, 100.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 5 });
+  assert.deepEqual(job, { job: 'mine-stone', mined: 12 });
+});
+
+test('6VjjzM: mine the coal showing in the quarry 6 blocks below camp instead of standing at the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(4563, { timeOfDay: 4563, position: { x: 46.5, y: 72, z: 67.75 } });
+  // A stair from camp down to a quarry floor at Y=65, with coal in its far face.
+  const floor = Array.from({ length: 14 }, (_, i) => ({ x: 46, y: Math.max(64, 71 - i), z: 67 + i, b: 'minecraft:dirt' }));
+  const cells = [...floor, { x: 46, y: 66, z: 80, b: 'minecraft:coal_ore' }];
+  let aimed;
+  const broken = new Set();
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(cell => ['x', 'y', 'z'].every((axis, i) =>
+        Math.abs(cell[axis] - args.center[i]) <= (args.size[i] - 1) / 2) && !broken.has(String([cell.x, cell.y, cell.z]))) };
+    }
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:coal_ore' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.add(String(args.pos));
+    return { broken: true };
+  };
+
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [46.5, 72, 67.75],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 });
+  assert.deepEqual(job, { job: 'mine-coal', mined: 1 });
+});
+
+test('UQ2bi8: with minutes to kill, walk down the slope to the oak 32 blocks from the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  // The player stood by the workbench, two blocks south of the bed, with no wood at all.
+  let player = pose(4817, { timeOfDay: 4817, position: { x: 43.48, y: 72, z: 156.56 } });
+  const cells = [{ x: 44, y: 72, z: 154, b: 'minecraft:white_bed' }];
+  // Grass stepping down from camp (stand at 72) to the oak's foot (stand at 70).
+  for (let x = 43; x <= 48; x++) {
+    for (let z = 120; z <= 158; z++) cells.push({ x, y: z >= 140 ? 71 : z >= 132 ? 70 : 69, z, b: 'minecraft:grass_block' });
+  }
+  cells.push(...[70, 71, 72, 73, 74].map(y => ({ x: 46, y, z: 122, b: 'minecraft:oak_log' })),
+    { x: 46, y: 75, z: 122, b: 'minecraft:oak_leaves' });
+  let aimed;
+  const broken = new Set();
+  const action = async (name, args) => {
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(cell => [cell.x, cell.y, cell.z]
+        .every((v, i) => Math.abs(v - args.center[i]) <= (args.size[i] - 1) / 2) && !broken.has(String([cell.x, cell.y, cell.z]))) };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stick', count: 1 }] };
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    broken.add(String(args.pos));
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [44.5, 72, 154.5],
+    due: 12_542, tried: new Set(['look', 'sapling']), leash: 4 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.ok(job.logs >= 4, `felled ${job.logs}`);
+  assert.deepEqual([Math.floor(player.position.x), Math.floor(player.position.z)], [43, 156], 'back at camp');
+});
+
+test('0sUYdf: turn newly mined stone into a sword at the camp table before bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [232, 69, 384], table: [232, 68, 387] };
+  const slots = ['stone_pickaxe', 'wooden_sword', 'stick', 'furnace', 'cooked_mutton']
+    .map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  const done = new Error('Waiting for bedtime');
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return pose(5693, { timeOfDay: 5693, food: 20,
+      position: { x: 230.58, y: 68, z: 385.5 }, crosshair: { pos: camp.table } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [{ x: 232, y: 68, z: 387, b: 'minecraft:crafting_table' }] };
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, camp.table);
+      return { screenOpened: 'CraftingScreen' };
+    }
+    assert.fail(name);
+  };
+  action.idlePulse = async () => {
+    if (slots.some(stack => stack.id === 'minecraft:cobblestone')) throw done;
+    slots.push({ id: 'minecraft:cobblestone', count: 2 });
+    return { job: 'mine-stone', mined: 2 };
+  };
+  await assert.rejects(adoptAtNight(action, camp, async id => crafts.push(id), { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:stone_sword']);
+});
+
+test('TfWiGt: pack the field kit when wood arrives during the bed wait', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [16, 64, -91], table: [18, 64, -92] };
+  const slots = ['stone_pickaxe', 'stick', 'furnace', 'cooked_mutton'].map(item => ({ id: 'minecraft:' + item, count: 1 }));
+  const crafts = [];
+  const done = new Error('Waiting for bedtime');
+  let gathered = false;
+  const action = async name => {
+    if (name === 'observe') return pose(5583, { timeOfDay: 5583, food: 19, position: { x: 17, y: 64, z: -93 } });
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'look') return {};
+    assert.fail(name);
+  };
+  action.idlePulse = async () => {
+    if (gathered) throw done;
+    gathered = true;
+    slots.push({ id: 'minecraft:oak_log', count: 6 });
+    return { job: 'gather-wood', broken: true, logs: 7 };
+  };
+  await assert.rejects(adoptAtNight(action, camp, async (id, count) => {
+    crafts.push(id);
+    slots.push({ id, count });
+  }, { prepareStoneKit: false }), done);
+  assert.deepEqual(crafts, ['minecraft:oak_planks', 'minecraft:oak_planks', 'minecraft:crafting_table', 'minecraft:stick']);
+});
+
+test('OYWnRC: a blocked step on the way to stone leaves another approach open', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(5480, { timeOfDay: 5480, position: { x: -72.73, y: 100, z: -45.4 } });
+  const cells = [];
+  for (const x of [-73, -72]) for (let z = -46; z >= -53; z--)
+    cells.push({ x, y: 99, z, b: 'minecraft:grass_block' });
+  cells.push({ x: -73, y: 100, z: -54, b: 'minecraft:stone' });
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_pickaxe', count: 1 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      return { arrived: false, position: [-72.5, 101, -52.25] };
+    }
+    assert.fail(name);
+  };
+  const tried = new Set(['look', 'sapling', 'no-tree', 'coal']);
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-73.5, 100, -45.5], due: 12542, tried });
+  await pulse();
+  await pulse();
+  assert.deepEqual(walks[0], [-73, 100, -53]);
+  assert.equal(walks.length, 2);
+  assert.notDeepEqual(walks[1], walks[0]);
+});
+
+test('rCnY2Z: finish the last step down before mining camp coal', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(8341, { timeOfDay: 8341, position: { x: -470.5, y: 71, z: 25.5 } });
+  const cells = [
+    { x: -471, y: 70, z: 25, b: 'minecraft:dirt' },
+    { x: -471, y: 69, z: 26, b: 'minecraft:stone' },
+    { x: -471, y: 71, z: 27, b: 'minecraft:coal_ore' },
+  ];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
+  let falling, aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 8 };
+    if (name === 'select_slot') return { mainHand: pick };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [-471, 70, 26]);
+      falling = [70.9216, 70.7664];
+      return { arrived: true, position: [-470.5, 71, 26.38] };
+    }
+    if (name === 'observe') {
+      if (!falling) return player;
+      return { ...player, onGround: !falling.length, position: { x: -470.5, y: falling.shift() ?? 70, z: 26.49 },
+        crosshair: { type: 'block', pos: aimed, block: 'minecraft:coal_ore' } };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    assert.equal(name, 'break_block');
+    assert.equal(falling.length, 0);
+    assert.deepEqual(args.pos, [-471, 71, 27]);
+    return { broken: true };
+  };
+  assert.deepEqual(await doIdleWork(action, player, { activity: 'before-bed', anchor: [-470.5, 71, 25.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 }), { job: 'mine-coal', mined: 1 });
+});
+
+test('9RoxBK: clear the vine and chop the jungle log on the same trip before bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6611, { timeOfDay: 6611, position: { x: -698.5, y: 72, z: -470.5 } });
+  const cells = [{ x: -704, y: 72, z: -474, b: 'minecraft:jungle_log' },
+    { x: -704, y: 74, z: -474, b: 'minecraft:jungle_leaves' }];
+  for (let x = -705; x <= -698; x++) {
+    for (let z = -475; z <= -470; z++) cells.push({ x, y: 71, z, b: 'minecraft:grass_block' });
+  }
+  const vine = [-703, 73, -474];
+  const cuts = [];
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'go_to') return { arrived: true };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'observe') return { ...player, crosshair: aimed && !cuts.length
+      ? { pos: vine, block: 'minecraft:vine' } : { pos: aimed } };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-698.5, 72, -470.5],
+    due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
+  assert.equal(job?.job, 'gather-wood');
+  assert.deepEqual(cuts, [vine, [-704, 72, -474]]);
+  assert.equal(job.logs, 1);
+});
+
+test('ZNJSaU: leave the canopy underfoot intact when aiming down at a birch', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const start = pose(11865, { position: { x: -112.5, y: 90, z: -75.5 } });
+  const cells = [{ x: -135, y: 89, z: -81, b: 'minecraft:birch_log' },
+    { x: -136, y: 92, z: -81, b: 'minecraft:birch_leaves' }];
+  for (let x = -137; x <= -111; x++) {
+    for (let z = -82; z <= -74; z++) cells.push({ x, y: x < -120 ? 88 : 89, z, b: 'minecraft:grass_block' });
+  }
+  let aimed;
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'go_to') return { arrived: true };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'observe') return aimed ? pose(12121, { position: { x: -135.49974, y: 93, z: -80.5424 },
+      crosshair: { pos: [-136, 92, -81], block: 'minecraft:birch_leaves' } }) : start;
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    return { broken: true };
+  };
+  await doIdleWork(action, start, { activity: 'before-bed', anchor: [-110.5, 90, -73.5],
+    due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
+  assert.deepEqual(aimed, [-135, 89, -81]);
+  assert.deepEqual(cuts, []);
+});
+
+test('SQZpes: keep working at camp while a daylight spider stays beyond three blocks', async () => {
+  const { safeIdleWork } = await import('./expedition-idle-work.mjs');
+  const nearSpider = (timeOfDay, distance) => pose(timeOfDay, { timeOfDay,
+    threats: [{ type: 'minecraft:spider', distance, lineOfSight: true }] });
+  assert.equal(safeIdleWork(nearSpider(8632, 7.7)), true);
+  assert.equal(safeIdleWork(nearSpider(9272, 5.2)), true);
+  assert.equal(safeIdleWork(nearSpider(9272, 3)), false);
+  assert.equal(safeIdleWork(nearSpider(13000, 7.7)), false);
+});
+
+test('8eW2j8: walk to a tree and back from a village path just below ground level', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(2649, { position: { x: 44.76, y: 62.9375, z: -2.54 } });
+  const cells = Array.from({ length: 8 }, (_, i) => ({ x: 44 + i, y: 62, z: -3,
+    b: i === 0 ? 'minecraft:dirt_path' : 'minecraft:grass_block' }));
+  cells.push({ x: 51, y: 63, z: -3, b: 'minecraft:acacia_log' },
+    { x: 51, y: 64, z: -3, b: 'minecraft:acacia_leaves' });
+  const route = [];
+  let target;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, crosshair: { pos: target } };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:acacia_planks', count: 3 }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: args.size[0] > 9 ? cells : cells.slice(0, 5) };
+      case 'go_to':
+        route.push(args.pos);
+        return { arrived: true };
+      case 'look': target = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, [51, 63, -3]);
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor: [44.5, 63, -2.5],
+    leash: 6, due: 9000, tried: new Set() });
+  assert.equal(work?.job, 'gather-wood');
+  assert.equal(work.logs, 1);
+  assert.deepEqual(route.at(-1), [44, 63, -3]);
+});
+
+test('Zxcb95: cut the nearby birch before walking across the forest for a larger oak', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(9429, { position: { x: -68.76, y: 69, z: -81.5 } });
+  const cells = [];
+  // Flatten the slope so both trunks have clear round trips.
+  for (let x = -94; x <= -68; x++) {
+    for (let z = -87; z <= -61; z++) cells.push({ x, y: 68, z, b: 'minecraft:grass_block' });
+  }
+  for (const [x, z, type, height] of [[-78, -86, 'birch', 7], [-93, -62, 'oak', 6]]) {
+    for (let y = 69; y < 69 + height; y++) cells.push({ x, y, z, b: 'minecraft:' + type + '_log' });
+    cells.push({ x, y: 69 + height, z, b: 'minecraft:' + type + '_leaves' });
+  }
+  for (const x of [-94, -92, -91]) cells.push({ x, y: 73, z: -62, b: 'minecraft:oak_log' });
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') return { arrived: true };
+    if (name === 'look') aimed = args.at;
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    if (name === 'break_block') return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-69.5, 69, -81.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'coal']) });
+  assert.equal(job?.block, 'minecraft:birch_log');
+});
+
+test('DoCzZO: take the clear birch instead of jumping into leaves for a taller oak', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(8205, { position: { x: -101.2, y: 80, z: 124.5 } });
+  const cells = [];
+  const add = (x, y, z, id) => cells.push({ x, y, z, b: 'minecraft:' + id });
+  for (let x = -102; x <= -91; x++) add(x, 79, 124, 'grass_block');
+  for (let x = -92; x <= -88; x++) {
+    add(x, x < -89 ? 79 : 80, 123, 'grass_block');
+    if (x <= -89) add(x, 82, 123, 'birch_leaves');
+  }
+  for (let y = 80; y <= 84; y++) add(-91, y, 124, 'birch_log');
+  for (let y = 81; y <= 86; y++) add(-88, y, 123, 'oak_log');
+  add(-88, 87, 123, 'oak_leaves');
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'go_to') return { arrived: args.pos[1] === 80 };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'observe') return { ...player, crosshair: { pos: aimed } };
+    assert.equal(name, 'break_block');
+    return { broken: true };
+  };
+  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-101, 80, 122],
+    due: 12542, tried: new Set(['look']) });
+  assert.equal(work?.block, 'minecraft:birch_log');
+  assert.equal(work.logs, 5);
 });

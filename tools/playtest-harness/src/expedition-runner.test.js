@@ -849,6 +849,19 @@ test('the timber scout keeps the second spruce in sight when the near route stal
   assert.ok(next[2] < 1, 'turn north toward the other known spruce instead of wandering south');
 });
 
+test('a blocked route gives up the whole dark oak, not one of its columns (QCZXkr)', { timeout: 25_000 }, async t => {
+  // QCZXkr's four columns were [187,254], [188,255], [188,256] and [187,255]. Same shape on the 1cbbCT ground.
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 16.5, y: 72, z: 0.5 }, yaw: 0, food: 20, stage: 'stone',
+    replayedLandings: [[20, 75, 11], [17, 72, 0], [17, 72, 1], [18, 72, 1], [18, 72, 0],
+      [19, 72, 0], [19, 72, 1], [20, 72, 1], [20, 72, 1]],
+    timber: [{ name: 'minecraft:dark_oak_log',
+      positions: [[-51, 71, 30], [-50, 71, 31], [-50, 71, 32], [-51, 71, 31], [-59, 70, -61]] }],
+    cells: Array.from({ length: 19 }, (_, i) => ({ x: 20, y: 71, z: i - 6, b: 'minecraft:snow_block' })),
+  });
+  assert.ok(next[2] < 1, `turn toward the other tree instead of the next column, got ${next}`);
+});
+
 test('the scout checks the horizon again after crossing the earlier search area (YFID0r)', { timeout: 25_000 }, async t => {
   const cells = [
     ...Array.from({ length: 11 }, (_, i) => ({ x: 32 + i, y: 63, z: 0, b: 'minecraft:grass_block' })),
@@ -948,6 +961,20 @@ test('the timber scout keeps the hill between it and a pursuing pillager (wxxGwN
       hostile: true, lineOfSight: false, pos: [-27.56, 84.63, 3.24] }],
   });
   assert.ok(next[0] < -39, `keep heading west instead of walking uphill into the pursuer, got ${next}`);
+});
+
+test('Le5VUc: chop the reachable part of a spruce from the canopy', { timeout: 25_000 }, async t => {
+  const positions = [76, 77, 78, 79, 80, 81, 82].map(y => [-3, y, 0]);
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 0.5, y: 82, z: 0.5 }, yaw: 0, food: 20, recordCut: true,
+    timber: [{ name: 'minecraft:spruce_log', positions }],
+    cells: [
+      ...positions.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:spruce_log' })),
+      ...[[0, 81], [-1, 81], [-1, 82], [-2, 81], [-2, 82], [-2, 83], [-3, 83]]
+        .map(([x, y]) => ({ x, y, z: 0, b: 'minecraft:spruce_leaves' })),
+    ],
+  });
+  assert.deepEqual(next, { break: [-3, 81, 0] });
 });
 
 test('e20hIA: take a log within reach before scouting for a taller trunk', { timeout: 25_000 }, async t => {
@@ -2461,4 +2488,70 @@ test('a ledge reached while fleeing a quarry threat can reconnect to a different
   assert.equal(feet[1], 66);
   assert.ok(walked[0][0] > 7);
   assert.equal(released, 1);
+});
+
+// i95i1h: with Mushroom's three bread packed at 08:20, the S0 player waited ten game hours behind a village door.
+test('i95i1h: the adoption player heads out to work before waiting indoors for bedtime', { timeout: 25_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-adoption-daylight-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  const status = join(root, 'status');
+  const camp = { bed: [34, 64, 24], door: [38, 64, 24], entrance: [40, 63, 24], table: [41, 63, 26] };
+  const player = { name: 'Player0', dimension: 'minecraft:overworld', inWorld: true, onGround: true,
+    health: 20, food: 20, gameTime: 1577, timeOfDay: 2333, threats: [],
+    position: { x: 36.33, y: 64, z: 24.5 } };
+  const slots = [['bread', 3], ['wooden_sword', 1], ['wooden_pickaxe', 1], ['stick', 1], ['oak_planks', 5]]
+    .map(([item, count], slot) => ({ id: `minecraft:${item}`, count, slot }));
+  let wentOutside = false;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const { name, arguments: args } = params;
+    const reply = { jsonrpc: '2.0', id };
+    let result = {};
+    switch (name) {
+      case 'observe': result = player; break;
+      case 'get_inventory': result = { slots }; break;
+      case 'get_entities': result = { entities: [] }; break;
+      case 'scan_blocks': result = { matches: [] }; break;
+      case 'get_blocks': result = { cells: [] }; break;
+      case 'interact_block': result = { success: true }; break;
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        wentOutside ||= String(args.pos) === String(camp.entrance);
+        result = { arrived: true };
+        break;
+      }
+    }
+    if (name === 'get_entities' && /yorkie/.test(args.type ?? '') || wentOutside && name === 'get_inventory') {
+      reply.error = { code: -32603, message: 'End of daylight replay' };
+    } else reply.result = method === 'initialize' ? {} : { structuredContent: result };
+    res.end(JSON.stringify(reply));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(dirname(source), { recursive: true });
+  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await mkdir(config, { recursive: true });
+  await writeFile(status, 'held');
+  await writeFile(join(root, 'controller-checkpoint.json'), JSON.stringify({
+    owner: player.name, gameTime: player.gameTime, stage: 'adoption', phase: 'camp', camp,
+    bridgeFingerprint: createHash('sha256').update('loopback-test').digest('hex'),
+  }));
+  await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+    bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+  }));
+  await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+    cwd: root, timeout: 15_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_STAGE: 'adoption', MUSHROOM_EXPEDITION_POLICY: 'rules', MUSHROOM_EXPEDITION_RESUME: '1',
+      MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+  }), error => {
+    assert.ok(wentOutside, error.stderr || error.message);
+    return true;
+  });
 });

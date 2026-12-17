@@ -22,8 +22,8 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, isCloseCreeper, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
+  approachStarterTrunk, breakVisible, breakWithBambooCutter, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectDroppedLog, creeperInTheWay, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -382,8 +382,8 @@ async function lightAtWaypoint() {
 }
 
 async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnly = false, allowPillar,
-  retryOutOfRange = true } = {}) {
-  const options = { nativeWalkOnly, allowPillar, retryOutOfRange };
+  retryOutOfRange = true, stayPut = false } = {}) {
+  const options = { nativeWalkOnly, allowPillar, retryOutOfRange, stayPut };
   if (avatarSkillContext.getStore()) return runAction(name, args, options);
   if (avatarSkillBoundary) await avatarSkillBoundary;
   if (!deferAvatarSkill && runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
@@ -409,7 +409,8 @@ let eating = false;
 const avoidedInfested = new Set();
 let lastHealingMeal = -Infinity;
 
-async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar, retryOutOfRange = true } = {}) {
+async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar, retryOutOfRange = true,
+  stayPut = false } = {}) {
   const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
     && (name === 'go_to' || name === 'move');
   if (rulesTravel && lastPlayer === lastRulesTravelObservation) await playerAction('observe');
@@ -451,7 +452,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
       }
     }
   }
-  let result = await playerAction(name, args);
+  let result = await breakWithBambooCutter(playerAction, probed, () => playerAction(name, args));
   // A ghost block (SjIoqT: the server still had a smooth stone slab overhead while the client saw air, so ~280
   // breaks failed with "there is no block"): a player right-clicks it so the server re-sends it, then mines it.
   if (name === 'break_block' && /there is no block/.test(result?.error ?? '') && probed
@@ -497,7 +498,8 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
       eating = false;
     }
   }
-  if (retryOutOfRange || result?.status !== 'out_of_range') {
+  // stayPut: the caller's stance is the point of the action, so never step or pillar to make it land.
+  if (!stayPut && (retryOutOfRange || result?.status !== 'out_of_range')) {
     result = await retryTargetedAction(playerAction, name, args, result, { allowPillar });
   }
   if (name === 'go_to' && !nativeWalkOnly && recoverBlockedWalk && !result?.arrived) {
@@ -626,21 +628,22 @@ const perchedOn = new Map();
 const longSwing = new Set();
 async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   if (!recoveringWalk && await yieldToWatcher()) await letHeldUseFinish(() => runAction('observe'));
-  // Back off from close creepers that can reach the route (QBzSwY, VQuUFY).
-  const creeper = name === 'go_to' && !dodgingCreeper && Array.isArray(args.pos) && lastPlayer?.position
-    && lastPlayer.threats?.some(isCloseCreeper);
-  if (creeper) {
+  // Native walking adjusts yaw and preserves pitch from the previous input.
+  if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
+  // Back off from close creepers that can reach the route (QBzSwY, VQuUFY). Checked after the look, which
+  // observes again (gAfiOk: the walk started on a view two seconds old).
+  if (!dodgingCreeper && Array.isArray(args.pos) && lastPlayer?.position && creeperInTheWay(name, lastPlayer)) {
     dodgingCreeper = true;
     try {
-      if (await retreatFromCloseCreeper(playerAction, lastPlayer, args.pos).catch(() => false)) {
-        return { arrived: false, reason: 'backed away from a creeper' };
+      if (await retreatFromCloseCreeper(playerAction, lastPlayer, name === 'go_to' ? args.pos : undefined)
+        .catch(() => false)) {
+        return name === 'go_to' ? { arrived: false, reason: 'backed away from a creeper' }
+          : { broken: false, reason: 'backed away from a creeper' };
       }
     } finally {
       dodgingCreeper = false;
     }
   }
-  // Native walking adjusts yaw and preserves pitch from the previous input.
-  if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
   let observation;
   // uLsbrJ: the restored Mac world was visible while the game thread was still 48 seconds behind.
@@ -772,6 +775,15 @@ async function craft(item, count) {
 
 const descendFromCanopy = (player, options) => descendExpeditionCanopy(action, player, options);
 
+// Trunks, branches and the far side of a big oak all lie within a few blocks of each other.
+function treeColumns([x, , z], spread = 3) {
+  const columns = [];
+  for (let dx = -spread; dx <= spread; dx++) {
+    for (let dz = -spread; dz <= spread; dz++) columns.push(`${x + dx},${z + dz}`);
+  }
+  return columns;
+}
+
 function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, productiveColumn) {
   const trunks = [];
   for (const { name, positions } of matches) {
@@ -786,9 +798,10 @@ function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, producti
       if (interruptedLog && distance <= 6 && reach.some(log => String(log) === String(interruptedLog))) {
         return { name, logs: [interruptedLog], distance };
       }
-      // e20hIA: a short branch is worth taking when we can reach it without a detour.
-      const logs = reach.length >= 3 || (distance <= 6 && location === productiveColumn)
-        ? reach.slice(0, 3) : reach.filter(pos => canReachStarterWood(position, pos));
+      // Le5VUc, e20hIA: chop what we can reach from here before moving for a fuller harvest.
+      const reachable = reach.filter(pos => canReachStarterWood(position, pos));
+      const worthApproaching = reach.length >= 3 || (distance <= 6 && location === productiveColumn);
+      const logs = (reachable.length || !worthApproaching ? reachable : reach).slice(0, 3);
       if (logs.length) trunks.push({ name, logs, base: column.slice(0, 3), distance });
     }
   }
@@ -2158,7 +2171,9 @@ async function playExpedition(start, stage, continued, takeover, kit) {
           await narrate('Decision', 'Sleeping through the storm before heading out for supplies.');
         } else if (checkpoint.camp.door) {
           // O8qNI9: use the daylight before sleep to find Mushroom's first meal.
-          await prepareShelteredCamp(action, craft, checkpoint.camp, { ...policy, prepareStoneKit: stage !== 'adoption' });
+          // i95i1h: bedtime comes no sooner for skipping work, and there's none to do behind the door.
+          // Every stage gets the stone kit too once the meal is covered.
+          await prepareShelteredCamp(action, craft, checkpoint.camp, policy);
         } else if (stage !== 'adoption') {
           await narrate('Objective', 'Use the daylight before bedtime to make stone tools.');
           await earnStoneKit(action, craft, checkpoint.camp, { ...policy, beforeNight: true, timberSite: checkpoint.timberSite });
@@ -3586,11 +3601,14 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           horizonTimber = await closestLog(horizonTrees, positionAtStart.position) ?? horizonTimber;
           continue;
         }
-        rejectedTrunks.set(trunkColumn(target), { target, range: trunkRange(target, positionAtStart.position) });
+        // QCZXkr: six blocked routes in a row led back to four columns of one dark oak. Give up the whole tree.
+        const stall = { target, range: trunkRange(target, positionAtStart.position) };
+        const tree = treeColumns(target);
+        for (const nearby of tree) rejectedTrunks.set(nearby, stall);
         // 1cbbCT: a blocked route to the nearest spruce doesn't erase the other trees we saw.
         // Use each column only once per survey. A detour can put the old tree a step closer.
         horizonTrees = horizonTrees.map(match => ({ ...match,
-          positions: match.positions.filter(pos => trunkColumn(pos) !== column) }));
+          positions: match.positions.filter(pos => !tree.includes(trunkColumn(pos))) }));
         horizonTimber = await closestLog(horizonTrees, positionAtStart.position);
         if (horizonTimber) {
           await narrate('Decision', 'The way to this tree is blocked. Try another tree I saw earlier.');

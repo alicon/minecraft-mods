@@ -41,6 +41,13 @@ At a steep ledge, use an empty hand on Mushroom to have him sit. As his owner, c
 
 If you leave a sitting Mushroom more than 32 blocks behind on foot, he can get up and come after you when there is a walkable route through loaded terrain. Close the daycare door or tie his lead to a fence to keep him there.
 
+## Finding Mushroom
+
+When you join a world, your own Mushroom comes to you unless you told him to
+sit, put him on a lead, or left him at camp or on the trail. To call him from
+anywhere, hold the Field Guide and Use it while he is not close by. He comes
+even from a sit. A leashed dog stays put.
+
 ## The Field Guide and squirrels
 
 Adoption gives the owner Mushroom's Field Guide. A book and string make a

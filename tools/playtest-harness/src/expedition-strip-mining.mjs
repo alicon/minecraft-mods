@@ -11,7 +11,7 @@ import { hasDrySupport } from './expedition-navigation.mjs';
 
 import {
   feet, GRAVITY_BLOCK, offset, OPEN_PASSAGE, ORE_BLOCKS, ORE_DROPS, sameTile,
-  stockAmount, UNSAFE_PASSAGE, walkFlat,
+  stockAmount, UNSAFE_PASSAGE, walkFlat, walkMineStep,
 } from './expedition-mine-route.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -59,15 +59,10 @@ export async function backtrackMine(action, path, home) {
   const route = [...path.slice(0, -1).reverse(), home];
   for (let step = 0; step < route.length; step++) {
     const pos = route[step];
-    if (sameTile(feet(await action('observe')), pos) || await walkFlat(action, pos)) continue;
-    // 8cykZW: a retreat can carry us past the next step and back to the junction.
-    const player = await action('observe');
-    const landing = player?.inWorld && player.onGround && !player.dead && !player.onFire && !player.inWater
-      && player.health >= 12 && feet(player);
-    const reached = landing && route.findIndex((tile, index) => index >= step && sameTile(tile, landing));
-    assert.ok(landing && reached >= step && await settleOnDryStep(action, landing, setTimeout, true, 12, feet,
-      { allowNudge: false }), `Could not backtrack through the mine at ${pos}`);
-    step = reached;
+    if (sameTile(feet(await action('observe')), pos)) continue;
+    const reached = await walkMineStep(action, pos, route.slice(step + 1));
+    assert.ok(reached, `Could not backtrack through the mine at ${pos}`);
+    step = route.indexOf(reached, step);
   }
 }
 

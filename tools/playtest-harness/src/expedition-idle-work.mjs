@@ -1,4 +1,5 @@
-import { hold } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, settleOnDryStep } from './expedition-home.mjs';
+import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
@@ -10,6 +11,26 @@ const range = (first, second) => Math.hypot(...first.map((axis, index) => axis -
 const tileCenter = ([x, y, z]) => [x + 0.5, y, z + 0.5];
 const adjacentStop = 0.3;
 const pickupTicks = 18;
+// yeypxV: hand-chopping took 62 ticks. Allow the full cut before the wait ends.
+const logTicks = 70;
+const woodReserve = 12;
+const coalReserve = 8;
+const stoneReserve = 64;
+const coalErrand = { tag: 'coal', ore: 'minecraft:coal_ore', drop: /^minecraft:(?:char)?coal$/, reserve: coalReserve, job: 'mine-coal' };
+// UUNiQu: seven minutes staring at the sky with a stone pickaxe, one cobblestone and no tree or coal to take.
+// With wood and coal seen to, a waiting player with a pickaxe mines the stone showing near camp.
+const stoneErrand = { tag: 'stone', ore: 'minecraft:stone', drop: /^minecraft:cobblestone$/, reserve: stoneReserve, job: 'mine-stone' };
+// C5ukyA: three and a half minutes at the bed with no wood, an oak 22 blocks off and the quarry stone 10 away,
+// both just past the walking limits. With time to kill a player walks as far for any supply.
+const supplyWalk = 32;
+const supplyView = [2 * supplyWalk + 1, 11, 2 * supplyWalk + 1];
+// 6VjjzM: six minutes at the bed with coal and stone showing in the player's own quarry, 6 and 7 blocks
+// below camp and 1 too deep to be seen. Look for ore as far down as a quarry goes.
+const oreBelow = 10;
+const oreAbove = 4;
+const stanceTries = 32;
+const groundReach = 4;
+const pickaxes = ['minecraft:stone_pickaxe', 'minecraft:wooden_pickaxe', 'minecraft:iron_pickaxe'];
 
 // AgC1wm: a window stops the crosshair, but we can still see outside.
 const isWindow = block => /^minecraft:(?:[a-z_]+_stained_)?glass(?:_pane)?$/.test(block);
@@ -29,12 +50,32 @@ function surveyHeadings(pose, cells) {
   return turns.sort((a, b) => coverage(a) - coverage(b));
 }
 
+// 4wlzKy: camp work stopped at 17:30 and the player stared at a torch until the bed opened at 18:32.
+// A player waiting for bed keeps busy until the bed is usable.
 export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
     && !pose.screen && !pose.inWater && !pose.onFire && !pose.sleeping && pose.health >= 14 && pose.food >= 8
-    && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < 11_500
+    && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < EARLIEST_NATIVE_BEDTIME
     && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
-    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10);
+    // MwHXbC: 37 seconds standing at the bed over a zombie 8 to 10 blocks away that nobody could see.
+    // Work goes on around a hidden mob until it is close. Every step looks again.
+    // SQZpes: keep working past distant daylight spiders just as we do while scouting.
+    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10 && !isDistantDaylightSpider(pose, threat)
+      && (threat.lineOfSight !== false || threat.distance <= 7));
+}
+
+// DoCzZO: plan camp walks with the canopy intact. A low branch can block a jump
+// even when the walker reports only the ledge at its feet.
+function walkLegs(cells, from, to) {
+  const legs = [];
+  for (let here = from; String(here) !== String(to); legs.push(here)) {
+    // 0OeSns: five minutes at the bed with the quarry just dug 6 blocks away, because the stair back to it
+    // turned more than three times. The errand's distance limits the walk; the turns don't.
+    // Twelve matches the steps dryWaypoint searches.
+    here = legs.length < 12 && dryWaypoint(cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1 });
+    if (!here) return;
+  }
+  return legs;
 }
 
 async function plantSapling(action, soil, sapling, due) {
@@ -53,7 +94,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
   const lookAround = async cells => {
     // drMdJj: a clear view from the previous stance doesn't help when we stop facing a wall.
-    const stance = `look:${coords(pose).map(Math.floor)}`;
+    const stance = `look:${standingTile(coords(pose))}`;
     const obstructed = blocksView(pose.crosshair);
     if (tried.has('look') && (!obstructed || tried.has(stance))) return;
     tried.add(stance);
@@ -85,7 +126,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       && !entity.recentlyHurt && Array.isArray(entity.pos) && range(entity.pos, anchor) <= 5);
     if (!companion) return;
   }
-  const origin = coords(pose).map(Math.floor);
+  // 8eW2j8: on a village path, plan the return to the space above the path.
+  const origin = standingTile(coords(pose));
   // Nb5aEj: keep the footing scan and include three layers of canopy above reachable logs.
   const [x, y, z] = origin;
   const area = await action('get_blocks', { center: [x, y + 2, z], size: [9, 11, 9], format: 'json' });
@@ -107,7 +149,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   const need = item => {
     const id = item.item.id;
     if (pose.food < 14 && id === 'minecraft:apple') return 0;
-    if (wood < 12 && id.endsWith('_log')) return 0;
+    if (wood < woodReserve && id.endsWith('_log')) return 0;
     return 1;
   };
   wanted.sort((first, second) => need(first) - need(second)
@@ -145,7 +187,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (!step?.arrived) return;
       const here = await action('observe');
       if (!safeIdleWork(here) || here.gameTime + pickupTicks >= due
-          || String(coords(here).map(Math.floor)) !== String(corner)) return;
+          || String(standingTile(coords(here))) !== String(corner)) return;
     }
     // rAlSVd: For a pickup from an adjacent tile, stop as close to its center as the bridge allows.
     const moved = await action('go_to', { pos: stance, stopDistance: stance === drop ? 0.35 : adjacentStop, maxTicks: pickupTicks });
@@ -168,12 +210,21 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     [pose.position.x, pose.position.y + 1.62, pose.position.z]);
   // iTfLsi: use Survival block reach for both logs and grass. The drop still needs a dry route.
   const inReach = (x, y, z) => eyeDistance({ x, y, z }) <= 4.5;
-  const tree = gatherSupplies && pose.gameTime + 70 < due && area.cells.find(log => {
+  // 7u0h2l: four minutes at the bed beside a seven-log birch whose leaves start four blocks above its foot.
+  // A tall trunk is still a tree: look for the canopy above the top of the trunk, however tall it is.
+  // yAPKYO: four minutes beside an eleven-log jungle trunk whose leaves start above the top of the survey.
+  // A trunk that climbs out of view is a tree too: nobody's wall is that tall.
+  const standingTree = ({ x, y, z, b }, cells = area.cells, ceiling = origin[1] + 7) => {
+    if (!naturalLog.test(b) || tried.has(String([x, y, z]))) return false;
+    let top = y;
+    while (cells.some(log => log.b === b && log.x === x && log.z === z && log.y === top + 1)) top++;
+    if (top >= ceiling && top - y >= 5) return true;
+    return cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
+      && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= top + 3);
+  };
+  const tree = gatherSupplies && pose.gameTime + logTicks + 10 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
-    if (!naturalLog.test(b) || tried.has(String([x, y, z]))
-        || !inReach(x, y, z)
-        || !area.cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
-          && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= y + 3)) return false;
+    if (!inReach(x, y, z) || !standingTree(log)) return false;
 
     // ijfNB1: Only chop during a wait when the drop can land on reachable footing.
     const [startX, footY, startZ] = origin;
@@ -186,17 +237,204 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return y === footY && area.cells.some(c => c.x === x && c.z === z && c.y === y - 1 && hasDrySupport(c.b))
       && pickupNeighbors(landing, tileCenter(landing), adjacentStop).some(tile => viable(tile));
   });
+  // 9RoxBK: clear soft vegetation hiding the log, then check the crosshair again.
+  async function aimAtLog(tile) {
+    await action('look', { at: tile });
+    const aimed = await action('observe');
+    if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && SOFT_VEGETATION.test(aimed.crosshair?.block)) {
+      // ZNJSaU: the walk can end on the canopy. Never clear the block supporting the player.
+      const [x, y, z] = standingTile(coords(aimed));
+      if (String(aimed.crosshair.pos) === String([x, y - 1, z])) return aimed;
+      await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
+      return action('observe');
+    }
+    return aimed;
+  }
   if (tree) {
     const tile = [tree.x, tree.y, tree.z];
     const fresh = await action('observe');
     if (!safeIdleWork(fresh)) return;
     tried.add(String(tile));
-    await action('look', { at: tile });
-    const aimed = await action('observe');
-    if (safeIdleWork(aimed) && aimed.gameTime + 60 < due && String(aimed.crosshair?.pos) === String(tile)) {
-      const broken = await action('break_block', { pos: tile, maxTicks: 60 });
+    const aimed = await aimAtLog(tile);
+    if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && String(aimed.crosshair?.pos) === String(tile)) {
+      const broken = await action('break_block', { pos: tile, maxTicks: logTicks });
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };
     }
+  }
+  // 4Ol0G3: short of wood with a tree a short walk from the bed, walk over and take it.
+  // L6jcG5: seven minutes at the bed with no wood, and the half-chopped starter oak 16 blocks away.
+  // Any leafy log we can reach from the ground counts, even where the bottom of the trunk is gone.
+  // hHr1jk: the reserve decides what comes first, never whether to stand still. With minutes left before
+  // bed, a player who has enough wood and coal goes on chopping.
+  if (gatherSupplies && activity === 'before-bed' && !dog && pose.gameTime + 600 < due) {
+    const visit = await findTree();
+    if (visit?.short) return fellTree(visit);
+    // hlIMKt: five minutes at the bed with coal showing in a ledge 5 blocks away. Go and take it.
+    if (!tried.has('coal')) {
+      const job = await fetchOre(coalErrand);
+      if (job) return job;
+    }
+    if (visit) return fellTree(visit);
+    if (!tried.has('stone')) {
+      const job = await fetchOre(stoneErrand);
+      if (job) return job;
+    }
+  }
+  async function fetchOre({ tag, ore: wanted, drop, reserve, job }) {
+    const half = (oreBelow + oreAbove) / 2;
+    const center = [origin[0], origin[1] + oreAbove - half, origin[2]];
+    const view = await action('get_blocks', { center, size: [supplyView[0], 2 * half + 1, supplyView[2]], format: 'json' });
+    if (!view?.cells || view.stats?.unloadedChunks) return;
+    tried.add(tag);
+    const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+    const inView = tile => tile.every((axis, i) => Math.abs(axis - center[i]) <= (i === 1 ? half : supplyWalk));
+    const exposed = view.cells.filter(({ x, y, z, b }) => b === wanted
+      && [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([dx, dy, dz]) => {
+        const side = [x + dx, y + dy, z + dz];
+        return inView(side) && !blocks.has(String(side));
+      }));
+    if (!exposed.length) return;
+    const stock = await action('get_inventory');
+    const pickaxe = pickaxes.find(id => stock?.slots?.some(item => item.id === id));
+    const carried = stock?.slots?.filter(item => drop.test(item.id))
+      .reduce((sum, item) => sum + item.count, 0);
+    if (!pickaxe || carried >= reserve) return;
+    const stances = exposed.flatMap(({ x, y, z }) => [-2, -1, 0, 1].flatMap(dy =>
+      [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dz => ({ ore: [x, y, z], stance: [x + dx, y + dy, z + dz] })))))
+      .filter(({ ore, stance: [x, y, z] }) => hasDrySupport(blocks.get(String([x, y - 1, z])) ?? '')
+        && !blocks.has(String([x, y, z])) && !blocks.has(String([x, y + 1, z]))
+        && String([x, y - 1, z]) !== String(ore)
+        && range(tileCenter([x, y, z]), anchor) <= supplyWalk)
+      .sort((a, b) => range(a.stance, a.ore) - range(b.stance, b.ore)
+        || range(a.stance, origin) - range(b.stance, origin));
+    // Each spot with no way there costs a path search, so try a few dozen.
+    const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
+    for (const stance of [...spots.values()].slice(0, stanceTries)) {
+      const legs = walkLegs(view.cells, origin, stance);
+      // OYWnRC: a blocked step rules out walks through it, not the whole quarry.
+      if (!legs || legs.some(leg => tried.has(`blocked:${leg}`)) || !walkLegs(view.cells, stance, origin)) continue;
+      for (const leg of legs) {
+        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) {
+          tried.add(`blocked:${leg}`);
+          tried.delete(tag);
+          return { job, mined: 0 };
+        }
+      }
+      await hold(action, pickaxe);
+      // Follow the vein while it keeps showing. The bed's footing stays put.
+      const mined = new Set();
+      // TlaVkg: stopping after 8 blocks sent the player 23 blocks home between every 8 stone.
+      // Take what you walked out for before walking back.
+      for (let swing = 0; swing < reserve - carried; swing++) {
+        let here = await action('observe');
+        // rCnY2Z: finish stepping down onto the quarry floor before judging whether it's safe to mine.
+        if (swing === 0 && here?.onGround === false) {
+          if (!await settleOnDryStep(action, stance, undefined, false, 14, undefined, { allowNudge: false })) break;
+          here = await action('observe');
+        }
+        if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
+        const before = mined.size;
+        await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
+          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']));
+        if (mined.size === before) break;
+      }
+      // Stone is plentiful: keep coming back while the pickaxe is still getting some.
+      if (wanted === stoneErrand.ore && mined.size) tried.delete(tag);
+      return { job, mined: mined.size };
+    }
+  }
+  async function findTree() {
+    if (tried.has('no-tree')) return;
+    // UQ2bi8, 7u0h2l: six minutes at the bed, and only trees rooted at camp height counted. Look down a
+    // hillside too, and stand on the ground under the trunk, wherever that is.
+    // The walk is measured from the bed, so look from there: the only oak was 32 blocks from the bed and
+    // 34 from where the player stood.
+    const [bedX, , bedZ] = anchor.map(Math.floor);
+    const view = await action('get_blocks', { center: [bedX, origin[1] + 1, bedZ],
+      size: [supplyView[0] + 2, 15, supplyView[2] + 2], format: 'json' });
+    if (!view?.cells || view.stats?.unloadedChunks) return;
+    const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+    // The height to stand at under this log, past any air and leaves. Another log below is not ground.
+    const footing = ({ x, y, z }) => {
+      let ground = y - 1;
+      while (ground > origin[1] - 7 && (blocks.get(String([x, ground, z]))?.endsWith('_leaves') ?? true)) ground--;
+      const b = blocks.get(String([x, ground, z])) ?? '';
+      return hasDrySupport(b) && !naturalLog.test(b) && !b.endsWith('_leaves') ? ground + 1 : undefined;
+    };
+    // Zxcb95: prefer the shortest walk per reachable log while gathering around camp.
+    const walkPerLog = visit => range(tileCenter(visit.stance), coords(pose)) / visit.targets.length;
+    const visits = view.cells.filter(log => standingTree(log, view.cells, origin[1] + 8))
+      .map(log => ({ log, foot: footing(log) }))
+      .filter(({ log, foot }) => foot !== undefined && log.y - foot <= groundReach)
+      .flatMap(({ log, foot }) => [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        .map(([dx, dz]) => ({ log, stance: [log.x + dx, foot, log.z + dz] })))
+      .filter(({ stance }) => range(tileCenter(stance), anchor) <= supplyWalk)
+      .map(visit => ({ ...visit, targets: reachableFrom(view.cells, visit) }))
+      .filter(visit => visit.targets.length > 0)
+      .sort((a, b) => walkPerLog(a) - walkPerLog(b));
+    for (const visit of visits) {
+      const legs = walkLegs(view.cells, origin, visit.stance);
+      if (!legs || !walkLegs(view.cells, visit.stance, origin)) continue;
+      const stock = await action('get_inventory');
+      const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
+        .reduce((sum, item) => sum + item.count, 0);
+      return { ...visit, legs, cells: view.cells, short: carried < woodReserve };
+    }
+    tried.add('no-tree');
+  }
+  // What shows of this tree from the stance, bottom first.
+  function reachableFrom(cells, { log: { x, y, z, b }, stance }) {
+    const eye = [stance[0] + 0.5, stance[1] + 1.62, stance[2] + 0.5];
+    return cells.filter(c => c.b === b && c.y >= y && Math.abs(c.x - x) <= 2 && Math.abs(c.z - z) <= 2
+        && range([c.x + 0.5, c.y + 0.5, c.z + 0.5], eye) <= 4.5)
+      .sort((a, c) => a.y - c.y || range([a.x, a.z], [x, z]) - range([c.x, c.z], [x, z]));
+  }
+  async function fellTree({ log: { x, y, z, b }, stance, legs, cells, targets }) {
+    tried.add(String([x, y, z]));
+    const walked = [origin];
+    // Walking speed is about 4.6 ticks a block. Leave slack for turns and steps.
+    const walk = async leg => pushThrough(leg, adjacentStop, 30 + 8 * Math.ceil(range(walked.at(-1), leg)));
+    let logs = 0;
+    let arrived = true;
+    for (const leg of legs) {
+      arrived = await walk(leg);
+      if (!arrived) break;
+      walked.push(leg);
+    }
+    if (arrived) {
+      const columns = new Map();
+      for (const target of targets) {
+        const tile = [target.x, target.y, target.z];
+        const aimed = await aimAtLog(tile);
+        if (!safeIdleWork(aimed) || aimed.gameTime + logTicks >= due) break;
+        if (String(aimed.crosshair?.pos) !== String(tile)) continue;
+        tried.add(String(tile));
+        if (!(await action('break_block', { pos: tile, maxTicks: logTicks }))?.broken) continue;
+        logs++;
+        columns.set(String([target.x, target.z]), [target.x, stance[1], target.z]);
+      }
+      // Step under each cut to sweep up what fell there.
+      for (const under of columns.values()) {
+        if (await pushThrough(under, 0.35, pickupTicks)) walked.push(under);
+      }
+    }
+    // Head back to where we were waiting.
+    for (const leg of walkLegs(cells, walked.at(-1).map(Math.floor), origin) ?? walked.slice(0, -1).reverse()) {
+      if (!await walk(leg)) break;
+      walked.push(leg);
+    }
+    return { job: 'gather-wood', block: b, broken: logs > 0, logs };
+  }
+  // A player punches through a low canopy to get to the trunk.
+  async function pushThrough(pos, stopDistance, maxTicks) {
+    for (let leaves = 0; leaves < 4; leaves++) {
+      const walked = await action('go_to', { pos, stopDistance, maxTicks });
+      if (walked?.arrived) return true;
+      const leaf = /blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+)/.exec(walked?.reason);
+      if (!leaf) return false;
+      await action('break_block', { pos: leaf.slice(1).map(Number), maxTicks: 60 });
+    }
+    return false;
   }
   // n9KANp: clear adjacent grass before sleep so it won't intercept feeding or calling Mushroom.
   if (activity === 'before-bed' && !dog && pose.gameTime + 30 < due) {

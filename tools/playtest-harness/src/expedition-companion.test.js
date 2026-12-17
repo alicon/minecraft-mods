@@ -837,6 +837,29 @@ test('holding a block never pushes the pickaxe off the hotbar', async () => {
   assert.deepEqual(swaps, [2]);
 });
 
+test('drawing the shovel leaves a weapon ready for a zombie behind the gravel (G5VuR0)', async () => {
+  const { hold } = await import('./expedition-home.mjs');
+  const slots = ['torch', 'iron_sword', 'shield', 'water_bucket', 'cobblestone', 'stick', 'oak_boat', 'coal', 'iron_pickaxe']
+    .map((item, slot) => ({ slot, id: `minecraft:${item}`, count: 1 }));
+  const shovel = { slot: 13, id: 'minecraft:iron_shovel', count: 1 };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { selectedSlot: 1, slots: [...slots, shovel] };
+    if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 13, slot: 13 }] };
+    if (name === 'click_slot') {
+      assert.equal(args.action, 'swap');
+      assert.equal(args.slot, 13);
+      slots[args.hotbar] = { ...shovel, slot: args.hotbar };
+      return {};
+    }
+    if (name === 'select_slot') return { mainHand: slots[args.slot] };
+    throw new Error(name);
+  };
+  assert.equal(await hold(action, shovel.id), true);
+  assert.equal(slots[1].id, 'minecraft:iron_sword');
+  assert.equal(slots[2].id, 'minecraft:shield');
+  assert.equal(slots[8].id, 'minecraft:iron_pickaxe');
+});
+
 test('defendCompanion steps into melee reach and strikes when crosshair misses a zombie at 3.8 blocks (#501)', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   let zombieDist = 3.8;

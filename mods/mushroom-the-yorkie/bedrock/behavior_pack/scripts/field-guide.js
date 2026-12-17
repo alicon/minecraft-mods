@@ -1,6 +1,7 @@
 import { InvalidEntityError, ItemStack, Player, system, world } from "@minecraft/server";
 import { ActionFormData } from "@minecraft/server-ui";
 import { cueClosestDog, nearbyOwnedDog } from "./woodland-play.js";
+import { comeToOwner } from "./ownership.js";
 import { pawsFor } from "./woodland-training.js";
 import { YORKIE, storage } from "./yorkie.js";
 
@@ -17,6 +18,8 @@ const PAGES = [
   { title: "Leave it memories", image: ICONS + "treat", steps: "" },
   { title: "To your mat", image: ICONS + "heel",
     steps: "Place a camp mat on clear ground with Mushroom nearby. Stand a few blocks from the mat with him. Hold this guide and Use it on Mushroom. He walks to his mat and waits. Come close to him to bring him along again.\n\nPractice at home, then give him the cue early when you see trouble." },
+  { title: "Call Mushroom", image: ICONS + "heel",
+    steps: "Can't find him? Hold this guide and Use it. If your Mushroom is not close by, he comes to you, even from a sit.\n\nHe stays put if he is on a lead." },
   { title: "Carry Mushroom", image: ICONS + "heel",
     steps: "Too steep for those little legs? Use an empty hand to ask Mushroom to sit. Crouch and Use him again to pick him up.\n\nStand up and walk. Find a dry spot with room beside you. Crouch again to put him down. Stand up and Use him with an empty hand to keep walking together." },
 ];
@@ -52,6 +55,8 @@ export function installFieldGuide() {
       onUse({ source }) {
         if (source.isSneaking) {
           cueClosestDog(source);
+        } else if (!nearbyOwnedDog(source)) {
+          comeToOwner(source, true).catch((error) => console.warn(`Mushroom call: ${error}`));
         } else {
           readGuide(source).catch((error) => {
             if (!(error instanceof InvalidEntityError)) console.warn(`Mushroom Field Guide: ${error}`);

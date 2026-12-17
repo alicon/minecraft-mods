@@ -51,6 +51,29 @@ test('ZCCpr1: the strip miner steps into reach for Stay and returns to the entra
   assert.equal(sitting, true);
 });
 
+test('U9LzKq: a retreat onto the pickup return tile counts once the miner stops there', async () => {
+  const { walkFlat } = await import('./expedition-mine-route.mjs');
+  const tile = [-6, -48, -46];
+  const position = { x: -5.36, y: -48, z: -45.48 };
+  for (const unsafe of [undefined, { inWater: true }, { onFire: true }, { health: 4 }, { onGround: false },
+    { position: { ...position, x: -4.44 } }]) {
+    const walks = [];
+    let observations = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        observations++;
+        return { inWorld: true, onGround: true, health: 20, position, ...unsafe };
+      }
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: false, reason: 'backed away from a creeper' };
+    };
+    assert.equal(await walkFlat(action, tile), !unsafe);
+    assert.deepEqual(walks, [tile]);
+    if (!unsafe) assert.ok(observations >= 2, 'Confirm the player is no longer sliding');
+  }
+});
+
 test('8cykZW: resume from a later dry step when a retreat carries the miner toward home', async () => {
   const { backtrackMine } = await import('./expedition-strip-mining.mjs');
   const branch = [-47, -46, -45].map(z => [-6, -48, z]);

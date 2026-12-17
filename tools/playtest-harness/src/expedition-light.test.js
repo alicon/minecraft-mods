@@ -339,3 +339,33 @@ test('B3gdHm: try the grass beside the other bed half after clicking the bed', a
   await assert.rejects(adoptAtNight(action, { bed: [4, 86, -62] }, undefined, { prepareStoneKit: false }), wait);
   assert.deepEqual(clicks, [[4, 86, -63], [3, 86, -63]]);
 });
+
+test('EMp7fp: reconsider lighting the field bed after gathering wood', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const slots = [{ id: 'minecraft:furnace', count: 1 }, { id: 'minecraft:stick', count: 1 },
+    { id: 'minecraft:mutton', count: 3 }, { id: 'minecraft:stone_pickaxe', count: 1, damage: 6, maxDamage: 131 }];
+  let time = 3928;
+  const surveys = [];
+  const done = new Error('next chore');
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+      dimension: 'minecraft:overworld', gameTime: time, timeOfDay: time,
+      position: { x: -369.53, y: 68, z: -79.67 } };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_blocks') {
+      surveys.push([time, args.size]);
+      return { stats: { unloadedChunks: 1 } };
+    }
+    assert.fail(name);
+  };
+  action.idlePulse = async () => {
+    if (time === 4867) throw done;
+    slots.push({ id: 'minecraft:oak_log', count: 4 });
+    time = 4867;
+    return { job: 'gather-wood', broken: true, logs: 4 };
+  };
+  await assert.rejects(adoptAtNight(action, { bed: [-369, 68, -79] }, undefined, { sleepStarted: true }),
+    error => error === done);
+  assert.deepEqual(surveys, [[4867, [9, 5, 9]]]);
+});

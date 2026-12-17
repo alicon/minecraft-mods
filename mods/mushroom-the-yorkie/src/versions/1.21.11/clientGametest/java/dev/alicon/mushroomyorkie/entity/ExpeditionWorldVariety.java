@@ -5,6 +5,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -42,10 +43,15 @@ final class ExpeditionWorldVariety {
 				owner.getFoodData().setSaturation(0);
 			}
 			case "near-village" -> nearVillage(owner, level, feet);
-			case "cave" -> shelter(level, feet, false);
+			case "cave" -> {
+				var floor = groundedShelterFeet(level, feet);
+				shelter(level, floor, false);
+				owner.teleportTo(floor.getX() + 0.5, floor.getY(), floor.getZ() + 0.5);
+			}
 			case "hole" -> {
-				shelter(level, feet, true);
-				owner.teleportTo(feet.getX() + 0.5, feet.getY() - 3, feet.getZ() + 0.5);
+				var lip = groundedShelterFeet(level, feet);
+				shelter(level, lip, true);
+				owner.teleportTo(lip.getX() + 0.5, lip.getY() - 3, lip.getZ() + 0.5);
 			}
 			case "mobs-nearby" -> {
 				level.setDayTime(14_000);
@@ -108,6 +114,23 @@ final class ExpeditionWorldVariety {
 	private static boolean mountain(Holder<Biome> biome) {
 		return biome.is(Biomes.STONY_PEAKS) || biome.is(Biomes.JAGGED_PEAKS)
 				|| biome.is(Biomes.FROZEN_PEAKS) || biome.is(Biomes.SNOWY_SLOPES);
+	}
+
+	// AAyam7: the spawn sat in a spruce canopy at y82, so the cave chamber floated there
+	// with its only doorway about ten blocks up. A built start sits on the ground just
+	// outside its door, whatever the spawn was standing on.
+	private static BlockPos groundedShelterFeet(ServerLevel level, BlockPos feet) {
+		var door = feet.offset(0, 0, 4);
+		var chunk = level.getChunk(door);
+		var ground = new BlockPos(door.getX(), chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+				door.getX() & 15, door.getZ() & 15), door.getZ());
+		while (ground.getY() > level.getMinY()) {
+			var state = chunk.getBlockState(ground);
+			boolean passable = state.getCollisionShape(level, ground).isEmpty() && state.getFluidState().isEmpty();
+			if (!passable && !state.is(BlockTags.LOGS) && !state.is(BlockTags.LEAVES)) break;
+			ground = ground.below();
+		}
+		return new BlockPos(feet.getX(), ground.getY() + 1, feet.getZ());
 	}
 
 	private static void shelter(ServerLevel level, BlockPos feet, boolean hole) {

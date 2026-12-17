@@ -2,6 +2,9 @@ import { breakVisible } from './expedition-home.mjs';
 
 const HAZARD = /:(?:lava|water|powder_snow|fire|soul_fire|magma_block)$/;
 const UNBREAKABLE = /:(?:bedrock|end_portal_frame|end_portal|barrier|spawner|reinforced_deepslate)$/;
+// IeJ7YS (creative-portal-round-trip): the nose pointed at the chest the player had just looted; breaking it spilled
+// the supplies it was meant to keep. A player opens storage, never mines it as a wall.
+const STORAGE = /:(?:(?:trapped_)?chest|ender_chest|barrel|(?:\w+_)?shulker_box|furnace|blast_furnace|smoker|crafting_table|hopper|dropper|dispenser|lectern|(?:\w+_)?bed)$/;
 const AIR = /:(?:air|cave_air|void_air)$/;
 
 export function scentDigCueTarget(dog, maxDistance = 6.5, noticedSpot) {
@@ -31,7 +34,7 @@ export async function mineScentDigCue(action, dog, { maxDistance = 6.5, noticedS
   if (!targets.length) return false;
   for (const [tx, ty, tz] of targets) {
     const id = blocks.get(String([tx, ty, tz]));
-    if (!id || UNBREAKABLE.test(id) || HAZARD.test(id)) return false;
+    if (!id || UNBREAKABLE.test(id) || STORAGE.test(id) || HAZARD.test(id)) return false;
     for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
       const neighbor = blocks.get(String([tx + dx, ty + dy, tz + dz]));
       if (neighbor && HAZARD.test(neighbor)) return false;

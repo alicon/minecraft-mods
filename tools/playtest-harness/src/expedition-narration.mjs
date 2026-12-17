@@ -39,8 +39,12 @@ export function captionFor(kind, index = 0, plan = '') {
   return choices[Math.abs(index) % choices.length].replace('{plan}', clean || 'a different route');
 }
 
+// A mishap line needs the mishap. Seeing, scouting or refusing lava is not being in it:
+// FeewI1 said "I got in the lava again" at full health over "lava nearby".
+const MISHAP_IN_LAVA = /(?:swim|fell|fall|walked|stepped|got|burn(?:ed|t)[^.]*) in(?:to)? (?:\w+ )?lava|lava damage/i;
+
 const cues = [
-  ['blast', /creeper (?:blast|explod)|blast damage/i], ['lava', /lava/i], ['creeper', /creeper/i],
+  ['blast', /creeper (?:blast|explod)|blast damage/i], ['lava', MISHAP_IN_LAVA], ['creeper', /creeper/i],
   ['fall', /\bfell\b|fall (?:damage|into)|missed (?:the )?jump/i], ['setback', /died|failed|retreat/i],
   ['tunnel', /tunnel|quarry|\bmin(?:e|ing)\b/i], ['wood', /planks?|\blogs?\b|tree|wooden/i],
   ['water', /swim|boat|div(?:e|ing)|ocean|water crossing/i], ['food', /\bfood\b|hunger|\beat\b|starv/i],
