@@ -2412,6 +2412,8 @@ export function scoutApproachStalled(recent, target, { x, y, z }) {
 function recentScoutingReversal(trail) {
   const [start, turn, current] = trail.slice(-3);
   if (!current || String(start) === String(turn)) return undefined;
+  // 71Y1S7: stepping straight past the return tile still leaves the same dead end behind us.
+  if (String(trail.at(-4)) === String(turn) && dryStepKey(start, turn) === dryStepKey(start, current)) return start;
   // a48TEI: retracing a straight walk counts even if we pass the starting tile.
   return dryStepKey(turn, start) === dryStepKey(turn, current) ? turn : undefined;
 }
