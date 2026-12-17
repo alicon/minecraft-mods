@@ -3702,7 +3702,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         // 7nXz2q: without a tree in sight, favor fresh open grass over another stretch of bare sand.
         // XHGu0y: after a fruitless bearing, scout the next direction on steps you can climb back up.
         // k1gA0n: a solo scout can follow lower timber down a clear drop with a dry way onward.
-        const downhillTimber = distantTree || (!companion && target?.[1] < here[1] - 1);
+        // MOY5td: after circling back on a treeless ridge, take a checked descent with a dry way onward.
+        const circlingRidge = descendingRidge && recent.slice(0, -1).some(tile => String(tile) === String(here));
+        const downhillTimber = distantTree || (!companion && (circlingRidge || target?.[1] < here[1] - 1));
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, lastRetreat, 90,
           { avoidNearbyMobs: true, allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
             maxDrop: downhillTimber ? 3 : undefined,

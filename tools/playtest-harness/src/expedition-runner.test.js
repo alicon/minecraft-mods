@@ -1329,6 +1329,19 @@ test('the solo timber scout drops toward lower birches only with a dry way onwar
   assert.deepEqual(await step(descent.slice(0, 1)), [-6, 93, -16]);
 });
 
+test('MOY5td: a lone timber scout leaves a bare ridge by a checked descent', { timeout: 25_000 }, async t => {
+  // Sand ledge at y=98. North drops twice into a clear valley. East leads back up the dune.
+  const ledge = [[-287, 98, 222], [-286, 98, 222], [-286, 98, 221], [-285, 98, 221], [-287, 98, 223]];
+  const north = [96, 94, 93, 93, 92, 92, 92].map((y, i) => [-287, y, 221 - i]);
+  const next = route => firstStarterScoutStep(t, {
+    position: { x: -286.5, y: 98, z: 222.5 }, yaw: 0, food: 16, stage: 'adoption',
+    replayedLandings: [[-287, 98, 223], [-287, 98, 222]],
+    cells: [...ledge, ...route].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:sand' })),
+  });
+  assert.deepEqual(await next(north), north[0]);
+  assert.notDeepEqual(await next(north.slice(0, 1)), north[0], 'avoid a landing with no way onward');
+});
+
 test('a failed climb at the shore still checks the crossing toward timber (xBFx7v)', { timeout: 25_000 }, async t => {
   const next = await firstStarterScoutStep(t, {
     position: { x: 11.5, y: 63, z: 0.5 }, yaw: 0, food: 20, stage: 'stone',
