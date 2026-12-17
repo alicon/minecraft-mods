@@ -8310,6 +8310,59 @@ test('eKkBje: a dugout exit aims below the block center at a supported snow laye
   assert.deepEqual(walks, [[14, 77, 195], [15, 78, 195], snow]);
 });
 
+test('5an3dS, nQkTZ1: recheck a guarded exit from the dugout floor without waiting another night', async () => {
+  const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
+  for (const interruption of ['cut', 'climb']) {
+    const floor = [176, 84, 178], cap = [176, 86, 178];
+    const first = [176, 85, 179], last = [176, 86, 180];
+    const plan = { floor, cap, exit: [{ landing: first, clear: [] }, { landing: last, clear: [last] }] };
+    const solid = new Set([String(cap), String(last)]);
+    const walks = [];
+    let at = floor, aim, threat, interrupted = false, time = 23_990, dawnWaits = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'set_reflexes': return { evadeCreepers: false };
+        case 'get_entities': return { entities: [] };
+        case 'get_blocks': return { cells: solid.has(String(args.center)) ? [cell(...args.center, 'dirt')] : [] };
+        case 'get_inventory': return { slots: [] };
+        case 'look': aim = args.at; return {};
+        case 'observe': return { inWorld: true, onGround: true, health: 20, gameTime: time, timeOfDay: time % 24_000,
+          position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 }, threats: threat ? [threat] : [],
+          crosshair: solid.has(String(aim)) ? { type: 'block', pos: aim, block: 'minecraft:dirt' } : { type: 'miss' } };
+        case 'break_block':
+          if (interruption === 'cut' && String(args.pos) === String(last) && !interrupted) {
+            interrupted = true;
+            threat = { type: 'minecraft:pillager', distance: 3.1, lineOfSight: true };
+            return { broken: false, reason: 'interrupted: defending against minecraft:pillager' };
+          }
+          assert.ok(solid.delete(String(args.pos)), 'only mine an intact block');
+          return { broken: true };
+        case 'go_to':
+          walks.push(args.pos);
+          if (interruption === 'climb' && String(args.pos) === String(last) && !interrupted) {
+            interrupted = true;
+            threat = { type: 'minecraft:creeper', distance: 4, lineOfSight: true };
+            at = floor;
+            return { arrived: false, reason: 'backed away from a creeper' };
+          }
+          at = args.pos;
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    const wait = async ms => {
+      time += Math.ceil(ms / 50);
+      if (ms !== 2_500 || !interrupted) return;
+      assert.deepEqual(at, floor);
+      assert.equal(++dawnWaits, 1, 'resume once the mob clears at dawn');
+      threat = undefined;
+    };
+    assert.equal(await leaveEmergencyDugout(action, plan, { waitThroughNight: true, wait }), true);
+    assert.equal(dawnWaits, 1);
+    assert.deepEqual(walks, interruption === 'cut' ? [first, floor, first, last] : [first, last, first, last]);
+  }
+});
+
 test('9BP11D: a creeper retreat that lands on the cut stair can finish the dugout exit', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map([['-119,64,-32', cell(-119, 64, -32, 'birch_log')]]);

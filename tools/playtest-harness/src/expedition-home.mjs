@@ -7244,7 +7244,16 @@ export async function leaveEmergencyDugout(action, plan, { report, waitThroughNi
   } finally {
     if (evade) await action('set_reflexes', { evadeCreepers: true });
   }
-  return climbOutOfDugout(action, plan, health, wait);
+  // 5an3dS, nQkTZ1: if a mob interrupts the climb, wait back on the floor for a clear exit.
+  let reopened = false;
+  for (let attempt = 0; ; attempt++) {
+    const out = await climbOutOfDugout(action, plan, health, wait, { reopened, canRetreat: attempt < 3 });
+    if (out !== 'retreated') return out;
+    // Dawn already came. A tunnel dug while waiting will have its own intact roof.
+    const previous = plan;
+    ({ health, plan } = await waitForDugoutClearance(action, plan, { report, wait }));
+    reopened = plan === previous;
+  }
 }
 
 async function moveUnderCover(action, player, plan, threats, wait) {
@@ -7424,9 +7433,9 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
   }
 }
 
-async function climbOutOfDugout(action, plan, coveredHealth, wait) {
+async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = false, canRetreat = false } = {}) {
   let footing = plan.floor;
-  assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
+  if (!reopened) assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
       let removed = await breakVisible(action, block);
@@ -7453,6 +7462,7 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
           if ((await breakVisible(action, block, aim, { expectedBlock: 'minecraft:snow' }))?.broken) continue;
         }
       }
+      if (canRetreat && await retreatToDugoutFloor(action, plan, 8, wait)) return 'retreated';
       assert.fail('Could not clear the emergency exit stair');
     }
     // ZQMbbm: verify settled footing and use health after the cut to detect fresh damage on the step.
@@ -7487,6 +7497,7 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
       const minimum = airborneHealth >= 8 ? Math.min(stepHealth, airborneHealth) : stepHealth;
       const reached = await settledDugoutRetreat(action, landing, minimum, last);
       if (reached === 'surface') return true;
+      if (!reached && canRetreat && await retreatToDugoutFloor(action, plan, stepHealth, wait)) return 'retreated';
       assert.ok(reached, 'Could not climb the emergency exit stair');
     } else {
       assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth), 'Could not climb the emergency exit stair');
@@ -7494,6 +7505,15 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait) {
     footing = landing;
   }
   return true;
+}
+
+async function retreatToDugoutFloor(action, plan, minimum, wait) {
+  const player = await action('observe');
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || !(player.health >= minimum)
+      || !player.threats?.some(threat => threat.distance <= 8)) return false;
+  if (String(feet(player)) === String(plan.floor)) return true;
+  await action('go_to', { pos: plan.floor, stopDistance: 0.3, maxTicks: 90 }, { nativeWalkOnly: true });
+  return settleOnDryStep(action, plan.floor, wait, true, player.health, feet, { allowNudge: false });
 }
 
 async function settledDugoutRetreat(action, landing, health, last) {
