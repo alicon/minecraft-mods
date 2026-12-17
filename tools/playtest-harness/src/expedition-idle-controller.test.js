@@ -2155,3 +2155,25 @@ test('lwKQdm: stop pushing through the canopy when the leaf cannot be broken', a
     due: 12542, tried: new Set(['look']) });
   assert.deepEqual(attempts, [[173, 80, -76]]);
 });
+
+test('g1VoCx: give a ten-block stone walk enough time to finish the descent', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(9895, { timeOfDay: 9895, position: { x: -616.77, y: 67, z: 392.5 } });
+  const cells = [];
+  for (let z = 392; z >= 382; z--)
+    cells.push({ x: -617, y: z >= 384 ? 66 : z - 318, z, b: 'minecraft:grass_block' });
+  cells.push({ x: -617, y: 65, z: 381, b: 'minecraft:stone' });
+  let walk;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_pickaxe', count: 1 }] };
+    assert.equal(name, 'go_to');
+    walk = args;
+    return { arrived: false, position: [-616.5, 66.54, 382.98], ticks: 46 };
+  };
+  await doIdleWork(action, player, { activity: 'before-bed', anchor: [-616.5, 67, 392.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']) });
+  assert.deepEqual(walk.pos, [-617, 65, 382]);
+  assert.ok(walk.maxTicks > 46, 'the player was still airborne at tick 46');
+});

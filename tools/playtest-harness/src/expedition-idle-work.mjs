@@ -64,6 +64,10 @@ export function safeIdleWork(pose) {
       && (threat.lineOfSight !== false || threat.distance <= 7));
 }
 
+// g1VoCx: budget each supply walk by distance. At 4.6 ticks per block even a
+// straight ten-block leg can outlast 45 ticks, before turns and steps.
+const walkTicks = (from, to) => 30 + 8 * Math.ceil(range(from, to));
+
 // DoCzZO: plan camp walks with the canopy intact. A low branch can block a jump
 // even when the walker reports only the ledge at its feet.
 function walkLegs(cells, from, to) {
@@ -337,8 +341,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const legs = walkLegs(view.cells, origin, stance);
       // OYWnRC: a blocked step rules out walks through it, not the whole quarry.
       if (!legs || legs.some(leg => tried.has(`blocked:${leg}`)) || !walkLegs(view.cells, stance, home)) continue;
-      for (const leg of legs) {
-        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) {
+      for (const [index, leg] of legs.entries()) {
+        const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
+        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks }))?.arrived) {
           tried.add(`blocked:${leg}`);
           tried.delete(tag);
           return { job, mined: 0 };
@@ -416,8 +421,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   async function fellTree({ log: { x, y, z, b }, stance, legs, cells, targets }) {
     tried.add(String([x, y, z]));
     const walked = [origin];
-    // Walking speed is about 4.6 ticks a block. Leave slack for turns and steps.
-    const walk = async leg => pushThrough(leg, adjacentStop, 30 + 8 * Math.ceil(range(walked.at(-1), leg)));
+    const walk = async leg => pushThrough(leg, adjacentStop, walkTicks(walked.at(-1), leg));
     let logs = 0;
     let arrived = true;
     for (const leg of legs) {
