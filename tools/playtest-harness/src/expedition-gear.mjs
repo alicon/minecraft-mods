@@ -662,12 +662,17 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   } finally {
     if (!exercisedRecall) {
       if (triedWalk) {
+        const canReleaseHere = async () => {
+          const seated = await findDog();
+          return seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
+            && await visible(action, seated.id);
+        };
         const seated = await findDog();
-        const canReleaseHere = seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
-          && await visible(action, seated.id);
         // B8PVT0: a threat can interrupt practice while it is still safe to walk back for Mushroom.
-        assert.ok(canReleaseHere || await walkStance(here, seated?.pos, safeInteractionFooting),
-          'Could not find a safe stance to release Mushroom from stay');
+        // zLmzzy: a walk back through leaves can fall short of the exact stance yet end beside him,
+        // so look again from wherever it ended before giving up.
+        assert.ok(await canReleaseHere() || await walkStance(here, seated?.pos, safeInteractionFooting)
+          || await canReleaseHere(), 'Could not find a safe stance to release Mushroom from stay');
       }
       await useEmptyHandOnCompanion(action, uuid);
     }

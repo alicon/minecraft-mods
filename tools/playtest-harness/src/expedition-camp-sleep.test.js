@@ -284,3 +284,58 @@ test('EDdKLH: walk down the terrace to the bed by one surveyed route instead of 
   };
   await assert.rejects(adoptAtNight(action, { bed }, undefined, { sleepStarted: true }), error => error === arrived);
 });
+
+test('60MSsz: a field camp with no dog food uses the daylight to look for some instead of standing at the bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-150, 70, 85];
+  const slots = [{ id: 'minecraft:stick', count: 5, slot: 7 }, { id: 'minecraft:oak_planks', count: 3, slot: 8 }];
+  const searching = new Error('searched for a meal');
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      return { ...player, raining: false, timeOfDay: 2300, gameTime: 2300, position: { x: -149.5, y: 70, z: 84.5 } };
+    }
+    if (name === 'get_entities') {
+      if (args.max === 96) throw searching;
+      return { entities: [] };
+    }
+    if (name === 'get_inventory') return { slots, mainHand: slots[0] };
+    if (['select_slot', 'look', 'stop'].includes(name)) return {};
+    assert.fail(`Unexpected ${name} ${JSON.stringify(args)}`);
+  };
+  action.idlePulse = async () => assert.fail('stood idle instead of looking for food');
+  await assert.rejects(adoptAtNight(action, { bed }, assert.fail, { sleepStarted: true }), error => error === searching);
+});
+
+test('VXEsRf: a sheltered bed 3.2 blocks past the door tile is walked to before sleeping', async () => {
+  const { walkIntoBedReach } = await import('./expedition-home.mjs');
+  const shelteredBed = [129, 67, -158];
+  let at = { x: 130.7, y: 66, z: -154.3 };
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'go_to') { at = { x: 129.5, y: 67, z: -156 }; return { arrived: true }; }
+    return { inWorld: true, position: at };
+  };
+  assert.equal(await walkIntoBedReach(action, shelteredBed), true);
+  assert.deepEqual(calls, ['go_to', 'observe']);
+  const stuck = async name => ({ inWorld: true, position: { x: 130.7, y: 66, z: -154.3 }, arrived: false, name });
+  assert.equal(await walkIntoBedReach(stuck, shelteredBed), false);
+});
+
+test('EdeMKX: step back through the shelter entrance before walking to the bed', async () => {
+  const { walkIntoBedReach } = await import('./expedition-home.mjs');
+  const camp = { door: [-376, 64, 152], entrance: [-376, 64, 151] };
+  const outside = { position: { x: -375.565, y: 64, z: 151.124 } };
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      steps.push(args.pos);
+      return { arrived: true };
+    }
+    if (name === 'interact_block') return { success: true };
+    assert.equal(name, 'observe');
+    return { inWorld: true, position: { x: -375.5, y: 64, z: 153.5 }, crosshair: { pos: camp.door } };
+  };
+  assert.ok(await walkIntoBedReach(action, [-377, 64, 155], camp, outside));
+  assert.deepEqual(steps, [[-376, 64, 153]]);
+});

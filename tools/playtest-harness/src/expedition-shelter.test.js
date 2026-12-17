@@ -931,3 +931,77 @@ test('qVj8Ut: use a snowy village bed under a blue ice roof', async () => {
   assert.deepEqual(shelteredBed(cells, bed),
     { bed, door: [-37, 63, 10], entrance: [-37, 63, 11], inside: [-37, 63, 9] });
 });
+
+test('HirNWY: a sheltered bed seen 30 blocks up stays the destination when no dry walk reaches it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // The trial had blue beds at y148 while scouting at y118: scanned, verified, then forgotten.
+  const high = house.map(block => ({ ...block, y: block.y + 30 }));
+  const fields = Array.from({ length: 41 }, (_, i) => cell(i - 40, 63, 0, 'snow_block'));
+  const reports = [];
+  const walking = new Error('Walked');
+  let target;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 5, threats: [],
+        position: { x: -19.5, y: 64, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks': return { matches: [{ positions: [[bed[0], bed[1] + 30, bed[2]]] }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...fields, ...high] };
+      case 'go_to': target = args.pos; throw walking;
+      case 'look': case 'move': return {};
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, async () => {},
+    async line => reports.push(line)), error => error === walking);
+  assert.equal(reports.at(-1), 'I can see a bed. Making a way up to the house.');
+  assert.ok(target[0] > -20, `walks toward the house, not ${target}`);
+});
+
+test('x8urJE: try the village again from fresh ground around a ravine', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let x = 80;
+  const retry = new Error('Fresh village approach');
+  const path = Array.from({ length: 32 }, (_, i) => cell(80 + i, 70, 254, 'grass_block'));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17, threats: [],
+        position: { x: x + 0.5, y: 71, z: 254.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_entities': {
+        if (args.type !== 'minecraft:villager') return { entities: [] };
+        const pos = x === 80 ? [32.5, 64, 312.01] : [52.49, 66, 317.14];
+        return { entities: [{ type: args.type, pos, distance: Math.hypot(x + 0.5 - pos[0], 71 - pos[1], 254.5 - pos[2]) }] };
+      }
+      case 'get_blocks': return { cells: x < 96 ? path : path.concat(
+        Array.from({ length: 11 }, (_, i) => cell(96, 70, 255 + i, 'grass_block'))) };
+      case 'go_to':
+        if (x === 96) {
+          assert.ok(args.pos[2] > 254, 'Turn toward the village at the dry fork');
+          throw retry;
+        }
+        x++;
+        return { arrived: true, position: [x + 0.5, 71, 254.5], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, async () => {}), error => error === retry);
+});
+
+test('iUzpFU: short grass on both sides of the village door leaves the bed accessible', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const cells = [
+    ...[177, 178].flatMap(x => [cell(x, 67, 82, 'acacia_wood'), cell(x, 68, 82, 'orange_bed')]),
+    cell(177, 72, 82, 'acacia_planks'), cell(179, 72, 81, 'acacia_planks'),
+    cell(179, 67, 81, 'acacia_wood'), cell(179, 68, 81, 'short_grass'),
+    cell(180, 67, 81, 'acacia_wood'), cell(180, 68, 81, 'acacia_door'), cell(180, 69, 81, 'acacia_door'),
+    cell(181, 67, 81, 'dirt_path'), cell(181, 68, 81, 'short_grass'),
+  ];
+  const target = [177, 68, 82];
+  assert.deepEqual(shelteredBed(cells, target), {
+    bed: target, door: [180, 68, 81], entrance: [181, 68, 81], inside: [179, 68, 81],
+  });
+  assert.equal(shelteredBed([...cells, cell(181, 69, 81, 'stone')], target), undefined);
+});

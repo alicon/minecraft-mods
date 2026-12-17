@@ -1,4 +1,5 @@
-import { EARLIEST_NATIVE_BEDTIME, hold, mineVisible } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, SOFT_VEGETATION, hold, isDistantDaylightSpider, mineVisible, settleOnDryStep } from './expedition-home.mjs';
+import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
@@ -10,6 +11,8 @@ const range = (first, second) => Math.hypot(...first.map((axis, index) => axis -
 const tileCenter = ([x, y, z]) => [x + 0.5, y, z + 0.5];
 const adjacentStop = 0.3;
 const pickupTicks = 18;
+// yeypxV: hand-chopping took 62 ticks. Allow the full cut before the wait ends.
+const logTicks = 70;
 const woodReserve = 12;
 const coalReserve = 8;
 const stoneReserve = 64;
@@ -56,13 +59,14 @@ export function safeIdleWork(pose) {
     && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
     // MwHXbC: 37 seconds standing at the bed over a zombie 8 to 10 blocks away that nobody could see.
     // Work goes on around a hidden mob until it is close. Every step looks again.
-    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10
+    // SQZpes: keep working past distant daylight spiders just as we do while scouting.
+    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= 10 && !isDistantDaylightSpider(pose, threat)
       && (threat.lineOfSight !== false || threat.distance <= 7));
 }
 
-/** The straight legs of a short dry walk, however often it turns. Leaves can be broken. */
-function walkLegs(area, from, to) {
-  const cells = area.filter(cell => !cell.b.endsWith('_leaves'));
+// DoCzZO: plan camp walks with the canopy intact. A low branch can block a jump
+// even when the walker reports only the ledge at its feet.
+function walkLegs(cells, from, to) {
   const legs = [];
   for (let here = from; String(here) !== String(to); legs.push(here)) {
     // 0OeSns: five minutes at the bed with the quarry just dug 6 blocks away, because the stair back to it
@@ -90,7 +94,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   if (!safeIdleWork(pose) || range(coords(pose), anchor) > (lookOnly ? Math.max(leash, 0.35) : leash) || due - pose.gameTime < 12) return;
   const lookAround = async cells => {
     // drMdJj: a clear view from the previous stance doesn't help when we stop facing a wall.
-    const stance = `look:${coords(pose).map(Math.floor)}`;
+    const stance = `look:${standingTile(coords(pose))}`;
     const obstructed = blocksView(pose.crosshair);
     if (tried.has('look') && (!obstructed || tried.has(stance))) return;
     tried.add(stance);
@@ -122,7 +126,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       && !entity.recentlyHurt && Array.isArray(entity.pos) && range(entity.pos, anchor) <= 5);
     if (!companion) return;
   }
-  const origin = coords(pose).map(Math.floor);
+  // 8eW2j8: on a village path, plan the return to the space above the path.
+  const origin = standingTile(coords(pose));
   // Nb5aEj: keep the footing scan and include three layers of canopy above reachable logs.
   const [x, y, z] = origin;
   const area = await action('get_blocks', { center: [x, y + 2, z], size: [9, 11, 9], format: 'json' });
@@ -182,7 +187,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (!step?.arrived) return;
       const here = await action('observe');
       if (!safeIdleWork(here) || here.gameTime + pickupTicks >= due
-          || String(coords(here).map(Math.floor)) !== String(corner)) return;
+          || String(standingTile(coords(here))) !== String(corner)) return;
     }
     // rAlSVd: For a pickup from an adjacent tile, stop as close to its center as the bridge allows.
     const moved = await action('go_to', { pos: stance, stopDistance: stance === drop ? 0.35 : adjacentStop, maxTicks: pickupTicks });
@@ -217,7 +222,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return cells.some(leaf => leaf.b.endsWith('_leaves') && Math.abs(leaf.x - x) <= 1
       && Math.abs(leaf.z - z) <= 1 && leaf.y > y && leaf.y <= top + 3);
   };
-  const tree = gatherSupplies && pose.gameTime + 70 < due && area.cells.find(log => {
+  const tree = gatherSupplies && pose.gameTime + logTicks + 10 < due && area.cells.find(log => {
     const { x, y, z, b } = log;
     if (!inReach(x, y, z) || !standingTree(log)) return false;
 
@@ -232,15 +237,27 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return y === footY && area.cells.some(c => c.x === x && c.z === z && c.y === y - 1 && hasDrySupport(c.b))
       && pickupNeighbors(landing, tileCenter(landing), adjacentStop).some(tile => viable(tile));
   });
+  // 9RoxBK: clear soft vegetation hiding the log, then check the crosshair again.
+  async function aimAtLog(tile) {
+    await action('look', { at: tile });
+    const aimed = await action('observe');
+    if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && SOFT_VEGETATION.test(aimed.crosshair?.block)) {
+      // ZNJSaU: the walk can end on the canopy. Never clear the block supporting the player.
+      const [x, y, z] = standingTile(coords(aimed));
+      if (String(aimed.crosshair.pos) === String([x, y - 1, z])) return aimed;
+      await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
+      return action('observe');
+    }
+    return aimed;
+  }
   if (tree) {
     const tile = [tree.x, tree.y, tree.z];
     const fresh = await action('observe');
     if (!safeIdleWork(fresh)) return;
     tried.add(String(tile));
-    await action('look', { at: tile });
-    const aimed = await action('observe');
-    if (safeIdleWork(aimed) && aimed.gameTime + 60 < due && String(aimed.crosshair?.pos) === String(tile)) {
-      const broken = await action('break_block', { pos: tile, maxTicks: 60 });
+    const aimed = await aimAtLog(tile);
+    if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && String(aimed.crosshair?.pos) === String(tile)) {
+      const broken = await action('break_block', { pos: tile, maxTicks: logTicks });
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };
     }
   }
@@ -294,9 +311,14 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
     for (const stance of [...spots.values()].slice(0, stanceTries)) {
       const legs = walkLegs(view.cells, origin, stance);
-      if (!legs || !walkLegs(view.cells, stance, origin)) continue;
+      // OYWnRC: a blocked step rules out walks through it, not the whole quarry.
+      if (!legs || legs.some(leg => tried.has(`blocked:${leg}`)) || !walkLegs(view.cells, stance, origin)) continue;
       for (const leg of legs) {
-        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) return { job, mined: 0 };
+        if (!(await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks: 45 }))?.arrived) {
+          tried.add(`blocked:${leg}`);
+          tried.delete(tag);
+          return { job, mined: 0 };
+        }
       }
       await hold(action, pickaxe);
       // Follow the vein while it keeps showing. The bed's footing stays put.
@@ -304,7 +326,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       // TlaVkg: stopping after 8 blocks sent the player 23 blocks home between every 8 stone.
       // Take what you walked out for before walking back.
       for (let swing = 0; swing < reserve - carried; swing++) {
-        const here = await action('observe');
+        let here = await action('observe');
+        // rCnY2Z: finish stepping down onto the quarry floor before judging whether it's safe to mine.
+        if (swing === 0 && here?.onGround === false) {
+          if (!await settleOnDryStep(action, stance, undefined, false, 14, undefined, { allowNudge: false })) break;
+          here = await action('observe');
+        }
         if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
         const before = mined.size;
         await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
@@ -377,16 +404,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const columns = new Map();
       for (const target of targets) {
         const tile = [target.x, target.y, target.z];
-        await action('look', { at: tile });
-        let aimed = await action('observe');
-        if (safeIdleWork(aimed) && aimed.crosshair?.block?.endsWith('_leaves')) {
-          await action('break_block', { pos: aimed.crosshair.pos, maxTicks: 60 });
-          aimed = await action('observe');
-        }
-        if (!safeIdleWork(aimed) || aimed.gameTime + 60 >= due) break;
+        const aimed = await aimAtLog(tile);
+        if (!safeIdleWork(aimed) || aimed.gameTime + logTicks >= due) break;
         if (String(aimed.crosshair?.pos) !== String(tile)) continue;
         tried.add(String(tile));
-        if (!(await action('break_block', { pos: tile, maxTicks: 60 }))?.broken) continue;
+        if (!(await action('break_block', { pos: tile, maxTicks: logTicks }))?.broken) continue;
         logs++;
         columns.set(String([target.x, target.z]), [target.x, stance[1], target.z]);
       }

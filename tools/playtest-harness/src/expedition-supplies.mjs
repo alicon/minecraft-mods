@@ -798,9 +798,10 @@ function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, producti
       if (interruptedLog && distance <= 6 && reach.some(log => String(log) === String(interruptedLog))) {
         return { name, logs: [interruptedLog], distance };
       }
-      // e20hIA: a short branch is worth taking when we can reach it without a detour.
-      const logs = reach.length >= 3 || (distance <= 6 && location === productiveColumn)
-        ? reach.slice(0, 3) : reach.filter(pos => canReachStarterWood(position, pos));
+      // Le5VUc, e20hIA: chop what we can reach from here before moving for a fuller harvest.
+      const reachable = reach.filter(pos => canReachStarterWood(position, pos));
+      const worthApproaching = reach.length >= 3 || (distance <= 6 && location === productiveColumn);
+      const logs = (reachable.length || !worthApproaching ? reachable : reach).slice(0, 3);
       if (logs.length) trunks.push({ name, logs, base: column.slice(0, 3), distance });
     }
   }

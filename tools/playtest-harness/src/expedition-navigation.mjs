@@ -317,7 +317,7 @@ export function adjacentCanopyExit(cells, [x, y, z], rejected) {
 }
 
 // NjIPTc: a mangrove's exposed roots are part of the tree. Muddy roots are ground.
-const canopyBlock = id => id === 'minecraft:mangrove_roots' || /_(?:leaves|log)$/.test(id ?? '');
+export const canopyBlock = id => id === 'minecraft:mangrove_roots' || /_(?:leaves|log)$/.test(id ?? '');
 
 export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false, openStep = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
@@ -1203,17 +1203,21 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   // w2P5cE: when scouting crosses an old walk from the side, count the whole trail as searched.
   if (rejoined) crossed.forEach(([x, , z]) => visit(`${x},${z}`));
   const trail = [...visited, ...crossed];
-  // sRcOuP: a clearing can look fresh locally but take us back toward an earlier sweep.
-  const earlier = preferPasture && ['grass', 'timber'].includes(preferredGround) && !destination && !exactTargets
+  // sRcOuP, U0uS1b, 6wGARq: carry the same trail over the ridge when scouting for open ground.
+  // XHGu0y: a deliberate change of bearing can require retracing the climbable shelf.
+  const scouting = preferredGround === 'grass' || preferredGround === 'timber'
+    || (preferredGround === 'downhill' && !explorationSector);
+  const earlier = preferPasture && scouting && !destination && !exactTargets
     ? visited.filter(([x, , z]) => Math.hypot(x - start[0], z - start[2]) >= searchSteps) : [];
   const trailGap = (x, z) => Math.min(2 * searchSteps, ...earlier.map(([tx, , tz]) => Math.hypot(x - tx, z - tz)));
   // MHPKkM: sheep show from much farther off than one walk reaches, so ten minutes of
   // fresh footing inside the same 180 x 140 patch found none. Keep heading out of it.
-  const searchedCentre = earlier.length && preferredGround === 'grass'
+  // rSsg6w: trees do too. A treeless desert scout kept turning back between its own sweeps.
+  const searchedCentre = earlier.length
     ? [0, 2].map(axis => visited.reduce((total, tile) => total + tile[axis], 0) / visited.length) : null;
   const fromCentre = (x, z) => searchedCentre ? Math.hypot(x - searchedCentre[0], z - searchedCentre[1]) : 0;
-  // ufx4Gn: avoid doubling back along a treeless ridge. Once clear, let safe climbs and straight walks win.
-  const reachLimit = preferredGround === 'timber' ? trailGap(start[0], start[2]) : 2 * searchSteps;
+  // ufx4Gn: off the grass, stop rewarding distance once clear of the old trail. Let the terrain decide.
+  const reachLimit = preferredGround === 'grass' ? 2 * searchSteps : trailGap(start[0], start[2]);
   const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
@@ -1354,7 +1358,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
         const gapFromTrail = earlier.length ? trailGap(tx, tz) : 0;
         const reach = earlier.length ? Math.min(reachLimit, gapFromTrail) - searchSteps : 0;
-        const outward = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
+        // NEgeNS: reward outward timber scouting without penalizing a fresh detour back along the bank.
+        const radialGain = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
+        const outward = preferredGround === 'timber' ? Math.max(0, radialGain) : radialGain;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
@@ -1395,6 +1401,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             + (preferredGround === 'downhill' && ty < lowestScoutedY ? fresh : 0)
             // SiTyjx: a second climb to the same lookout offers no better view of the woods.
             + (preferredGround === 'timber' && ty > highestScoutedY ? 2 * Math.min(4, ty - start[1]) : 0)
+            // 1vS2Qv: when scouting for unseen trees, prefer a route we can walk back up.
+            - (preferredGround === 'timber' && route.some((tile, i) =>
+              (i ? route[i - 1] : start)[1] - tile[1] > 1) ? searchSteps : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
             + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
           + (strongholdFrontier ? frontierScore(step) : 0);

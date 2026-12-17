@@ -77,7 +77,12 @@ export async function findClearTarget(action, args, { allowStep = true, allowPil
 export async function retryTargetedAction(action, name, args, first, { allowPillar = name !== 'place_block' } = {}) {
   if (!DIRECT.has(name) || !needsClearance(first)) return first;
   const target = { ...args, operation: DIRECT.get(name) };
-  const reach = await findClearTarget(action, target, { allowPillar });
+  // d088fC: a bed, torch or table lands in the cell above the clicked face. A player never steps into that cell
+  // to reach it, because the placement then fails with the avatar standing in the way.
+  const normal = { up: [0, 1, 0], down: [0, -1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] }[args.face];
+  const filled = name === 'interact_block' && normal && Array.isArray(args.pos) ? args.pos.map((v, i) => v + normal[i]) : undefined;
+  const accept = filled ? ([x, y, z]) => ![0, 1].some(dy => String([x, y + dy, z]) === String(filled)) : undefined;
+  const reach = await findClearTarget(action, target, { allowPillar, accept });
   return reach?.ok ? action(name, args) : first;
 }
 

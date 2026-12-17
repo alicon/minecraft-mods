@@ -43,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 7
+VERSION = 8
 
 
 def instant(value):
@@ -363,7 +363,7 @@ def box_pacing(rows):
     start = None
     last_walk = None
     last_pos = None
-    bounds = None  # [min_x, max_x, min_z, max_z]
+    bounds = None  # [min_x, max_x, min_z, max_z, min_y, max_y]
     path_length = 0.0
     walks = 0
     baseline = None  # (inventory, health)
@@ -417,18 +417,21 @@ def box_pacing(rows):
             if start is None:
                 start = last_walk = row
                 last_pos = pos
-                bounds = [pos[0], pos[0], pos[2], pos[2]]
+                bounds = [pos[0], pos[0], pos[2], pos[2], pos[1], pos[1]]
                 baseline = (inventory, health)
                 walks = 1
                 path_length = 0.0
             else:
                 new_bounds = [min(bounds[0], pos[0]), max(bounds[1], pos[0]),
-                              min(bounds[2], pos[2]), max(bounds[3], pos[2])]
-                if max(new_bounds[1] - new_bounds[0], new_bounds[3] - new_bounds[2]) > PACING_BOX_SPAN:
+                              min(bounds[2], pos[2]), max(bounds[3], pos[2]),
+                              min(bounds[4], pos[1]), max(bounds[5], pos[1])]
+                # Height counts like map distance: a climb or descent leaves the box (iad0yB).
+                if max(new_bounds[1] - new_bounds[0], new_bounds[3] - new_bounds[2],
+                       new_bounds[5] - new_bounds[4]) > PACING_BOX_SPAN:
                     flush()
                     start = last_walk = row
                     last_pos = pos
-                    bounds = [pos[0], pos[0], pos[2], pos[2]]
+                    bounds = [pos[0], pos[0], pos[2], pos[2], pos[1], pos[1]]
                     baseline = (inventory, health)
                     walks = 1
                     path_length = 0.0
