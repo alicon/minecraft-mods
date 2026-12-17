@@ -197,6 +197,7 @@ test('TwHOl4: replan a retreat from the lower bank after a hit carries us past t
   const lower = { ...player, position: { x: -16.7, y: 81, z: -10.3 }, health: 11 };
   let escaped;
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_entities') return { entities: [attacker] };
     if (name === 'set_reflexes') return {};
     if (name === 'get_blocks') return { cells: [cell(-17, 83, -9), cell(-17, 82, -10), cell(-17, 80, -11)] };
@@ -317,6 +318,7 @@ test('VhKwmu: turn uphill after backing out of a dead end under fire', async () 
   const cells = [...alley, cell(16, 68, -92), cell(15, 69, -92), cell(14, 69, -92), cell(13, 70, -92)];
   const walks = [];
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_entities') return { entities: [attacker] };
     if (name === 'set_reflexes') return {};
     if (name === 'get_blocks') return { cells };
@@ -9604,6 +9606,7 @@ test('qV6gyL: the controller reassesses when native movement takes over a retrea
   const walks = [];
   let observations = 0;
   const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
     switch (name) {
       case 'get_entities': return { entities: [pillager] };
       case 'get_blocks': return { cells: terrain };
@@ -22306,7 +22309,7 @@ test('X86xDp: fight a lone archer at close range instead of leading it away from
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const archer = { id: 215, type: 'minecraft:skeleton', hostile: true, health: 19, distance: 5.73,
     lineOfSight: true, pos: [-1579.3, 66, 216.16] };
-  const player = { inWorld: true, onGround: true, health: 17.1,
+  const player = { inWorld: true, onGround: true, health: 17.1, offhand: { id: 'minecraft:shield' },
     position: { x: -1573.54, y: 66, z: 217.5 }, threats: [archer] };
   const sword = { id: 'minecraft:iron_sword', slot: 3, count: 1 };
   let holding, strikes = 0;
@@ -22335,6 +22338,11 @@ test('X86xDp: fight a lone archer at close range instead of leading it away from
   const retreat = () => retreatFromNearbyMob(action, player, [], new Set());
   assert.equal(await retreat(), true);
   assert.equal(strikes, 1);
+  player.offhand = null;
+  archer.distance = 5.73;
+  holding = undefined;
+  assert.equal(await retreat(), true);
+  assert.equal(strikes, 2);
   // No pursuit at bow range, through a wall, while wounded, or into a group.
   await assert.rejects(retreat(), movingAway);
   archer.distance = 5.73;
@@ -22346,7 +22354,7 @@ test('X86xDp: fight a lone archer at close range instead of leading it away from
   player.health = 20;
   player.threats.push({ ...archer, id: 216 });
   await assert.rejects(retreat(), movingAway);
-  assert.equal(strikes, 1);
+  assert.equal(strikes, 2);
 });
 
 test('a mounted spear zombie closing on an unarmored player triggers stand-and-fight instead of walking away (#648)', async () => {
