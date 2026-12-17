@@ -75,6 +75,7 @@ function stallSpotPenalty([tx, , tz]) {
 }
 export const GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter|pink_petals|dandelion|poppy|cornflower|oxeye_daisy|azure_bluet|allium|blue_orchid|lily_of_the_valley|[a-z_]+_tulip|torchflower|snow)$/;
 export const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
+const ICE = /:(?:ice|packed_ice|blue_ice)$/;
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
 const WALKABLE_COVER = /:(?:\w+_carpet|vine|glow_lichen|bush|short_dry_grass|tall_dry_grass|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
@@ -1567,6 +1568,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const radialGain = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
         const retracing = backStep && dryStepKey(start, route[0]) === backStep;
         const outward = preferredGround === 'timber' ? (retracing ? 0 : Math.max(0, radialGain)) : radialGain;
+        // 6omImc: a longer crossing of the ice doesn't expand the search for pasture.
+        const spread = reach + outward;
+        const progress = preferredGround === 'grass' && ICE.test(support) ? Math.min(0, spread) : spread;
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
@@ -1601,7 +1605,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
-          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus + reach + outward
+          : fresh + 0.3 * distance(start, step) - route.length * 0.12 + (fresh ? pasture * 0.65 : 0) + pastureBonus + progress
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             // vkKJV5, rO2mL4: favor the new ground a descent reaches. Extra depth can lead straight into a ravine.
             + (preferredGround === 'downhill' && ty < lowestScoutedY ? fresh : 0)
@@ -1645,7 +1649,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     for (let index = levelEnd - 1; index >= length; index--) {
       const target = best[index];
       const [x, y, z] = target;
-      if (!destination && /:(?:ice|packed_ice|blue_ice)$/.test(block(x, y - 1, z))) continue;
+      if (!destination && ICE.test(block(x, y - 1, z))) continue;
       if (distance(start, target) > distance(start, next)
           && clearWalkingLine(block, start, target, smoothFrom, hazardMargins, overheadCover)) return target;
     }
@@ -1653,7 +1657,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   // 67Nps1: leave one block to slide before turning on ice with open water straight ahead.
   if (length > 1 && length <= MAX_WALK_SEGMENT && length < best.length) {
     const [x, y, z] = next;
-    if (/:(?:ice|packed_ice|blue_ice)$/.test(block(x, y - 1, z))
+    if (ICE.test(block(x, y - 1, z))
         && isWaterColumnBlock(block(x + dx, y - 1, z + dz))) return best[length - 2];
   }
   return next;
