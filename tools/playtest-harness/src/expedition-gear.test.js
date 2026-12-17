@@ -1122,7 +1122,7 @@ test('B8PVT0: walk back for Mushroom when a camp drill stops just beyond reach',
   assert.equal(sitting, false);
 });
 
-test('zLmzzy: release Mushroom from where a short walk back ended beside him', async () => {
+test('zLmzzy, WbUI4S: release Mushroom on the first safe step back into reach', async () => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const dog = { id: 17, uuid: 'original', health: 12, pos: [0.5, 64, 0.5] };
   const floor = Array.from({ length: 5 }, (_, x) => ({ x, y: 63, z: 0, b: 'minecraft:grass_block' }));
@@ -1133,7 +1133,8 @@ test('zLmzzy: release Mushroom from where a short walk back ended beside him', a
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x, y: 64, z: 0.5 },
-        crosshair: x < 3 ? { id: dog.id } : { type: 'miss' }, threats: [] };
+        crosshair: x < 3 ? { id: dog.id } : { type: 'miss' }, threats: walks < 2 ? []
+          : [{ type: 'minecraft:zombie', distance: walks === 2 ? 9.4 : 7.6, lineOfSight: true }] };
       case 'get_entities': return { entities: [{ ...dog, sitting, distance: Math.abs(x - dog.pos[0]) }] };
       case 'get_blocks': return { cells: floor };
       case 'get_inventory': return stock();
@@ -1152,6 +1153,7 @@ test('zLmzzy: release Mushroom from where a short walk back ended beside him', a
     }
   };
   assert.equal(await practiceCampRecall(action, dog.uuid, [1, 64, 0], async state => events.push(state)), false);
+  assert.equal(walks, 2);
   assert.equal(events.at(-1), 'release');
   assert.equal(sitting, false);
 });
