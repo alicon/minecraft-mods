@@ -1,4 +1,4 @@
-import { askReach } from './expedition-target-reach.mjs';
+import { askReach, needsClearance } from './expedition-target-reach.mjs';
 import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -1407,11 +1407,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
       if (!pos && allowRetreatGap && (turn || hazards.length > 1) && !volume.stats?.unloadedChunks) {
         // t5kchV: inside five blocks, gain clearance on each step until the lane gets us clear.
         const clear = step => hazards.every(hazard => hazardClearance(hazard, blockCenter(step)) >= 5);
-        const opensSpace = step => (step[0] === x || step[2] === z) && clear(step)
+        // MPdf1p: after reversing, allow a clear bend that ends farther from every threat.
+        const opensSpace = step => (turn || step[0] === x || step[2] === z) && clear(step)
           && hazards.every(hazard => saferHazardStep([hazard], blockCenter(center), blockCenter(step)));
         const lane = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, exits, hazards,
           undefined, { ...routeFooting, stayOutsideHazards: clear(center), minimumHazardClearance: 5, acceptEndpoint: opensSpace });
-        if (lane && opensSpace(lane)) pos = lane;
+        if (lane && (turn || opensSpace(lane))) pos = lane;
       }
       pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
         exactTargets, routeFooting);
@@ -3782,7 +3783,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     return result;
   };
   const dug = new Set();
-  for (const { pos, clear, maxTicks = 25 } of spots) {
+  for (const { pos, clear, maxTicks = 25, stayPut = table } of spots) {
     // Rpqsv1: a bed notch in a hillside needs the same sight and tools as a quarry cut.
     let blocked = false;
     let mining = false;
@@ -3807,7 +3808,12 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       await setTimeout(175);
       await click('interact_block', { pos: support, face: 'up' }, { allowPillar: false });
     } else {
-      const result = await click('place_block', { pos });
+      // KvX9y4: try all the table spots within reach before walking around an obstruction.
+      const result = await click('place_block', { pos }, { stayPut });
+      if (stayPut && needsClearance(result)) {
+        spots.push({ pos, clear: [], stayPut: false });
+        continue;
+      }
       const wallTorch = item === 'minecraft:torch' && result?.blockAtPos === 'minecraft:wall_torch';
       if (!gravel && (!result?.placed || (result.blockAtPos !== item && !wallTorch))) continue;
       if (!table && !gravel) return pos;
@@ -7549,6 +7555,8 @@ export async function shelterUnderRangedFire(action, player, {
       break;
     }
   }
+  // ahncgQ: in open desert, use supported sand only after looking for a firmer site.
+  if (!plan && waitThroughNight) plan = planEmergencyDugout(volume.cells, here, undefined, { allowSand: true });
   if (!plan) return false;
   const stock = await action('get_inventory');
   const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)

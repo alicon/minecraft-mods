@@ -371,6 +371,27 @@ test('VhKwmu: turn uphill after backing out of a dead end under fire', async () 
   assert.deepEqual(walks[1], [17, 69, -96], 'Keep the only safe retreat if there is no turn');
 });
 
+test('MPdf1p: round the ice edge before retreating into the same pocket again', async () => {
+  const { giveBearsSpace } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -17.43, y: 63, z: 101.52 } };
+  const entities = [[-8.98, 63, 92.26], [-6.65, 63, 90.42]].map((pos, i) =>
+    ({ id: 538 + i, type: 'minecraft:polar_bear', pos, distance: Math.hypot(pos[0] + 17.43, pos[2] - 101.52) }));
+  const cells = [cell(-19, 62, 101, 'ice')];
+  for (let z = 95; z <= 101; z++) cells.push(cell(-18, 62, z, 'ice'));
+  for (let x = -24; x < -18; x++) cells.push(cell(x, 62, 95, 'ice'));
+  let goal;
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes') return {};
+    assert.equal(name, 'go_to');
+    goal = args.pos;
+    return { arrived: true, position: goal };
+  };
+  await giveBearsSpace(action, player, [[-18, 63, 101], [-19, 63, 101]], new Set());
+  assert.deepEqual(goal, [-18, 63, 95]);
+});
+
 test('RJ3IHh: follow the bank instead of retreating back into the same pocket', async () => {
   const { giveBearsSpace } = await import('./expedition-home.mjs');
   const bear = { id: 3045, type: 'minecraft:polar_bear', pos: [-681.14, 63, 179.89], distance: 11.54 };
@@ -2765,6 +2786,28 @@ test('a wool scout can finish a swim when surface bobs take extra observations',
   };
   assert.equal(await swimToDryGround(action, observe()), true);
   assert.equal(strokes, 26);
+});
+
+test('eKD94r: step from the water onto snow over solid ground', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const edge = { inWorld: true, health: 20, air: 300, onGround: true, inWater: false,
+    position: { x: 84.8519, y: 68, z: 765.294 } };
+  const cells = [cell(84, 67, 765, 'water'), cell(85, 67, 765, 'snow')];
+  const route = () => waterExitWaypoint(cells, [84, 68, 765], 74);
+  assert.equal(route().waypoint, null);
+  cells.push(cell(85, 66, 765));
+  assert.deepEqual(route().waypoint, [85, 765]);
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'observe') return { ...edge, position: { x: 85.5, y: 67, z: 765.5 } };
+    assert.fail(name);
+  };
+  assert.ok(await swimToDryGround(action, edge));
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0].forward && !moves[0].jump && moves[0].ticks <= 4);
 });
 
 test('EDkJOq: finish stepping onto a dry lip even when there is no walk from it toward the bed', async () => {
@@ -8203,6 +8246,25 @@ test('an emergency dugout can use solid snow but rejects a powder snow wall', as
   const powder = terrain.map(block => block.x === -1 && block.z === 0 && block.y === 62
     ? cell(-1, 62, 0, 'powder_snow') : block);
   assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
+});
+
+test('ahncgQ: dig through supported desert sand and open each stair from the top', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const sand = [];
+  for (let x = -1; x <= 3; x++) {
+    for (let z = -1; z <= 1; z++) {
+      sand.push(cell(x, 60, z, 'sandstone'));
+      for (let y = 61; y <= 63; y++) sand.push(cell(x, y, z, 'sand'));
+    }
+  }
+  const scout = cells => planEmergencyDugout(cells, [0, 64, 0], undefined, { allowSand: true });
+  const plan = scout(sand);
+  assert.deepEqual(plan?.dig, [[0, 63, 0], [0, 62, 0], [0, 61, 0]]);
+  assert.deepEqual(plan.exit.map(s => s.clear), [[[1, 63, 0], [1, 62, 0]], [[2, 63, 0]], []]);
+  assert.equal(scout(sand.filter(c => c.x !== 1 || c.z !== 0 || c.y !== 60)), null, 'unsupported wall');
+  assert.equal(scout([...sand, cell(1, 64, 0, 'sand')]), null, 'sand above the cut');
+  assert.equal(scout([...sand, cell(1, 63, 1, 'water')]), null, 'flooded exit');
+  assert.equal(scout([...sand, cell(0, 60, 0, 'lava')]), null, 'lava beneath shaft');
 });
 
 test('SDGcuZ: a sandstone step can support the shaft, loose sand and water cannot', async () => {
@@ -24674,24 +24736,31 @@ test('V41YWM: clear a step over the leaf holding this branch to the trunk', asyn
   assert.deepEqual(exitObstruction(cells, start), [3, 88, -4], 'another trunk supports a level exit');
 });
 
-test('eKD94r: step from the water onto snow over solid ground', async () => {
-  const { swimToDryGround } = await import('./expedition-home.mjs');
-  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
-  const edge = { inWorld: true, health: 20, air: 300, onGround: true, inWater: false,
-    position: { x: 84.8519, y: 68, z: 765.294 } };
-  const cells = [cell(84, 67, 765, 'water'), cell(85, 67, 765, 'snow')];
-  const route = () => waterExitWaypoint(cells, [84, 68, 765], 74);
-  assert.equal(route().waypoint, null);
-  cells.push(cell(85, 66, 765));
-  assert.deepEqual(route().waypoint, [85, 765]);
-  const moves = [];
-  const action = async (name, args) => {
-    if (name === 'get_blocks') return { cells };
-    if (name === 'move') { moves.push(args); return {}; }
-    if (name === 'observe') return { ...edge, position: { x: 85.5, y: 67, z: 765.5 } };
-    assert.fail(name);
-  };
-  assert.ok(await swimToDryGround(action, edge));
-  assert.equal(moves.length, 1);
-  assert.ok(moves[0].forward && !moves[0].jump && moves[0].ticks <= 4);
+test('KvX9y4: try nearby table spots from where we stand before walking around a wall', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const position = { x: 74.9568, y: 67, z: 68.8856 };
+  const blind = [73, 67, 70];
+  const open = [76, 66, 68];
+  const floor = [cell(73, 66, 70, 'terracotta'), cell(76, 65, 68, 'stone')];
+  for (const reachable of [true, false]) {
+    const attempts = [];
+    let placed;
+    const action = async (name, args, options) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+        case 'get_inventory': return { slots: [{ id: table, slot: 7, count: 1 }] };
+        case 'select_slot': return { mainHand: { id: table } };
+        case 'get_blocks': return { cells: placed ? [cell(...placed, 'crafting_table')] : floor };
+        case 'place_block':
+          attempts.push([args.pos, !!options?.stayPut]);
+          if (options?.stayPut && (!reachable || String(args.pos) === String(blind))) return { status: 'blocked' };
+          placed = args.pos;
+          return { placed: true, blockAtPos: table };
+        default: assert.fail(name);
+      }
+    };
+    assert.deepEqual(await placeBeside(action, table), reachable ? open : blind);
+    assert.deepEqual(attempts, [[blind, true], [open, true], ...(reachable ? [] : [[blind, false]])]);
+  }
 });
