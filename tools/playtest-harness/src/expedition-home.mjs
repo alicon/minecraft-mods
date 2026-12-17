@@ -1548,7 +1548,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // Waypoint-only callers can opt into shared recovery. Calls that manage
   // their own scouting, companion, or water recovery retain that policy.
   if (maxDrop === 3 && y - pos[1] === 3) {
-    const landed = await reachQuarryLanding(action, pos, 3);
+    // L5uE6C: a settled descent counts toward the goal just like a level walk.
+    const landed = await reachQuarryLanding(action, pos, 3, false, onDryArrival);
     if (!landed) rejectedSteps.add(dryStepKey(center, pos));
     return landed;
   }
@@ -1590,11 +1591,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // y4Qqxr: finish a checked one-block descent when the walker has already reached its rim.
   if (stoppedAtDrop && result.player?.onGround && pos[1] === y - 1
       && result.position?.every((coordinate, axis) => axis === 1 || Math.floor(coordinate) === pos[axis])
-      && await nudgeOntoDryQuarryTile(action, await action('observe'), pos, 1)) return true;
+      && await nudgeOntoDryQuarryTile(action, await action('observe'), pos, 1, false, onDryArrival)) return true;
   // GnFOst: downhill momentum can finish a surveyed descent after the guard reports a stop.
   if (stoppedAtDrop && result.player?.onGround && pos[1] < y - 1
       && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis] + (axis === 1 ? 1 : 0))
-      && await settleOnDryStep(action, pos, setTimeout, true, 8, surveyedFeet, { allowNudge: false })) return true;
+      && await settleOnDryStep(action, pos, setTimeout, true, 8, surveyedFeet, { allowNudge: false, onLanding: onDryArrival })) return true;
   if (stoppedAtDrop && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
     const current = await action('observe');
     if (current?.inWorld && current.onGround && !current.inWater && !current.onFire && !current.dead
@@ -6261,16 +6262,16 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
   return false;
 }
 
-export async function reachQuarryLanding(action, landing, drop = 1, masonry = false) {
+export async function reachQuarryLanding(action, landing, drop = 1, masonry = false, onLanding) {
   const outcome = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 45 });
-  if (outcome?.arrived) return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
+  if (outcome?.arrived) return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet, { onLanding });
   if (!outcome?.reason?.includes('drop of more than 3 blocks')) return false;
 
   const player = await action('observe');
-  return nudgeOntoDryQuarryTile(action, player, landing, drop, masonry);
+  return nudgeOntoDryQuarryTile(action, player, landing, drop, masonry, onLanding);
 }
 
-async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference, masonry = false) {
+async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference, masonry = false, onLanding) {
   if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.health < 8
       || Math.abs(player.position.y - landing[1] - heightDifference) > 0.05) return false;
   const dx = landing[0] + 0.5 - player.position.x;
@@ -6282,7 +6283,7 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
   const view = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
   if (!view || view.stats?.unloadedChunks || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
   await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 1 });
-  return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet);
+  return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet, { onLanding });
 }
 
 function rememberQuarryStep(stairs, protectedGround, start, landing) {
