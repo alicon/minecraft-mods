@@ -6856,7 +6856,9 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
   const player = await action('observe');
   const area = await action('get_blocks', { center: feet(player), size: [7, 5, 7], format: 'json' });
   const open = async pos => await action('look', { at: pos })
-    && String((await action('observe'))?.crosshair?.pos) === String(pos)
+    // prXiyA: when the center is hidden, use any face the native reach check can hit.
+    && (String((await action('observe'))?.crosshair?.pos) === String(pos)
+      || (await action('can_reach', { pos, operation: 'block' }))?.ok)
     && await openWorkbench(action, pos);
   for (const cell of area?.cells.filter(cell => cell.b === 'minecraft:crafting_table') ?? []) {
     const pos = [cell.x, cell.y, cell.z];
