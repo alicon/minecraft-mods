@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
-import { ARCHER, breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hasHealingCover, hold, hunt, readySword,
+import { ARCHER, ARCHER_WARNING_DISTANCE, breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hasHealingCover, hold, hunt, readySword,
   overlapsFootprint, routeFeet, scoutingDetour, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
@@ -67,7 +67,7 @@ async function returnToShelter(action, landing, tolerance = 1, escortUuid) {
     assert.equal(player.dimension, NETHER, 'Returning to Mushroom at the shelter requires the Nether');
     const here = feet(player);
     // 2KRofA: a new fireball can arrive between steps back to shelter.
-    if (player.onGround && await guardFireball(action)) continue;
+    if (player.onGround && await guardFireball(action, player)) continue;
     if (escortUuid) {
       const view = await action('get_entities', { type: DOG, radius: 24 });
       const dog = view?.entities.find(entity => entity.uuid === escortUuid && entity.health > 0);
@@ -188,13 +188,21 @@ async function openTemporaryCoverExit(action, player, landing, placed) {
 }
 
 // ddtsGb, 26z5Qm, M65Bvy: a fireball can arrive during a draw or while recovering from the last hit.
-async function guardFireball(action) {
+async function guardFireball(action, player) {
   const shots = await action('get_entities', { type: FIREBALL, radius: GHAST_RANGE });
   const fireball = shots?.entities.find(e => e.type === FIREBALL && Number.isInteger(e.id));
-  if (!fireball || !await selectShieldUseSlot(action)
-      || !await action('look', { entityId: fireball.id, fastAim: true })) return false;
+  if (!fireball || !await selectShieldUseSlot(action)) return false;
   // TgM5ZA: hold through impact. At roughly 1.5 blocks per tick a long shot can outlast a fixed guard.
-  const ticks = Math.max(20, Math.ceil((fireball.distance ?? GHAST_RANGE) / 1.5) + 4);
+  let ticks = Math.max(20, Math.ceil((fireball.distance ?? GHAST_RANGE) / 1.5) + 4);
+  // hvCQra: a nearby arrow can land first. Reserve the final second for the fireball.
+  const archer = player.threats?.find(t => t.lineOfSight && ARCHER.test(t.type)
+    && t.distance <= ARCHER_WARNING_DISTANCE && Number.isInteger(t.id));
+  if (archer && Number.isFinite(fireball.distance) && ticks >= 30
+      && await action('look', { entityId: archer.id, fastAim: true })) {
+    await action('use_item', { ticks: ticks - 20 });
+    ticks = 20;
+  }
+  if (!await action('look', { entityId: fireball.id, fastAim: true })) return false;
   await action('use_item', { ticks });
   return true;
 }
@@ -220,7 +228,7 @@ export async function restAtShelter(action, landing) {
         await setTimeout(500);
         continue;
       }
-      if (player.onGround && await guardFireball(action)) continue;
+      if (player.onGround && await guardFireball(action, player)) continue;
       const here = feet(player);
       const view = await action('get_entities', { type: BLAZE, radius: 28, max: 24 });
       if (!view?.entities || !player.onGround) {
@@ -330,7 +338,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       await setTimeout(125);
       continue;
     }
-    if (await guardFireball(action)) continue;
+    if (await guardFireball(action, player)) continue;
     const here = feet(player);
     // f6EL1D: a blocked blast can still set the ground on fire. Recover on the approach trail.
     if (player.onFire) {

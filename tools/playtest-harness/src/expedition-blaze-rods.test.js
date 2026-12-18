@@ -1534,6 +1534,40 @@ test('tOYABM: stop walking back to the old coordinates once Mushroom catches up'
   assert.deepEqual(walks, [18]);
 });
 
+test('hvCQra: guard the nearby archer first while a distant fireball is still in flight', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  for (const distance of [53.84, 12]) {
+    const guarded = new Error('covered the impact');
+    const guards = [];
+    let facing;
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return {
+        inWorld: true, onGround: true, health: 15.3, food: 20, position: { x: 51.6, y: 43, z: -11.5 },
+        threats: [
+          { id: 10, type: 'minecraft:skeleton', distance: 4, lineOfSight: false },
+          { id: 209, type: 'minecraft:skeleton', distance: 7.2, lineOfSight: true },
+          { id: 272, type: 'minecraft:skeleton', distance: 9, lineOfSight: true },
+        ],
+      };
+      if (name === 'get_entities' && args.type === 'minecraft:fireball') {
+        return { entities: [{ id: 397, type: args.type, distance }] };
+      }
+      if (name === 'get_inventory') return { selectedSlot: 2,
+        slots: [{ id: 'minecraft:shield', slot: 2, count: 1, maxDamage: 336 }] };
+      if (name === 'look') { facing = args.entityId; return { pitch: 0 }; }
+      if (name === 'use_item') {
+        guards.push([facing, args.ticks]);
+        if (facing === 397) throw guarded;
+        return { completed: true };
+      }
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: [51, 43, -12] }), e => e === guarded);
+    assert.deepEqual(guards, distance > 50 ? [[209, 20], [397, 20]] : [[397, 20]]);
+  }
+});
+
 test('h8ix71: leave a repeated low shelf by the dry slope and keep climbing', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const moves = [];
