@@ -1259,7 +1259,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return bearing + 0.7 * open + 0.15 * Number(lit);
   };
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
-  const scoreShoreRisk = Boolean(preferInland && !exactTargets);
+  // Ig1Ocs: with no tree in sight, favor an inland destination. The path there can still follow the shore.
+  const scoreShoreRisk = Boolean((preferInland || preferredGround === 'timber' && !destination) && !exactTargets);
   const horizonWaters = new Map();
   if (scoreShoreRisk) {
     for (const [wx, wy, wz] of waterHorizon ?? []) {
@@ -1513,7 +1514,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const visitsHere = visits.get(`${tx},${tz}`) ?? (preferPasture ? visits.get(`${tx},${tz},${dx ? 'x' : 'z'}`) : 0);
         const routeRepeatCost = repeatCost + Math.min(12, visitsHere ?? 0);
         const risk = scoreShoreRisk && surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
-        const routeShoreCost = shoreCost + risk;
+        const routeShoreCost = preferInland ? shoreCost + risk : 0;
         const routeZoneCost = Math.max(zoneCost, explorationState ? failedZonePenalty(step) + stallSpotPenalty(step) : 0);
         let cost;
         if (diversifyTargets) {

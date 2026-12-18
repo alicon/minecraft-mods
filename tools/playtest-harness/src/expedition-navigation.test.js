@@ -4796,6 +4796,20 @@ test('lhl5ln: follow the valley toward the oak instead of climbing back onto the
   assert.deepEqual(step, [-19, 80, 4], 'turn north at the opening before the path up the old shelf');
 });
 
+test('Ig1Ocs: search inland for timber unless the tree is already visible down the sandbar', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const cells = [
+    ...Array.from({ length: 7 }, (_, i) => cell(84 + i, 62, -40, 'sand')),
+    ...Array.from({ length: 7 }, (_, i) => cell(84 + i, 62, -41, 'water')),
+    ...Array.from({ length: 6 }, (_, i) => cell(84, 62, -39 + i, 'sand')),
+  ];
+  const trail = [35, 55, 64, 74, 81, 84].map(x => [x, 63, -40]);
+  const next = destination => dryWaypoint(cells, trail.at(-1), trail, destination, 'timber',
+    new Set(), undefined, undefined, { preferPasture: true, avoidOverheadCover: true, checkDropExit: true });
+  assert.deepEqual(next(), [84, 63, -34]);
+  assert.deepEqual(next([90, 64, -40]), [90, 63, -40]);
+});
+
 test('ufx4Gn extends the desert timber scout instead of doubling back one dune over', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const here = [81, 74, 50];
