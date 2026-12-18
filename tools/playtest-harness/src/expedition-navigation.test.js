@@ -25871,3 +25871,33 @@ test('SHD3Lu: upgrade the wooden sword before leaving the outdoor kit table', as
   await earnStoneKit(action, async item => crafts.push(item), camp, { beforeNight: true });
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace', 'minecraft:stone_sword']);
 });
+
+test('wpAxVT: cut the next bamboo stalk before stepping back uphill away from the flock', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-123, 67, -144];
+  const ridge = [-122, 68, -144];
+  const flock = [-146.9, 69, -158.4];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, air: 300,
+    threats: [], position: { x: -122.78, y: 67, z: -143.51 } };
+  const floor = [cell(-122, 67, -144, 'podzol'), cell(-123, 66, -144, 'grass_block')];
+  const cane = [67, 68, 69].map(y => cell(-124, y, -144, 'bamboo'));
+  for (const supported of [true, false]) {
+    const cells = [...floor, ...cane];
+    if (supported) cells.push(cell(-124, 66, -144, 'podzol'));
+    const work = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+      if (name === 'break_block' || name === 'go_to') {
+        work.push([name, args.pos]);
+        return { arrived: true, broken: true };
+      }
+      assert.fail(name);
+    };
+    await stepOut(action, player, [ridge, start], flock, undefined, new Set(), undefined, undefined, 90,
+      { rejectedClimbs: new Set(), checkDropExit: true, maxDrop: 3 });
+    assert.deepEqual(work, supported ? [['break_block', [-124, 67, -144]]] : [['go_to', ridge]]);
+  }
+});
