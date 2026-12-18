@@ -109,8 +109,16 @@ export async function drainSpring(action, source, current) {
   if ((await action('place_block', { pos: source }))?.blockAtPos !== 'minecraft:cobblestone') return false;
   await setTimeout(800);
   // 5fylEL: leave a wall plug in place. Reopen a stair only at the stone we just placed.
-  return !temporary
-    || (await breakVisible(action, source, undefined, { expectedBlock: 'minecraft:cobblestone', requirePickaxe: true }))?.broken === true;
+  if (!temporary) {
+    // scl9ob: flow can linger below a plugged spring. Give the stair time to drain before retreating.
+    for (let retry = 0; retry < 4; retry++) {
+      const survey = await surveyAt(action, current);
+      if (!survey?.wetStep(current) && !survey?.sideSpring(current)) break;
+      await setTimeout(400);
+    }
+    return true;
+  }
+  return (await breakVisible(action, source, undefined, { expectedBlock: 'minecraft:cobblestone', requirePickaxe: true }))?.broken === true;
 }
 
 // 27TbzG: shelter a dog left at the cave mouth from roaming mobs. Leave the front open toward camp.
