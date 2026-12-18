@@ -352,8 +352,10 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
         throw await companionPrerequisiteError(uuid, 'The original Mushroom could not regroup on the fortress approach',
           ['M1-exists', 'M3-follow', 'M5-stuck']);
       }
-      if (lastDogPosition && regroupChecks % 6 === 0) {
-        await returnToShelter(action, lastDogPosition, 3);
+      // tOYABM: Mushroom can catch up mid-walk. Check his position after every short step back.
+      if (lastDogPosition && regroupChecks >= 6 && distance(here, lastDogPosition) > 3) {
+        visited.push(here);
+        await stepOut(action, player, visited, lastDogPosition, undefined, rejected, undefined, undefined, ESCORT_TICKS);
         continue;
       }
       action.reportStationary?.('companion', player.gameTime);

@@ -1460,3 +1460,29 @@ test('L2a1vv: take the last step off burning ground before waiting to heal', asy
   }, landing);
   assert.ok(walked);
 });
+
+test('tOYABM: stop walking back to the old coordinates once Mushroom catches up', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const dog = { uuid: original, health: 12, distance: 14.64, pos: [6.1, 41, -12.13] };
+  const cells = Array.from({ length: 18 }, (_, i) => ({ x: 6, y: 40, z: -28 + i, b: 'minecraft:netherrack' }));
+  const walks = [];
+  const resumed = new Error('scouting together');
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, dimension: 'minecraft:the_nether',
+      position: { x: 6.5, y: 41, z: -26.5 }, health: 20, food: 20 };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:fireball' ? []
+      : [{ ...dog, uuid: 'another', distance: 1 }, dog] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      walks.push(args.maxTicks);
+      assert.equal(walks.length, 1, 'kept walking away from the original dog');
+      Object.assign(dog, { pos: [6.5, 41, -23.53], distance: 2.97 });
+      return { arrived: false, position: [6.5, 41, -26.5], reason: 'timed out' };
+    }
+    if (name === 'get_inventory') throw resumed;
+    assert.fail(name);
+  };
+  await assert.rejects(scoutNetherFortress(action, original, { landing: [6, 41, -27] }), e => e === resumed);
+  assert.deepEqual(walks, [18]);
+});
