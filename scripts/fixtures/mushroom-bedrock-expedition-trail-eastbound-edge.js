@@ -29,10 +29,13 @@ world.afterEvents.worldLoad.subscribe(async () => {
       { position: point(6.898, 10.376), velocity: { x: .22, y: 0, z: .06 } },
       { position: point(6.930, 10.376), velocity: { x: .20, y: 0, z: .10 } },
       { position: point(6.975, 10.376), velocity: { x: .20, y: 0, z: .15 } },
+      // #181: one grounded tick between stepping over water and falling. Exercise both tick alignments.
+      { position: point(6.930, 10.376), velocity: { x: .30, y: 0, z: .10 } },
+      { position: point(6.930, 10.376), velocity: { x: .30, y: 0, z: .10 }, settleTicks: 5 },
     ]) {
       dog.teleport(trial.position);
       dog.triggerEvent("mushroom_yorkie:home_idle");
-      await system.waitTicks(4);
+      await system.waitTicks(trial.settleTicks ?? 4);
       if (!dog.isOnGround || dog.isInWater) throw new Error("Failed to stage dry and grounded west-bank dog");
       const history = [];
       dog.applyImpulse(trial.velocity);
