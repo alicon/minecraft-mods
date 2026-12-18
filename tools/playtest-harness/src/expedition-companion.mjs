@@ -53,8 +53,9 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   if (!dog) return false;
   // One zombie hit can leave a full-health Mushroom at nine until the next hit.
   const injured = dog.recentlyHurt || dog.health <= 9;
-  // The bridge's hostile flag includes unprovoked zombified piglins.
-  const threatensDog = entity => entity.hostile && entity.type !== NEUTRAL_PIGLIN;
+  // ZmiysZ: the bridge also flags neutral mobs. Only engage an Enderman already trading hits.
+  const threatensDog = entity => entity.hostile && entity.type !== NEUTRAL_PIGLIN
+    && (entity.type !== 'minecraft:enderman' || entity.recentlyHurt);
   let threats = snapshot.entities.filter(threatensDog);
   // A creeper more than 3 blocks below both of us is on a lower floor and cannot reach (futlU8 froze 8 minutes on a
   // ravine ledge over two creepers 6 blocks down).
