@@ -2160,7 +2160,10 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const group = nearby.entities.filter(isHazard);
     hazards = group.map(entity => entity.pos);
     pursuers = group.filter(entity => threats.some(t => t.id === entity.id && t.lineOfSight)).map(entity => entity.pos);
-    allowRetreatGap = !creeper && !nearby.entities.some(entity => entity.type === 'minecraft:creeper');
+    // QZlvwI: an archer survey reaches beyond the creeper warning radius.
+    // Keep distant creepers in the path checks without vetoing every escape.
+    allowRetreatGap = !creeper && !nearby.entities.some(entity => entity.type === 'minecraft:creeper'
+      && !(archer && entity.distance > Math.max(16, creeperWarning)));
     break;
   }
   if (!danger) return false;

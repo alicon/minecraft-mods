@@ -543,6 +543,16 @@ test('zZt6OW: take a clear gap through the group before resuming the harvest', a
   };
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
   assert.deepEqual(walks, [[-368, 63, -364]]);
+  // QZlvwI: the extended survey also picked up a creeper beyond its warning range.
+  const creeper = { id: 99, type: 'minecraft:creeper', hostile: true, pos: [-384.84, 63, -364.49], distance: 17.31 };
+  entities.push(creeper);
+  walks.length = 0;
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.deepEqual(walks, [[-368, 63, -364]]);
+  creeper.distance = 16;
+  creeper.pos[0] = -383.53;
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), false);
+  entities.pop();
   // The escape must open up beyond that first step.
   cells.splice(2);
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), false);
