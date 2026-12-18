@@ -678,3 +678,127 @@ test('V1tXpm: take a dry step for Stay only with room behind cover', async () =>
     assert.deepEqual(walked, allowed ? [-33, -32] : []);
   }
 });
+
+test('jB8M4e: after a creeper retreat, shoot from the landing and survey again before climbing', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  const mark = [-46, 47, -42];
+  const walks = [];
+  let x = -47;
+  let shots = 0;
+  const scans = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: x + 0.5, y: x + 93, z: -41.5 },
+      threats: walks.length && !shots ? [{ id: 599, type: 'minecraft:creeper', distance: 6.3, lineOfSight: true }] : [] };
+    if (name === 'get_blocks') {
+      scans.push(args.center);
+      return { cells: [-50, -49, -48, -47, -46].map(x => ({x, y:x+92, z:-42, b:'minecraft:stone'})) };
+    }
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      if (walks.length === 1) {
+        x = -49;
+        return { arrived: false, reason: 'backed away from a creeper' };
+      }
+      assert.equal(shots, 1);
+      x = args.pos[0];
+      return { arrived: true };
+    }
+    if (name === 'get_inventory') return { slots: [{id:'minecraft:bow', count:1, slot:0}, {id:'minecraft:arrow', count:4, slot:1}] };
+    if (name === 'select_slot') return { mainHand:{ id:'minecraft:bow' } };
+    if (name === 'can_reach') return {ok:true};
+    if (name === 'use_item') {
+      assert.equal(args.entityId, 599);
+      shots++;
+      return {completed:true};
+    }
+    assert.fail(name);
+  };
+  assert.ok(await returnToCaveMark(action, mark));
+  assert.deepEqual(scans, [[-47,46,-42], [-49,44,-42]]);
+  assert.deepEqual(walks, [mark, [-48,45,-42], [-47,46,-42], mark]);
+});
+
+test('jB8M4e: never draw a bow into a fuse or walk blindly after losing the landing', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  for (const danger of ['fuse', 'water', 'low health', 'no arrows', 'blocked']) {
+    let walks = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true,
+        health: walks && danger === 'low health' ? 8 : 20,
+        inWater: Boolean(walks && danger === 'water'),
+        position: walks ? { x: -48.5, y: 44, z: -41.5 } : { x: -46.5, y: 46, z: -41.5 },
+        threats: walks ? [{ id: 599, type: 'minecraft:creeper', distance: 5, lineOfSight: true,
+          hissing: danger === 'fuse' }] : [] };
+      if (name === 'get_blocks') return { cells: [{ x: -46, y: 46, z: -42, b: 'minecraft:stone' }] };
+      if (name === 'go_to') {
+        walks++;
+        return { arrived: false, reason: 'interrupted: fleeing a creeper' };
+      }
+      if (name === 'get_inventory' && ['no arrows', 'blocked'].includes(danger)) {
+        return { slots: [{ id: 'minecraft:bow', count: 1, slot: 0 },
+          { id: 'minecraft:arrow', count: danger === 'blocked' ? 1 : 0, slot: 1 }] };
+      }
+      if (name === 'select_slot') return { mainHand: { id: 'minecraft:bow' } };
+      if (name === 'can_reach') {
+        assert.equal(args.suggest, false);
+        return { ok: false, status: 'blocked' };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await returnToCaveMark(action, [-46, 47, -42]), false);
+    assert.equal(walks, 1);
+  }
+});
+
+test('er99XM, pibFqF, 4LvEIL: keep a defending sword charged while the same creeper returns from knockback', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  let walks = 0;
+  let observations = 0;
+  const action = async name => {
+    if (name === 'observe') {
+      const health = walks === 1 ? [20, 19, 19, 12, 5, 0][observations++] : 0;
+      return { inWorld: true, onGround: true, health: 17, mainHand: { id: 'minecraft:iron_sword' },
+        position: { x: walks >= 2 ? -45.5 : -46.5, y: walks >= 2 ? 47 : 46, z: -41.5 },
+        agent: { moveTicksLeft: observations === 1 ? 24 : 0 },
+        threats: health ? [{ id: 654, type: 'minecraft:creeper', health,
+          distance: [3.1, 8.6][observations - 1] ?? 4.9, lineOfSight: observations !== 2 }] : [] };
+    }
+    if (name === 'get_blocks') return { cells: [{x:-46,y:46,z:-42,b:'minecraft:stone'}] };
+    if (name === 'go_to') {
+      if (++walks === 1) return {arrived:false, reason:'backed away from a creeper'};
+      assert.ok(observations >= 6);
+      return {arrived:true};
+    }
+    assert.fail(name);
+  };
+  assert.ok(await returnToCaveMark(action, [-46,47,-42]));
+});
+
+test('RqlZas: after sustained melee retreat, recheck each length of the stair up to the mark', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  let x = -47;
+  let fleeing = false;
+  const scans = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: x + 0.5, y: x + 93, z: -41.5 }, threats: [] };
+    if (name === 'get_blocks') {
+      scans.push(args.center[1]);
+      return { cells: Array.from({ length: 5 }, (_, i) =>
+        ({ x: x + i + 1, y: x + i + 93, z: -42, b: 'minecraft:stone' })) };
+    }
+    if (name === 'go_to') {
+      if (!fleeing) {
+        fleeing = true;
+        x = -57;
+        return { arrived: false, reason: 'interrupted: fleeing a creeper' };
+      }
+      assert.equal(args.pos[0], ++x);
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await returnToCaveMark(action, [-46, 47, -42]));
+  assert.deepEqual(scans, [46, 36, 41, 46]);
+});

@@ -1,3 +1,4 @@
+import { fireAtTarget } from './expedition-target-reach.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { askCompanionToStay, recallNearbySeatedCompanion, retryCompanionStay, showCompanionRecallFood } from './expedition-gear.mjs';
@@ -18,15 +19,58 @@ async function surveyAt(action, here) {
   return volume?.cells && !volume.stats?.unloadedChunks ? { ...caveSurvey(volume.cells), cells: volume.cells } : null;
 }
 
-async function traverse(action, from, to) {
+async function traverse(action, from, to, onRetreat) {
   if (sameTile(from, to)) return settleOnDryStep(action, to, setTimeout, true);
   if (Math.abs(to[1] - from[1]) > 1 || Math.abs(to[0] - from[0]) + Math.abs(to[2] - from[2]) !== 1) return false;
-  if (to[1] > from[1]) return climbQuarry(action, to);
+  if (to[1] > from[1]) return climbQuarry(action, to, undefined, undefined, onRetreat);
   if (to[1] < from[1]) return reachQuarryLanding(action, to);
   return walkFlat(action, to);
 }
 
-export async function returnToCaveMark(action, mark, player) {
+// jB8M4e: retrying the same climb while fleeing drew the creeper down 28 more stairs.
+async function clearPursuit(action) {
+  let defending;
+  let shots = 0;
+  // RqlZas: 24 checks left the creeper at one heart point. Allow four
+  // damage intervals, still stopping after 12 observations without progress.
+  for (let check = 0; check < 48; check++) {
+    const player = await observeAfterLanding(action);
+    if (!player?.inWorld || !player.onGround || player.dead || player.health < 12 || player.inWater || player.onFire) return;
+    // er99XM: a grounded snapshot arrived with 24 retreat ticks still to run,
+    // before the server acknowledged the first hit. Never plan from mid-sprint.
+    const retreating = player.agent?.moveTicksLeft > 0;
+    const pursuing = defending && player.threats?.find(mob => mob.id === defending.id && mob.distance <= 10);
+    const creeper = pursuing ?? caveThreats(player).find(mob => mob.type === 'minecraft:creeper' && mob.distance <= 10);
+    if (!creeper && !retreating) return player;
+    if (!creeper) {
+      await setTimeout(200);
+      continue;
+    }
+    // pibFqF: the melee reflex has already landed a hit. Swapping to a bow
+    // resets the sword and loses the draw when the pursuer rushes back in.
+    // 4LvEIL: knockback opened an eight-block gap for only one second.
+    const sword = player.mainHand?.id;
+    if (!defending && sword?.endsWith('_sword') && (creeper.health < 20 || retreating)) {
+      defending = { id: creeper.id, health: creeper.health, check, sword };
+    }
+    if (defending && defending.id === creeper.id) {
+      if (defending.health > creeper.health) Object.assign(defending, { health: creeper.health, check });
+      if (check - defending.check >= 12) return;
+      if (sword !== defending.sword && !await hold(action, defending.sword, { allowConsumed: true })) return;
+      await setTimeout(200);
+      continue;
+    }
+    if (retreating || !creeper.lineOfSight || creeper.hissing || creeper.distance < 4 || shots === 4) return;
+    shots++;
+    const stock = await action('get_inventory');
+    if (!stockAmount(stock, 'bow') || !stockAmount(stock, 'arrow')) return;
+    const shot = await fireAtTarget(action, { entityId: creeper.id }, 'minecraft:bow', { allowStep: false });
+    if (!shot?.completed) return;
+    await setTimeout(300);
+  }
+}
+
+export async function returnToCaveMark(action, mark, player, retried = false) {
   // 5R2plg: a pickup can carry us across the block edge while we wait for the player to stop.
   player = await observeAfterLanding(action, player);
   if (!player?.inWorld) return false;
@@ -38,14 +82,32 @@ export async function returnToCaveMark(action, mark, player) {
   let here = feet(player);
   if (sameTile(here, mark)) return false;
   const surveyed = await surveyAt(action, here);
-  const steps = surveyed?.returnSteps(here, mark);
+  // A long retreat can put the mark outside the survey. On a straight
+  // staircase, recheck footing in five-step sections from the actual landing.
+  const rise = mark[1] - here[1];
+  let target = mark;
+  if (retried && rise > 5) {
+    const [dx, dz] = headingFrom(here, mark);
+    if (rise > 20 || Math.abs(dx) + Math.abs(dz) !== 1 ||
+        !sameTile(offset(here, dx * rise, rise, dz * rise), mark)) return false;
+    target = offset(here, dx * 5, 5, dz * 5);
+  }
+  const steps = surveyed?.returnSteps(here, target);
   if (!steps) return false;
   for (const step of steps) {
     // GcuXjQ: an interrupted walk can still end on the marked step. Confirm it before moving on.
-    if (!await traverse(action, here, step) && !await settleOnDryStep(action, step, setTimeout, true)) return false;
+    let fled = false;
+    const arrived = await traverse(action, here, step, () => { fled = true; });
+    if (fled) {
+      const landing = !retried && await clearPursuit(action);
+      return Boolean(landing) && returnToCaveMark(action, mark, landing, true);
+    }
+    if (!arrived && !await settleOnDryStep(action, step, setTimeout, true)) return false;
     here = step;
   }
-  return true;
+  if (sameTile(target, mark)) return true;
+  const landed = await observeAfterLanding(action);
+  return Boolean(landed?.inWorld && sameTile(feet(landed), target)) && returnToCaveMark(action, mark, landed, true);
 }
 
 async function placeRightTorch(action, here, cells, heading) {

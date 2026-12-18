@@ -126,3 +126,14 @@ test('5fylEL: isolate water on a supported step with clear headroom before tryin
     assert.equal(caveSurvey([...cells, extra]).wetStep(from), undefined);
   }
 });
+
+test('lHK3pJ: resurvey the whole stair after fleeing four steps from the return mark', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const steps = Array.from({length: 5}, (_, i) => [-49 + i, 44 + i, -42]);
+  const cells = steps.flatMap(([x, y, z]) => [block([x, y - 1, z]), block([x, y + 3, z])]);
+  const plan = volume => caveSurvey(volume).returnSteps(steps[0], steps.at(-1));
+  assert.deepEqual(plan(cells), steps.slice(1));
+  assert.equal(plan(cells.slice(0, 4).concat(cells.slice(6))), undefined);
+  assert.equal(plan([...cells, block([-47, 46, -42], 'minecraft:lava')]), undefined);
+  assert.equal(plan([...cells, block([-47, 48, -42])]), undefined);
+});
