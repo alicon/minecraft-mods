@@ -1,4 +1,4 @@
-import { mobRoute } from './mob-path.mjs';
+import { mobRoute, mobPathEnabled } from './mob-path.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import assert from 'node:assert/strict';
@@ -346,7 +346,7 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 }
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
-  const vanilla = process.env.MUSHROOM_MOB_PATH === '1' && mobRoute();
+  const vanilla = mobPathEnabled() && mobRoute();
   let insideThrows = 0;
   let sameTile = 0;
   let sinceBest = 0;

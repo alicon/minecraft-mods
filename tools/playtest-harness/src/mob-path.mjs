@@ -55,3 +55,8 @@ export function mobRoute() {
     return step;
   };
 }
+
+export function mobPathEnabled(env = process.env) {
+  return env.MUSHROOM_MOB_PATH === '1'
+    || (env.MUSHROOM_MOB_PATH === undefined && env.MUSHROOM_EXPEDITION_SEGMENT === 'reach-portal-room');
+}

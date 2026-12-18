@@ -9,7 +9,7 @@ import { createIdleController, pauseBetweenObjectives, waitForIdleReply } from '
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
 import { openWorkbench, recoverBlockedCraft } from './expedition-crafting.mjs';
-import { mobStep, queryMobPath } from './mob-path.mjs';
+import { mobStep, queryMobPath, mobPathEnabled } from './mob-path.mjs';
 import { useShelterDoor } from './expedition-shelter.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery, followMovingEntity, ridgeWaypoint, ridgeRoute } from './baritone-walk.mjs';
@@ -497,7 +497,7 @@ let lastHealingMeal = -Infinity;
 async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar, retryOutOfRange = true,
   stayPut = false } = {}) {
   if (name === 'mob_path') {
-    if (process.env.MUSHROOM_MOB_PATH !== '1') return null;
+    if (!mobPathEnabled()) return null;
     const result = await queryMobPath(dirname(statusFile), args);
     recordPath('mob_path', { ...args, ...result });
     return result;

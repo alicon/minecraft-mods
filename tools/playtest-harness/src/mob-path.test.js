@@ -34,3 +34,12 @@ test('changing scout targets cannot replay an edge or reset a stalled partial wa
   assert.equal(await mobRoute()(partial, here, [[0,16,2]], () => false), null);
   assert.deepEqual(await mobRoute()(partial, here, [[6,16,2]], () => false), { pos });
 });
+
+test('default routing is limited to the portal-room segment with an explicit control arm', async () => {
+  const { mobPathEnabled } = await import('./mob-path.mjs');
+  const portal = { MUSHROOM_EXPEDITION_SEGMENT: 'reach-portal-room' };
+  assert.ok(mobPathEnabled(portal));
+  assert.ok(!mobPathEnabled({ ...portal, MUSHROOM_MOB_PATH: '0' }));
+  assert.ok(!mobPathEnabled({}));
+  assert.ok(mobPathEnabled({ MUSHROOM_MOB_PATH: '1' }));
+});

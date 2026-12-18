@@ -558,3 +558,15 @@ Inspect expected_novelty in routine dispatch records and public scheduled.json
 files. Compare the steward's loop verdicts per scored run before and after
 promotion on the same lane. Exclude holds and distinguish simulated replay
 from live results. A reduction in total launches alone does not prove improvement.
+
+### Integrated path query (#511)
+
+The Java reach-portal-room segment asks a temporary unspawned zombie for a
+path to a surveyed approach or scout target. The controller uses the first
+safe step, opens a hand-operated passage when needed and surveys again.
+A partial result leaves the final goal and recovery clock intact.
+Set `MUSHROOM_MOB_PATH=0` for a control run, or `1` to enable the action
+in another integrated Survival trial. The assisted quarry-tools drill with
+both `MUSHROOM_MOB_PATH=1` and `MUSHROOM_MOB_PATH_CHECK=1` checks a
+round trip through an oak door and a gap in iron bars. Inspect `mob_path`,
+`interact_block` and `go_to` rows in the trial action trace.
