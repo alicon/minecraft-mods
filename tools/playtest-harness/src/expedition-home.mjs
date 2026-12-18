@@ -7289,7 +7289,7 @@ export async function raiseQuarryStance(action, player, landing) {
   return true;
 }
 
-export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
+export async function climbQuarry(action, pos, chooseEscape, surfaceY, onRetreat) {
   const visited = [];
   const rejectedSteps = new Set();
   let returnedFromWater = false;
@@ -7354,6 +7354,10 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
       followingDryDetour = false;
     }
     const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
+    if (onRetreat && ['backed away from a creeper', 'interrupted: fleeing a creeper'].includes(result?.reason)) {
+      onRetreat();
+      return false;
+    }
     if (result?.arrived && await settleOnDryStep(action, pos, setTimeout, false, 8, strongholdFeet)) return true;
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < 8) return false;

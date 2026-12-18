@@ -31,6 +31,22 @@ export function caveSurvey(cells) {
     // 75mJhy: after drifting off route, use a safe step that connects back to the mark.
     const via = steps.find(step => nextSteps(step).some(tile => sameTile(tile, mark)));
     if (via) return [via, mark];
+    // lHK3pJ: after a long retreat, climb a continuous dry stair within the new
+    // survey. Leave two blocks of headroom inside its seven-block vertical reach.
+    const rise = mark[1] - from[1];
+    if (rise < 3 || rise > 5 || Math.abs(mark[0] - from[0]) + Math.abs(mark[2] - from[2]) !== rise) return;
+    const queue = [[from]];
+    const seen = new Set([String(from)]);
+    for (const path of queue) {
+      const here = path.at(-1);
+      for (const next of nextSteps(here)) {
+        if (next[1] !== here[1] + 1 || seen.has(String(next))) continue;
+        if (sameTile(next, mark)) return [...path.slice(1), next];
+        if (next[1] >= mark[1] || distance(next, mark) >= distance(here, mark)) continue;
+        seen.add(String(next));
+        queue.push([...path, next]);
+      }
+    }
   }
   // hMaOy8: prefer the deepest continuous safe descent visible from camp.
   function descentFloor(tile) {

@@ -1,3 +1,4 @@
+import { fireAtTarget } from './expedition-target-reach.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { askCompanionToStay, recallNearbySeatedCompanion, retryCompanionStay, showCompanionRecallFood } from './expedition-gear.mjs';
@@ -18,15 +19,31 @@ async function surveyAt(action, here) {
   return volume?.cells && !volume.stats?.unloadedChunks ? { ...caveSurvey(volume.cells), cells: volume.cells } : null;
 }
 
-async function traverse(action, from, to) {
+async function traverse(action, from, to, onRetreat) {
   if (sameTile(from, to)) return settleOnDryStep(action, to, setTimeout, true);
   if (Math.abs(to[1] - from[1]) > 1 || Math.abs(to[0] - from[0]) + Math.abs(to[2] - from[2]) !== 1) return false;
-  if (to[1] > from[1]) return climbQuarry(action, to);
+  if (to[1] > from[1]) return climbQuarry(action, to, undefined, undefined, onRetreat);
   if (to[1] < from[1]) return reachQuarryLanding(action, to);
   return walkFlat(action, to);
 }
 
-export async function returnToCaveMark(action, mark, player) {
+// jB8M4e: retrying the same climb while fleeing drew the creeper down 28 more stairs.
+async function clearPursuit(action) {
+  for (let shots = 0; shots <= 4; shots++) {
+    const player = await observeAfterLanding(action);
+    if (!player?.inWorld || !player.onGround || player.dead || player.health < 12 || player.inWater || player.onFire) return;
+    const creeper = caveThreats(player).find(mob => mob.type === 'minecraft:creeper' && mob.distance <= 8);
+    if (!creeper) return player;
+    if (!creeper.lineOfSight || creeper.hissing || creeper.distance < 4 || shots === 4) return;
+    const stock = await action('get_inventory');
+    if (!stockAmount(stock, 'bow') || !stockAmount(stock, 'arrow')) return;
+    const shot = await fireAtTarget(action, { entityId: creeper.id }, 'minecraft:bow', { allowStep: false });
+    if (!shot?.completed) return;
+    await setTimeout(300);
+  }
+}
+
+export async function returnToCaveMark(action, mark, player, retried = false) {
   // 5R2plg: a pickup can carry us across the block edge while we wait for the player to stop.
   player = await observeAfterLanding(action, player);
   if (!player?.inWorld) return false;
@@ -42,7 +59,13 @@ export async function returnToCaveMark(action, mark, player) {
   if (!steps) return false;
   for (const step of steps) {
     // GcuXjQ: an interrupted walk can still end on the marked step. Confirm it before moving on.
-    if (!await traverse(action, here, step) && !await settleOnDryStep(action, step, setTimeout, true)) return false;
+    let fled = false;
+    const arrived = await traverse(action, here, step, () => { fled = true; });
+    if (fled) {
+      const landing = !retried && await clearPursuit(action);
+      return Boolean(landing) && returnToCaveMark(action, mark, landing, true);
+    }
+    if (!arrived && !await settleOnDryStep(action, step, setTimeout, true)) return false;
     here = step;
   }
   return true;

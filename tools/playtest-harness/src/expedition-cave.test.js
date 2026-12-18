@@ -678,3 +678,43 @@ test('V1tXpm: take a dry step for Stay only with room behind cover', async () =>
     assert.deepEqual(walked, allowed ? [-33, -32] : []);
   }
 });
+
+test('jB8M4e: after a creeper retreat, shoot from the landing and survey again before climbing', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  const mark = [-46, 47, -42];
+  const walks = [];
+  let x = -47;
+  let shots = 0;
+  const scans = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: x + 0.5, y: x + 93, z: -41.5 },
+      threats: walks.length && !shots ? [{ id: 599, type: 'minecraft:creeper', distance: 6.3, lineOfSight: true }] : [] };
+    if (name === 'get_blocks') {
+      scans.push(args.center);
+      return { cells: [-50, -49, -48, -47, -46].map(x => ({x, y:x+92, z:-42, b:'minecraft:stone'})) };
+    }
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      if (walks.length === 1) {
+        x = -49;
+        return { arrived: false, reason: 'backed away from a creeper' };
+      }
+      assert.equal(shots, 1);
+      x = args.pos[0];
+      return { arrived: true };
+    }
+    if (name === 'get_inventory') return { slots: [{id:'minecraft:bow', count:1, slot:0}, {id:'minecraft:arrow', count:4, slot:1}] };
+    if (name === 'select_slot') return { mainHand:{ id:'minecraft:bow' } };
+    if (name === 'can_reach') return {ok:true};
+    if (name === 'use_item') {
+      assert.equal(args.entityId, 599);
+      shots++;
+      return {completed:true};
+    }
+    assert.fail(name);
+  };
+  assert.ok(await returnToCaveMark(action, mark));
+  assert.deepEqual(scans, [[-47,46,-42], [-49,44,-42]]);
+  assert.deepEqual(walks, [mark, [-48,45,-42], [-47,46,-42], mark]);
+});

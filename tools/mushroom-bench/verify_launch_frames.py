@@ -36,6 +36,7 @@ def prepared_case(home, host, rung):
 
 # Opt in separately from launcher smoke. These run real assisted gameplay until termination.
 RECORDINGS = {
+    'marked-stair-return': ('creative-cave-expedition', -7318174735143476230, 2),
     'feeding-recording': ('companion-feed', 4641236226323606131, None),
     'portal-recording': ('creative-portal-round-trip', 5234523512475297202, None),
     'fire-recording': ('creative-forest-fire-creep', -8452510662035336543, 0),
@@ -53,6 +54,12 @@ def scenario(home, host, mode, revision=None):
         segment['work_type'] = 'exploration'
         segment['environment'].update(MUSHROOM_DEEP_DIVE='1', MUSHROOM_DEEP_DIVE_PERIOD='2',
                                       MUSHROOM_EXPEDITION_POLICY='rules', MUSHROOM_EXPEDITION_WATCHER='0')
+        if mode == 'marked-stair-return':
+            marker = 'Expedition marked stair recovery passed:'
+            segment['id'] = mode
+            segment['environment']['MUSHROOM_CAVE_RETURN_CHECK'] = '1'
+            segment['pass'] = dict(status='finished', native_markers=[marker],
+                                   log_markers=['Benchmark native | ' + marker])
         if mode == 'feeding-recording':
             segment['environment']['MUSHROOM_DEEP_DIVE_PERIOD'] = '0.5'
         return segment, (f'seed-{seed}', seed, None), True
@@ -84,6 +91,14 @@ def scenario(home, host, mode, revision=None):
         'environment': environment,
         'work_type': role,
     }, case, visible
+
+
+def check_marked_return(report, outcome):
+    score = read_json(report / 'cave-expedition-native.json')
+    required = ('passed', 'threat_released', 'retreated', 'original_mushroom_safe', 'returned_to_surface')
+    if (outcome != 'pass' or score.get('profile') != 'marked-stair-return' or score.get('deaths') != 0
+            or not all(score.get(key) is True for key in required)):
+        raise ValueError('The marked return did not demonstrate interruption and safe recovery')
 
 
 def check_recording(report):
@@ -162,6 +177,8 @@ def run_lane(home, output, host, revision, modes):
                                               case, slot, lease, 20, stop)
             report = native_report(root, Path(result['report']))
             check_frame(report, mode, revision, walking_digest)
+            if mode == 'marked-stair-return':
+                check_marked_return(report, result['outcome'])
             results[mode] = {'frame': 'pass', 'report': str(report), 'trial_outcome': result['outcome']}
         except (OSError, RuntimeError, SubprocessError, ValueError) as error:
             results[mode] = {'frame': 'fail', 'error': str(error)}
