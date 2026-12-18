@@ -106,7 +106,7 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 		double allowedDrop = MushroomExpeditionFooting.SAFE_DROP;
 		// HQOMaV: let a hit move Mushroom across safe footing, but brake before a dangerous drop.
 		boolean injured = this.dog.getHealth() <= 8.0F;
-		if (!recentlyHit && (injured || this.dog.onGround()) && this.dog.distanceToSqr(owner) <= 36.0D) {
+		if (!recentlyHit && (injured || this.dog.onGround()) && this.dog.distanceToSqr(owner) < TELEPORT_DISTANCE_SQR) {
 			// Stay within a climbable step of a nearby owner unless following them downhill.
 			double step = injured ? NEARBY_OWNER_SHELF_MARGIN : 1.0D;
 			boolean movingAway = (x - owner.getX()) * movement.x + (z - owner.getZ()) * movement.z > 0;

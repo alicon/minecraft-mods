@@ -274,11 +274,6 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 120)
-	public void expeditionStaysWithinReachOfOwner(GameTestHelper helper) {
-		ExpeditionFootingScenarios.staysWithinReachOfOwner(helper);
-	}
-
-	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 120)
 	public void expeditionInjuredDogAvoidsLowerSideShelf(GameTestHelper helper) {
 		ExpeditionFootingScenarios.injuredDogAvoidsLowerSideShelf(helper);
 	}
