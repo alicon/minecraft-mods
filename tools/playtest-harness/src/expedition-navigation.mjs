@@ -167,6 +167,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   const directedBanks = [];
   let isolatedBank;
   let upstream;
+  let highest = surface;
   for (const { tile: [px, pz], path } of queue) {
     for (const [dx, dz] of CARDINAL) {
       const tx = px + dx;
@@ -225,11 +226,14 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
-      // 7avQtN: if no level bank is reachable, swim up an open water step out of the hollow.
-      if (!path.length && !fromShore && !acceptBank && !retreat && surface + 3 <= ceiling
-          && isWaterColumnBlock(support) && isWaterColumnBlock(at(tx, surface + 1, tz))
-          && gap(at(tx, surface + 2, tz)) && gap(at(tx, surface + 3, tz))) {
-        upstream ??= [tx, tz];
+      // 7avQtN, G10nL3: without a level exit, climb the highest adjacent flow with surveyed air above it.
+      if (!path.length && !fromShore && !acceptBank && !retreat && isWaterColumnBlock(support)) {
+        let top = surface;
+        while (top < ceiling && isWaterColumnBlock(at(tx, top + 1, tz))) top++;
+        if (top > highest && top + 2 <= ceiling && gap(at(tx, top + 1, tz)) && gap(at(tx, top + 2, tz))) {
+          highest = top;
+          upstream = [tx, tz];
+        }
       }
       if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) {
         queue.push({ tile: [tx, tz], path: next });
