@@ -55,6 +55,19 @@ test('gravel can be cleared when the cave stair drops immediately behind it', as
   assert.equal(caveSurvey([...stone, gravel, block(landing, 'minecraft:lava')]).gravelFace(here), undefined);
 });
 
+test('igSue8, fyMvUm: sculk beyond solid stone is out of sight, but keep sensor and shrieker warnings', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const here = [4, -34, 34];
+  const wall = [-35, -34, -33].map(y => block([4, y, 32], 'minecraft:deepslate'));
+  const hazard = (id, cover = wall) =>
+    caveSurvey([...cover, block([4, -35, 29], 'minecraft:' + id)]).hazard(here);
+  assert.equal(hazard('sculk'), '');
+  assert.equal(hazard('sculk', []), 'deep dark nearby');
+  assert.equal(hazard('sculk_sensor'), 'deep dark nearby');
+  assert.equal(hazard('sculk_catalyst'), 'deep dark nearby');
+  assert.equal(hazard('sculk_shrieker'), 'sculk shrieker nearby');
+});
+
 test('a shrieker warning takes priority over the water and lava shown on the HUD', async () => {
   const { caveSurvey } = await import('./expedition-cave-route.mjs');
   const hazards = [block([1, 0, 0], 'minecraft:lava'), block([0, 0, 1], 'minecraft:water')];
