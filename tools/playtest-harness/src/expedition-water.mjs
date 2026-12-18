@@ -209,24 +209,34 @@ async function voyage(action, start, route, material, companion, observe, report
       const offshore = (dx - x - 0.5) * -Math.sin(yaw) + (dz - z - 0.5) * Math.cos(yaw);
       if (gap > 2.4 && gap < 3.7 && offshore > 0.6 && await companionWaterAtFeet(action, dog.pos)) {
         await action('look', { yaw: bearing(from, dog.pos), pitch: 30, fastAim: true });
-        if (feet(await action('observe'))[1] < y - 0.15) await action('move', { jump: true, back: true, ticks: 8 });
-        const current = await findOriginalDog(action, companion);
-        from = feet(await action('observe'));
-        if (!current || current.recentlyHurt || current.health < 9 || range(from, current.pos) < 2 || range(from, current.pos) > 5) return false;
-        const angle = bearing(current.pos, from) * Math.PI / 180;
-        // QNzTbh: at a short gap the bow can overlap the player or the swimmer.
-        const side = Math.max(0, 3 - range(from, current.pos));
-        aim = [(from[0] + current.pos[0]) / 2 + side * Math.cos(angle), y + 1,
-          (from[2] + current.pos[2]) / 2 + side * Math.sin(angle)];
         break;
       }
       if (range(from, aim) > 5) return false;
       await action('move', { yaw: bearing(from, route.bank), forward: true, jump: player.inWater, ticks: 6 });
     }
   }
-  const pitch = Math.atan2(from[1] + 1.62 - aim[1], range(from, aim)) * 180 / Math.PI;
-  if (!await action('look', { yaw: bearing(from, aim), pitch, fastAim: true })) return false;
-  if (!(await action('use_item'))?.success) return false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (companion) {
+      const dog = await findOriginalDog(action, companion);
+      const owner = await action('observe');
+      if (!safe(owner) || owner.air < 210 || !dog || dog.health < 9 || dog.recentlyHurt || dog.distance > 6) return false;
+      from = feet(owner);
+      const gap = range(from, dog.pos);
+      if (gap < 2.9 || from[1] < y - 0.1 || attempt > 0) {
+        await action('move', { yaw: bearing(from, dog.pos), jump: true, back: gap < 3.4, ticks: 9 });
+      }
+      const current = await findOriginalDog(action, companion);
+      from = feet(await action('observe'));
+      if (!current || current.recentlyHurt || current.health < 9 || range(from, current.pos) > 5) return false;
+      if (range(from, current.pos) < 2.4 || from[1] < y - 0.3) continue;
+      aim = [(from[0] + current.pos[0]) / 2, y + 0.9, (from[2] + current.pos[2]) / 2];
+    }
+    const pitch = Math.atan2(from[1] + 1.62 - aim[1], range(from, aim)) * 180 / Math.PI;
+    if (!await action('look', { yaw: bearing(from, aim), pitch, fastAim: true })) return false;
+    const use = await action('use_item');
+    if (use?.success) break;
+    if (!companion || use?.result !== 'Fail' || use.mainHand?.id !== material.boat) return false;
+  }
   let boat;
   for (let retry = 0; retry < 6 && !boat; retry++) {
     await setTimeout(200);
