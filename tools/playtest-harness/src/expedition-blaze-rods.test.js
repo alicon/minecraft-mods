@@ -1121,6 +1121,60 @@ test('CDEkGJ: screen a lone archer before healing and keep the dog’s space cle
   assert.deepEqual(used, ['minecraft:shield', [65, 43, 23], [65, 44, 23], meal]);
 });
 
+test('Xm0qCt: make room for a screen on the current block and check again before placing', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const archer = { id: 169, type: 'minecraft:skeleton', health: 20, distance: 12.3, pos: [17.06, 48, -8.32] };
+  const slots = ['iron_sword', 'shield', 'bow', 'arrow', 'cobblestone', 'cooked_beef']
+    .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: item === 'cobblestone' ? 64 : 1 }));
+  slots[1].maxDamage = 336;
+  const cobble = 'minecraft:cobblestone';
+  const floor = [7, 8, 9, 10].flatMap(x => [-2, -1, 0, 1].map(z => ({ x, y: 49, z, b: cobble })));
+  const finish = new Error('reached next decision');
+  for (const support of [true, false]) {
+    let selectedSlot = 0;
+    let centered = false;
+    let surveyed = false;
+    const placed = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'scan_blocks': return { matches: [] };
+        case 'observe': return { inWorld: true, onGround: true, health: 10.7, food: 17, gameTime: 1070,
+          position: centered ? { x: 9.5, y: 50, z: 1.5 } : { x: 9.93, y: 50, z: 1.23 },
+          threats: [{ ...archer, lineOfSight: placed.length < 2 }] };
+        case 'get_entities': return { entities: args.type === archer.type ? [archer]
+          : [{ uuid: original, health: 12, distance: 4.3, pos: [11.04, 47, -1.65] }] };
+        case 'get_blocks':
+          if (centered) surveyed = true;
+          return { cells: floor.filter(c => support || c.x !== 9 || c.z !== 1) };
+        case 'get_inventory': return { slots, selectedSlot, mainHand: slots[selectedSlot] };
+        case 'look': return {};
+        case 'go_to':
+          assert.ok(support && !centered);
+          assert.deepEqual(args.pos, [9, 50, 1]);
+          centered = true;
+          return { arrived: true };
+        case 'select_slot':
+          selectedSlot = args.slot;
+          if (slots[selectedSlot].id === 'minecraft:bow') {
+            assert.ok(!support);
+            throw finish;
+          }
+          return { mainHand: slots[selectedSlot] };
+        case 'place_block':
+          assert.ok(surveyed);
+          placed.push(args.pos);
+          return { blockAtPos: cobble };
+        case 'use_item':
+          if (slots[selectedSlot].id === meal) throw finish;
+          return { completed: true };
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), e => e === finish);
+    assert.deepEqual(placed, support ? [[10, 50, 0], [10, 51, 0]] : []);
+  }
+});
+
 test('8eXQ6T: screen the approaching flank while archers cover the walk', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const flank = { id: 237, type: 'minecraft:piglin', health: 16, distance: 6.5, lineOfSight: true };
