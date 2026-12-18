@@ -776,6 +776,43 @@ test('4yHA6o and cKWacY: the scout blocks the next archer before drawing and rec
   }
 });
 
+test('kiBv8C: before drawing at the rim, step sideways where an arrow cannot knock us off', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const archer = { id: 158, type: 'minecraft:skeleton', health: 5, lineOfSight: true, distance: 9.6 };
+  const slots = ['iron_sword', 'bow', 'arrow', 'shield']
+    .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: 1, maxDamage: 336 }));
+  const floor = (x, z, y = 40, b = 'crimson_nylium') => ({ x, y, z, b: 'minecraft:' + b });
+  const ledge = [floor(2, -21), floor(2, -22), floor(1, -22), floor(2, -23)];
+  for (const [cells, step] of [[ledge, true], [[...ledge, floor(1, -21)], false],
+    [[...ledge, floor(2, -22, 41, 'lava')], false], [[...ledge, floor(2, -22, 42, 'netherrack')], false],
+    [[...ledge, floor(1, -22, 41, 'lava')], false], [ledge.filter(c => c.x !== 1), false]]) {
+    let selectedSlot = 0;
+    const stopped = new Error('next move');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 13.8, food: 20, gameTime: 1100,
+        position: { x: 2.45, y: 41, z: -20.67 }, threats: [archer] };
+      if (name === 'get_entities' && args.type === 'minecraft:fireball') return { entities: [] };
+      if (name === 'get_entities' && args.type === archer.type) return { entities: [{ ...archer, pos: [10.95, 44, -18.57] }] };
+      if (name === 'get_entities') return { entities: [{ uuid: original, health: 12, distance: 2, pos: [3, 41, -21] }] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_inventory') return { slots, selectedSlot };
+      if (name === 'select_slot') return { mainHand: slots[selectedSlot = args.slot] };
+      if (name === 'look') return { entityId: args.entityId };
+      if (name === 'use_item' && selectedSlot === 3) return { completed: true };
+      if (name === 'go_to') {
+        assert.equal(step, true);
+        assert.deepEqual(args.pos, [2, 41, -22]);
+      } else {
+        assert.equal(name, 'can_reach');
+        assert.equal(step, false, 'drawing with no room behind us');
+      }
+      throw stopped;
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), e => e === stopped);
+  }
+});
+
 test('VQ94dt: shoot back from solid ground before walking into the archer on the slope', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };

@@ -6,7 +6,7 @@ import { ARCHER, breakVisible, canPauseForHealingMeal, dogMealCount, eatExpediti
   overlapsFootprint, routeFeet, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
-import { createScoutingBearing, dryStepKey, dryWaypoint, hasDrySupport, MAX_WALK_SEGMENT, nearestCover } from './expedition-navigation.mjs';
+import { createScoutingBearing, dryStepKey, dryWaypoint, gap, hasDrySupport, MAX_WALK_SEGMENT, nearestCover } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 const ROD = 'minecraft:blaze_rod';
@@ -129,14 +129,22 @@ async function buildFireballCover(action, cells, shooters, player,
 }
 
 // pEmM2X: cross the line of fire on level ground. Leave one extra block to stop before a drop.
-function ghastSidestep(player, cells, [sx, , sz]) {
+function firingSidestep(player, cells, [sx, , sz], avoidDrop = false) {
   const [x, y, z] = routeFeet(player, { cells });
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const alongX = Math.abs(sx - player.position.x) < Math.abs(sz - player.position.z);
+  // kiBv8C: at the rim, draw from a tile with room for one more hit behind us.
+  const dx = alongX ? 0 : Math.sign(player.position.x - sx);
+  const dz = alongX ? Math.sign(player.position.z - sz) : 0;
+  const backed = ([tx, ty, tz]) => hasDrySupport([ty + 1, ty, ty - 1, ty - 2]
+    .map(h => blocks.get(String([tx + dx, h, tz + dz]))).find(id => !gap(id)));
+  if (avoidDrop && backed([x, y, z])) return;
   for (const side of [-1, 1]) {
     const step = n => [x + (alongX ? n * side : 0), y, z + (alongX ? 0 : n * side)];
-    if ([1, 2, 3].map(step).every(([tx, ty, tz]) => hasDrySupport(blocks.get(String([tx, ty - 1, tz])))
-        && !blocks.has(String([tx, ty, tz])) && !blocks.has(String([tx, ty + 1, tz])))) return step(2);
+    const landing = step(avoidDrop ? 1 : 2);
+    if (avoidDrop && !backed(landing)) continue;
+    if ((avoidDrop ? [1, 2] : [1, 2, 3]).map(step).every(([tx, ty, tz]) => hasDrySupport(blocks.get(String([tx, ty - 1, tz])))
+        && gap(blocks.get(String([tx, ty, tz]))) && gap(blocks.get(String([tx, ty + 1, tz]))))) return landing;
   }
 }
 
@@ -397,6 +405,15 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
               && await buildFireballCover(action, area.cells, [flank.pos], player)) continue;
         }
       }
+      if (!other && ARCHER.test(shooter.type)) {
+        const nearby = await action('get_entities', { type: shooter.type, radius: 24 });
+        const archer = nearby?.entities.find(entity => entity.id === shooter.id);
+        if (archer?.pos) {
+          const area = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
+          const pos = area?.cells && !area.stats?.unloadedChunks && firingSidestep(player, area.cells, archer.pos, true);
+          if (pos && (await action('go_to', { pos, stopDistance: 0.3, maxTicks: 10 }))?.arrived) continue;
+        }
+      }
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed || shot?.status === 'blocked') shotAt.set(line(shooter), shooter.health);
       if (shot?.status === 'blocked' && backup) continue;
@@ -411,7 +428,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
               const screened = canScreen
                 && await buildFireballCover(action, area.cells, [shooter.pos], player, new Set(), blocked);
               if (!screened && !blocked.size) {
-                const pos = ghastSidestep(player, area.cells, shooter.pos);
+                const pos = firingSidestep(player, area.cells, shooter.pos);
                 if (pos) await action('go_to', { pos, stopDistance: 0.3, maxTicks: 12 });
               }
               await action('look', { entityId: shooter.id, fastAim: true });
