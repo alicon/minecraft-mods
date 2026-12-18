@@ -27228,3 +27228,30 @@ test('iB3Rv7: clear overhead stone before the next step even on a sand route', a
     [-923, 64, 825], [-922, 63, 825], [-922, 64, 825], [-922, 65, 825],
   ]);
 });
+
+test('qfi0k8: put out visible fire at our feet without breaking the floor', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  for (const [floor, block, visible] of [['soul_sand', 'soul_fire', true], ['netherrack', 'fire', true],
+    ['soul_sand', 'soul_fire', false]]) {
+    const pos = [18, 47, -3];
+    const cells = [cell(18, 46, -3, floor), cell(...pos, block), cell(18, 46, -2, floor)];
+    const player = { inWorld: true, onFire: true, onGround: true, health: 14, dimension: 'minecraft:the_nether',
+      position: { x: 18.43, y: floor === 'soul_sand' ? 46.875 : 47, z: -2.3 } };
+    const cuts = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'look') return {};
+      if (name === 'observe') return { ...player, crosshair: visible
+        ? { type: 'block', pos, block: 'minecraft:' + block }
+        : { type: 'block', pos: [18, 46, -3], block: 'minecraft:' + floor } };
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        return { broken: true };
+      }
+      assert.equal(name, 'go_to');
+      return { arrived: false, reason: 'interrupted: escaping fire' };
+    };
+    await stepOut(action, player, [], [18, 47, -2], undefined, new Set());
+    assert.deepEqual(cuts, visible ? [pos] : []);
+  }
+});
