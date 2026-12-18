@@ -190,6 +190,10 @@ final class ExpeditionShelterClientScenario {
 	}
 
 	static void runFieldSleep(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_ENDERMAN_APPROACH"))) {
+			ExpeditionEndermanApproach.run(context, server, ownerId, status);
+			return;
+		}
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);

@@ -25213,6 +25213,28 @@ test('VARtbS: the pit pacing four blocks below the bed reads as a detour that tr
   assert.ok(scoutingDetour(pit));
 });
 
+test('FnuIPS: step off the lip onto the furnace directly below', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const drop = { id: 1044, item: { id: 'minecraft:furnace', count: 1 }, pos: [-16.77, 77, 12.11] };
+  let landed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: landed ? [drop.item] : [] };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to': return { arrived: true, position: [-16.79, 78, 12.22] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: landed ? { x: -16.5, y: 77, z: 12.5 } : { x: -16.7595, y: 78, z: 12.11 } };
+      case 'get_blocks': return { cells: [cell(-18, 77, 12, 'grass_block'), cell(-17, 76, 12, 'grass_block')] };
+      case 'move':
+        assert.ok(args.forward && !args.sneak && args.yaw > -90 && args.yaw < 0);
+        landed = true;
+        return { completed: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [-18, 78, 13], 0), true);
+});
+
 test('TWN9uz: step down to the furnace when the walk ends on the lip above it', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
   const furnace = { id: 1657, item: { id: 'minecraft:furnace', count: 1 }, pos: [-11.26, 120, -32.85] };
@@ -26458,24 +26480,32 @@ test('n22eZk: bake the carried hay before closing the daylight kit workbench', a
     ['minecraft:wheat', 9], ['minecraft:bread', 3]]);
 });
 
-test('FnuIPS: step off the lip onto the furnace directly below', async () => {
-  const { collectCampFurnace } = await import('./expedition-home.mjs');
-  const drop = { id: 1044, item: { id: 'minecraft:furnace', count: 1 }, pos: [-16.77, 77, 12.11] };
-  let landed = false;
-  const action = async (name, args) => {
-    switch (name) {
-      case 'get_inventory': return { slots: landed ? [drop.item] : [] };
-      case 'get_entities': return { entities: [drop] };
-      case 'go_to': return { arrived: true, position: [-16.79, 78, 12.22] };
-      case 'observe': return { inWorld: true, onGround: true, health: 20,
-        position: landed ? { x: -16.5, y: 77, z: 12.5 } : { x: -16.7595, y: 78, z: 12.11 } };
-      case 'get_blocks': return { cells: [cell(-18, 77, 12, 'grass_block'), cell(-17, 76, 12, 'grass_block')] };
-      case 'move':
-        assert.ok(args.forward && !args.sneak && args.yaw > -90 && args.yaw < 0);
-        landed = true;
-        return { completed: true };
-      default: assert.fail(name);
-    }
-  };
-  assert.equal(await collectCampFurnace(action, [-18, 78, 13], 0), true);
+test('0gGfcJ: use the straight exit away from both attackers even with another mob behind the ridge', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const entities = [
+    { id: 236, type: 'minecraft:hoglin', distance: 9.8, pos: [22.88, 44, -13.94], lineOfSight: true },
+    { id: 223, type: 'minecraft:skeleton', distance: 14.1, pos: [42.31, 40, -3.45], lineOfSight: true },
+    { id: 237, type: 'minecraft:piglin', distance: 15.8, pos: [21.45, 44, -23.86], lineOfSight: false },
+  ].map(entity => ({ ...entity, hostile: true }));
+  const player = { inWorld: true, onGround: true, health: 9, dimension: 'minecraft:the_nether',
+    position: { x: 31.54, y: 40, z: -12.5 }, threats: entities };
+  const cells = [];
+  for (let x = 20; x <= 42; x++) {
+    for (let z = -24; z <= -2; z++) cells.push(cell(x, 39, z, 'soul_soil'));
+  }
+  // The longer route north bends around fire. Run the clear part before turning.
+  cells.push(cell(32, 40, -19, 'soul_fire'), cell(32, 40, -20, 'soul_fire'));
+  let goal;
+  await retreatFromNearbyMob(async (name, args) => {
+    if (name === 'get_entities') return { entities };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player;
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    goal = args.pos;
+    return { arrived: true, position: goal };
+  }, player, [], new Set());
+  assert.equal(goal[0], 31);
+  assert.ok(goal[2] <= -16 && goal[2] > -19, `Run north and stop before the fire, got ${goal}`);
 });

@@ -1,0 +1,5 @@
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -181,0 +182,2 @@
++		// dLdV6M: a calm Enderman is visible to the observer but is not an attacker.
++		hostiles.removeIf(e -> e instanceof net.minecraft.world.entity.monster.EnderMan enderman && !enderman.isCreepy());

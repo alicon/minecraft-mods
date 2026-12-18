@@ -1393,7 +1393,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, plannedRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks, webSword,
-    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, preferShelter, needTorchCoal,
+    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, pursuers, preferShelter, needTorchCoal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1516,12 +1516,18 @@ export async function stepOut(action, player, visited, destination, preferredGro
       if (!pos && allowRetreatGap && (turn || hazards.length > 1) && !volume.stats?.unloadedChunks) {
         // t5kchV: inside five blocks, gain clearance on each step until the lane gets us clear.
         const clear = step => hazards.every(hazard => hazardClearance(hazard, blockCenter(step)) >= 5);
-        // MPdf1p: after reversing, allow a clear bend that ends farther from every threat.
-        const opensSpace = step => (turn || step[0] === x || step[2] === z) && clear(step)
-          && hazards.every(hazard => saferHazardStep([hazard], blockCenter(center), blockCenter(step)));
-        const lane = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, exits, hazards,
+        // 0gGfcJ: a distant mob behind a ridge should not veto the run away from both visible attackers.
+        const chasing = pursuers?.length ? pursuers : hazards;
+        const from = blockCenter(center);
+        const opensSpace = (step, route) => {
+          // MPdf1p: allow bends after reversing. Otherwise we only commit to the first straight leg.
+          if (!turn && Math.max(Math.abs(step[0] - x), Math.abs(step[2] - z)) !== route.length) return false;
+          const to = blockCenter(step);
+          return clear(step) && saferHazardStep(hazards, from, to)
+            && chasing.every(hazard => saferHazardStep([hazard], from, to));
+        };
+        pos = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, exits, hazards,
           undefined, { ...routeFooting, stayOutsideHazards: clear(center), minimumHazardClearance: 5, acceptEndpoint: opensSpace });
-        if (lane && (turn || opensSpace(lane))) pos = lane;
       }
       pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
         exactTargets, routeFooting);
@@ -2012,6 +2018,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let mountedTarget;
   const wounded = player.health <= 14;
   let exposedToRangedThreat;
+  let pursuers;
   let allowRetreatGap;
   // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
   const threats = [...(player.threats ?? [])].sort((a, b) => Number(isCloseCreeper(b)) - Number(isCloseCreeper(a)));
@@ -2053,7 +2060,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     danger = { ...candidate, type: threat.type };
     exposedToRangedThreat = ranged && woundedUnderFire && threat.lineOfSight === true;
     // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
-    hazards = nearby.entities.filter(isHazard).map(entity => entity.pos);
+    const group = nearby.entities.filter(isHazard);
+    hazards = group.map(entity => entity.pos);
+    pursuers = group.filter(entity => threats.some(t => t.id === entity.id && t.lineOfSight)).map(entity => entity.pos);
     allowRetreatGap = !creeper && !nearby.entities.some(entity => entity.type === 'minecraft:creeper');
     break;
   }
@@ -2104,7 +2113,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const underFire = exposedToRangedThreat || (wounded && fled.has(danger.id));
     const preferShelter = underFire && allowRetreatGap && threats.every(t => t.distance > 7);
     const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, gaps,
-      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, preferShelter, onBlocked: reason => {
+      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, pursuers, preferShelter, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.
         nativeFlee = reason === 'interrupted: fleeing a creeper'
           || reason === 'interrupted: retreating from a nearby threat';
@@ -5163,10 +5172,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
 
 export async function forageExpeditionMeal(action, {
   camp, toward, minimum = 1, regroup, restUntilDaylight, companionUuid, nearbyCompanion, minimumCompanionHealth = 9,
-  maxAttempts = Infinity, daylightRecovery = false, explorationSector,
+  maxAttempts = Infinity, daylightRecovery = false, explorationSector, visited = [],
 } = {}) {
   if (daylightRecovery) return gatherDaylightFood(action);
-  const visited = [];
   const rejectedSteps = new Set();
   const attempts = forageAttempts();
   let returning = Boolean(camp);
@@ -6168,6 +6176,8 @@ export async function adoptAtNight(action, camp, craft,
   const idleJobs = new Set();
   let shelterWorkInterrupted = false;
   let mealTrips = 0;
+  // ZZpzuB: a new bearing can still lead to the same hillside. Remember the first search.
+  const pastureTrail = [];
   const bedApproach = [];
   const rejectedBedSteps = new Set();
   const triedBedDrops = new Set();
@@ -6351,7 +6361,7 @@ export async function adoptAtNight(action, camp, craft,
         const canSearch = !mealTrips || (mealTrips === 1 && daylight + roundTrip < FIELD_CAMP_WORK_END);
         if (!door && !fallen && !priorDog && daylight < FIELD_CAMP_WORK_END && canSearch
             && !dogMealCount(await action('get_inventory'))) {
-          await forageExpeditionMeal(action, { camp: bed, maxAttempts, explorationSector: mealTrips || undefined });
+          await forageExpeditionMeal(action, { camp: bed, maxAttempts, visited: pastureTrail, explorationSector: mealTrips || undefined });
           mealTrips++;
           continue;
         }
