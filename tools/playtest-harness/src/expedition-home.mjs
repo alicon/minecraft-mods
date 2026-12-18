@@ -1388,7 +1388,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
     // Q2aNoq: survey the full climb and its headroom when repeated footing calls for stairs.
     : (rejectedClimbs && repeatedAt(origin))
       || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
-  const volume = observed ?? await action('get_blocks', { center: origin, size: [width, height, width], format: 'json' });
+  // vsPvA1: look as far up as ahead for a roof, without enlarging the underground scan.
+  const extraAbove = avoidOverheadCover && preferPasture ? Math.max(0, (width - height) / 2) : 0;
+  const lift = Math.ceil(extraAbove / 2);
+  const volume = observed ?? await action('get_blocks', {
+    center: [origin[0], origin[1] + lift, origin[2]], size: [width, height + 2 * lift, width], format: 'json',
+  });
   if (!volume) return false;
   // 0iXPTo: don't turn away from a ridge because of a mob buried under it.
   if (player.onGround && scoutHazardPositions.length) {

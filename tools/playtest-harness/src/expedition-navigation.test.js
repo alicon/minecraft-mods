@@ -5276,6 +5276,34 @@ test('YI071W: search outside the cave for sheep, but follow a real sighting unde
   }
 });
 
+test('vsPvA1: a pasture scout stays outside a cave with a high stone ceiling', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+    position: { x: -3.5, y: 95, z: -3.5 } };
+  const cells = [];
+  for (let z = -7; z <= 3; z++) {
+    cells.push(cell(-4, z < -4 ? 95 : z === -4 ? 94 : 93, z, z < -4 ? 'grass_block' : 'stone'));
+    if (z > -4) cells.push(cell(-4, 101, z, 'stone'));
+  }
+  const walked = new Error('First walk');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      const origin = args.center.map((n, i) => n - Math.floor(args.size[i] / 2));
+      return { origin, size: args.size, stats: { unloadedChunks: 0 },
+        cells: cells.filter(c => c.y >= origin[1] && c.y < origin[1] + args.size[1]) };
+    }
+    if (name === 'go_to') {
+      assert.ok(args.pos[2] < -4, `Walked under the mountain toward ${args.pos}`);
+      throw walked;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(gatherWool(action, () => assert.fail('Walkable bank')), error => error === walked);
+});
+
 test('a wool scout takes dry footing toward a distant sheep uphill', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   // bvL9ud, 16:30:49 UTC. Keep the surveyed footholds south of the scout.

@@ -1232,7 +1232,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   // Cactus needs the same clearance for the player's width and movement drift.
   const hazardMargins = new Set();
   let surveyedLava = false;
+  const roofs = new Map();
   for (const { x, y, z, b } of cells) {
+    // vsPvA1: a seven-block-high cave is still indoors. Use the whole surveyed column.
+    if (avoidOverheadCover && !/_(?:log|leaves)$/.test(b) && hasDrySupport(b)) {
+      const column = `${x},${z}`;
+      if (y > (roofs.get(column) ?? -Infinity)) roofs.set(column, y);
+    }
     if (!/^minecraft:(?:cactus|fire|soul_fire|lava)$/.test(b)) continue;
     surveyedLava ||= b === 'minecraft:lava';
     for (const [dx, dz] of CARDINAL) {
@@ -1369,10 +1375,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return saferHazardStep(hazards, hazardPoint(from), hazardPoint(to));
   };
   const rock = id => /:(?:stone|andesite|diorite|granite|deepslate|tuff)$/.test(id ?? '');
-  const hasOverheadCover = (x, y, z) => [2, 3, 4, 5, 6].some(height => {
-    const above = block(x, y + height, z);
-    return hasDrySupport(above) && !/_(?:log|leaves)$/.test(above);
-  });
+  const hasOverheadCover = (x, y, z) => roofs.get(`${x},${z}`) >= y + 2;
   const ores = preferredGround === 'iron'
     ? cells.filter(cell => IRON_ORE.test(cell.b)).map(({ x, y, z }) => [x, y, z]) : [];
   const visits = new Map();
