@@ -5,6 +5,11 @@ import net.minecraft.gametest.framework.GameTestHelper;
 
 /** Version-specific registration for shared terrain regressions. */
 public final class FetchTerrainGameTests {
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 120)
+	public void expeditionStaysWithinReachOfOwner(GameTestHelper helper) {
+		CampFootingScenario.staysWithinReachOfOwner(helper);
+	}
+
 	/** A planned dry shoreline endpoint must be close enough to collect the floating toy. */
 	@GameTest(template = "fabric-gametest-api-v1:empty")
 	public void waterEdgePathAllowsPickup(GameTestHelper helper) {
