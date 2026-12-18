@@ -43,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 8
+VERSION = 9
 
 
 def instant(value):
@@ -265,6 +265,16 @@ def hollow_arrivals(rows):
     found = {}
     streak = {}
     progress = {}
+    last_target = None
+    returns = {}
+
+    def report(target, hit):
+        result = finding('hollow-arrival', hit['first'], hit['last'],
+                         f"arrived at {target} {hit['count']} times without acting on it")
+        # Repeated trips back from another block are stronger evidence than nudges in place.
+        if result['seconds'] >= MIN_SECONDS or returns.get(target, 0) >= 2 * ARRIVAL_REPEATS:
+            yield result
+
     for row in rows:
         if row['action'] not in ACTIVE and not advancing_objective_progress(row, progress):
             continue
@@ -274,8 +284,12 @@ def hollow_arrivals(rows):
             previous = streak.get(target, [])
             if previous and row['t'] - previous[-1]['t'] > ARRIVAL_WINDOW and target in found:
                 hit = found.pop(target)
-                yield finding('hollow-arrival', hit['first'], hit['last'],
-                              f"arrived at {target} {hit['count']} times without acting on it")
+                yield from report(target, hit)
+            if not previous or row['t'] - previous[-1]['t'] > ARRIVAL_WINDOW:
+                returns[target] = 0
+            elif isinstance(target, tuple) and isinstance(last_target, tuple) and last_target != target:
+                returns[target] += 1
+            last_target = target
             times = [r for r in streak.get(target, []) if row['t'] - r['t'] <= ARRIVAL_WINDOW] + [row]
             streak[target] = times
             if len(times) >= ARRIVAL_REPEATS:
@@ -286,12 +300,12 @@ def hollow_arrivals(rows):
             for target in list(streak):
                 streak.pop(target)
             for target, hit in list(found.items()):
-                yield finding('hollow-arrival', hit['first'], hit['last'],
-                              f"arrived at {target} {hit['count']} times without acting on it")
+                yield from report(target, hit)
             found.clear()
+            returns.clear()
+            last_target = None
     for target, hit in found.items():
-        yield finding('hollow-arrival', hit['first'], hit['last'],
-                      f"arrived at {target} {hit['count']} times without acting on it")
+        yield from report(target, hit)
 
 
 def walk_goal_stalls(rows):
@@ -454,7 +468,7 @@ def review(path):
     goal_hits, movement = walk_goal_stalls(rows)
     hits = [finding for section in ordinary
             for finding in idle_stretches(section) + cycles(section) + list(hollow_arrivals(section)) + box_pacing(section)
-            if finding['kind'] == 'idle' or finding['seconds'] >= MIN_SECONDS]
+            if finding['kind'] in ('idle', 'hollow-arrival') or finding['seconds'] >= MIN_SECONDS]
     hits.extend(item for item in goal_hits if item['seconds'] >= MIN_SECONDS)
     jobs = [row for row in rows if row['action'] == 'idle_work']
     gathered = sum(row['gathered'] for row in jobs if type(row.get('gathered')) is int and row['gathered'] > 0)

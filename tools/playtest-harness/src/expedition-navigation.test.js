@@ -25872,6 +25872,38 @@ test('SHD3Lu: upgrade the wooden sword before leaving the outdoor kit table', as
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace', 'minecraft:stone_sword']);
 });
 
+test('CZCgii: clear a double fence post beside an open mineshaft passage', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-1, 70, 157];
+  const head = [-1, 71, 157];
+  const landing = [0, 70, 157];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -0.925, y: 70, z: 157.48 } };
+  const post = 'minecraft:dark_oak_fence';
+  for (const ceiling of ['cave_air', 'terracotta']) {
+    const cells = [cell(...start, 'dark_oak_fence'), cell(...head, 'dark_oak_fence'),
+      cell(-1, 69, 157, 'light_gray_terracotta'), cell(0, 69, 157, 'light_gray_terracotta'),
+      cell(...landing, 'cave_air'), cell(0, 71, 157, ceiling), cell(-1, 70, 156, 'dark_oak_fence')];
+    const removed = [];
+    let aim;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'go_to': return { arrived: false, position: [-0.93, 70, 157.48],
+          reason: 'blocked by minecraft:dark_oak_fence at -1,70,157 (feet); break it or go around' };
+        case 'look': aim = args.at; return {};
+        case 'observe': return { ...player, crosshair: { type: 'block', pos: removed.length ? aim : head, block: post } };
+        case 'get_inventory': return { slots: [] };
+        case 'break_block': removed.push(args.pos); return { broken: true };
+        default: assert.fail(name);
+      }
+    };
+    await stepOut(action, player, [start], landing, 'surface', new Set(), undefined, undefined, 90,
+      { exactTargets: [landing] });
+    assert.deepEqual(removed, ceiling === 'cave_air' ? [head, start] : []);
+  }
+});
+
 test('wpAxVT: cut the next bamboo stalk before stepping back uphill away from the flock', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [-123, 67, -144];

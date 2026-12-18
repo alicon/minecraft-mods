@@ -1798,8 +1798,12 @@ async function clearOverlappingFence(action, center, fence) {
   const at = (bx, by, bz) => view.cells.find(cell => cell.x === bx && cell.y === by && cell.z === bz)?.b;
   if (at(x, y, z) !== fence || !hasDrySupport(at(x, y - 1, z))) return false;
   const exit = [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]].some(([tx, tz]) =>
-    hasDrySupport(at(tx, y - 1, tz)) && !at(tx, y, tz) && !at(tx, y + 1, tz));
-  return exit && Boolean((await breakVisible(action, center))?.broken);
+    hasDrySupport(at(tx, y - 1, tz)) && gap(at(tx, y, tz)) && gap(at(tx, y + 1, tz)));
+  if (!exit) return false;
+  // CZCgii: clear the overlapping post from the top down so the lower half is visible.
+  if (at(x, y + 1, z) === fence
+      && !(await breakVisible(action, [x, y + 1, z], undefined, { expectedBlock: fence }))?.broken) return false;
+  return Boolean((await breakVisible(action, center, undefined, { expectedBlock: fence }))?.broken);
 }
 
 export function mountedThreatTarget(candidate, entities = []) {
