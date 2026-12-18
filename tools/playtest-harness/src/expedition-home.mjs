@@ -2360,6 +2360,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       // Retain the four-cut limit for slower wooden cover (54KtTg).
       // xpa1Ga: brush snow layers out of the swing just like leaves before abandoning a trunk.
       const clearable = !clearedCover.has(blockerKey) && (SOFT_VEGETATION.test(block) || block === 'minecraft:snow'
+        // DeLFas: brush overhead snow out of the swing without digging into footing or dropping blocks.
+        || (block === 'minecraft:snow_block' && blocker[1] > Math.floor(y) && !at(1))
         || (clearedCover.size < 4 && !belowFeet && woodenCover));
       if (!plannedLog && !clearable) {
         // A buried base can be left in place while we collect the accessible part of the trunk.
