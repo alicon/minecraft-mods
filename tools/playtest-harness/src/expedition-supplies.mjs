@@ -21,7 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
-  adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
+  adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
@@ -712,6 +712,7 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
       if (attacker) observation.threats = [{ ...attacker, distance: attacker.distance
         ?? Math.hypot(attacker.pos[0] - pos.x, attacker.pos[1] - pos.y, attacker.pos[2] - pos.z) }];
     }
+    observation = withRecentRangedFire(observation, lastPlayer);
     lastPlayer = observation;
     if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
       throw new ExpeditionOwnerDeath('The Survival player died and needs to recover before continuing');

@@ -386,14 +386,28 @@ function isOverworldEnderman(player, threat) {
   return player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';
 }
 
+const MEAL_TICKS = 36;
+
+function exposedToRangedFire(player) {
+  return player?.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE
+    && threat.lineOfSight !== false && isRangedThreat(threat));
+}
+
+// 3LYBBj: stay clear of ranged fire for as long as it takes to finish a meal.
+export function withRecentRangedFire(player, previous) {
+  const lastShot = exposedToRangedFire(previous) ? previous.gameTime : previous?.lastRangedFire;
+  return player?.inWorld && player.gameTime >= lastShot && player.gameTime < lastShot + MEAL_TICKS
+    ? { ...player, lastRangedFire: lastShot } : player;
+}
+
 export function canPauseForHealingMeal(player) {
   // Qnvjhi and Ird359: finish the extended retreat before stopping to eat.
   return player?.inWorld && !player.dead && !player.screen
     // DS6o5F: take the safe chance to regenerate before getting hurt again.
     && player.health < (player.maxHealth ?? 20) && player.food < 18 && player.onGround && !player.inWater
+    && !exposedToRangedFire(player) && player.lastRangedFire === undefined
     && !player.threats?.some(threat => threat.distance <= 6
-      || (threat.distance <= EXTENDED_RETREAT_DISTANCE && (isOverworldEnderman(player, threat)
-        || (threat.lineOfSight !== false && isRangedThreat(threat)))));
+      || (threat.distance <= EXTENDED_RETREAT_DISTANCE && isOverworldEnderman(player, threat)));
 }
 
 export async function eatExpeditionMeal(action, player, meal, pitch = -75) {
@@ -405,7 +419,7 @@ export async function eatExpeditionMeal(action, player, meal, pitch = -75) {
     if (!await hold(action, meal, { allowConsumed: true })) {
       return ((await action('observe'))?.food ?? 0) > player.food;
     }
-    const result = await action('use_item', { ticks: 36 });
+    const result = await action('use_item', { ticks: MEAL_TICKS });
     if (!result?.completed) return false;
     return (result.food ?? 0) > player.food || ((await action('observe'))?.food ?? 0) > player.food;
   } finally {
