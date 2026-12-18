@@ -351,16 +351,18 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     if (meal && player.health < 16 && canPauseForHealingMeal(player) && await eatExpeditionMeal(action, player, meal)) continue;
     // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
     const canShoot = threats.every(t => t.distance > 3) && hasItem(stock, BOW) && hasItem(stock, ARROW);
-    let [shooter, other] = visible.filter(rangedThreat);
-    if (canShoot && !shooter) {
+    const shooters = visible.filter(rangedThreat);
+    if (canShoot && !shooters.length) {
       // 7BPtry: ghasts fire from beyond the nearby threat list. Check the arrow path from here.
       const sky = await action('get_entities', { type: GHAST, radius: GHAST_RANGE });
-      shooter = sky?.entities.find(t => t.type === GHAST && Number.isInteger(t.id)
+      const ghast = sky?.entities.find(t => t.type === GHAST && Number.isInteger(t.id)
         && !threats.some(near => near.id === t.id));
+      if (ghast) shooters.push(ghast);
     }
-    // HYmEDA: a miss rules out that firing position, even if we circle back to it.
-    const line = shooter && String([shooter.id, ...here]);
-    if (canShoot && shooter && (!shotAt.has(line) || shooter.health < shotAt.get(line))) {
+    // HYmEDA, erk4Pu: after a miss or obstruction, try the next shooter from this ledge.
+    const line = target => String([target.id, ...here]);
+    const [shooter, backup] = shooters.filter(t => !shotAt.has(line(t)) || t.health < shotAt.get(line(t)));
+    if (canShoot && shooter) {
       // 4yHA6o, cKWacY: block the opening arrow before committing to a bow draw.
       if (ARCHER.test(shooter.type) && !guarded.has(shooter.id)
           && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)
@@ -371,6 +373,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       }
       const canScreen = stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2);
       // aEi3Zt: shield one direction, put solid cover between us and the other shooter.
+      const other = shooters.find(t => t.id !== shooter.id);
       if (other && canScreen) {
         const nearby = await action('get_entities', { type: other.type, radius: 24 });
         const flank = nearby?.entities.find(entity => entity.id === other.id);
@@ -381,8 +384,9 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
         }
       }
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
+      if (shot?.completed || shot?.status === 'blocked') shotAt.set(line(shooter), shooter.health);
+      if (shot?.status === 'blocked' && backup) continue;
       if (shot?.completed) {
-        shotAt.set(line, shooter.health);
         if (threats.every(t => t.distance > 6)) {
           // LlKZU3: even a shielded blast can light the landing. Build while a long shot is in flight.
           if (shooter.type === GHAST && shooter.pos && shot.health >= player.health
