@@ -1254,7 +1254,11 @@ test('mEXjGQ: finish a climb with sand only on a supported bank', () =>
   checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24), cell(-69, 70, -24, 'stone')],
     ['dirt', 'red_sand', 'red_sand', 'sand']));
 
-async function checkBankClimb(trail, bank, blocks = Array(4).fill('dirt')) {
+test('hmEwpz: climb out with spare planks after packing the workbench', () =>
+  checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24)],
+    ['dirt', 'spruce_planks', 'spruce_planks', 'oak_planks'], true));
+
+async function checkBankClimb(trail, bank, blocks = Array(4).fill('dirt'), packedTable = false) {
   const { stepOut } = await import('./expedition-home.mjs');
   const { scoutingPillarExit } = await import('./expedition-navigation.mjs');
   const start = [-69, 72, -24];
@@ -1279,6 +1283,7 @@ async function checkBankClimb(trail, bank, blocks = Array(4).fill('dirt')) {
     const rest = blocks.slice(placed.length);
     const slots = [...new Set(rest)].map((block, slot) =>
       ({ id: 'minecraft:' + block, count: rest.filter(b => b === block).length, slot }));
+    if (packedTable) slots.push({ id: 'minecraft:crafting_table', count: 1, slot: 8 });
     switch (name) {
       case 'observe': return observe();
       case 'get_blocks': return volume;

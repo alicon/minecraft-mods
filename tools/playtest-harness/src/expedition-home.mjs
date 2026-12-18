@@ -2844,20 +2844,25 @@ export async function pillarUp(action, player, top, dangerous) {
 export async function climbWithEarth(action, player) {
   if (!safeCompanionWait(player)) return false;
   const stock = await action('get_inventory');
-  const dirt = count(stock, 'minecraft:dirt');
+  // hmEwpz: once the workbench is packed, spare planks can finish the climb.
+  const solid = new Set(['minecraft:dirt']);
+  if (count(stock, 'minecraft:crafting_table')) {
+    for (const stack of stock.slots) if (stack.id.endsWith('_planks')) solid.add(stack.id);
+  }
+  const blocks = [...solid].reduce((sum, id) => sum + count(stock, id), 0);
   const loose = ['minecraft:red_sand', 'minecraft:sand', 'minecraft:gravel'];
   const falling = loose.reduce((sum, id) => sum + count(stock, id), 0);
-  if (!dirt && !falling) return false;
+  if (!blocks && !falling) return false;
   const [x, y, z] = feet(player);
   const survey = await action('get_blocks', { center: [x, y + 6, z], size: [15, 17, 15], format: 'json' });
-  const plan = scoutingPillarExit(survey, [x, y, z], dirt, falling);
+  const plan = scoutingPillarExit(survey, [x, y, z], blocks, falling);
   if (!plan) return false;
   const { top, clear, landing } = plan;
   if (clear && !(await breakVisible(action, [x, clear.y, z], undefined, { expectedBlock: clear.b }))?.broken) return false;
   const unsafe = p => !safeCompanionWait(p) || Math.floor(p.position.x) !== x || Math.floor(p.position.z) !== z;
   let height = y;
   let raised = player;
-  for (const id of ['minecraft:dirt', ...loose]) {
+  for (const id of [...solid, ...loose]) {
     const size = count(stock, id);
     if (!size) continue;
     if (!await hold(action, id, { allowConsumed: true })) return height > y;
