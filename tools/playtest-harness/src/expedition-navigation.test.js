@@ -6136,6 +6136,24 @@ test('a long search without a flock offers a bounded choice between observed dry
   assert.equal(walks, 13);
 });
 
+test('Qi7svg: a healthy wool scout leaves the only meal for adoption', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 8,
+    position: { x: -243.5, y: 63, z: -210.47 } };
+  const scouted = new Error('continued scouting');
+  const action = async name => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:black_wool', count: 1, slot: 0 },
+        { id: 'minecraft:mutton', count: 1, slot: 2 }] };
+      case 'observe': return player;
+      case 'get_entities': throw scouted;
+      case 'look': return {};
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, () => assert.fail('dry shore')), error => error === scouted);
+});
+
 test('a nearly starving player may eat the final mutton and still build the bed once the wool is ready', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 15, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };
