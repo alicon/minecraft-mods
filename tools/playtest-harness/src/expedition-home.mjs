@@ -7796,6 +7796,32 @@ export function hasShelterLightingSupplies(stock) {
   return count(stock, FURNACE) > 0 && logs >= (needsTorchPlanks(stock) ? 2 : 1);
 }
 
+// SAdMCH: a screened zombie stopped the player lighting a dark step for several arrivals.
+// Permit one hotbar click only. The caller restores the slot and view even on failure.
+export function canLightCoveredStep(player) {
+  if (!Array.isArray(player?.threats) || player.health < 18 || player.agent?.useTicksLeft > 0) return false;
+  const threats = player.threats.filter(t => !(t.type === 'minecraft:zombie'
+    && t.lineOfSight === false && t.distance > 4.5));
+  return safeToLightShelter({ ...player, threats }, true, { inPlace: true });
+}
+
+export async function lightCoveredStep(action, player, stock) {
+  const torch = stock.slots.find(s => s.id === 'minecraft:torch' && s.count && Number.isInteger(s.slot)
+    && s.slot >= 0 && s.slot < 9);
+  if (!torch || !canLightCoveredStep(player)) return;
+  const center = feet(player);
+  const area = await action('get_blocks', { center, size: [9, 5, 9], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(c =>
+    /:(?:lava|fire|soul_fire|torch|wall_torch|lantern)$/.test(c.b))) return;
+  const pos = nearbyBuildingSpots(area.cells, player.position, false, true)
+    .find(([x, y, z]) => Math.hypot(x - center[0], y - center[1], z - center[2]) <= 2);
+  if (!pos || (await action('select_slot', { slot: torch.slot }))?.mainHand?.id !== torch.id) return;
+  const current = await action('observe');
+  if (!canLightCoveredStep(current) || current.dimension !== player.dimension || String(feet(current)) !== String(center)) return;
+  const result = await action('place_block', { pos });
+  if (result?.placed && /^minecraft:(?:wall_)?torch$/.test(result.blockAtPos)) return pos;
+}
+
 export function lightOverworldShelter(action) {
   return lightPassage(action);
 }
