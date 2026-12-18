@@ -26487,3 +26487,25 @@ test('0gGfcJ: use the straight exit away from both attackers even with another m
   assert.equal(goal[0], 31);
   assert.ok(goal[2] <= -16 && goal[2] > -19, `Run north and stop before the fire, got ${goal}`);
 });
+
+test('J76ROy: step to supported sand at dusk if the shaft underfoot has an open wall', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const cells = [];
+  for (let x = -1; x <= 1; x++) {
+    for (let z = -4; z <= 0; z++) {
+      cells.push(cell(x, 72, z, 'sandstone'));
+      for (let y = 73; y <= 75; y++) cells.push(cell(x, y, z, 'sand'));
+    }
+  }
+  const player = { onGround: true, position: { x: 0.5, y: 76, z: 0.5 }, threats: [], health: 20, food: 6 };
+  const moved = new Error('Moved before digging');
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [0, 76, -1]);
+    throw moved;
+  };
+  await assert.rejects(shelterUnderRangedFire(action, player, {
+    waitThroughNight: true, allowNearbySite: true,
+  }), error => error === moved);
+});

@@ -7923,22 +7923,33 @@ export async function shelterUnderRangedFire(action, player, {
     const stances = [y, y + 1, y - 1].flatMap(h => [1, 2, 3].flatMap(length => [
       [x - length, h, z], [x + length, h, z], [x, h, z - length], [x, h, z + length],
     ]));
-    for (const next of stances) {
-      const step = [x + Math.sign(next[0] - x) + 0.5, y, z + Math.sign(next[2] - z) + 0.5];
-      const candidate = planEmergencyDugout(volume.cells, next);
-      if (!candidate || hazards.some(threat => distance(step, threat) < distance(from, threat))
-          || String(dryWaypoint(volume.cells, here, [], undefined, 'surface', new Set(), undefined, [next])) !== String(next)) continue;
+    const nearbyPlan = allowSand => {
+      for (const next of stances) {
+        const step = [x + Math.sign(next[0] - x) + 0.5, y, z + Math.sign(next[2] - z) + 0.5];
+        const candidate = planEmergencyDugout(volume.cells, next, undefined, { allowSand });
+        if (!candidate || hazards.some(threat => distance(step, threat) < distance(from, threat))
+            || String(dryWaypoint(volume.cells, here, [], undefined, 'surface', new Set(), undefined, [next])) !== String(next)) continue;
+        return { next, candidate };
+      }
+    };
+    // J76ROy: prefer firm ground, then a supported shaft here, then a safe step across the dune.
+    let site = nearbyPlan(false);
+    if (!site && waitThroughNight && volume.cells.some(({ b }) => /^minecraft:(?:red_)?sand$/.test(b))) {
+      plan = planEmergencyDugout(volume.cells, here, undefined, { allowSand: true });
+      if (!plan) site = nearbyPlan(true);
+    }
+    if (site) {
+      const { next, candidate } = site;
       const moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 25 });
       if (!moved?.arrived || !await settleOnDryStep(action, next, setTimeout, true, player.health, dugoutFeet)) return false;
       player = await action('observe');
       if (!player.onGround || player.inWater || String(dugoutFeet(player)) !== String(next)) return false;
       here = next;
       plan = candidate;
-      break;
     }
   }
   // ahncgQ: in open desert, use supported sand only after looking for a firmer site.
-  if (!plan && waitThroughNight) plan = planEmergencyDugout(volume.cells, here, undefined, { allowSand: true });
+  if (!plan && waitThroughNight && !allowNearbySite) plan = planEmergencyDugout(volume.cells, here, undefined, { allowSand: true });
   if (!plan) return false;
   const stock = await action('get_inventory');
   const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)
