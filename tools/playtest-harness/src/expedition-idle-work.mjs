@@ -146,7 +146,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     return range(point, anchor) <= leash && (!companion || range(point, companion.pos) <= 5);
   };
   // ejZm46: when overhanging an edge, return to a dry step beside it instead of aiming for air.
-  const home = area.cells.some(c => c.x === x && c.y === y - 1 && c.z === z) ? origin
+  // DvaKAP: return beside the starting block when the dry route planner cannot stand on it.
+  const home = area.cells.some(c => c.x === x && c.y === y - 1 && c.z === z && hasDrySupport(c.b)) ? origin
     : area.cells.filter(c => Math.abs(c.x - x) + Math.abs(c.z - z) === 1 && hasDrySupport(c.b))
       .map(c => [c.x, c.y + 1, c.z])
       .find(tile => Math.abs(tile[1] - y) <= 1 && inBounds(tile) && direct(area.cells, origin, tile)) ?? origin;

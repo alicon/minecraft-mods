@@ -2122,7 +2122,6 @@ test('SQZpes: keep working at camp while a daylight spider stays beyond three bl
 });
 
 test('ejZm46: return to dry ground beside the table when the player overhangs air', async () => {
-  const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(5794, { position: { x: -40.8044, y: 94, z: -49.7347 }, food: 19 });
   const cells = Array.from({ length: 8 }, (_, i) =>
     ({ x: -41, y: 92, z: -51 - i, b: 'minecraft:grass_block' }));
@@ -2130,11 +2129,30 @@ test('ejZm46: return to dry ground beside the table when the player overhangs ai
     { x: -41, y: 91, z: -50, b: 'minecraft:grass_block' },
     { x: -41, y: 93, z: -58, b: 'minecraft:oak_log' },
     { x: -41, y: 94, z: -58, b: 'minecraft:oak_leaves' });
+  assert.deepEqual(await woodTripHome(player, cells, [-39.5, 92, -49.5]), [-41, 93, -51]);
+});
+
+test('DvaKAP: step off the bed for birch and return beside it', async () => {
+  const player = pose(5344, { position: { x: -94.4155, y: 66.5625, z: -62.9609 } });
+  const cells = [
+    { x: -95, y: 66, z: -63, b: 'minecraft:white_bed' },
+    { x: -94, y: 65, z: -63, b: 'minecraft:grass_block' },
+    { x: -93, y: 65, z: -63, b: 'minecraft:grass_block' },
+    { x: -93, y: 65, z: -62, b: 'minecraft:grass_block' },
+    { x: -93, y: 64, z: -61, b: 'minecraft:dirt' },
+    { x: -93, y: 65, z: -61, b: 'minecraft:birch_log' },
+    { x: -93, y: 67, z: -61, b: 'minecraft:birch_leaves' },
+  ];
+  assert.deepEqual(await woodTripHome(player, cells, [-94.5, 66, -63.5]), [-94, 66, -63]);
+});
+
+async function woodTripHome(player, cells, anchor) {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const route = [];
   let target;
   const action = async (name, args) => {
     switch (name) {
-      case 'get_blocks': return { cells: args.size[0] === 9 ? cells.filter(c => c.z >= -54) : cells };
+      case 'get_blocks': return { cells: args.size[0] === 9 ? cells.filter(c => Math.abs(c.z - args.center[2]) <= 4) : cells };
       case 'get_inventory': return { slots: [] };
       case 'get_entities': return { entities: [] };
       case 'go_to': route.push(args.pos); return { arrived: true };
@@ -2144,12 +2162,12 @@ test('ejZm46: return to dry ground beside the table when the player overhangs ai
       default: assert.fail(name);
     }
   };
-  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-39.5, 92, -49.5],
+  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor,
     leash: 6, due: 12542, tried: new Set() });
   assert.equal(work?.job, 'gather-wood');
   assert.equal(work.logs, 1);
-  assert.deepEqual(route.at(-1), [-41, 93, -51]);
-});
+  return route.at(-1);
+}
 
 test('8eW2j8: walk to a tree and back from a village path just below ground level', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
