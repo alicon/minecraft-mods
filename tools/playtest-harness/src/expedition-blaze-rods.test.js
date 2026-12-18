@@ -794,6 +794,31 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
   }
 });
 
+test('euMmJh: take the open lane instead of walking into a charging mob on the fortress approach', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const dog = { uuid: original, health: 12, distance: 2, pos: [14, 47, -9] };
+  const hoglin = { id: 202, type: 'minecraft:hoglin', hostile: true, distance: 3.3,
+    lineOfSight: true, pos: [18.5, 47, -8] };
+  const ground = Array.from({ length: 16 }, (_, i) => ({ x: 8 + i, y: 46, z: -9, b: 'minecraft:netherrack' }));
+  const walked = new Error('first step');
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [{ positions: [[40, 47, -9]] }] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, threats: [hoglin],
+      position: { x: 15.49, y: 47, z: -8.88 }, gameTime: 500 };
+    if (name === 'get_entities') return { entities: args.type ? [dog] : [hoglin, dog] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] < 15, 'Walk toward Mushroom and away from the hoglin');
+      assert.equal(args.maxTicks, 18);
+      throw walked;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(scoutNetherFortress(action, original, { landing: [15, 47, -9] }), e => e === walked);
+});
+
 test('c7gDPx: check on Mushroom sooner without turning back toward the approaching mob', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const dog = { uuid: original, health: 12, distance: 1.47, pos: [31.4, 40, -12.48] };
