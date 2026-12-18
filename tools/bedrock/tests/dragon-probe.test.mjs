@@ -49,7 +49,10 @@ async function exercise(loss) {
       return dog;
     },
     getEntities({ type }) {
-      if (type === "minecraft:ender_dragon") return [{ location: { x: 0, y: 69, z: 0 } }];
+      if (type === "minecraft:ender_dragon") return [{
+        location: { x: 0, y: 69, z: 0 },
+        getHeadLocation: () => ({ x: loss === "swoop" ? 10.75 : 1, y: 64, z: 0 }),
+      }];
       // Replay the native cloud at the close perch position. The observer at
       // the old staging point gets no breath, just as in the failed trial.
       if (ticks < 10 || owner.location.x >= 10) return [stale];
@@ -107,7 +110,7 @@ async function exercise(loss) {
     return [line.slice(0, space), line.slice(space + 1)];
   }));
   assert.equal(count, 1);
-  return { reports, breath, dog, elapsed: ticks - retreatTick };
+  return { reports, breath, dog, owner, elapsed: ticks - retreatTick };
 }
 
 test("the retreat probe accepts a fresh perched breath cloud without a fireball", async () => {
@@ -157,4 +160,13 @@ test("a late breath hit restarts the full survival window", async () => {
   assert.equal(result.health, 11);
   assert.equal(result.clearTicks, 40);
   assert.equal(result.clearance, 7);
+});
+
+test("the cloud fixture avoids placing Mushroom in a swooping head (#2335)", async () => {
+  const { reports, breath, dog, owner } = await exercise("swoop");
+  const start = JSON.parse(reports.MUSHROOM_NATIVE_DRAGON_DOG_START);
+  assert.equal(start.originalId, dog.id);
+  assert.equal(start.position.x, breath.location.x - 2.25);
+  assert.equal(owner.location.x, breath.location.x + 6.5);
+  assert.equal(start.dragons[0].head.x, 10.75);
 });
