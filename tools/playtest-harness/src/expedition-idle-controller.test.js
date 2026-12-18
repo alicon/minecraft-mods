@@ -2062,16 +2062,50 @@ test('OYWnRC: a blocked step on the way to stone leaves another approach open', 
   assert.notDeepEqual(walks[1], walks[0]);
 });
 
+test('mzHDHK: turn back at the first unsafe stair and remember it on the next supply trip', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const home = [-159, 95, -46];
+  const player = pose(5480, { timeOfDay: 5480, position: { x: -158.5, y: 95, z: -45.5 } });
+  const cells = [95, 95, 94, 94, 93, 93, 92, 91].map((y, index) =>
+    ({ x: -159 - index, y: y - 1, z: -46, b: 'minecraft:grass_block' }));
+  for (const z of [-45, -44]) cells.push({ x: -166, y: 90, z, b: 'minecraft:grass_block' });
+  cells.push({ x: -166, y: 91, z: -43, b: 'minecraft:stone' });
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const tried = new Set(['look', 'sapling', 'no-tree', 'coal']);
+  let here = home;
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 0 };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { ...player, position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
+      threats: [{ type: 'minecraft:zombie', distance: here[0] <= -166 ? 7 : 8, lineOfSight: false }] };
+    assert.equal(name, 'go_to');
+    assert.equal(args.pos[2], -46, 'stay out of the passage beyond the dangerous stair');
+    here = args.pos;
+    walks.push(here);
+    return { arrived: true };
+  };
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-158.5, 95, -45.5], due: 12542, tried });
+  await pulse();
+  assert.ok(walks.some(([x]) => x === -166));
+  assert.deepEqual(walks.at(-1), home);
+  const firstTrip = walks.length;
+  await pulse();
+  assert.equal(walks.length, firstTrip);
+});
+
 test('9QaK4C: remember an unsafe mining spot across errands and use a different approach', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const home = [-159, 95, -46];
   const blocked = [-165, 95, -46];
   const player = pose(10036, { timeOfDay: 10036, position: { x: -158.6, y: 95, z: -45.5 } });
   const cells = [];
-  for (let x = -165; x <= -159; x++) for (const z of [-45, -46]) {
+  for (let x = -165; x <= -159; x++) for (const z of [-44, -45, -46]) {
     cells.push({ x, y: 94, z, b: 'minecraft:grass_block' });
   }
-  cells.push({ x: -166, y: 95, z: -46, b: 'minecraft:coal_ore' }, { x: -166, y: 96, z: -46, b: 'minecraft:stone' });
+  cells.push({ x: -166, y: 95, z: -46, b: 'minecraft:coal_ore' }, { x: -166, y: 96, z: -46, b: 'minecraft:stone' },
+    { x: -166, y: 95, z: -44, b: 'minecraft:stone' });
   const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
   const walks = [];
   let here = home;
@@ -2087,7 +2121,7 @@ test('9QaK4C: remember an unsafe mining spot across errands and use a different 
         here = args.pos;
         return { arrived: true };
       case 'observe': return { ...player, position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
-        threats: [{ type: 'minecraft:zombie', distance: 6.1, lineOfSight: false }] };
+        threats: [{ type: 'minecraft:zombie', distance: String(here) === String(blocked) ? 6.1 : 9, lineOfSight: false }] };
       default: assert.fail(name);
     }
   };
@@ -2096,7 +2130,7 @@ test('9QaK4C: remember an unsafe mining spot across errands and use a different 
   await pulse();
   assert.deepEqual(walks, [blocked, home]);
   await pulse();
-  assert.deepEqual(walks.at(-1), [-165, 95, -45]);
+  assert.deepEqual(walks.at(-1), [-165, 95, -44]);
   assert.ok(!walks.slice(2).some(step => String(step) === String(blocked)));
 });
 

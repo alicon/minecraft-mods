@@ -58,10 +58,12 @@ export function safeIdleWork(pose) {
     && !pose.screen && !pose.inWater && !pose.onFire && !pose.sleeping && pose.health >= 14 && pose.food >= 8
     && pose.timeOfDay >= 0 && pose.timeOfDay % 24_000 < EARLIEST_NATIVE_BEDTIME
     && Number.isFinite(pose.gameTime) && pose.position && coords(pose).every(Number.isFinite)
-    // MwHXbC: 37 seconds standing at the bed over a zombie 8 to 10 blocks away that nobody could see.
-    // Work goes on around a hidden mob until it is close. Every step looks again.
-    // SQZpes: keep working past distant daylight spiders just as we do while scouting.
-    && Array.isArray(pose.threats) && !pose.threats.some(threat => threat.distance <= IDLE_WORK_THREAT_RANGE && !isDistantDaylightSpider(pose, threat)
+    && clearOfThreats(pose);
+}
+
+// MwHXbC, SQZpes: work past distant hidden mobs and daylight spiders until they get close.
+function clearOfThreats(pose) {
+  return Array.isArray(pose?.threats) && !pose.threats.some(threat => threat.distance <= IDLE_WORK_THREAT_RANGE && !isDistantDaylightSpider(pose, threat)
       && (threat.lineOfSight !== false || threat.distance <= 7));
 }
 
@@ -386,6 +388,14 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const legs = walkLegs(view, origin, stance);
     if (legs && !legs.some(leg => tried.has(`blocked:${leg}`))) return legs;
   }
+  // A nearby mob covers the adjacent stairs too. Give the last encounter one step of space.
+  function clearApproach([x, y, z], here) {
+    if (clearOfThreats(here)) return true;
+    for (let i = x - 1; i <= x + 1; i++) for (let j = y - 1; j <= y + 1; j++) {
+      for (let k = z - 1; k <= z + 1; k++) tried.add(`blocked:${i},${j},${k}`);
+    }
+    return false;
+  }
   async function fetchOre(errand) {
     const { tag, ore: wanted, job } = errand;
     const half = (oreBelow + oreAbove) / 2;
@@ -435,8 +445,11 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
         const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });
         // jgL8ko: finish stepping down onto the surveyed floor before calling the route blocked.
-        if (step?.reason?.startsWith('landed at y ') && await settleOnDryStep(action, leg, undefined, false, 14)) continue;
-        if (!step?.arrived) {
+        const arrived = step?.arrived || (step?.reason?.startsWith('landed at y ')
+          && await settleOnDryStep(action, leg, undefined, false, 14));
+        // mzHDHK: turn around at the first dangerous stair, before the paths to different ore split.
+        if (!arrived || (index + 1 < legs.length && !clearApproach(leg, await action('observe')))) {
+          if (arrived) await walkBack(leg, walkLegs(view, leg, home) ?? [origin, ...legs.slice(0, index)].reverse());
           tried.add(`blocked:${leg}`);
           tried.delete(tag);
           return { job, mined: 0 };
@@ -451,14 +464,18 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         if (stone.mined) result = stone;
       }
       // SAdMCH: follow the protected route home before a smaller survey loses sight of camp.
-      let from = standingTile(coords(await action('observe')));
+      const from = standingTile(coords(await action('observe')));
       if (String(from) !== String(stance)) returnLegs.unshift(stance);
-      for (const pos of returnLegs) {
+      await walkBack(from, returnLegs);
+      return result;
+    }
+
+    async function walkBack(from, route) {
+      for (const pos of route) {
         const step = await action('go_to', { pos, stopDistance: adjacentStop, maxTicks: walkTicks(from, pos) });
         if (!step?.arrived) break;
         from = pos;
       }
-      return result;
     }
 
     async function mineFrom(stance, protectedGround, material) {
@@ -478,6 +495,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         // 9QaK4C: a ledge too dangerous to mine is a blocked approach for every supply trip.
         if (!safeIdleWork(here)) {
           if (!swing) {
+            clearApproach(stance, here);
             tried.add(`blocked:${stance}`);
             tried.delete(tag);
           }
@@ -564,14 +582,16 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     let arrived = true;
     for (const leg of legs) {
       arrived = await walk(leg);
+      if (arrived) walked.push(leg);
+      if (arrived && leg !== legs.at(-1)) arrived = clearApproach(leg, await action('observe'));
       if (!arrived) {
         tried.add(`blocked:${leg}`);
         break;
       }
-      walked.push(leg);
     }
     // OL9mIK: finish stepping down before aiming at the trunk from the new footing.
-    if (arrived && safeIdleWork(await observeAfterLanding(action))) {
+    const landed = arrived && await observeAfterLanding(action);
+    if (arrived && clearApproach(walked.at(-1), landed) && safeIdleWork(landed)) {
       const columns = new Map();
       const cuts = targets.map(({ x, y, z }) => [x, y, z]);
       while (cuts.length && removed.size < logLimit) {

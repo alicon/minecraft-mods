@@ -856,3 +856,38 @@ class AppPassScheduleTest(unittest.TestCase):
             commands = [call.args[0] for call in launch.call_args_list]
             self.assertEqual(sum('--sweep' in c for c in commands), 2)
             self.assertEqual(sum('--output' in c for c in commands), 3)
+
+class BedrockFilmTest(unittest.TestCase):
+    def test_public_native_review_cites_only_supplied_frames_and_rechecks_links(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            trial = root / 'switch-evidence' / 'public'
+            trial.mkdir(parents=True)
+            image = trial / 'rejoined.jpg'
+            image.touch()
+            (trial / 'other.jpg').touch()
+            review = dict(evidence_frames=[image.name], player_would='Wait for Mushroom',
+                          rule='Confirm a reunion before leaving', confidence=0.8, **{'class': 'lost-companion'})
+            schema = tl.bedrock_schema([image])
+            self.assertEqual(tl.validate_bedrock(review, trial, schema), review)
+            for frame in ('other.jpg', '../rejoined.jpg', 'missing.jpg'):
+                with self.assertRaises(ValueError):
+                    tl.validate_bedrock(dict(review, evidence_frames=[frame]), trial, schema)
+            image.unlink()
+            image.symlink_to(trial / 'other.jpg')
+            with self.assertRaises(ValueError):
+                tl.validate_bedrock(review, trial, schema)
+            self.assertIsNone(tl.bedrock_schema([]))
+            self.assertNotIn('rejoined.jpg', json.dumps(tl.ANSWER_SCHEMA))
+
+    def test_private_parent_or_text_only_marker_excludes_nested_bedrock_frames(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            trial = root / 'mac-bedrock/evidence' / 'private' / 'frames'
+            trial.mkdir(parents=True)
+            self.assertTrue(tl.public_bedrock_evidence(trial, root))
+            for flag in ('.mushroom-private-benchmark', '.mushroom-text-only'):
+                marker = trial.parent / flag
+                marker.touch()
+                self.assertFalse(tl.public_bedrock_evidence(trial, root))
+                marker.unlink()
