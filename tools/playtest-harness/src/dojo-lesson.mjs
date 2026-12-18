@@ -18,7 +18,7 @@ const closeMenu = action => action('stop', { closeScreen: true });
 const dx = arena => Math.sign(arena.target[0] - arena.start[0]);
 
 export const PRODUCTION_LESSON = {
-  travelTicks: AGILITY.cruiseTicks, gatherRange: 2.5, warningDistance: 7, eatAt: 16,
+  mineTicks: 76, travelTicks: AGILITY.cruiseTicks, gatherRange: 2.5, warningDistance: 7, eatAt: 16,
   ...REACH_LOG_DEFAULTS, climbStyle: 'auto', treeOrder: 'top',
   treePillar: false, attackTicks: 12, strafeTicks: 0, useShield: false,
   creeperWarning: 12, retreatDistance: 10, holeStyle: 'stairs', waitDistance: 5,
@@ -31,6 +31,7 @@ const combatKnobs = {
 };
 const climbKnob = { climbStyle: { type: 'enum', values: ['auto', 'dig', 'pillar', 'reroute'] } };
 export const LESSON_SPACE = {
+  'one-block': { mineTicks: { type: 'int', min: 60, max: 100 } },
   'reach-log': REACH_LOG_SPACE,
   tree: { treeOrder: { type: 'enum', values: ['top', 'bottom'] }, treePillar: { type: 'bool' } },
   eat: { eatAt: { type: 'int', min: 6, max: 19 } },
@@ -38,6 +39,7 @@ export const LESSON_SPACE = {
   ledge: climbKnob,
   hole: { holeStyle: { type: 'enum', values: ['stairs', 'pillar'] } },
   'safe-descent': { descentRoute: { type: 'enum', values: ['stairs', 'alternating'] } },
+  'raid-defense': combatKnobs,
   zombie: combatKnobs,
   skeleton: combatKnobs,
   creeper: {
@@ -265,16 +267,24 @@ async function craftTools(action, arena, memory) {
 
 async function shelter(action, arena, memory) {
   await hold(action, 'minecraft:oak_planks');
+  const night = arena.drill === 'first-night';
   const walls = [[0, 0, 1], [0, 0, -1], [1, 0, 0]];
   if (!memory.finishedWork) {
     await move(action, offset(arena.target, -1, 0, 0), 28, 0.5);
     for (const [x, , z] of walls) {
-      for (const y of [0, 1, 2]) await action('place_block', { pos: offset(arena.target, x, y, z) });
+      for (const y of night ? [0, 1] : [0, 1, 2]) await action('place_block', { pos: offset(arena.target, x, y, z) });
+    }
+    if (night) {
+      await action('move', { jump:true, ticks:4 });
+      await action('place_block', { pos: offset(arena.target, 1, 2, 0) });
     }
     const roof = await action('place_block', { pos: offset(arena.target, 0, 2, 0) });
     memory.finishedWork = roof?.blockAtPos === 'minecraft:oak_planks';
   }
-  await move(action, arena.target, 20, 0.35);
+  const entry = await move(action, arena.target, 20, night ? 0.3 : 0.35);
+  if (night && entry?.arrived && memory.finishedWork) {
+    for (const y of [0, 1]) await action('place_block', { pos: offset(arena.target, -1, y, 0) });
+  }
 }
 
 async function combat(action, arena, player, params, memory) {
@@ -298,8 +308,16 @@ async function combat(action, arena, player, params, memory) {
     }
     return;
   }
-  const threat = player.threats?.[0];
+  const raid = arena.drill === 'raid-defense';
+  const threat = raid
+    ? (await action('get_entities', {type:'minecraft:pillager', radius:32})).entities
+      ?.filter(entity => entity.type === 'minecraft:pillager' && entity.health !== 0)
+      .sort((a, b) => a.distance - b.distance)[0]
+    : player.threats?.[0];
   if (!threat) return sleep(150);
+  if (raid && threat.distance > 2.6) {
+    return action('go_to', { entityId:threat.id, stopDistance:1.6, maxTicks:24 });
+  }
   if (params.strafeTicks > 0 && threat.distance < 10 && Array.isArray(threat.pos)) {
     const [x, y, z] = threat.pos;
     await action('move', { yaw: headingTo(player.position, { x, y, z }),
@@ -339,6 +357,7 @@ async function act(action, arena, state, player, params, memory) {
     case 'pet-terrain':
       return state.dog_distance > params.waitDistance ? sleep(150) : climb(action, arena, player, params);
     case 'swim': case 'row': case 'pet-water': return water(action, arena, state, player, params);
+    case 'one-block': return action('break_block', { pos: arena.target, maxTicks: params.mineTicks });
     case 'clutch':
       if (!memory.tool) {
         await hold(action, 'minecraft:water_bucket');
@@ -366,8 +385,32 @@ async function act(action, arena, state, player, params, memory) {
       await action('interact_block', { pos: arena.work[0] });
       await smeltExpeditionIron(action, arena.required);
       return closeMenu(action);
+    case 'first-night': {
+      if (state.sheltered) return sleep(500);
+      if (memory.index < arena.work.length) {
+        const pos = arena.work[memory.index];
+        const cut = await action('break_block', {pos, maxTicks:90});
+        if (cut?.broken) {
+          if (memory.index === 1) await move(action, arena.work[0], 20, 0.4);
+          memory.index++;
+        }
+        return;
+      }
+      if (!memory.planks) {
+        const stock = await action('get_inventory');
+        const planks = stock.slots.filter(slot => slot.id === 'minecraft:oak_planks')
+          .reduce((total, slot) => total + slot.count, 0);
+        if (planks >= 12) memory.planks = true;
+        else {
+          await craft(action, 'oak_planks', 4);
+          await closeMenu(action);
+        }
+        return;
+      }
+      return shelter(action, arena, memory);
+    }
     case 'shelter': return shelter(action, arena, memory);
-    case 'zombie': case 'skeleton': case 'creeper': case 'night-group': case 'shield': case 'retreat':
+    case 'raid-defense': case 'zombie': case 'skeleton': case 'creeper': case 'night-group': case 'shield': case 'retreat':
       return combat(action, arena, player, params, memory);
     case 'pet-fire': case 'regroup': return move(action, arena.target, 26, 0.6);
     default: throw new Error(`Unknown lesson ${arena.drill}`);
@@ -380,7 +423,8 @@ export async function lessonTry(action, arena, params, { readState, say }) {
   let state = await readState();
   let displayed = '';
   try {
-    while (!state.completed && !state.dead && state.ticks < arena.max_ticks) {
+    while (!state.completed && !state.dead && !state.fell &&
+        !(arena.drill === 'raid-defense' && state.enemies === 0) && !(arena.drill === 'clutch' && state.landed) && state.ticks < arena.max_ticks) {
       const display = `${arena.drill.replaceAll('-', ' ')} · level ${arena.level} · ${state.progress}/${state.required} · ${Math.floor(state.ticks / 20)}s`;
       if (display !== displayed) {
         await say(display);
@@ -396,12 +440,24 @@ export async function lessonTry(action, arena, params, { readState, say }) {
       }
       if (state.dead || state.completed) break;
       if (player?.dead) {
-        state = await readState();
+        state = { ...await readState(), dead: true, completed: false, health: 0 };
         break;
       }
       if (!player?.position) throw new Error('The lesson lost the live player pose');
       await act(action, arena, state, player, params, memory);
       state = await readState();
+    }
+    if (arena.drill === 'raid-defense') {
+      const score = state.dead || state.enemies ? 0 : 25 * state.villagers + 1.25 * state.health;
+      return { ...state, origin: arena.origin, score };
+    }
+    if (arena.drill === 'one-block') {
+      const score = state.dead || state.fell ? 0 : Math.round(1000 * state.progress / state.required) / 10;
+      return { ...state, origin: arena.origin, score };
+    }
+    if (arena.drill === 'clutch') {
+      const score = state.landed && !state.dead ? 50 + 2.5 * Math.min(20, state.health) : 0;
+      return { ...state, origin: arena.origin, drop: arena.drop, score };
     }
     const score = arena.drill === 'reach-log'
       ? (state.completed ? Math.round((100 - 40 * Math.min(1, state.ticks / arena.max_ticks)) * 10) / 10 : 0)

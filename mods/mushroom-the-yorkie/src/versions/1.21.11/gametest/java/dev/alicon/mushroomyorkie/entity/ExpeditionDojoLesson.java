@@ -42,6 +42,10 @@ final class ExpeditionDojoLesson {
 	private MushroomYorkieEntity dog;
 	private final ExpeditionDojoLessonProgress progress;
 	private int required = 1;
+	private final List<Block> sequence = new ArrayList<>();
+	private int nextBlock;
+	private long dusk = -1;
+	private long regenerated = -1;
 	private String variant;
 	private BlockPos bypass;
 
@@ -55,7 +59,7 @@ final class ExpeditionDojoLesson {
 		this.owner = owner;
 		this.drill = drill;
 		this.level = level;
-		this.origin = new BlockPos(center.getX() + random.nextInt(-9, 10), 283 + random.nextInt(7),
+		this.origin = new BlockPos(center.getX() + random.nextInt(-9, 10), (drill.equals("clutch") ? 246 : 283) + random.nextInt(7),
 				center.getZ() + random.nextInt(-9, 10));
 		this.side = random.nextBoolean() ? 1 : -1;
 		this.start = at(0, 0, 0);
@@ -81,6 +85,16 @@ final class ExpeditionDojoLesson {
 			case "tunnel", "strip-branch", "lava-dig", "vein" -> buildMine(random);
 			case "swim", "row", "pet-water" -> buildPool(random);
 			case "clutch" -> buildDrop();
+			case "one-block" -> {
+				for (var pos : List.copyOf(before.keySet())) world.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+				target = origin.below();
+				sequence.addAll(List.of(Blocks.DIRT, Blocks.OAK_LOG, Blocks.OAK_PLANKS,
+						Blocks.MOSS_BLOCK, Blocks.PUMPKIN, Blocks.WHITE_WOOL));
+				java.util.Collections.shuffle(sequence, random);
+				required = Math.min(sequence.size(), level + 1);
+				world.setBlockAndUpdate(target, sequence.getFirst().defaultBlockState());
+				nextBlock = 1;
+			}
 			case "tree", "nearest-tree" -> buildTrees(random);
 			case "stone-tools" -> {
 				kit(Items.OAK_LOG, 4);
@@ -111,6 +125,12 @@ final class ExpeditionDojoLesson {
 				for (int x = 3; x <= 3 + level; x++) work.add(at(x, 0, 0));
 			}
 			case "eat" -> kit(Items.COOKED_BEEF, 4);
+			case "raid-defense" -> buildVillage();
+			case "first-night" -> {
+				world.setDayTime(12_000);
+				target = at(4, 0, 0);
+				for (int y = 0; y < 4; y++) work.add(put(1, y, 0, Blocks.OAK_LOG));
+			}
 			case "shelter" -> {
 				kit(Items.OAK_PLANKS, 20);
 				target = at(4, 0, 0);
@@ -290,7 +310,11 @@ final class ExpeditionDojoLesson {
 	}
 
 	private void buildDrop() {
-		int drop = 8 + 3 * level;
+		int drop = 10 + 10 * level;
+		// Keep the entire drop inside build height and clear any high mountain in the flight path.
+		for (int x = -2; x <= 9; x++) for (int z = -2; z <= 2; z++) {
+			for (int y = 0; y <= drop + 2; y++) put(x, y, z, Blocks.AIR);
+		}
 		start = at(0, drop, 0);
 		floor(-2, 1, -1, 1, drop - 1, Blocks.STONE);
 		target = at(4, 0, 0);
@@ -310,6 +334,36 @@ final class ExpeditionDojoLesson {
 			kit(Items.STONE_AXE, 1);
 			kit(Items.DIRT, 8);
 			required = height;
+		}
+	}
+
+	private void buildVillage() {
+		kit(Items.STONE_SWORD, 1);
+		owner.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+		target = at(10, 0, 0);
+		// Two roofed huts face the plaza. Rails keep fleeing villagers on the floating arena.
+		for (int x = -8; x <= 17; x++) for (int z : new int[]{-6, 6}) put(x, 0, z, Blocks.OAK_FENCE);
+		for (int z = -5; z <= 5; z++) for (int x : new int[]{-8, 17}) put(x, 0, z, Blocks.OAK_FENCE);
+		for (int lane : new int[]{-3, 3}) {
+			for (int y = 0; y < 3; y++) {
+				for (int x = -6; x <= -2; x++) {
+					put(x, y, lane - 2, Blocks.OAK_PLANKS);
+					put(x, y, lane + 2, Blocks.OAK_PLANKS);
+				}
+				for (int z = lane - 1; z <= lane + 1; z++) {
+					put(-6, y, z, Blocks.COBBLESTONE);
+					if (z != lane || y == 2) put(-2, y, z, Blocks.OAK_PLANKS);
+				}
+			}
+			floor(-6, -2, lane - 2, lane + 2, 3, Blocks.OAK_PLANKS);
+			put(-5, 0, lane, Blocks.COMPOSTER);
+		}
+		put(-4, 0, 0, Blocks.BELL);
+		for (int z : new int[]{-3, 0, 3}) spawn(EntityType.VILLAGER, at(-1, 0, z));
+		for (int i = 0; i < level; i++) {
+			var raider = spawn(EntityType.PILLAGER, at(10, 0, 2 * i - level + 1));
+			raider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
+			raider.setTarget(owner);
 		}
 	}
 
@@ -345,6 +399,7 @@ final class ExpeditionDojoLesson {
 
 	void start() {
 		progress.start();
+		if (drill.equals("first-night")) dusk = world.getGameTime();
 	}
 
 	JsonObject layout(int attempt, int key) {
@@ -358,14 +413,16 @@ final class ExpeditionDojoLesson {
 		row.addProperty("origin", "assisted");
 		row.addProperty("required", required);
 		row.addProperty("max_ticks", switch (drill) {
+			case "first-night" -> 1_350;
 			case "smelt" -> 1_250;
 			case "safe-descent" -> 2_000;
 			case "reach-log", "ledge", "hole", "creeper" -> 260;
 			case "zombie", "skeleton", "tree", "pet-terrain" -> 360;
-			case "shelter", "night-group", "strip-branch" -> 1_000;
+			case "raid-defense", "shelter", "night-group", "strip-branch" -> 1_000;
 			default -> 650;
 		});
 		row.add("start", coords(start));
+		if (drill.equals("clutch")) row.addProperty("drop", start.getY() - origin.getY());
 		if (variant != null) row.addProperty("variant", variant);
 		if (bypass != null) row.add("bypass", coords(bypass));
 		if (!drill.equals("nearest-tree")) {
@@ -381,6 +438,27 @@ final class ExpeditionDojoLesson {
 	}
 
 	JsonObject observe() {
+		if (dusk >= 0) {
+			long elapsed = world.getGameTime() - dusk;
+			world.setDayTime(12_000 + 10 * elapsed);
+			if (elapsed >= 500 && actors.isEmpty()) {
+				for (int i = 0; i < level; i++) spawn(EntityType.ZOMBIE, at(-6, 0, i - 2)).setTarget(owner);
+			}
+		}
+		if (!sequence.isEmpty() && world.getBlockState(target).isAir()) {
+			world.setBlockAndUpdate(target, sequence.get(nextBlock++ % required).defaultBlockState());
+			regenerated = world.getGameTime();
+			for (var drop : world.getEntitiesOfClass(ItemEntity.class, new AABB(target))) {
+				drop.setPos(drop.getX(), origin.getY() + 0.1, drop.getZ());
+			}
+		}
+		// The client predicts air during the break. Resolve a shallow overlap with the
+		// replacement block for a few ticks, never a player who left its footprint.
+		if (regenerated >= 0 && world.getGameTime() - regenerated <= 4 && owner.getY() < origin.getY()
+				&& owner.getY() > origin.getY() - 0.5 && owner.blockPosition().equals(target)) {
+			owner.teleportTo(owner.getX(), origin.getY(), owner.getZ());
+			owner.setDeltaMovement(Vec3.ZERO);
+		}
 		return progress.observe();
 	}
 
