@@ -1291,3 +1291,37 @@ test('Nn6oq4: block a visible attacker in reach when the blade points at the flo
     assert.deepEqual(decisions, [clear ? ['attack_entity', sword.slot, piglin.id] : ['use_item', shield.slot, 12]]);
   }
 });
+
+test('v2RZRa: block the reply to an obstructed shot instead of leaving cover for an unhurt dog', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const attacker = { ...spider, id: 145, type: 'minecraft:skeleton', distance: 5.71,
+    pos: [34.26, 40.76, -8.43], health: 10, recentlyHurt: true };
+  const bow = { slot: 5, id: 'minecraft:bow', count: 1 };
+  const shield = { slot: 2, id: 'minecraft:shield', count: 1, damage: 0, maxDamage: 336 };
+  const owner = { ...player, onGround: true, health: 14, mainHand: bow, position: { x: 29.5, y: 40, z: -11.5 },
+    threats: [{ ...attacker, lineOfSight: true }] };
+  for (const injured of [false, true]) {
+    const companion = { ...dog, pos: [32.55, 39.88, -10.24], distance: 3.3,
+      health: injured ? 8 : 12, recentlyHurt: injured };
+    let selectedSlot = bow.slot;
+    const decisions = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [companion, attacker] };
+        case 'get_inventory': return { selectedSlot, slots: [bow, shield, { slot: 6, id: 'minecraft:arrow', count: 12 }] };
+        case 'select_slot': selectedSlot = args.slot; return { mainHand: selectedSlot === bow.slot ? bow : shield };
+        case 'look': case 'stop': return {};
+        case 'can_reach': return { ok: true, status: 'ok', aim: { yaw: -55, pitch: 3 } };
+        case 'use_item':
+          if (selectedSlot === bow.slot) return { status: 'blocked', blockedAt: [31, 40, -10] };
+          assert.equal(selectedSlot, shield.slot);
+          decisions.push('guard');
+          return { completed: true };
+        case 'go_to': decisions.push('approach'); return { arrived: false };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, companion.uuid), true);
+    assert.deepEqual(decisions, [injured ? 'approach' : 'guard']);
+  }
+});

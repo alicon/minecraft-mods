@@ -114,9 +114,11 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
       const inventory = await action('get_inventory');
       const ready = inventory?.slots.some(stack => stack.id === 'minecraft:bow' && stack.slot < 9)
         && inventory.slots.some(stack => stack.id === 'minecraft:arrow' && stack.count > 0);
-      if (ready && (await fireAtTarget(action, { entityId: attacker.id }, 'minecraft:bow', { allowStep: false }))?.completed) {
-        return true;
-      }
+      const shot = ready && await fireAtTarget(action, { entityId: attacker.id }, 'minecraft:bow', { allowStep: false });
+      if (shot?.completed) return true;
+      // v2RZRa: when the shot hits cover and Mushroom is fine, block the reply from here.
+      if (shot?.status === 'blocked' && ARCHER.test(attacker.type) && dog.health === DOG_FULL_HEALTH
+          && !dog.recentlyHurt && await faceWithShield(action, attacker.id, 20)) return true;
     }
     const clearSwing = await approach(action, attacker, dog.pos);
     // Finish the defense on this interrupt when the walk reaches melee range.
@@ -146,10 +148,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   if (!target && (blocked || attacker.distance > MELEE_APPROACH_DISTANCE)) {
     const rush = aimed?.threats?.find(t => t.lineOfSight && threats.some(entity => entity.id === t.id)
       && t.distance <= (t.id === attacker.id ? MELEE_APPROACH_DISTANCE : MELEE_DEFENSE_DISTANCE));
-    if (rush && await selectShieldUseSlot(action) && await action('look', { entityId: rush.id, fastAim: true })) {
-      await action('use_item', { ticks: 12 });
-      return true;
-    }
+    if (rush && await faceWithShield(action, rush.id, 12)) return true;
     if (blocked) {
       await approachOnDryFooting(action, dog.pos);
       return true;
@@ -221,6 +220,12 @@ async function quarryRockBlocksApproach(action, player, dog, creeper) {
       frontier.push({ pos: next, steps: steps + 1 });
     }
   }
+  return true;
+}
+
+async function faceWithShield(action, entityId, ticks) {
+  if (!await selectShieldUseSlot(action) || !await action('look', { entityId, fastAim: true })) return false;
+  await action('use_item', { ticks });
   return true;
 }
 
