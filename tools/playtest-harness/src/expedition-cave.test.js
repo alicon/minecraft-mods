@@ -512,6 +512,30 @@ test('5fylEL: reopen only the temporary plug on the step after the water drains'
   assert.deepEqual(calls, [['plug', source], ['clear', source]]);
 });
 
+test('scl9ob: wait for residual flow on the stair after plugging the only spring', async () => {
+  const { drainSpring } = await import('./expedition-cave.mjs');
+  const source = [6, -13, 23];
+  const stone = { id: 'minecraft:cobblestone', count: 2, slot: 4 };
+  let surveys = 0;
+  const action = async name => {
+    switch (name) {
+      case 'scan_blocks': return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
+      case 'get_inventory': return { slots: [stone] };
+      case 'select_slot': return { mainHand: stone };
+      case 'place_block': return { blockAtPos: stone.id };
+      case 'get_blocks':
+        return { cells: [
+          { x: 6, y: -15, z: 24, b: 'minecraft:deepslate' },
+          { x: 6, y: -14, z: 24, b: ++surveys === 1 ? 'minecraft:water' : 'minecraft:air' },
+          { x: 7, y: -14, z: 24, b: 'minecraft:water' },
+        ] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await drainSpring(action, source, [5, -13, 24]), true);
+  assert.equal(surveys, 2);
+});
+
 test('ggbCZF: plug only a confirmed source with available stone from dry footing', async () => {
   const { drainSpring } = await import('./expedition-cave.mjs');
   const source = [5, -13, 32];
@@ -526,6 +550,7 @@ test('ggbCZF: plug only a confirmed source with available stone from dry footing
             positions: test === 'multiple' ? [source, [4, -13, 32]] : [test === 'flow' ? [4, -13, 32] : source] }] };
         case 'get_inventory': return { slots: test === 'no stone' ? [] : [stone] };
         case 'select_slot': return { mainHand: stone };
+        case 'get_blocks': return { cells: [] };
         case 'place_block':
           placed.push(args.pos);
           return { blockAtPos: test === 'blocked' ? 'minecraft:water' : stone.id };
