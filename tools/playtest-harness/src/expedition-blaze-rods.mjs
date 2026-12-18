@@ -383,7 +383,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     }
     // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
     // qa9luZ: a melee threat nine blocks away reached us during one 24-tick draw.
-    const canShoot = threats.every(t => t.distance > 3 && (!t.lineOfSight || rangedThreat(t) || t.distance > 9))
+    const closing = threats.find(t => t.lineOfSight && !rangedThreat(t) && t.distance <= 9);
+    const canShoot = !closing && threats.every(t => t.distance > 3)
       && hasItem(stock, BOW) && hasItem(stock, ARROW);
     const shooters = visible.filter(rangedThreat);
     if (canShoot && !shooters.length) {
@@ -408,8 +409,10 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // aEi3Zt: shield one direction, put solid cover between us and the other shooter.
     const other = shooter && shooters.find(t => t.id !== shooter.id);
     // CDEkGJ: we also need cover from a lone archer to put the shield down and eat.
-    const needMeal = meal && player.health < 16 && player.food < 18 && threats.every(t => t.distance > 6);
-    const screen = (canShoot && other) || (needMeal && shooters.find(t => ARCHER.test(t.type)));
+    const needMeal = meal && player.health < 16 && player.food < 18;
+    // 8eXQ6T: if a closer threat prevents the draw, put the wall on that side first.
+    const screen = (canShoot && other) || (shooters.length && threats.every(t => t.distance > 6)
+      && (closing || (needMeal && shooters.find(t => ARCHER.test(t.type)))));
     if (canScreen && screen) {
       const nearby = await action('get_entities', { type: screen.type, radius: 24 });
       const flank = nearby?.entities.find(entity => entity.id === screen.id);
