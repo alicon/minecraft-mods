@@ -25,9 +25,10 @@ export function cageApproach(cells, crystal, player) {
     const bars = [-1, 0, 1].flatMap(height => [0, -1, 1]
       .map(offset => [x + dx * 2 + dz * offset, y + height, z + dz * 2 + dx * offset]));
     if (!bars.some(pos => block(...pos) === BARS)) continue;
-    for (const offset of [4, 5, 6]) {
-      const baseX = x + dx * offset;
-      const baseZ = z + dz * offset;
+    // ZFlySz: step to either side of a blocked climb while the whole window is in reach.
+    for (const [offset, side] of [[4, 0], [4, -1], [4, 1], [5, 0], [5, -1], [5, 1], [6, 0]]) {
+      const baseX = x + dx * offset + dz * side;
+      const baseZ = z + dz * offset + dx * side;
       for (let baseY = here[1] + 4; baseY >= here[1] - 5; baseY--) {
         const top = y - 1;
         if (top <= baseY || top - baseY > 46 || !hasDrySupport(block(baseX, baseY - 1, baseZ))
