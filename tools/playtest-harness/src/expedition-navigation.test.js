@@ -26548,3 +26548,27 @@ test('J76ROy: step to supported sand at dusk if the shaft underfoot has an open 
     waitThroughNight: true, allowNearbySite: true,
   }), error => error === moved);
 });
+
+test('jmTr40: after the dawn wait use a clear sand stair away from the husk rider', async () => {
+  const { saferDawnExit } = await import('./expedition-home.mjs');
+  const terrain = [];
+  for (let x = -69; x <= -59; x++) for (let z = 362; z <= 372; z++) {
+    for (let y = 72; y < 76; y++) {
+      if (x === -64 && z === 367 && y > 72) continue;
+      terrain.push(cell(x, y, z, y <= 72 ? 'sandstone' : 'sand'));
+    }
+  }
+  terrain.push(cell(-64, 75, 367, 'oak_planks'));
+  const plan = { floor: [-64, 73, 367], cap: [-64, 75, 367],
+    exit: [{ landing: [-61, 76, 367], clear: [] }] };
+  const rider = { hostile: true, type: 'minecraft:husk', pos: [-44.85, 77.3, 363.85] };
+  const choose = (entities, unloadedChunks = 0) => saferDawnExit(async name => {
+    assert.equal(name, 'get_blocks');
+    return { cells: terrain, stats: { unloadedChunks } };
+  }, plan, entities);
+  assert.ok((await choose([rider])).exit.at(-1).landing[0] <= -64);
+  assert.equal(await choose([rider], 1), plan);
+  assert.equal(await choose([{ ...rider, pos: undefined }]), plan);
+  assert.equal(await choose([{ ...rider, pos: [-80, 76, 368] }]), plan);
+  assert.equal(await choose([rider, { hostile: true, pos: [-64, 76, 367] }]), plan);
+});

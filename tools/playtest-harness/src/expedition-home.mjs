@@ -8133,6 +8133,27 @@ export async function sunproofHostilesNear(action, radius = 24) {
     && entity.distance <= radius);
 }
 
+// jmTr40: a mounted husk can cross the last 20 blocks while the player opens the stairs.
+export async function saferDawnExit(action, plan, entities) {
+  const hazards = entities.filter(e => e.hostile).map(e => e.pos);
+  if (plan.passage || !hazards.length || hazards.some(pos => !Array.isArray(pos)
+      || pos.length !== 3 || !pos.every(Number.isFinite))) return plan;
+  const [x, y, z] = plan.floor;
+  const distance = ([px, , pz], pos) => Math.hypot(px + 0.5 - pos[0], pz + 0.5 - pos[2]);
+  const closing = hazards.filter(pos => distance(plan.exit.at(-1).landing, pos) < distance(plan.floor, pos) - 1);
+  if (!closing.length) return plan;
+  const center = [x, y + 3, z];
+  const area = await action('get_blocks', { center, size: [11, 11, 11], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks) return plan;
+  const hard = new Set(area.cells.filter(c => requiresPickaxe(c.b)).map(c => String([c.x, c.y, c.z])));
+  // Only change direction for a hand-diggable stair with the original clearance on every landing.
+  return planEmergencyDugout(area.cells, center, exit =>
+    exit.every(({ landing, clear }) => hazards.every(pos => distance(landing, pos) > 7)
+      && clear.every(block => !hard.has(String(block))))
+    && closing.every(pos => distance(exit.at(-1).landing, pos) >= distance(plan.floor, pos) - 1),
+  { allowSand: true, sealed: true }) ?? plan;
+}
+
 async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
   let coveredHealth;
   let healingChecks = 0;
@@ -8199,7 +8220,14 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     // mobs, so look a little farther before opening the roof. The wait is bounded and never fails the run.
     if (daylight && !nearby.length) {
       farWaitUntil ??= hidden.gameTime + clearanceTicks;
-      const far = hidden.gameTime < farWaitUntil ? await sunproofHostilesNear(action) : [];
+      if (!Number.isFinite(hidden.gameTime)) return { health: coveredHealth, plan };
+      if (hidden.gameTime >= farWaitUntil) {
+        const view = await action('get_entities', { radius: 24, max: 96 });
+        const next = await saferDawnExit(action, plan, view?.entities ?? []);
+        if (next !== plan) await report?.('Taking a different stair away from the mobs at dawn.');
+        return { health: coveredHealth, plan: next };
+      }
+      const far = await sunproofHostilesNear(action);
       if (!far.length) return { health: coveredHealth, plan };
       await report?.(`Waiting for a ${far[0].type.replace('minecraft:', '')} to move off before leaving the dugout.`);
       await wait(2_500);
