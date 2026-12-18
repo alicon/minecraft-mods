@@ -19665,6 +19665,27 @@ test('a scout overhanging a village path crouches back and settles on its shallo
   assert.equal(observations, 2);
 });
 
+test('sLXLu5: sneak back onto the corner already underfoot, never across an open gap', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 2.244254495293654, y: 78, z: -3.195870558667382 } };
+  const leaf = cell(1, 77, -3, 'jungle_leaves');
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'move') return moves.push(args);
+    assert.equal(name, 'observe');
+    return { ...player, position: { x: 1.5, y: 78, z: -2.5 } };
+  };
+  const step = (pose, cells) => stepOut(action, pose, [], undefined, 'surface',
+    new Set(), undefined, undefined, 90, { volume: { cells } });
+  assert.equal(await step(player, [leaf]), true);
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0].forward && moves[0].sneak && Math.abs(moves[0].yaw - 47) < 1);
+  await step({ ...player, position: { ...player.position, x: 2.31 } }, [leaf]);
+  await step(player, [leaf, cell(1, 78, -2, 'fire')]);
+  assert.equal(moves.length, 1);
+});
+
 test('RCHW1T: center on the supporting leaf before seeking solid ground', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 17,
