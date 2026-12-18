@@ -185,7 +185,12 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
     const reason = result?.reason ?? '';
     // SpUjt9: from a path just below floor level the walker reports the sill instead of the door.
     const frame = reason.includes(` at ${x},${y - 1},${z} (feet)`)
-      || reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`);
+      || reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`)
+      // BhK4Rr: the post beside the opening catches a diagonal approach and hides the door from Use.
+      || [-1, 1].some(side => {
+        const [px, pz] = pos[0] === x ? [x + side, z] : [x, z + side];
+        return reason.includes(` at ${px},${y},${pz} (`) || reason.includes(` at ${px},${y + 1},${pz} (`);
+      });
     blockedByThisDoor = frame || reason.includes(`_door at ${x},${y},${z} (`)
       || reason.includes(`_door at ${x},${y + 1},${z} (`);
     const couldBeDoorway = frame || reason.includes('_door at') || reason.startsWith('timed out');
