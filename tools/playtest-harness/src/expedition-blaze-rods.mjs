@@ -264,6 +264,10 @@ export async function observedFortress(action, here) {
     .sort((a, b) => distance(a, here) - distance(b, here))[0];
 }
 
+function rangedThreat(threat) {
+  return ARCHER.test(threat.type) || threat.type === BLAZE || threat.type === GHAST;
+}
+
 export async function scoutNetherFortress(action, uuid, exit, readFortressScent = async () => false) {
   const first = await observedFortress(action, exit.landing);
   if (first && distance(first, exit.landing) < 21) {
@@ -301,14 +305,24 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // A recent action bar gives us permission to watch his lead, never a hidden destination.
     const scentLead = dog?.distance >= 3 && dog.distance <= 14
       && Math.abs(dog.pos[1] - here[1]) <= 3 && dog.health > 9 && !dog.sitting && await readFortressScent();
+    const threats = player.threats ?? [];
+    const visible = threats.filter(t => t.lineOfSight && Number.isInteger(t.id));
     if (!dog || dog.distance > 6 && !scentLead) {
       if (++regroupChecks >= 18) {
         throw await companionPrerequisiteError(uuid, 'The original Mushroom could not regroup on the fortress approach',
           ['M1-exists', 'M3-follow', 'M5-stuck']);
       }
-      if (lastDogPosition && regroupChecks % 6 === 0) await returnToShelter(action, lastDogPosition, 3);
+      if (lastDogPosition && regroupChecks % 6 === 0) {
+        await returnToShelter(action, lastDogPosition, 3);
+        continue;
+      }
       action.reportStationary?.('companion', player.gameTime);
-      await setTimeout(300);
+      // fc9c3X: face the nearest incoming hit while waiting for Mushroom to catch up.
+      const [danger] = visible.filter(t => t.distance <= 5 || rangedThreat(t)).sort((a, b) => a.distance - b.distance);
+      if (danger && await selectShieldUseSlot(action)
+          && await action('look', { entityId: danger.id, fastAim: true })) {
+        await action('use_item', { ticks: 12 });
+      } else await setTimeout(300);
       continue;
     }
     regroupChecks = 0;
@@ -328,10 +342,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // Hqz7OZ: keep defending until it is safe to put the shield away for a meal.
     if (meal && player.health < 16 && canPauseForHealingMeal(player) && await eatExpeditionMeal(action, player, meal)) continue;
     // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
-    const threats = player.threats ?? [];
     const canShoot = threats.every(t => t.distance > 3) && hasItem(stock, BOW) && hasItem(stock, ARROW);
-    let [shooter, other] = threats.filter(t => t.lineOfSight && Number.isInteger(t.id)
-      && (ARCHER.test(t.type) || t.type === BLAZE || t.type === GHAST));
+    let [shooter, other] = visible.filter(rangedThreat);
     if (canShoot && !shooter) {
       // 7BPtry: ghasts fire from beyond the nearby threat list. Check the arrow path from here.
       const sky = await action('get_entities', { type: GHAST, radius: GHAST_RANGE });

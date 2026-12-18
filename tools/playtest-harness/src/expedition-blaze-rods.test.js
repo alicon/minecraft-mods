@@ -138,6 +138,38 @@ test('fortress scouting reports a deliberate wait for the original companion', a
   assert.deepEqual(waits, [['companion', 618]]);
 });
 
+test('fc9c3X: face the nearest visible danger with a shield while Mushroom regroups', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const archer = { id: 140, type: 'minecraft:skeleton', distance: 12.6, lineOfSight: true };
+  const piglin = { id: 184, type: 'minecraft:piglin', distance: 4.3, lineOfSight: true };
+  for (const [near, expected] of [[piglin, 184], [{ ...piglin, lineOfSight: false }, 140]]) {
+    const resumed = new Error('rechecking Mushroom');
+    const guards = [];
+    let observed = false;
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') {
+        if (observed) throw resumed;
+        observed = true;
+        return { inWorld: true, onGround: true, health: 16, position: { x: 21.3, y: 46, z: -5.4 },
+          gameTime: 465, threats: [archer, near] };
+      }
+      if (name === 'get_entities') return { entities: [
+        { uuid: original, health: 6.4, distance: 9.3, pos: [13.4, 49, -1.4] },
+      ] };
+      if (name === 'get_inventory') return { selectedSlot: 3,
+        slots: [{ id: 'minecraft:shield', slot: 2, count: 1, damage: 0, maxDamage: 336 }] };
+      if (name === 'select_slot') guards.push(args.slot);
+      else if (name === 'look') guards.push(args.entityId);
+      else if (name === 'use_item') guards.push(args.ticks);
+      else assert.fail(name);
+      return true;
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: [21, 46, -6] }), error => error === resumed);
+    assert.deepEqual(guards, [2, expected, 12]);
+  }
+});
+
 for (const followsScent of [false, true]) test(followsScent
   ? 'the original dog is recalled from a scent before the Nether camp is marked'
   : 'a stay click that slides toward the portal is corrected at the marked camp', async () => {
