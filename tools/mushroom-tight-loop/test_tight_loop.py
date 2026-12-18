@@ -156,6 +156,38 @@ class ReviewThreadTest(unittest.TestCase):
 
 
 class ReviewTest(unittest.TestCase):
+    def test_failure_note_uses_earliest_cited_frame_and_preserves_native_tags(self):
+        with tempfile.TemporaryDirectory() as root:
+            trial = Path(root) / 'expedition-survival.abcdef'
+            frames = trial / 'progress-screenshots'
+            frames.mkdir(parents=True)
+            for i in (0, 4, 8):
+                shot = frames / f'95-deep-{i:04}.png'
+                shot.touch()
+                os.utime(shot, (100 + i, 100 + i))
+            job = dict(why='failed', trial=str(trial))
+            review = dict(evidence_frames=['95-deep-0008.png', '95-deep-0004.png'], confidence=0.85,
+                          rule='Seek cover', player_would='Turn', **{'class': 'wrong-target'})
+            path = trial / 'postmortem.json'
+            native = dict(run=trial.name, verified_tags={'death:lava': {'line': 322}})
+            tl.save(path, native)
+            with patch.object(tl, 'trial_allowed', return_value=True):
+                tl.attach_failure_note(job, review, 'two\nlines')
+                self.assertEqual(json.loads(path.read_text()), native)
+                tl.attach_failure_note(job, review, 'The player turned into lava.')
+                record = json.loads(path.read_text())
+                self.assertEqual(record['verified_tags'], native['verified_tags'])
+                self.assertEqual(record['film_review']['first_frame'], '95-deep-0004.png')
+                self.assertEqual(record['film_review']['seconds_from_first_frame'], 4)
+                self.assertEqual(record['film_review']['tag'], 'wrong-target')
+                tl.save(path, native)
+                (frames / '95-deep-0004.png').unlink()
+                tl.attach_failure_note(job, review, 'Stale citation')
+                self.assertEqual(json.loads(path.read_text()), native)
+            with patch.object(tl, 'trial_allowed', return_value=False):
+                tl.attach_failure_note(job, review, 'Private')
+                self.assertEqual(json.loads(path.read_text()), native)
+
     def test_fix_capable_worker_requests_paired_frames_without_an_optional_review(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

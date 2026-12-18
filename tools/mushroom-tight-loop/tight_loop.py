@@ -534,6 +534,37 @@ def save(path, value):
     os.replace(tmp.name, path)
 
 
+def attach_failure_note(job, review, cause):
+    """Attach model evidence separately from server facts, without retrying paid work."""
+    if (job.get('why') != 'failed' or job.get('scope') == 'bedrock' or job.get('measurement')
+            or not isinstance(cause, str) or not cause.strip() or len(cause) > 500 or len(cause.splitlines()) != 1):
+        return
+    trial = Path(job['trial'])
+    path = trial / 'postmortem.json'
+    try:
+        if not trial_allowed(job) or path.is_symlink() or not path.is_file():
+            return
+        validate(review, trial)
+        before = path.stat()
+        record = json.loads(path.read_bytes())
+        if not isinstance(record, dict) or record.get('run') != trial.name:
+            return
+        first = min(review['evidence_frames'], key=lambda name: int(name[8:-4]))
+        note = dict(cause=cause.strip(), tag=review['class'], first_frame=first, confidence=review['confidence'])
+        folder = trial / 'progress-screenshots'
+        start = folder / '95-deep-0000.png'
+        if start.is_file() and not start.is_symlink():
+            elapsed = (folder / first).stat().st_mtime - start.stat().st_mtime
+            if first == start.name or 0 < elapsed < 86400:
+                note['seconds_from_first_frame'] = round(elapsed, 1)
+        if before == path.stat() and trial_allowed(job):
+            record['film_review'] = note
+            save(path, record)
+    except (OSError, ValueError, TypeError, KeyError):
+        # An expired frame or an incomplete archive cannot substantiate a note.
+        return
+
+
 def claim_id(trial):
     return hashlib.sha256(str(trial).encode()).hexdigest()[:24]
 
@@ -1374,6 +1405,14 @@ def worker(job, folder, lock_fd):
             for frame in reference_frames:
                 args.extend(['-i', str(frame)])
                 attached_images.append(frame)
+        if not target and job.get('why') == 'failed' and job.get('scope') != 'bedrock' and schema_path:
+            schema = json.loads(schema_path.read_text())
+            schema['properties']['failure_cause'] = {'anyOf': [
+                {'type': 'string', 'minLength': 1, 'maxLength': 500}, {'type': 'null'}]}
+            schema['required'].append('failure_cause')
+            save(schema_path, schema)
+            prompt += ("\nGive a one-line failure_cause supported by the cited frames and trace. "
+                       "Include the first visible mistake in evidence_frames. Use null for uncertain causes.")
         if not target and (folder / 'answer-schema.json').is_file():
             citations = ('Cite only the attached Bedrock frame names ' + ', '.join(f.name for f in attached_images)
                          if job.get('scope') == 'bedrock'
@@ -1493,6 +1532,7 @@ def worker(job, folder, lock_fd):
                 disposition += f'\n\nVisual evidence rejected: {error}.'
             else:
                 save(trial / 'visual-review.json', review)
+                attach_failure_note(job, review, response.get('failure_cause'))
                 disposition += '\n\n```json\n' + json.dumps(review, indent=2) + '\n```'
     body = folder / 'public.md'
     body.write_text(f"<!-- {marker} -->\n{harness_label} for {author} reviewed trial `{job['id']}` "
