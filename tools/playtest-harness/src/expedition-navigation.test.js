@@ -2552,6 +2552,32 @@ test('a known tree guides the dry approach to a crossing (MEvXM6)', async () => 
   assert.equal(await leaveSearchedShore(action, player(), tile => String(tile) === String(bank), tree), true);
 });
 
+test('1ljDWe: without a target, check the nearby water before walking down the beach', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const cells = [cell(-433, 63, -297, 'sand'), cell(-432, 62, -297, 'sand'), cell(-432, 62, -298, 'water')];
+  for (let z = -297; z <= -287; z++) {
+    cells.push(cell(-431, 62, z, 'sand'), cell(-430, 62, z, 'water'));
+  }
+  const player = { inWorld: true, onGround: true, health: 20, air: 300, position: { x: -432.34, y: 64, z: -296.38 } };
+  const steps = [];
+  const atShore = new Error('survey crossing');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') {
+      if (steps.length && args.size[0] >= 35) throw atShore;
+      return { cells };
+    }
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    steps.push(args.pos);
+    const [x, y, z] = args.pos;
+    player.position = { x: x + 0.5, y, z: z + 0.5 };
+    return { arrived: true, position: Object.values(player.position), player: { onGround: true } };
+  };
+  await assert.rejects(leaveSearchedShore(action, player, () => true), atShore);
+  assert.deepEqual(steps, [[-432, 63, -297]]);
+});
+
 test('HXnLYp: follow a checked hillside down to a shore below the first six blocks', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const ridge = [74, 74, 74, 74, 72, 71, 69, 67, 66, 66, 65, 63];
