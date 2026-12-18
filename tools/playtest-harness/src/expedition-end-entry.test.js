@@ -1389,11 +1389,18 @@ for (const waterAhead of [false, true]) {
   test(waterAhead
     ? 'recoverWalkRoute stops a tunnel batch before opening the wall against water'
     : 'recoverWalkRoute batch-digs consecutive surveyed tunnel steps in a single survey (#547)',
-  () => checkTunnelBatch(waterAhead));
+  () => checkTunnelBatch(waterAhead && [cell(4, 65, 0, 'water')]));
 }
 
 test('FLOBBE keeps the lower tunnel block closed until the gravel above it settles', async () => {
   await checkTunnelBatch(false, true);
+});
+
+test('KHMMtE: stop before cutting the last support under a gravel roof that can flood the tunnel', async () => {
+  const gravel = [cell(3, 66, 0, 'gravel'), cell(3, 67, 0, 'gravel')];
+  await checkTunnelBatch([...gravel, cell(3, 68, 0, 'water')]);
+  await checkTunnelBatch([...gravel, cell(3, 68, 0, 'gravel')]); // Unknown cap outside the survey.
+  await checkTunnelBatch([cell(3, 66, 0, 'sand'), cell(3, 67, 0, 'sand'), cell(3, 67, 1, 'lava')]);
 });
 
 test('pvQOfg can cut through a solid tuff brick wall on the way to the portal', async () => {
@@ -1404,7 +1411,7 @@ test('l6Mrtc: survey the same tunnel again when combat interrupts the first cut'
   await checkTunnelBatch(false, false, 'minecraft:cracked_stone_bricks', 'interrupted: defending against minecraft:silverfish');
 });
 
-async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:stone_bricks', interruption) {
+async function checkTunnelBatch(hazards, gravel = false, wall = 'minecraft:stone_bricks', interruption) {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   let player = { x: 0.5, y: 64, z: 0.5 };
   let crosshair;
@@ -1435,7 +1442,7 @@ async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:st
     for (const y of [64, 65, 66]) put(1, y, 0, 'minecraft:gravel');
     put(2, 66, 0, 'minecraft:sand');
   }
-  if (waterAhead) put(4, 65, 0, 'minecraft:water');
+  for (const { x, y, z, b } of hazards || []) put(x, y, z, b);
   const action = async (name, args) => {
     switch (name) {
       case 'observe':
@@ -1501,11 +1508,11 @@ async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:st
   assert.deepEqual(lightChecks, [[0.5, 0]], 'check the light before the first cut in a tunnel batch');
   assert.equal(ok, true);
   assert.equal(surveys, interruption ? 2 : 1, 'Expected one area survey per tunnel batch');
-  assert.equal(Math.floor(player.x), waterAhead ? 2 : 3);
+  assert.equal(Math.floor(player.x), hazards ? 2 : 3);
   if (gravel) assert.deepEqual(broken.slice(0, 6), [
     [1, 65, 0], [1, 65, 0], [1, 64, 0], [2, 65, 0], [2, 65, 0], [2, 64, 0],
   ]);
-  assert.equal(broken.length, waterAhead ? 4 : gravel ? 8 : 6);
+  assert.equal(broken.length, hazards ? 4 : gravel ? 8 : 6);
 }
 
 test('recoverWalkRoute does not dig out footing it previously placed (#644)', async () => {
