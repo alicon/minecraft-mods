@@ -605,3 +605,20 @@ test('oj4L4G and ZLqLl2: place the far sill before the walls hide it and keep th
       'XR2ldk: finish the bottom of both walls before hiding the far corner');
   }
 });
+
+test('wEZG0b, sbCQlm: build from the low opening beside the dog on a narrow End shelf', async () => {
+  const { planEndCamp } = await import('./expedition-end-camp.mjs');
+  const cells = [];
+  // The eastern cliff narrows the flat shelf beside Mushroom.
+  for (const [row, east] of [-17, -15, -14, -16, -17, -17, -18].entries()) {
+    for (let x = -21; x <= -14; x++) {
+      const top = x < east ? 59 : row < 2 ? 60 : 63;
+      for (let y = 59; y <= top; y++) cells.push({ x, y, z: row + 32, b: 'minecraft:end_stone' });
+    }
+  }
+  for (const [z, owner] of [[34.66, [-17, 60, 35]], [36.5, [-19, 60, 37]]]) {
+    const plan = planEndCamp(cells, [-17.5, 60, z], owner);
+    const last = plan.threshold.at(-1);
+    assert.ok(plan.sideSteps.some(step => String(step) === String(last)), 'keep the walk-in side open');
+  }
+});

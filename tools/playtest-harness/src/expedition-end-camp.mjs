@@ -81,7 +81,10 @@ export function planEndCamp(cells, dogPosition, player) {
       }
     }
   }
+  // wEZG0b, sbCQlm: build through the gap left open for the last low block.
+  const besideOpening = plan => plan.threshold.length && close(plan.entrance, plan.threshold.at(-1)) === 1;
   return plans.sort((a, b) => a.exposed - b.exposed
+    || Number(besideOpening(b)) - Number(besideOpening(a))
     || a.placements.length + a.threshold.length - b.placements.length - b.threshold.length
     || close(a.entrance, player) - close(b.entrance, player))[0] ?? null;
 }
