@@ -89,7 +89,9 @@ async function craftBoat(action, plan) {
   if (!table) return false;
   try {
     const opened = await action('interact_block', { pos: table });
-    return opened?.screenOpened === 'CraftingScreen' && (await action('craft', { item: plan.boat, count: 1 }))?.success;
+    if (opened?.screenOpened !== 'CraftingScreen') return false;
+    const recipe = await action('craft', { item: plan.boat, count: 1 });
+    return recipe?.success || (recipe?.error?.includes('no unlocked crafting recipe') && await boatGrid(action, plan));
   } finally {
     await action('stop', { closeScreen: true });
     await recoverWorkbench(action, table);
@@ -303,4 +305,30 @@ export async function traverseWater(action, player, target, companion, attempted
   const landed = swam && range(start, feet(owner)) >= 4;
   await report('landed', { mode: 'swim', landed, dog: companion ?? null, position: feet(owner) });
   return { player: owner, landed };
+}
+
+// Use the normal 3x3 workbench after confirming CraftingScreen. Never disturb someone else's grid.
+export async function boatGrid(action, { boat, planks }) {
+  const menu = await action('get_container');
+  if (!menu?.slots || menu.carried || menu.slots.some(s => s.slot < 10)) return false;
+  const targets = [1, 3, 4, 5, 6];
+  for (const stack of menu.slots.filter(s => s.section === 'player' && s.id === planks)) {
+    const picked = await action('click_slot', { slot: stack.slot, action: 'left' });
+    if (picked?.carried?.id !== planks) return false;
+    for (let i = 0; i < stack.count && targets.length; i++) {
+      await action('click_slot', { slot: targets.shift(), action: 'right' });
+    }
+    const current = await action('get_container');
+    if (current?.carried?.id === planks) await action('click_slot', { slot: stack.slot, action: 'left' });
+    if (!targets.length) break;
+  }
+  for (let retry = 0; retry < 6; retry++) {
+    const current = await action('get_container');
+    if (!current?.carried && current?.slots?.some(s => s.slot === 0 && s.id === boat)) {
+      await action('click_slot', { slot: 0, action: 'shift' });
+      return (await action('get_inventory')).slots.some(s => s.id === boat);
+    }
+    await setTimeout(75);
+  }
+  return false;
 }

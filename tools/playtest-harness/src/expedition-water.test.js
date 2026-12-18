@@ -30,3 +30,17 @@ test('water scouting drops a corridor with a column that blocks the surface', as
   const routes = surveyVoyages(cells, [0.5, 63, 0.5], [28, 63, 0.5]);
   assert.ok(!routes.some(route => route.yaw === -90));
 });
+
+test('N4TkAD uses five matching planks in an empty workbench when the boat recipe is locked', async () => {
+  const { boatGrid } = await water;
+  const used = [];
+  const planks = 'minecraft:oak_planks', boat = 'minecraft:oak_boat';
+  const source = { slot: 37, section: 'player', id: planks, count: 5 };
+  assert.ok(await boatGrid(async (name, args) => {
+    if (name === 'get_container') return { slots: used.length < 5 ? [source] : [{slot:0,id:boat}] };
+    if (name === 'get_inventory') return {slots:[{id:boat}]};
+    if (args.action === 'right') used.push(args.slot);
+    return {carried:{id:planks}};
+  }, {boat, planks}));
+  assert.deepEqual(used, [1,3,4,5,6]);
+});
