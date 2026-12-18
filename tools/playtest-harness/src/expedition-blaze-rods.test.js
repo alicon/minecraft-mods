@@ -646,7 +646,7 @@ test('JUibPu: put the meal away and ready a sword before scouting past a hoglin'
 
 test('ddtsGb, 26z5Qm: watch for incoming fire across the whole ghast approach', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
-  for (const [nearby, distance] of [[true, 23.64], [false, 23.64], [true, 54]]) {
+  for (const [nearby, distance] of [[true, 23.64], [false, 23.64], [false, 51.4], [true, 54]]) {
     const fireball = { id: 289, type: 'minecraft:fireball', distance, pos: [6.5 + distance, 50, -0.5] };
     const guarded = new Error('shield raised');
     let slot = 3;
@@ -669,6 +669,8 @@ test('ddtsGb, 26z5Qm: watch for incoming fire across the whole ghast approach', 
       } else if (name === 'use_item') {
         assert.equal(slot, 2);
         assert.equal(facing, fireball.id);
+        // TgM5ZA: a 51-block shot was still six blocks away after the guard expired at 30 ticks.
+        if (distance >= 51) assert.ok(args.ticks >= 37);
         assert.ok(args.ticks >= 20 && args.ticks <= 40);
         throw guarded;
       } else assert.fail(name);

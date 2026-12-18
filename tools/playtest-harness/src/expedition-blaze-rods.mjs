@@ -295,7 +295,9 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     const fireball = shots?.entities.find(e => e.type === FIREBALL && Number.isInteger(e.id));
     if (fireball && await selectShieldUseSlot(action)
         && await action('look', { entityId: fireball.id, fastAim: true })) {
-      await action('use_item', { ticks: 30 });
+      // TgM5ZA: hold through impact. At roughly 1.5 blocks per tick a long shot can outlast a fixed guard.
+      const ticks = Math.max(20, Math.ceil((fireball.distance ?? GHAST_RANGE) / 1.5) + 4);
+      await action('use_item', { ticks });
       continue;
     }
     const here = feet(player);
