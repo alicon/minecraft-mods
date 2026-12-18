@@ -817,7 +817,11 @@ test('LlKZU3: screen a distant ghast on solid ground and still face it with the 
   const ghast = { type: 'minecraft:ghast', id: 170, health: 10, distance: 60.7, pos: [66.2, 47.84, 10.21] };
   const slots = ['iron_sword', 'bow', 'arrow', 'shield', 'cobblestone']
     .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: item === 'cobblestone' ? 64 : 1, maxDamage: 336 }));
-  for (const [flightTicks, floor, build] of [[25.89, true, true], [25.89, false, false], [8, true, false]]) {
+  for (const [flightTicks, floor, build, y = 50] of [
+    [25.89, 'minecraft:cobblestone', true], [25.89, undefined, false], [8, 'minecraft:cobblestone', false],
+    // Hqz7OZ: on soul sand the player stands an eighth of a block below the empty tile.
+    [20.84, 'minecraft:soul_sand', true, 49.875],
+  ]) {
     let selectedSlot = 0;
     const placed = [];
     let facing;
@@ -825,7 +829,7 @@ test('LlKZU3: screen a distant ghast on solid ground and still face it with the 
     const action = async (name, args) => {
       if (name === 'scan_blocks') return { matches: [] };
       if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 175,
-        position: { x: 6.5, y: 50, z: -0.5 }, threats: [] };
+        position: { x: 6.5, y, z: -0.5 }, threats: [] };
       if (name === 'get_entities') return { entities: args.type === ghast.type ? [ghast] :
         [{ uuid: original, health: 12, distance: 2, pos: [6.58, 50.1, -2.67] }] };
       if (name === 'get_inventory') return { slots, selectedSlot };
@@ -837,7 +841,7 @@ test('LlKZU3: screen a distant ghast on solid ground and still face it with the 
       }
       if (name === 'get_blocks') {
         assert.ok(flightTicks > 20);
-        return { cells: floor ? [{ x: 7, y: 49, z: -1, b: 'minecraft:cobblestone' }] : [] };
+        return { cells: floor ? [6, 7].map(x => ({ x, y: 49, z: -1, b: floor })) : [] };
       }
       if (name === 'place_block') {
         if (!placed.length) assert.equal(facing, ghast.id);
