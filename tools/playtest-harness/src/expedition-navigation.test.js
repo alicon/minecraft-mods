@@ -26858,3 +26858,24 @@ test('Y8y50r: scout toward the fleeing sheep after losing the close chase', asyn
     throw decision;
   }), decision);
 });
+
+test('FUOoZO: cut toward the table before walking away down the quarry again', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [-125, 71, 53], back = [-125, 71, 54], lip = [-125, 72, 52];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20,
+    position: { x: -124.56, y: 71, z: 53.74 } };
+  const cells = [cell(-125, 70, 53, 'stone'), cell(-125, 70, 54, 'stone'),
+    cell(-125, 71, 52, 'dirt'), cell(...lip), cell(-125, 72, 51)];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') {
+      player.crosshair = { pos: args.at, block: 'minecraft:grass_block' };
+      return {};
+    }
+    throw new Error(name + ' ' + args.pos);
+  };
+  await assert.rejects(stepOut(action, player, [here, back, here, back, here], [-130, 71, 43],
+    false, new Set(), undefined, undefined, 90, { rejectedClimbs: new Set() }), /break_block -125,72,52/);
+});

@@ -1636,9 +1636,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
       && await climbWithEarth(action, player)) return true;
   // U5FcCv: try a supported stair before descending farther from an uphill goal.
   const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
-  const dropsAway = pos && pos[1] < y && destination && distance(pos) > distance(center);
-  if (rejectedClimbs && !player.onFire && destination?.[1] > y + 1
-      && (returningToLedge || dropsAway)) {
+  const walkingAway = destination && pos && distance(pos) > distance(center);
+  const uphill = destination?.[1] > y + 1;
+  // FUOoZO: cut a closer step before walking away from the goal again, even if the goal is lower.
+  if (rejectedClimbs && !player.onFire && (walkingAway && repeatedAt(center)
+      || uphill && (returningToLedge || walkingAway && pos[1] < y))) {
     if (await cutScoutingFoothold(action, player, {
       // dgPjnn: clear safe headroom for the next uphill step before retracing the climb.
       anchor: destination, rejectedClimbs, approachSurvey: volume, allowCeiling: true,
@@ -1646,7 +1648,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
         destination[1] - player.position.y, destination[2] - player.position.z),
     })) return true;
     // n36L2I: if the wall resists the cut, build up before retracing the bank.
-    if (returningToLedge && !avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
+    if (uphill && returningToLedge && !avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
   }
   if (!pos && requireStoneFace) return false;
   if (!pos && onCanopy && crossCanopy && await dropCanopy(player)) return true;
