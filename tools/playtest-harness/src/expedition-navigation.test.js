@@ -17121,6 +17121,18 @@ test('Qnvjhi: a wounded scout waits until the skeleton loses its shot to eat', a
   assert.equal(canPauseForHealingMeal({ ...player, threats: [{ type: 'minecraft:zombie', distance: 6 }] }), false);
 });
 
+test('3LYBBj: a brief break in the line of fire is too short for a healing meal', async () => {
+  const { canPauseForHealingMeal, exposedToRangedFire } = await import('./expedition-home.mjs');
+  const skeleton = { id: 125, type: 'minecraft:skeleton', distance: 9.7, lineOfSight: false };
+  const hidden = { gameTime: 600, inWorld: true, onGround: true, health: 12.3, food: 17, threats: [skeleton] };
+  assert.equal(exposedToRangedFire({ ...hidden, threats: [{ ...skeleton, lineOfSight: true }] }), true);
+  assert.equal(exposedToRangedFire(hidden), false);
+  assert.equal(canPauseForHealingMeal(hidden, 596), false, 'Four ticks behind the ridge');
+  assert.equal(canPauseForHealingMeal({ ...hidden, threats: [], gameTime: 631 }, 596), false);
+  assert.equal(canPauseForHealingMeal({ ...hidden, gameTime: 632 }, 596), true, 'A full meal behind cover');
+  assert.equal(canPauseForHealingMeal({ ...hidden, gameTime: 632 }, 620), false, 'A fresh shot restarts the wait');
+});
+
 test('Ird359: a wounded scout keeps retreating from an Overworld Enderman before eating', async () => {
   const { canPauseForHealingMeal } = await import('./expedition-home.mjs');
   const enderman = { id: 3893, type: 'minecraft:enderman', distance: 6.6, lineOfSight: true };
