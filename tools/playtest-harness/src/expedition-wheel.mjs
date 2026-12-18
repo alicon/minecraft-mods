@@ -57,9 +57,12 @@ export function watcherWheel(report, {
   const record = (state, fields) => log({ at: new Date(now()).toISOString(), action: 'watcher_wheel', state, ...fields });
   return async function yieldIfAsked(handoff, bridge) {
     const asked = await current(request, now);
-    if (!asked || (handled !== undefined && asked.id === handled)) return false;
+    if (!asked) return false;
+    // A timestamp identifies an older request locally. Its grant still carries a null id.
+    const key = asked.id ?? asked.at;
+    if (key === handled) return false;
+    handled = key;
     const id = asked.id ?? null;
-    handled = asked.id;
     const reserve = controllerWheelReason();
     if (reserve) {
       record('declined', { reason: reserve });

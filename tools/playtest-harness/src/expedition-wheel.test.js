@@ -35,6 +35,25 @@ test('the controller yields the wheel until the watcher hands back', async t => 
   await assert.rejects(access(join(report, 'watcher-wheel-granted.json')));
 });
 
+test('y9ReYI: handle each timestamp-only request once and accept the next one', async t => {
+  const { watcherWheel, withControllerWheel, requestName, grantName } = await import('./expedition-wheel.mjs');
+  const report = await fixture(t);
+  const request = join(report, requestName);
+  let clock = Date.parse('2026-12-11T12:54:01.067Z');
+  const ask = () => writeFile(request, JSON.stringify({ at: new Date(clock).toISOString() }));
+  const wait = async () => {
+    assert.equal(JSON.parse(await readFile(join(report, grantName), 'utf8')).id, null);
+    await rm(request);
+  };
+  const check = watcherWheel(report, { now: () => clock, wait, log: () => {} });
+  await ask();
+  assert.equal(await withControllerWheel('Following the sheep', check), false);
+  assert.equal(await check(), false);
+  clock += 1000;
+  await ask();
+  assert.equal(await check(), true);
+});
+
 test('a silent watcher loses the wheel', async t => {
   const { watcherWheel } = await import('./expedition-wheel.mjs');
   const report = await fixture(t);
