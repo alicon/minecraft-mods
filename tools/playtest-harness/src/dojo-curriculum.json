@@ -97,6 +97,16 @@
       ],
       "arena": "lesson"
     },
+    "pet-zoo": {
+      "title": "Lead two sheep home and welcome a lamb",
+      "group": "pet",
+      "max_level": 5,
+      "failure": [
+        "petting zoo",
+        "breed sheep"
+      ],
+      "arena": "lesson"
+    },
     "shears": {
       "title": "Dye a sheep and gather pink wool",
       "group": "gathering",

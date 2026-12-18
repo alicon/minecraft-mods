@@ -40,6 +40,8 @@ final class ExpeditionDojoLessonProgress {
 	private boolean submerged;
 	private boolean dogWet;
 	private boolean boarded;
+	private boolean ledPair;
+	private final boolean[] fed = new boolean[2];
 	private boolean ignited;
 	private boolean completed;
 	private int progress;
@@ -91,7 +93,7 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("origin", "assisted");
 		row.addProperty("required", required);
 		row.addProperty("max_ticks", switch (drill) {
-			case "horse" -> 1_500;
+			case "horse", "pet-zoo" -> 1_500;
 			case "first-night" -> 1_350;
 			case "smelt" -> 1_250;
 			case "safe-descent" -> 2_000;
@@ -111,6 +113,11 @@ final class ExpeditionDojoLessonProgress {
 			row.add("work", blocks);
 		}
 		if (dog != null) row.addProperty("dog", dog.getId());
+		if (drill.equals("pet-zoo")) {
+			var parents = new JsonArray();
+			for (int i = 0; i < 2; i++) parents.add(actors.get(i).getId());
+			row.add("parents", parents);
+		}
 		if (drill.equals("shears")) row.addProperty("sheep", actors.getFirst().getId());
 		if (drill.equals("horse")) row.addProperty("horse", actors.getFirst().getId());
 		if (drill.equals("row")) row.addProperty("boat", actors.getFirst().getId());
@@ -167,6 +174,28 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("required", required);
 		row.addProperty("ticks", ticks);
 		row.addProperty("completed", completed);
+		if (drill.equals("pet-zoo")) {
+			var led = new JsonArray();
+			var inside = new JsonArray();
+			var meals = new JsonArray();
+			var placed = new JsonArray();
+			for (int i = 0; i < 2; i++) {
+				var sheep = (Sheep) actors.get(i);
+				led.add(sheep.getLeashHolder() == owner);
+				inside.add(inPen(sheep));
+				meals.add(fed[i]);
+				placed.add(world.getBlockState(work.get(i + 1)).is(Blocks.OAK_FENCE));
+			}
+			var gate = world.getBlockState(work.get(3));
+			placed.add(gate.is(Blocks.OAK_FENCE_GATE));
+			row.add("led", led);
+			row.add("inside", inside);
+			row.add("fed", meals);
+			row.add("placed", placed);
+			row.addProperty("secured", secured());
+			row.addProperty("leads", count(Items.LEAD));
+			row.addProperty("led_pair", ledPair);
+		}
 		if (drill.equals("shears")) {
 			var sheep = (Sheep) actors.getFirst();
 			row.addProperty("crafted", count(Items.SHEARS) > 0);
@@ -235,6 +264,17 @@ final class ExpeditionDojoLessonProgress {
 			case "vein", "strip-branch" -> mined;
 			case "lava-dig" -> !ignited && hp == owner.getMaxHealth() ? mined : 0;
 			case "swim" -> yes(submerged && near(target, 3) && owner.onGround() && !owner.isInWater());
+			case "pet-zoo" -> {
+				var a = (Sheep) actors.get(0);
+				var b = (Sheep) actors.get(1);
+				ledPair |= a.getLeashHolder() == owner && b.getLeashHolder() == owner && (!inPen(a) || !inPen(b));
+				fed[0] |= a.isInLove();
+				fed[1] |= b.isInLove();
+				yield yes(ledPair && secured() && inPen(a) && inPen(b) && dog.isAlive()
+						&& fed[0] && fed[1] && !world.getEntitiesOfClass(Sheep.class,
+								new net.minecraft.world.phys.AABB(target).inflate(7, 2, 5),
+								sheep -> sheep.isBaby() && inPen(sheep)).isEmpty());
+			}
 			case "shears" -> yes(actors.getFirst() instanceof Sheep sheep && sheep.isAlive() && sheep.isSheared()
 					&& sheep.getColor() == DyeColor.PINK && count(Items.SHEARS) > 0 && count(Items.PINK_WOOL) > 0
 					&& dog.isAlive());
@@ -279,6 +319,18 @@ final class ExpeditionDojoLessonProgress {
 			if (world.getBlockState(wall).is(Blocks.OAK_PLANKS) && world.getBlockState(wall.above()).is(Blocks.OAK_PLANKS)) walls++;
 		}
 		return walls >= (drill.equals("first-night") ? 4 : 3);
+	}
+
+	private boolean inPen(Sheep sheep) {
+		var pos = sheep.blockPosition();
+		int x = (pos.getX() - work.get(3).getX()) * Integer.signum(target.getX() - origin.getX());
+		return sheep.isAlive() && x > 0 && x < 7 && Math.abs(pos.getZ() - origin.getZ()) < 5 && pos.getY() == origin.getY();
+	}
+
+	private boolean secured() {
+		var gate = world.getBlockState(work.get(3));
+		return world.getBlockState(work.get(1)).is(Blocks.OAK_FENCE) && world.getBlockState(work.get(2)).is(Blocks.OAK_FENCE)
+				&& gate.is(Blocks.OAK_FENCE_GATE) && !gate.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN);
 	}
 
 	private boolean dogAtGoal() {
