@@ -1,3 +1,4 @@
+import { mobRoute } from './mob-path.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import assert from 'node:assert/strict';
@@ -345,6 +346,7 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 }
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
+  const vanilla = process.env.MUSHROOM_MOB_PATH === '1' && mobRoute();
   let insideThrows = 0;
   let sameTile = 0;
   let sinceBest = 0;
@@ -538,6 +540,14 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
       return stalled && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold');
     };
+    if (vanilla && !needsRecovery && !room.stats?.unloadedChunks && player.onGround) {
+      const step = await vanilla(action, here, movementGoals, pos => rejected.has(dryStepKey(here, pos)));
+      if (step?.open && await useShelterDoor(action, step.open)) continue;
+      if (step?.pos) {
+        await advance(step.pos);
+        continue; // A refused step can include a regroup. Survey again before moving.
+      }
+    }
     if (scout?.step) {
       await advance(scout.step);
       continue;

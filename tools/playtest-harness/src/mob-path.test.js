@@ -22,3 +22,15 @@ test('rejects stale starts, unsupported steps and unsafe nodes', () => {
   assert.equal(step({ unsafe: true }), null);
   assert.equal(step({ pos: [1,13,3] }), null);
 });
+
+test('changing scout targets cannot replay an edge or reset a stalled partial walk', async () => {
+  const { mobRoute } = await import('./mob-path.mjs');
+  const route = mobRoute();
+  const query = async () => sample;
+  assert.equal(await route(query, here, [goal], () => true), null);
+  assert.deepEqual(await route(query, here, [goal], () => false), { pos });
+  assert.equal(await route(query, here, [[6,16,2]], () => false), null);
+  const partial = async () => ({ ...sample, reached: false, partial: true });
+  assert.equal(await mobRoute()(partial, here, [[0,16,2]], () => false), null);
+  assert.deepEqual(await mobRoute()(partial, here, [[6,16,2]], () => false), { pos });
+});

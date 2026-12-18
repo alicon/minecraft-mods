@@ -35,3 +35,23 @@ export async function queryMobPath(directory, { to, range = 48 }) {
   }
   return null;
 }
+
+// One proposed step per survey. Keep the caller's clock, rejected edges and
+// companion checks. A new scout target must not reopen a loop on the same edge.
+export function mobRoute() {
+  const used = new Set();
+  return async (action, here, goals, blocked) => {
+    if (!goals?.length) return null;
+    const distance = pos => Math.hypot(...pos.map((v, i) => v - here[i]));
+    const to = mobLeg(here, [...goals].sort((a, b) => distance(a) - distance(b))[0]);
+    const path = await action('mob_path', { to, range: 48 });
+    const step = mobStep(path, here);
+    if (!step || (!path.reached && !path.partial)) return null;
+    const next = step.pos ?? step.open;
+    const key = [here, next, Boolean(step.open)].join('/');
+    if (used.has(key) || blocked(next)) return null;
+    if (path.partial && distance(to) <= Math.hypot(...path.nodes.at(-1).pos.map((v, i) => v - to[i]))) return null;
+    used.add(key);
+    return step;
+  };
+}
