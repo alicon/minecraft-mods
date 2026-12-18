@@ -158,6 +158,11 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
     ? Math.min(...hazards.map(([hx, , hz]) => Math.hypot(x + 0.5 - hx, z + 0.5 - hz))) : Infinity;
   let best = clearance(x, z);
   const retreat = best <= SWIM_WARNING_DISTANCE;
+  // LPKPuS: finish centering on the chosen bank when our feet still touch water behind us.
+  if (!retreat && wetFooting === surface && bank?.[0] === x && bank[1] === surface + 1 && bank[2] === z
+      && gap(at(x, surface + 2, z)) && !skipEdge?.(x, z, x, z)) {
+    return { surface, waypoint: [x, z], bank };
+  }
   let escape;
   const directedBanks = [];
   let isolatedBank;
