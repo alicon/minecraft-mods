@@ -247,7 +247,11 @@ async function equipSword(action) {
     return;
   }
   const packedSword = SWORDS.find(id => inventory?.slots.some(stack => stack.id === id));
-  if (packedSword) await hold(action, packedSword);
+  if (packedSword) return hold(action, packedSword);
+  // GFHB1M: when the last sword breaks mid-fight, use a tool already within reach.
+  const hotbar = inventory?.slots.filter(stack => stack.slot >= 0 && stack.slot < 9) ?? [];
+  const backup = ['_sword', '_axe', '_pickaxe'].map(suffix => hotbar.find(stack => stack.id.endsWith(suffix))).find(Boolean);
+  if (backup && backup.slot !== inventory.selectedSlot) await action('select_slot', { slot: backup.slot });
 }
 
 function movementHeld(player) {

@@ -161,6 +161,30 @@ test('the player strikes the close hostile that physically blocks the attack on 
   assert.deepEqual(strikes, [blocker.id]);
 });
 
+for (const [backup, expected] of [['wooden_pickaxe', 6], ['stone_axe', 7]]) {
+  test(`GFHB1M: defend Mushroom with the available ${backup} after the sword breaks`, async () => {
+    const { defendCompanion } = await import('./expedition-companion.mjs');
+    const zombie = { ...spider, type: 'minecraft:zombie', distance: 2.9 };
+    const slots = [{ slot: 6, id: 'minecraft:wooden_pickaxe' }, { slot: 21, id: 'minecraft:iron_pickaxe' }];
+    if (expected === 7) slots.push({ slot: 7, id: 'minecraft:stone_axe' });
+    let selectedSlot = 2;
+    const strikes = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [dog, zombie] };
+        case 'get_inventory': return { slots, selectedSlot };
+        case 'select_slot': selectedSlot = args.slot; return {};
+        case 'stop': case 'look': return {};
+        case 'observe': return { ...player, crosshair: { type: 'entity', id: zombie.id } };
+        case 'attack_entity': strikes.push([args.entityId, selectedSlot]); return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, player, dog.uuid), true);
+    assert.deepEqual(strikes, [[zombie.id, expected]]);
+  });
+}
+
 test('an earned sword in the backpack is equipped before striking the original dog’s attacker', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const zombie = { ...spider, type: 'minecraft:zombie', distance: 2.9 };
