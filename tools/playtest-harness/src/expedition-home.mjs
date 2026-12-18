@@ -904,6 +904,14 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       const opened = [];
       for (let height = ty; height <= Math.max(fy, ty) + 1; height++) opened.push([tx, height, tz]);
       if (ty > fy) opened.push([fx, fy + 2, fz]);
+      // KHMMtE: a cut under gravel opens the whole column, right up to the water above it.
+      for (const [ox, oy, oz] of [...opened]) {
+        if (air(blocks.get(String([ox, oy, oz])))) continue;
+        for (let h = oy + 1; falling(blocks.get(String([ox, h, oz]))); h++) {
+          if (h >= y + verticalRadius) return true; // The cap is outside the survey.
+          opened.push([ox, h, oz]);
+        }
+      }
       const exposed = [[tx, ty - 1, tz], ...(repair ? [[tx, ty - 2, tz]] : [])];
       return hazardCells.some(([hx, hy, hz]) => exposed.some(([ex, ey, ez]) => hx === ex && hy === ey && hz === ez)
         || opened.some(([ox, oy, oz]) => Math.abs(hx - ox) + Math.abs(hy - oy) + Math.abs(hz - oz) <= 1));
