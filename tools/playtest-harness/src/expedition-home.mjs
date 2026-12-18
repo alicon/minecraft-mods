@@ -388,18 +388,24 @@ function isOverworldEnderman(player, threat) {
 
 const MEAL_TICKS = 36;
 
-export function exposedToRangedFire(player) {
+function exposedToRangedFire(player) {
   return player?.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE
     && threat.lineOfSight !== false && isRangedThreat(threat));
 }
 
-export function canPauseForHealingMeal(player, lastExposed = -Infinity) {
+// 3LYBBj: stay clear of ranged fire for as long as it takes to finish a meal.
+export function withRecentRangedFire(player, previous) {
+  const lastShot = exposedToRangedFire(previous) ? previous.gameTime : previous?.lastRangedFire;
+  return player?.inWorld && player.gameTime >= lastShot && player.gameTime < lastShot + MEAL_TICKS
+    ? { ...player, lastRangedFire: lastShot } : player;
+}
+
+export function canPauseForHealingMeal(player) {
   // Qnvjhi and Ird359: finish the extended retreat before stopping to eat.
   return player?.inWorld && !player.dead && !player.screen
     // DS6o5F: take the safe chance to regenerate before getting hurt again.
     && player.health < (player.maxHealth ?? 20) && player.food < 18 && player.onGround && !player.inWater
-    // 3LYBBj: stay clear of ranged fire for as long as it takes to finish a meal.
-    && !exposedToRangedFire(player) && !(player.gameTime < lastExposed + MEAL_TICKS)
+    && !exposedToRangedFire(player) && player.lastRangedFire === undefined
     && !player.threats?.some(threat => threat.distance <= 6
       || (threat.distance <= EXTENDED_RETREAT_DISTANCE && isOverworldEnderman(player, threat)));
 }

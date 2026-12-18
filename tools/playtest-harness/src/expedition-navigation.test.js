@@ -17122,15 +17122,18 @@ test('Qnvjhi: a wounded scout waits until the skeleton loses its shot to eat', a
 });
 
 test('3LYBBj: a brief break in the line of fire is too short for a healing meal', async () => {
-  const { canPauseForHealingMeal, exposedToRangedFire } = await import('./expedition-home.mjs');
+  const { canPauseForHealingMeal, withRecentRangedFire } = await import('./expedition-home.mjs');
   const skeleton = { id: 125, type: 'minecraft:skeleton', distance: 9.7, lineOfSight: false };
   const hidden = { gameTime: 600, inWorld: true, onGround: true, health: 12.3, food: 17, threats: [skeleton] };
-  assert.equal(exposedToRangedFire({ ...hidden, threats: [{ ...skeleton, lineOfSight: true }] }), true);
-  assert.equal(exposedToRangedFire(hidden), false);
-  assert.equal(canPauseForHealingMeal(hidden, 596), false, 'Four ticks behind the ridge');
-  assert.equal(canPauseForHealingMeal({ ...hidden, threats: [], gameTime: 631 }, 596), false);
-  assert.equal(canPauseForHealingMeal({ ...hidden, gameTime: 632 }, 596), true, 'A full meal behind cover');
-  assert.equal(canPauseForHealingMeal({ ...hidden, gameTime: 632 }, 620), false, 'A fresh shot restarts the wait');
+  const exposed = { ...hidden, gameTime: 596, threats: [{ ...skeleton, lineOfSight: true }] };
+  const behindRidge = withRecentRangedFire(hidden, exposed);
+  assert.equal(canPauseForHealingMeal(behindRidge), false, 'Four ticks behind the ridge');
+  const safe = withRecentRangedFire({ ...hidden, threats: [], gameTime: 631 }, behindRidge);
+  assert.equal(canPauseForHealingMeal(safe), false);
+  const later = { ...hidden, gameTime: 632 };
+  assert.equal(canPauseForHealingMeal(withRecentRangedFire(later, safe)), true, 'A full meal behind cover');
+  const spotted = withRecentRangedFire({ ...exposed, gameTime: 631 }, behindRidge);
+  assert.equal(canPauseForHealingMeal(withRecentRangedFire(later, spotted)), false, 'A fresh shot restarts the wait');
 });
 
 test('Ird359: a wounded scout keeps retreating from an Overworld Enderman before eating', async () => {

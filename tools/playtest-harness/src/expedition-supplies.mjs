@@ -21,7 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
-  adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, exposedToRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
+  adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
@@ -407,7 +407,6 @@ let gasping = false;
 let eating = false;
 const avoidedInfested = new Set();
 let lastHealingMeal = -Infinity;
-let lastExposed = -Infinity;
 
 async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar, retryOutOfRange = true,
   stayPut = false } = {}) {
@@ -485,7 +484,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
   }
   // Hurt and peckish: health only comes back on a full-ish stomach, so a player eats (Vx6p8P sat at 10.5 HP
   // and 15 food for 12 minutes waiting for daylight). Calm moments only, at most every 20 s of game time.
-  if (name === 'observe' && !gasping && !eating && canPauseForHealingMeal(result, lastExposed)
+  if (name === 'observe' && !gasping && !eating && canPauseForHealingMeal(result)
       && !(result.gameTime < lastHealingMeal + 400)) {
     eating = true;
     try {
@@ -713,7 +712,7 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
       if (attacker) observation.threats = [{ ...attacker, distance: attacker.distance
         ?? Math.hypot(attacker.pos[0] - pos.x, attacker.pos[1] - pos.y, attacker.pos[2] - pos.z) }];
     }
-    if (exposedToRangedFire(observation)) lastExposed = observation.gameTime;
+    observation = withRecentRangedFire(observation, lastPlayer);
     lastPlayer = observation;
     if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
       throw new ExpeditionOwnerDeath('The Survival player died and needs to recover before continuing');
