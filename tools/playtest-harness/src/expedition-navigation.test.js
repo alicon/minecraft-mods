@@ -4843,6 +4843,28 @@ test('sRcOuP: take the clearing that extends the search past the old trail', asy
   assert.deepEqual(scout(trail, [14, 70, -346]), [16, 70, -342]);
 });
 
+test('dBRLLv: turn onto fresh grass before walking back down the same slope', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [486, 58, -361];
+  const visited = [
+    [564, 65, -354], [554, 67, -354], [545, 64, -354], [535, 63, -354], [525, 65, -354], [515, 66, -354],
+    [505, 66, -354], [503, 65, -354], [502, 64, -354], [502, 63, -353], [502, 62, -354], [502, 61, -355],
+    [502, 62, -354], [501, 59, -354], [496, 58, -354], [496, 58, -353], [496, 59, -351], [486, 57, -351],
+    [480, 57, -351], [480, 58, -354], [480, 57, -353], [486, 57, -353], [486, 57, -357], start,
+  ];
+  const cells = [];
+  const floor = (x, y, z, block = 'grass_block') => cells.push({ x, y, z, b: 'minecraft:' + block });
+  for (let x = 481; x < 486; x++) floor(x, 55, -354, 'sand');
+  for (let z = -360; z <= -354; z++) floor(486, 56, z, z < -357 ? 'grass_block' : z < -355 ? 'sandstone' : 'sand');
+  floor(486, 57, -361);
+  const scout = () => dryWaypoint(cells, start, visited, undefined, 'grass', new Set(), undefined, undefined,
+    { preferPasture: true, avoidCanopy: true, minimumRange: 4 });
+  assert.deepEqual(scout(), [486, 57, -354]);
+  for (let x = 487; x <= 491; x++) floor(x, x < 490 ? 57 : 58, -361);
+  for (let x = 488; x <= 491; x++) floor(x, 58, -362);
+  assert.deepEqual(scout(), [488, 58, -361]);
+});
+
 test('6omImc: a wool scout leaves the ice for the unsearched bank', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [70, 63, -98];

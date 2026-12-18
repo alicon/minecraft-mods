@@ -1391,6 +1391,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       }
     }
   }
+  // dBRLLv: when scouting for grass, count every block of the approach as visited before doubling back.
+  if (!rejoined && previous && preferPasture && preferredGround === 'grass') {
+    for (const [x, , z] of walkedBetween(previous, start)) visit(`${x},${z}`);
+  }
   // w2P5cE: when scouting crosses an old walk from the side, count the whole trail as searched.
   if (rejoined) crossed.forEach(([x, , z]) => visit(`${x},${z}`));
   const trail = [...visited, ...crossed];
