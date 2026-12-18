@@ -31,7 +31,7 @@ import {
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
-  hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
+  canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
 import {
@@ -434,7 +434,9 @@ async function lightAtWaypoint() {
 
   const player = await playerAction('observe');
   const nearSample = ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 2);
-  if (!safeToLightShelter(player, true, { inPlace: true }) || player.dimension !== sample.dimension || !nearSample) return;
+  const quick = !safeToLightShelter(player, true, { inPlace: true });
+  if (player.dimension !== sample.dimension || !nearSample
+      || (quick && (!canLightCoveredStep(player) || Math.max(sample.block_light, sample.sky_light) > 7))) return;
   const stock = await playerAction('get_inventory');
   if (Array.isArray(stock?.slots) && stock.slots.every(item => typeof item?.id === 'string' && item.id)) {
     const lights = stock.slots.filter(item => /(?:torch|lantern|glowstone|shroomlight|froglight|campfire|jack_o_lantern|light_block)$/.test(item.id));
@@ -443,7 +445,8 @@ async function lightAtWaypoint() {
   }
   if (!hasShelterLightingSupplies(stock)) return;
   try {
-    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 16, smelt: false });
+    const spot = quick ? await lightCoveredStep(playerAction, player, stock)
+      : await lightPassage(playerAction, { anyDimension: true, reserve: 16, smelt: false });
     if (spot) {
       const [x, y, z] = spot;
       lastPassageTorch = { dimension: sample.dimension, x, y, z };

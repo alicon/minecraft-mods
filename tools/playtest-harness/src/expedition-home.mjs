@@ -1636,9 +1636,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
       && await climbWithEarth(action, player)) return true;
   // U5FcCv: try a supported stair before descending farther from an uphill goal.
   const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
-  const dropsAway = pos && pos[1] < y && destination && distance(pos) > distance(center);
-  if (rejectedClimbs && !player.onFire && destination?.[1] > y + 1
-      && (returningToLedge || dropsAway)) {
+  const walkingAway = destination && pos && distance(pos) > distance(center);
+  const uphill = destination?.[1] > y + 1;
+  // FUOoZO: cut a closer step before walking away from the goal again, even if the goal is lower.
+  if (rejectedClimbs && !player.onFire && (walkingAway && repeatedAt(center)
+      || uphill && (returningToLedge || walkingAway && pos[1] < y))) {
     if (await cutScoutingFoothold(action, player, {
       // dgPjnn: clear safe headroom for the next uphill step before retracing the climb.
       anchor: destination, rejectedClimbs, approachSurvey: volume, allowCeiling: true,
@@ -1646,7 +1648,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
         destination[1] - player.position.y, destination[2] - player.position.z),
     })) return true;
     // n36L2I: if the wall resists the cut, build up before retracing the bank.
-    if (returningToLedge && !avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
+    if (uphill && returningToLedge && !avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
   }
   if (!pos && requireStoneFace) return false;
   if (!pos && onCanopy && crossCanopy && await dropCanopy(player)) return true;
@@ -1738,11 +1740,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
     if (!pos) return false;
   }
-  // tc7x4V: when the only walk keeps taking us back, gain one checked stair toward daylight.
-  if (repeated && backtracking && !avoid && !stayNear && !exactTargets && rejectedClimbs
+  // tc7x4V, FUOoZO: when the walk repeats, cut a checked stair toward the goal or daylight.
+  if (repeated && (backtracking || (destination && retracing)) && !avoid && !stayNear && !exactTargets && rejectedClimbs
       && !volume.stats?.unloadedChunks && player.onGround && !player.inWater && !player.onFire) {
-    const step = uphillScoutingStep(volume.cells, center, center, rejectedClimbs, { allowCeiling: true });
-    if (step && (await action('get_inventory')).slots.some(readyReserveTool)
+    const step = uphillScoutingStep(volume.cells, center, destination ?? center, rejectedClimbs, { allowCeiling: true });
+    if (step && (!destination || distance(step.landing) < distance(center))
+        && (await action('get_inventory')).slots.some(readyReserveTool)
         && (await action('get_entities', { type: DOG, radius: 8 }))?.entities?.length === 0
         && await cutScoutingFoothold(action, player, {
           anchor: step.landing, landing: step.landing, allowCeiling: true, rejectedClimbs,
@@ -2360,6 +2363,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       // Retain the four-cut limit for slower wooden cover (54KtTg).
       // xpa1Ga: brush snow layers out of the swing just like leaves before abandoning a trunk.
       const clearable = !clearedCover.has(blockerKey) && (SOFT_VEGETATION.test(block) || block === 'minecraft:snow'
+        // DeLFas: brush overhead snow out of the swing without digging into footing or dropping blocks.
+        || (block === 'minecraft:snow_block' && blocker[1] > Math.floor(y) && !at(1))
         || (clearedCover.size < 4 && !belowFeet && woodenCover));
       if (!plannedLog && !clearable) {
         // A buried base can be left in place while we collect the accessible part of the trunk.
@@ -7801,6 +7806,32 @@ export function hasShelterLightingSupplies(stock) {
       || stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= 2);
   }
   return count(stock, FURNACE) > 0 && logs >= (needsTorchPlanks(stock) ? 2 : 1);
+}
+
+// SAdMCH: a screened zombie stopped the player lighting a dark step for several arrivals.
+// Permit one hotbar click only. The caller restores the slot and view even on failure.
+export function canLightCoveredStep(player) {
+  if (!Array.isArray(player?.threats) || player.health < 18 || player.agent?.useTicksLeft > 0) return false;
+  const threats = player.threats.filter(t => !(t.type === 'minecraft:zombie'
+    && t.lineOfSight === false && t.distance > 4.5));
+  return safeToLightShelter({ ...player, threats }, true, { inPlace: true });
+}
+
+export async function lightCoveredStep(action, player, stock) {
+  const torch = stock.slots.find(s => s.id === 'minecraft:torch' && s.count && Number.isInteger(s.slot)
+    && s.slot >= 0 && s.slot < 9);
+  if (!torch || !canLightCoveredStep(player)) return;
+  const center = feet(player);
+  const area = await action('get_blocks', { center, size: [9, 5, 9], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(c =>
+    /:(?:lava|fire|soul_fire|torch|wall_torch|lantern)$/.test(c.b))) return;
+  const pos = nearbyBuildingSpots(area.cells, player.position, false, true)
+    .find(([x, y, z]) => Math.hypot(x - center[0], y - center[1], z - center[2]) <= 2);
+  if (!pos || (await action('select_slot', { slot: torch.slot }))?.mainHand?.id !== torch.id) return;
+  const current = await action('observe');
+  if (!canLightCoveredStep(current) || current.dimension !== player.dimension || String(feet(current)) !== String(center)) return;
+  const result = await action('place_block', { pos });
+  if (result?.placed && /^minecraft:(?:wall_)?torch$/.test(result.blockAtPos)) return pos;
 }
 
 export function lightOverworldShelter(action) {

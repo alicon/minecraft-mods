@@ -270,11 +270,14 @@ class WheelTests(unittest.TestCase):
     def test_walk_checks_the_crossing_even_when_the_far_bank_is_dry(self):
         # 9BtM3d: go_to stopped over the lip of the pool, too late to stop falling.
         with patch('wheel.Bridge') as bridge:
-            def walk(lava):
+            def walk(lava, covered=False):
                 def call(method, params):
                     if params['name'] == 'observe':
                         return {'structuredContent': {'position': [190.09, 62, 15.37]}}
-                    return self.lava_survey(params['arguments'], lava)
+                    sample = self.lava_survey(params['arguments'], lava)
+                    if covered:
+                        sample['structuredContent']['cells'].append(dict(x=196, y=61, z=16, b='minecraft:stone'))
+                    return sample
 
                 bridge.call.side_effect = call
                 return wheel.walk_destination_refusal(bridge, {'pos': [203, 62, 18]})
@@ -282,6 +285,8 @@ class WheelTests(unittest.TestCase):
             self.assertIn('lava', walk((196, 61, 16)) or '')
             self.assertIn('lava', walk((196, 61, 17)) or '', 'The edge of the player clips this column')
             self.assertIsNone(walk((196, 61, 18)), 'A pool off the route leaves the path clear')
+            self.assertIn('lava', walk((196, 60, 16)) or '', 'A one-step dip exposes the pool')
+            self.assertIsNone(walk((196, 60, 16), covered=True), 'A solid bridge protects the crossing')
             self.assertIsNone(walk((196, 55, 16)), 'Lava deep underground is not on the path')
 
     def test_avatar_refuses_to_walk_to_a_surveyed_lava_destination(self):
@@ -800,6 +805,13 @@ class DropGuardTest(unittest.TestCase):
         # Facing south (+z), right is west (-x).
         lava = {'x': -1, 'y': 8, 'z': 0, 'b': 'minecraft:lava'}
         self.assertIn('lava', wheel.drop_refusal({'right': True}, (0.5, 10, 0.5), 0, self.floor(lava)))
+
+    def test_nudge_checks_the_edge_of_the_player_over_lava(self):
+        lava = dict(x=1, y=10, z=2, b='minecraft:lava')
+        step = {'forward': True}
+        self.assertIn('lava', wheel.drop_refusal(step, (0.8, 10, 0.5), 0, self.floor(lava)) or '')
+        self.assertIsNone(wheel.drop_refusal(step, (0.5, 10, 0.5), 0, self.floor(lava)))
+        self.assertIsNone(wheel.drop_refusal({'back': True}, (0.8, 10, 0.5), 0, self.floor(lava)))
 
     def test_ignores_moves_that_do_not_walk(self):
         self.assertIsNone(wheel.drop_refusal({'jump': True}, (0.5, 10, 0.5), 0, []))

@@ -2706,6 +2706,45 @@ test('a wool scout can leave a lily pad for a bank with a dry route onward (yM1T
   assert.deepEqual(waterExitWaypoint(terrain.slice(0, 3), origin, 69), { surface: 62, waypoint: null });
 });
 
+test('JZIjom: swim out from under the ledge to breathe before aiming for the bank', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const terrain = [cell(-1209, 63, -506, 'dirt'), ...[-1209, -1210].flatMap(x =>
+    [61, 62].map(y => cell(x, y, -506, 'water')))];
+  const start = { inWorld: true, air: 198, health: 20, inWater: true,
+    position: { x: -1208.5, y: 61.2, z: -505.5 } };
+  const land = { ...start, air: 300, onGround: true, inWater: false, position: { x: -1210.5, y: 63, z: -505.5 } };
+  for (const interrupted of [false, true]) {
+    let escapeFluids = true;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells: terrain };
+        case 'set_reflexes': escapeFluids = args.escapeFluids ?? escapeFluids; return { escapeFluids };
+        case 'move':
+          assert.deepEqual(args, { yaw: 90, forward: true, jump: true, ticks: 8 });
+          assert.equal(escapeFluids, false);
+          if (interrupted) throw new Error('stroke interrupted');
+          return { completed: true };
+        case 'observe': return land;
+        default: assert.fail(name);
+      }
+    };
+    if (interrupted) await assert.rejects(swimToDryGround(action, start), /stroke interrupted/);
+    else assert.equal(await swimToDryGround(action, start), true);
+    assert.equal(escapeFluids, true);
+  }
+});
+
+test('a breathing stroke needs clear water now and air above the destination', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const trapped = [cell(0, 61, 0, 'water'), cell(0, 62, 0, 'water'), cell(0, 63, 0, 'ice')];
+  const deeper = [...trapped, cell(0, 60, 0, 'water'), cell(1, 60, 0, 'water'), cell(1, 61, 0, 'water'), cell(1, 62, 0, 'water')];
+  assert.deepEqual(waterExitWaypoint(deeper, [0, 60, 0], 66, { seekAir: true })?.waypoint, [1, 0]);
+  for (const obstruction of [cell(1, 61, 0, 'stone'), cell(1, 63, 0, 'lava'), cell(1, 64, 0, 'packed_ice')]) {
+    const cells = [...trapped, cell(1, 61, 0, 'water'), cell(1, 62, 0, 'water'), obstruction];
+    assert.equal(waterExitWaypoint(cells, [0, 61, 0], 67, { seekAir: true }), null);
+  }
+});
+
 test('a submerged wool scout rises for air before aiming and returning to dry ground', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const start = { inWorld: true, health: 10, onGround: false, air: 214, inWater: true,
@@ -15290,6 +15329,22 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   assert.deepEqual(swings, [log, leaf, log]);
 });
 
+test('DeLFas: clear overhead snow in the swing and retry the spruce log', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [4, 134, 11], snow = [5, 135, 9];
+  const swings = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: 5.3, y: 134, z: 8.7 } };
+    if (name === 'get_blocks') return { cells: [cell(...snow, 'snow_block')] };
+    assert.equal(name, 'break_block');
+    swings.push(args.pos);
+    return swings.length === 1 ? { status: 'blocked', blockedAt: snow } : { broken: true };
+  };
+  assert.equal(await chopStarterTrunk(action, [log], [], new Set()), true);
+  assert.deepEqual(swings, [log, snow, log]);
+});
+
 test('xpa1Ga: clear a snow layer in the swing and retry the spruce log', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const log = [2, 79, -1], snow = [1, 81, 0];
@@ -23718,6 +23773,42 @@ test('s5i2ax: return to the lower workbench over a surveyed two-block drop', asy
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 
+test('FUOoZO: when the return walk doubles back, cut the lip facing the workbench', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [-125, 71, 53];
+  const back = [-125, 71, 54];
+  const table = [-130, 71, 43];
+  const lip = [-125, 72, 52];
+  const cells = [53, 54].map(z => cell(-125, 70, z, 'grass_block'));
+  cells.push(cell(-125, 71, 52, 'dirt'), cell(...lip, 'grass_block'), cell(-125, 72, 51, 'grass_block'),
+    cell(-125, 73, 52, 'leaf_litter'), cell(-125, 73, 51, 'leaf_litter'), cell(-125, 75, 53, 'oak_leaves'));
+  const terrain = new Map(cells.map(c => [String([c.x, c.y, c.z]), c]));
+  const visited = [here, back, here, back, here];
+  const player = { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 2800,
+    position: { x: -124.5, y: 71, z: 53.5 } };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: 'minecraft:wooden_pickaxe', count: 1, damage: 11, maxDamage: 59 }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'look': player.crosshair = { pos: args.at, block: terrain.get(String(args.at))?.b }; return {};
+      case 'break_block': cuts.push(args.pos); return { broken: terrain.delete(String(args.pos)) };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(player.position) };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await stepOut(action, player, visited, table, false, new Set(), undefined, undefined, 90,
+    { rejectedClimbs: new Set() });
+  assert.deepEqual(cuts, [lip]);
+  assert.deepEqual(player.position, { x: -124.5, y: 72, z: 52.5 });
+});
+
 test('the workbench return cuts a stair out of a repeating quarry walk (xR5LDh)', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const table = [23, 69, 74];
@@ -26897,41 +26988,23 @@ test('Y8y50r: scout toward the fleeing sheep after losing the close chase', asyn
   }), decision);
 });
 
-test('JZIjom: swim out from under the ledge to breathe before aiming for the bank', async () => {
-  const { swimToDryGround } = await import('./expedition-home.mjs');
-  const terrain = [cell(-1209, 63, -506, 'dirt'), ...[-1209, -1210].flatMap(x =>
-    [61, 62].map(y => cell(x, y, -506, 'water')))];
-  const start = { inWorld: true, air: 198, health: 20, inWater: true,
-    position: { x: -1208.5, y: 61.2, z: -505.5 } };
-  const land = { ...start, air: 300, onGround: true, inWater: false, position: { x: -1210.5, y: 63, z: -505.5 } };
-  for (const interrupted of [false, true]) {
-    let escapeFluids = true;
-    const action = async (name, args) => {
-      switch (name) {
-        case 'get_blocks': return { cells: terrain };
-        case 'set_reflexes': escapeFluids = args.escapeFluids ?? escapeFluids; return { escapeFluids };
-        case 'move':
-          assert.deepEqual(args, { yaw: 90, forward: true, jump: true, ticks: 8 });
-          assert.equal(escapeFluids, false);
-          if (interrupted) throw new Error('stroke interrupted');
-          return { completed: true };
-        case 'observe': return land;
-        default: assert.fail(name);
-      }
-    };
-    if (interrupted) await assert.rejects(swimToDryGround(action, start), /stroke interrupted/);
-    else assert.equal(await swimToDryGround(action, start), true);
-    assert.equal(escapeFluids, true);
-  }
-});
-
-test('a breathing stroke needs clear water now and air above the destination', async () => {
-  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
-  const trapped = [cell(0, 61, 0, 'water'), cell(0, 62, 0, 'water'), cell(0, 63, 0, 'ice')];
-  const deeper = [...trapped, cell(0, 60, 0, 'water'), cell(1, 60, 0, 'water'), cell(1, 61, 0, 'water'), cell(1, 62, 0, 'water')];
-  assert.deepEqual(waterExitWaypoint(deeper, [0, 60, 0], 66, { seekAir: true })?.waypoint, [1, 0]);
-  for (const obstruction of [cell(1, 61, 0, 'stone'), cell(1, 63, 0, 'lava'), cell(1, 64, 0, 'packed_ice')]) {
-    const cells = [...trapped, cell(1, 61, 0, 'water'), cell(1, 62, 0, 'water'), obstruction];
-    assert.equal(waterExitWaypoint(cells, [0, 61, 0], 67, { seekAir: true }), null);
-  }
+test('FUOoZO: cut toward the table before walking away down the quarry again', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [-125, 71, 53], back = [-125, 71, 54], lip = [-125, 72, 52];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20,
+    position: { x: -124.56, y: 71, z: 53.74 } };
+  const cells = [cell(-125, 70, 53, 'stone'), cell(-125, 70, 54, 'stone'),
+    cell(-125, 71, 52, 'dirt'), cell(...lip), cell(-125, 72, 51)];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') {
+      player.crosshair = { pos: args.at, block: 'minecraft:grass_block' };
+      return {};
+    }
+    throw new Error(name + ' ' + args.pos);
+  };
+  await assert.rejects(stepOut(action, player, [here, back, here, back, here], [-130, 71, 43],
+    false, new Set(), undefined, undefined, 90, { rejectedClimbs: new Set() }), /break_block -125,72,52/);
 });
