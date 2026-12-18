@@ -1554,3 +1554,45 @@ test('zmi6U0: look again when the first Nether view shows only one bank and wait
     assert.equal(scans, 3);
   }
 });
+
+test('yUu4vB: cross through the other half when lava has cut off the original entrance', async () => {
+  const { netherRoundTrip, NETHER, OVERWORLD } = await import('./expedition-nether.mjs');
+  for (const spreads of [false, true]) {
+    const frame = [...portalCells('x'),
+      ...[0, 1].flatMap(x => [0, 1, 2].map(y => ({ x, y, z: 0, b: 'minecraft:nether_portal' }))),
+      ...[1, 2, 3].map(z => ({ x: 1, y: -1, z: -z, b: 'minecraft:cobblestone' }))];
+    let time = 0;
+    let dimension = NETHER;
+    let current = [1, 0, 0];
+    let checks = 0;
+    const moves = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe':
+          return { inWorld: true, onGround: true, health: 20, gameTime: time += 400, dimension,
+            position: { x: current[0] + 0.5, y: 0, z: current[2] + 0.5 } };
+        case 'set_reflexes': return {};
+        case 'get_entities': return { entities: [{ uuid: 'original', health: 12, distance: 1 }] };
+        case 'get_blocks':
+          if (!moves.length) return { cells: frame };
+          checks++;
+          return { cells: [...frame, { x: 1, y: 0, z: -1, b: 'minecraft:lava' },
+            ...(spreads && checks > 1 ? [{ x: 0, y: 0, z: -1, b: 'minecraft:lava' }] : [])] };
+        case 'go_to':
+          moves.push(current = args.pos);
+          if (current[2] === 0) dimension = OVERWORLD;
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    const trip = netherRoundTrip(action, 'original', undefined, undefined, NETHER);
+    if (spreads) {
+      await assert.rejects(trip, /return corridor/);
+      assert.equal(dimension, NETHER);
+    } else {
+      await trip;
+      assert.deepEqual(moves, [[1, 0, -3], [0, 0, -3], [0, 0, 0]]);
+      assert.equal(dimension, OVERWORLD);
+    }
+  }
+});

@@ -1132,6 +1132,22 @@ async function lightPortalFrame(action, hold, { frame, lighter }) {
   return frame.opening;
 }
 
+// yUu4vB: if the original corridor floods, step sideways on the bank and
+// verify the adjacent opening is still dry before committing to the crossing.
+async function besideFloodedEntrance(action, exit, bank) {
+  const alternate = findPortalFrame(bank.cells, (await action('observe')).position);
+  if (!alternate?.lit || alternate.axis !== exit.axis) return;
+  const adjacent = [-1, 1].some(offset => ['landing', 'opening'].every(key =>
+    String(atOffset(exit[key], exit.axis, offset, 0)) === String(alternate[key])));
+  if (!adjacent) return;
+  await walkToPortalLanding(action, alternate.landing);
+  const check = await action('get_blocks', { center: alternate.opening, size: [9, 7, 9], format: 'json' });
+  if (!check?.cells || check.stats?.unloadedChunks) return;
+  const confirmed = findPortalFrame(check.cells, (await action('observe')).position);
+  if (confirmed?.lit && String(confirmed.opening) === String(alternate.opening)
+      && String(confirmed.landing) === String(alternate.landing)) return confirmed.opening;
+}
+
 export async function netherRoundTrip(action, uuid, hold, prepare, startDimension = OVERWORLD, workInNether) {
   let entrance;
   if (startDimension === OVERWORLD) {
@@ -1165,7 +1181,8 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
     const lava = bank.cells.find(c => c.b === 'minecraft:lava' && c.y >= Math.min(ly, y) - 1 && c.y <= y + 1
       && c.x >= Math.min(x, lx) - 1 && c.x <= Math.max(x, lx) + 1
       && c.z >= Math.min(z, lz) - 1 && c.z <= Math.max(z, lz) + 1);
-    if (lava) {
+    const opening = lava ? await besideFloodedEntrance(action, exit, bank) : exit.opening;
+    if (!opening) {
       // DyCLQE (#891): retreat along observed dry footing before the bank floods too.
       const here = feet(await action('observe'));
       const survey = await action('get_blocks', { center: here, size: [13, 9, 13], format: 'json' });
@@ -1179,7 +1196,7 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
       }
       throw new Error(`Lava in the portal return corridor at ${lava.x},${lava.y},${lava.z}`);
     }
-    await walk(action, exit.opening);
+    await walk(action, opening);
     await withCompanion(action, OVERWORLD, uuid);
     if (workInNether) {
       // Leave the portal before the caller crafts with the supplies.
