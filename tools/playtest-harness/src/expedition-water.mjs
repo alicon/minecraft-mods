@@ -337,8 +337,11 @@ async function voyage(action, start, route, material, companion, observe, report
   if (completed && recovered && (!player?.onGround || player.inWater)) {
     const [bx, by, bz] = completed.bank;
     const bank = [bx + 0.5, by, bz + 0.5];
-    for (let i = 0; i < 5 && safe(player) && (!player.onGround || player.inWater); i++) {
-      await action('move', { yaw: bearing(feet(player), bank), forward: true, jump: true, ticks: 6 });
+    // JMHtdv: holding jump after leaving the water bounces across the bank.
+    // Stop pressing keys over the destination and let gravity settle the landing.
+    for (let i = 0; i < 10 && safe(player) && (!player.onGround || player.inWater); i++) {
+      if (!player.inWater && range(feet(player), bank) < 1) await setTimeout(200);
+      else await action('move', { yaw: bearing(feet(player), bank), forward: true, jump: player.inWater, ticks: 5 });
       player = await action('observe');
     }
   }
