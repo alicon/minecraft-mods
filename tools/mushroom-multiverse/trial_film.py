@@ -1,6 +1,8 @@
 """On-demand public trial playback, using the same original PNGs as the reviewer."""
 from contextlib import closing
+import hashlib
 import json
+import time
 from pathlib import Path
 import re
 import sqlite3
@@ -8,6 +10,40 @@ import sqlite3
 PROGRESS = re.compile(r'(?:95-deep-\d{4,8}|90-timeline-gameplay-\d{10})\.png')
 FAILURE = re.compile(r'\d{4}_expedition-survival-failure\.png')
 MAX_BYTES = 8 * 1024 * 1024
+
+
+def reviewed_replay(home, claim):
+    """Only the public Mac visual replay worker writes this attempt layout."""
+    try:
+        if not available(claim) or claim.stat().st_size > 65536:
+            return None
+        job = json.loads(claim.read_bytes())
+        if not isinstance(job, dict) or job.get('state') != 'done' or job.get('why') != 'failed':
+            return None
+        report = Path(job['trial'])
+        key = hashlib.sha256(str(report).encode()).hexdigest()[:24]
+        if job.get('claim') != key or claim.name != key + '.json':
+            return None
+        root = home.resolve() / 'bench/runs'
+        parts = report.relative_to(root).parts
+        if (len(parts) != 5 or parts[0] != job.get('revision') or parts[1] != job.get('rung')
+                or not re.fullmatch(r'[a-f0-9]{40}', parts[0])
+                or not re.fullmatch(r'\d{8}T\d{6}\.\d{6}Z-visual-[a-z0-9-]+', parts[3])
+                or not re.fullmatch(r'expedition-survival\.[a-zA-Z0-9_-]{1,80}', report.name)):
+            return None
+        return checked_report(root, report)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return None
+
+
+def recent_replays(home):
+    cutoff = time.time() - 86400
+    for claim in (home / 'tight-loop/claims').glob('*.json'):
+        try:
+            if claim.stat().st_mtime >= cutoff and (report := reviewed_replay(home, claim)):
+                yield report
+        except OSError:
+            continue
 
 
 def public_report(home, run):
@@ -19,9 +55,24 @@ def public_report(home, run):
         with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
             rows = db.execute("SELECT report FROM run_postmortem WHERE report GLOB ? LIMIT 2",
                               ('*/' + run,)).fetchall()
-        if len(rows) != 1 or root.is_symlink():
+        if not rows:
+            audit = home / 'multiverse/audit.sqlite3'
+            with closing(sqlite3.connect(audit.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
+                rows = db.execute("SELECT source FROM imports WHERE source GLOB ? LIMIT 2",
+                                  ('*/' + run,)).fetchall()
+            if len(rows) != 1:
+                return None
+            key = hashlib.sha256(rows[0][0].encode()).hexdigest()[:24]
+            return reviewed_replay(home, home / 'tight-loop/claims' / (key + '.json'))
+        return checked_report(root, Path(rows[0][0])) if len(rows) == 1 else None
+    except (sqlite3.Error, OSError, ValueError, RuntimeError, TypeError):
+        return None
+
+
+def checked_report(root, report):
+    try:
+        if root.is_symlink():
             return None
-        report = Path(rows[0][0])
         relative = report.relative_to(root)
         parts = relative.parts
         linux = len(parts) == 6 and parts[3].endswith('-standing-linux') and parts[4] == 'reports'
