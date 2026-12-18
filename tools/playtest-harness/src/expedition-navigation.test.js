@@ -14739,6 +14739,32 @@ test('Tj3WYw: clear supported roots in the swing to the first mangrove log', asy
   }
 });
 
+test('raawHK: keep cutting up the same supported column while each swing opens more of the log', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [-252, 66, 465], low = [-251, 65, 465], high = [-251, 66, 465];
+  for (const [first, refill, clear] of [
+    ['mangrove_roots', undefined, true], ['mangrove_roots', 'water', false], ['vine', undefined, false],
+  ]) {
+    const cuts = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: -250.58, y: 63.875, z: 464.5 } };
+      if (name === 'get_blocks') return { cells: [
+        cell(-251, 64, 465, 'mangrove_roots'), cell(...high, 'mangrove_roots'), cell(-251, 67, 465, 'mangrove_leaves'),
+        ...(!cuts.length || refill ? [cell(...low, cuts.length ? refill : first)] : []),
+      ].filter(c => Math.abs(c.y - args.center[1]) <= 1) };
+      assert.equal(name, 'break_block');
+      if (String(args.pos) === String(log) && cuts.length < 2) {
+        return { status: 'blocked', blockedAt: cuts.length ? high : low };
+      }
+      cuts.push(args.pos);
+      return { broken: true };
+    };
+    assert.equal(await chopStarterTrunk(action, [log], [], new Set()), clear);
+    assert.deepEqual(cuts, clear ? [low, high, log] : [low]);
+  }
+});
+
 test('EP1qls: clear the vine across the first mangrove log but leave solid cover in place', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const log = [130, 76, -58], cover = [131, 77, -61];
