@@ -3668,7 +3668,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
     }
     // 7HcYml: pick up reachable food before walking farther on an empty pack.
-    if (!meal && player.food <= 15 && !count(inventory, MUTTON) && canRecoverDaylightFood(player)
+    // B97cvt: a meal already in the pack, even when reserved, is not a new forage find.
+    if (!meal && player.food <= 15 && !expeditionPlayerMeal(inventory) && canRecoverDaylightFood(player)
         && await gatherDaylightFood(action, triedNearbyFood)) {
       pursuit = undefined;
       continue;

@@ -4644,6 +4644,29 @@ test('eKICcJ, SARAuu: take one exposed coal for a shelter torch without leaving 
   assert.deepEqual(await scout({ sheep: 67, roof: 'stone' }), [[-122, 91, -122]]);
 });
 
+test('B97cvt: keep scouting with the last chicken reserved for adoption', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+    position: { x: 167.5, y: 70, z: 15.58 }, health: 20, food: 15, timeOfDay: 5047, threats: [] };
+  let moved = false;
+  let sheepChecks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: moved ? [{ id: 'minecraft:white_wool', count: 3 }]
+        : [{ id: 'minecraft:chicken', count: 1, slot: 3 }] };
+      case 'observe': return player;
+      case 'get_entities':
+        if (args.type === 'sheep') assert.equal(++sheepChecks, 1, 'Move before repeating the sheep search');
+        return { entities: [] };
+      case 'get_blocks': return { cells: Array.from({ length: 6 }, (_, i) => cell(167, 69, 15 - i)) };
+      case 'look': return {};
+      case 'go_to': moved = true; return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false), 'white');
+});
+
 test('7HcYml: a hungry wool scout harvests and eats reachable berries before walking farther', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const bush = [-12, 64, -110];
