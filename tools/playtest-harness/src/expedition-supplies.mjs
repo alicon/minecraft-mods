@@ -198,6 +198,9 @@ const recoverBlockedWalk = walkBridge
       && companionTether.pausePath(player, companion),
     afterPause: player => companionTether.beforeTravel(player, companion),
     preparedRidge: ridgeFixture,
+    together: async () => (await playerAction('get_entities', {
+      type: 'mushroom_yorkie:mushroom_yorkie', radius: 8,
+    }))?.entities?.some(dog => dog.uuid === companion && dog.health > 0 && dog.distance <= 8),
     needsLight: needsRidgeLight,
     lightAndCheck: lightAndCheckRidge,
     dig: pos => breakVisible((name, args) => playerAction(name, args), pos).catch(() => null),
@@ -341,11 +344,40 @@ const passageLighting = process.env.MUSHROOM_EXPEDITION_PASSAGE_LIGHTING !== '0'
 let nextLightingCheck = 0;
 let lastPassageTorch;
 
-const ridgeLighting = ridgeFixture || process.env.MUSHROOM_EXPEDITION_RIDGE_LIGHTING === '1';
+const ridgeLighting = ridgeFixture || (['stone', 'iron', 'expedition'].includes(process.env.MUSHROOM_EXPEDITION_STAGE)
+  && process.env.MUSHROOM_EXPEDITION_RIDGE_LIGHTING !== '0');
 
 function ridgeStock(stock) {
   return Object.fromEntries(['cobblestone', 'coal', 'raw_iron', 'torch'].map(item => [item,
     stock.slots.reduce((total, slot) => total + (slot.id === 'minecraft:' + item ? slot.count : 0), 0)]));
+}
+
+async function walkRidge(start, args, blocked) {
+  const goal = args.pos.map(Math.floor);
+  if (!start?.position || !start.onGround || start.dimension !== OVERWORLD || !goal.every(Number.isFinite)) return blocked;
+  const from = ['x', 'y', 'z'].map(axis => Math.floor(start.position[axis]));
+  const length = Math.hypot(goal[0] - from[0], goal[2] - from[2]);
+  if (goal[1] !== from[1] || length < 8 || length > 30 || (goal[0] !== from[0] && goal[2] !== from[2])) {
+    return recoverBlockedWalk(args, blocked);
+  }
+  const stock = await playerAction('get_inventory');
+  if (!stock.slots.some(slot => /^minecraft:(iron|diamond|netherite)_pickaxe$/.test(slot.id))) {
+    return recoverBlockedWalk(args, blocked);
+  }
+  const center = from.map((v, i) => Math.floor((v + goal[i]) / 2));
+  center[1]++;
+  const area = await playerAction('get_blocks', { center, size: [33, 7, 33], format: 'json' });
+  const waypoint = ridgeWaypoint(from, goal, area);
+  recordPath('ridge-choice', { from, waypoint, goal, loaded: area?.stats });
+  if (!waypoint) return recoverBlockedWalk(args, blocked);
+  const started = performance.now();
+  const cut = await recoverBlockedWalk({ pos: waypoint, stopDistance: 0.35, maxTicks: Math.floor(args.maxTicks / 2) },
+    blocked);
+  if (!cut?.arrived) return cut;
+  await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 8 });
+  const maxTicks = args.maxTicks - Math.ceil((performance.now() - started) / 50);
+  if (maxTicks < 1) return { arrived: false, reason: 'ridge time limit' };
+  return recoverBlockedWalk({ ...args, maxTicks }, blocked);
 }
 
 async function needsRidgeLight(player) {
@@ -353,9 +385,13 @@ async function needsRidgeLight(player) {
       || !player.position || !safeToLightShelter(player, true, { inPlace: true })) return false;
   const sample = await readFile(join(dirname(statusFile), 'passage-light.json'), 'utf8')
     .then(JSON.parse).catch(() => null);
-  return sample?.under_cover && sample.dimension === player.dimension
+  const dark = sample?.under_cover && sample.dimension === player.dimension
     && Math.max(sample.block_light, sample.sky_light) <= 7
     && ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 1);
+  if (!dark) return false;
+  const stock = await playerAction('get_inventory');
+  return hasShelterLightingSupplies(stock) && stock.slots.some(slot =>
+    ['minecraft:torch', 'minecraft:coal', 'minecraft:charcoal'].includes(slot.id) && slot.count > 0);
 }
 
 async function lightAndCheckRidge(player) {
@@ -544,7 +580,12 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
   if (name === 'go_to' && !nativeWalkOnly && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
-      result = await recoverBlockedWalk(args, result);
+      if (ridgeLighting && companion && !ridgeFixture && args.maxTicks >= 180 && result && !result.arrived
+          && /^blocked by minecraft:stone at /.test(result.reason) && Array.isArray(args.pos)) {
+        result = await walkRidge(await playerAction('observe'), args, result);
+      } else {
+        result = await recoverBlockedWalk(args, result);
+      }
     } finally {
       recoveringWalk = false;
     }
@@ -1193,21 +1234,7 @@ try {
     companion = fixture.dog;
     assert.ok(walkBridge && /^[a-f0-9-]{36}$/i.test(companion));
     await hold(playerAction, 'minecraft:diamond_pickaxe');
-    const from = ['x','y','z'].map(axis => Math.floor(start.position[axis]));
-    const center = from.map((v,i) => Math.floor((v+fixture.goal[i])/2));
-    center[1]++;
-    const area = await playerAction('get_blocks', {center, size:[33,7,33], format:'json'});
-    const waypoint = ridgeWaypoint(from, fixture.goal, area);
-    recordPath('ridge-choice', { from, waypoint, goal:fixture.goal, loaded:area?.stats });
-    const started = performance.now();
-    if (waypoint) {
-      const cut = await recoverBlockedWalk({ pos: waypoint, stopDistance: 0.35, maxTicks: 460 },
-        { arrived: false, reason: 'surveyed ore seam' });
-      assert.ok(cut?.arrived, 'Could not reach the supported ore seam: ' + cut?.reason);
-      await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 8 });
-    }
-    const maxTicks = 920 - Math.ceil((performance.now()-started)/50);
-    const result = await recoverBlockedWalk({ pos: fixture.goal, stopDistance: 0.35, maxTicks },
+    const result = await walkRidge(start, { pos: fixture.goal, stopDistance: 0.35, maxTicks: 920 },
       { arrived: false, reason: 'ridge approach' });
     assert.ok(result?.arrived, 'Could not finish the native ridge route: ' + result?.reason);
     await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 6 });

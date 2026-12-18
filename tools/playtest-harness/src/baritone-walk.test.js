@@ -292,3 +292,23 @@ test('only a surveyed, supported ore seam beats a long detour', async () => {
   assert.equal(choose([...cells,{x:9,y:61,z:1,b:'minecraft:lava'}]),null);
   assert.equal(choose(cells.filter(c=>c.y<62)),null);
 });
+
+test('mL4ZL8: resume a prepared detour once after verified stationary regroup, never after backtracking', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  for (const backedUp of [true,false]) {
+    let leases = 0;
+    const action = async name => name === 'observe' ? ready : {arrived:true};
+    const bridge = async route => {
+      if (route === '/path_to' && ++leases === 1) return {state:'pathing',inputsHeld:true};
+      return {state:route==='/path_cancel'?'idle':'arrived',inputsHeld:false};
+    };
+    const recover = blockedWalkRecovery(action,bridge,undefined,{
+      preparedRidge:true, pause:()=>true,
+      afterPause:async()=>backedUp ? {arrived:false,reason:'interrupted: regrouped with Mushroom'} : undefined,
+      together:async()=>true,
+    });
+    const result = await recover(move,{arrived:false,reason:'ridge approach'});
+    assert.equal(leases,backedUp?1:2);
+    assert.equal(result.arrived,!backedUp);
+  }
+});

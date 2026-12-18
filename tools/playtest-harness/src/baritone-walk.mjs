@@ -41,7 +41,7 @@ function safe(player, dimension = 'minecraft:overworld') {
 }
 
 /** Let Baritone try one blocked route, then return control to the ordinary mover. */
-export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig, needsLight, lightAndCheck, preparedRidge = false } = {}) {
+export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig, needsLight, lightAndCheck, together, preparedRidge = false } = {}) {
   let lastObstruction;
   return async (args, walked) => {
     if ((!preparedRidge && (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)))
@@ -87,6 +87,15 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
         if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
         assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
         record('path-terminal', { status, target: [x, y, z] });
+      }
+      if (paused && preparedRidge && !attempt) {
+        const interrupted = await afterPause?.(await action('observe'));
+        if (interrupted) return interrupted;
+        const stance = await action('observe');
+        if (!safe(stance) || !stance.onGround || stance.screen || stance.agent?.moveTicksLeft !== 0
+            || !await together?.()) return walked;
+        paused = false;
+        continue;
       }
       if (!dark) break;
       // The torch and inventory grid belong to Rules. Never touch them while path inputs are held.
