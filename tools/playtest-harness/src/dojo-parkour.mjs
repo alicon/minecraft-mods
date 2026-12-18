@@ -55,14 +55,36 @@ export function parkourPulse(pose, station, params) {
   return { target, gait: { ...base, ticks: jump ? params.jumpPulse : toLip < 1.25 ? 1 : params.cruiseTicks, sprint, jump } };
 }
 
-export async function parkourTry(action, arena, overrides, { readState, say }) {
+export async function parkourTry(action, arena, overrides, { readState, say, sleep = wait }) {
   const params = { ...AGILITY, ...overrides };
   const total = arena.stations.length;
   const maxTicks = arena.drill === 'gap' ? 150 : MAX_TICKS;
   let finishTick;
   let lastDisplay;
   let state = await readState();
+  const dog = arena.dog_variant && state.dog_uuid;
+  const landings = [];
+  let cursor = 0;
+  let lastTeleports = state.dog_teleports ?? 0;
   while (state.ticks < maxTicks) {
+    if (dog && state.cursor > cursor) {
+      const station = state.cursor;
+      const arrived = state.ticks;
+      if (state.completed) finishTick ??= arrived;
+      const limit = Math.min(maxTicks, arrived + (state.completed ? DOG_WAIT : 40));
+      const nearby = () => state.dog_alive && state.dog_uuid === dog && state.dog_distance <= 4;
+      for (let polls = 0; polls < 40 && state.ticks < limit && state.cursor === station
+          && state.dog_alive && state.dog_uuid === dog && !nearby(); polls++) {
+        await sleep(150);
+        state = await readState();
+      }
+      landings.push({ station, arrived, wait: state.ticks - arrived, distance: state.dog_distance,
+        together: state.cursor === station && nearby(), followed: state.dog_uuid === dog && state.dog_cleared >= station,
+        teleported: state.dog_teleports > lastTeleports });
+      lastTeleports = state.dog_teleports;
+      if (state.completed || state.ticks >= maxTicks || !state.dog_alive || state.dog_uuid !== dog) break;
+    }
+    cursor = state.cursor;
     const display = `PARKOUR lvl ${arena.level} · ${state.cleared}/${total} obstacles · ${state.falls} falls · ${Math.floor(state.ticks / 20)}s`
       + (arena.dog_variant ? ` · Mushroom ${state.dog_cleared}/${total}` : '');
     if (display !== lastDisplay) {
@@ -81,6 +103,7 @@ export async function parkourTry(action, arena, overrides, { readState, say }) {
     }
     state = await readState();
   }
-  return { ...state, ticks: finishTick ?? state.ticks, total, origin: arena.origin,
+  return { ...state, ...(dog && { landings, dog_wait_ticks: landings.reduce((n, l) => n + l.wait, 0) }),
+    ticks: finishTick ?? state.ticks, total, origin: arena.origin,
     dogVariant: arena.dog_variant, score: parkourScore({ ...state, ticks: finishTick ?? state.ticks }, total) };
 }
