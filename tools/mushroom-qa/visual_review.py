@@ -189,3 +189,60 @@ def validate_measurement(review, trial, slug):
         except OSError as error:
             raise ValueError('Native frame is unavailable') from error
     return review
+
+
+def pair_path(runs, trial):
+    return runs.parent / 'review-pairs' / (hashlib.sha256(str(trial).encode()).hexdigest() + '.json')
+
+
+def index_winners(runs, arms, names):
+    """Index only matched public arms after comparison. Never read held-out attempts."""
+    from fixtures import write_json
+
+    def identity(run):
+        return tuple(run.get(k) for k in ('host', 'fixture', 'seed', 'origin', 'fixture_sha256'))
+
+    for name in names:
+        sides = [arm.get('segments', {}).get(name, {}).get('runs', []) for arm in arms]
+        if len(sides) != 2 or not all(sides):
+            continue
+        for failures, passes in (sides, sides[::-1]):
+            winners = {identity(r): r for r in passes if r.get('outcome') == 'pass'}
+            for run in failures:
+                key = identity(run)
+                if (run.get('outcome') not in ('fail-bot', 'fail-mushroom', 'timeout')
+                        or None in key or not re.fullmatch('[0-9a-f]{64}', str(key[-1])) or key not in winners):
+                    continue
+                pair = (run, winners[key])
+                if any(r.get('private') or r.get('sealed') or not r.get('report') for r in pair):
+                    continue
+                failed, passed = (Path(r['report']) for r in pair)
+                if (failed != passed and all(public_trial(runs, p) and p.is_dir() for p in (failed, passed))):
+                    write_json(pair_path(runs, failed), dict(failed=str(failed), passed=str(passed), match=key))
+
+
+def paired_frames(runs, trial):
+    """Recheck visibility at review time. Up to six chronological frames from each arm."""
+    try:
+        index = pair_path(runs, trial)
+        if not index.is_file() or index.is_symlink():
+            return []
+        pair = json.loads(index.read_text())
+        if pair['failed'] != str(trial):
+            return []
+        selected = []
+        for report in (trial, Path(pair['passed'])):
+            folder = report / 'progress-screenshots'
+            if not public_trial(runs, report) or folder.is_symlink():
+                return []
+            frames = sorted((f for f in folder.glob('95-deep-*.png')
+                             if re.fullmatch(FRAME, f.name) and not f.is_symlink() and f.is_file()),
+                            key=lambda f: int(f.stem.split('-')[-1]))
+            if not frames:
+                return []
+            selected.append(frames)
+        count = min(6, *(len(frames) for frames in selected))
+        return [frames[i * (len(frames) - 1) // max(1, count - 1)]
+                for frames in selected for i in range(count)]
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        return []

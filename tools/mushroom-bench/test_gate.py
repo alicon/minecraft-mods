@@ -1131,3 +1131,34 @@ class FilmReviewTests(unittest.TestCase):
             self.assertEqual(compare()['segments']['S4-blaze']['film_tags']['base'], {'dark-no-light':1})
             (path/'.mushroom-private-benchmark').touch()
             self.assertNotIn('film_tags', compare()['segments']['S4-blaze'])
+
+class PairedReviewTests(unittest.TestCase):
+    def test_review_compares_only_public_same_fixture_across_arms_with_twelve_frames_total(self):
+        from visual_review import index_winners, paired_frames
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder)/'bench/runs'
+            arms = [attempt(0, size=1), attempt(1, size=1)]
+            reports = []
+            for rev, arm in zip(('a'*40,'b'*40), arms):
+                trial = runs/rev/'S4-blaze'/'seed-0'/'attempt'/('expedition-survival.'+rev[:6])
+                frames = trial/'progress-screenshots'
+                frames.mkdir(parents=True)
+                for n in range(15):
+                    (frames/f'95-deep-{n:04}.png').touch()
+                reports.append(trial)
+                arm['segments']['S4-blaze']['runs'][0]['report'] = str(trial)
+            lost, won = reports
+            winner = arms[1]['segments']['S4-blaze']['runs'][0]
+            winner['fixture_sha256'] = '1'*64
+            index_winners(runs, arms, ['S4-blaze'])
+            self.assertFalse(paired_frames(runs, lost))
+            winner['fixture_sha256'] = '0'*64
+            index_winners(runs, arms, ['S4-blaze'])
+            frames = paired_frames(runs, lost)
+            self.assertEqual([p.parents[1] for p in frames], [lost]*6 + [won]*6)
+            self.assertEqual(frames[-1].name,'95-deep-0014.png')
+            for image in sorted((won/'progress-screenshots').glob('*.png'))[4:]:
+                image.unlink()
+            self.assertEqual(len(paired_frames(runs, lost)), 8)
+            (won/'.mushroom-private-benchmark').touch()
+            self.assertFalse(paired_frames(runs, lost))

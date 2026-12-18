@@ -1317,6 +1317,10 @@ def worker(job, folder, lock_fd):
             sheet = STATE / 'sheets' / (trial.name.split('.')[-1] + '.png')
         schema_path = None
         attached_images = []
+        pair = []
+        if job.get('scope') != 'bedrock' and review_pattern(job) and not target:
+            from visual_review import paired_frames
+            pair = paired_frames(RUNS, trial)
         if job.get('scope') == 'bedrock':
             images, _ = bedrock_evidence_files(trial)
             for frame in images[-4:]:
@@ -1324,6 +1328,18 @@ def worker(job, folder, lock_fd):
                 if frame_path.is_file() and frame_path.resolve() == frame_path:
                     args.extend(['-i', str(frame_path)])
                     attached_images.append(frame_path)
+        elif pair:
+            schema_path = folder / 'answer-schema.json'
+            save(schema_path, ANSWER_SCHEMA)
+            args.extend(['--output-schema', str(schema_path)])
+            for frame in pair:
+                args.extend(['-i', str(frame)])
+                attached_images.append(frame)
+            prompt += (f"\nThe first {len(pair)//2} images show this failure. The second half show the winning arm "
+                       "on the same public fixture. Both are chronological. State the first visible "
+                       "divergence in disposition or say it is unclear. Cite only the failed arm's "
+                       "frames in visual_review. Failed then winning frame names in order: "
+                       + ', '.join(frame.name for frame in pair))
         elif sheet.is_file() and sheet.resolve() == sheet:
             schema_path = folder / 'answer-schema.json'
             save(schema_path, MEASUREMENT_SCHEMA if target else ANSWER_SCHEMA)
