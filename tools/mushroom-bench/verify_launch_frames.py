@@ -46,6 +46,12 @@ def scenario(home, host, mode):
         label = 'dojo-walk-level-1-tries-1'
         environment.update(MUSHROOM_DOJO_DRILL='walk', MUSHROOM_DOJO_LEVEL='1', MUSHROOM_DOJO_TRIES='1')
         role = 'dojo'
+    elif mode == 'portal-recording':
+        # zmi6U0: launcher smoke succeeded but the round trip never serviced a second request.
+        stage, case = 'portal', ('seed-5234523512475297202', 5234523512475297202, None)
+        environment.pop('MUSHROOM_EXPEDITION_LIVE_VIEW_SMOKE')
+        environment.update(MUSHROOM_DEEP_DIVE='1', MUSHROOM_DEEP_DIVE_PERIOD='2',
+                           MUSHROOM_EXPEDITION_POLICY='rules', MUSHROOM_EXPEDITION_WATCHER='0')
     elif mode == 'prepared':
         stage, case = 'portal', ('seed-14721', 14721, None)
         environment['MUSHROOM_EXPEDITION_PORTAL_LADDER'] = 'prebuilt'
@@ -64,11 +70,24 @@ def scenario(home, host, mode):
     }, case, visible
 
 
+def check_recording(report):
+    frames = sorted((report / 'progress-screenshots').glob('95-deep-*.png'))
+    if len(frames) < 2:
+        raise ValueError('The portal round trip did not answer successive frame requests')
+    for path in (frames[0], frames[-1]):
+        frame = path.read_bytes()
+        if not frame.startswith(PNG) or not frame.endswith(PNG_END):
+            raise ValueError('Incomplete portal recording frame')
+
+
 def check_frame(report, mode, revision, walking_digest):
     if not clean_source_build(report, revision, walking_digest):
         raise ValueError('The frame report lacks the exact native source witness')
     if not (report / 'live-view-enabled').is_file():
         raise ValueError('The launcher did not write the native live view marker')
+    if mode == 'portal-recording':
+        check_recording(report)
+        return
     frame = (report / 'progress-screenshots' / '00-launcher-frame-smoke.png').read_bytes()
     if not frame.startswith(PNG) or not frame.endswith(PNG_END):
         raise ValueError('The native frame request did not produce a complete PNG')
@@ -140,7 +159,7 @@ def main():
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--hosts', nargs='+', choices=('mac', 'linux'), default=['mac', 'linux'])
-    parser.add_argument('--modes', nargs='+', choices=MODES, default=list(MODES))
+    parser.add_argument('--modes', nargs='+', choices=(*MODES, 'portal-recording'), default=list(MODES))
     args = parser.parse_args()
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
     clock = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')

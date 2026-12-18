@@ -138,6 +138,7 @@ final class ExpeditionPortalClientScenario {
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status, boolean blazeHunt,
 			boolean distantFortress, AtomicReference<UUID> watchedDog) throws IOException {
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		boolean prebuilt = !blazeHunt && "prebuilt".equals(System.getenv("MUSHROOM_EXPEDITION_PORTAL_LADDER"));
 		int fortressOffset = distantFortress ? DISTANT_FORTRESS_OFFSET : 0;
 		var fixture = server.computeOnServer(minecraft -> {
@@ -225,6 +226,7 @@ final class ExpeditionPortalClientScenario {
 		boolean enclosedReturn = false;
 		var blazes = new ArrayList<UUID>();
 		for (int tick = 0; tick < (blazeHunt ? 6_000 : 1_600); tick += 5) {
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			if (companionDeath.get() != null) {
 				throw new AssertionError("The original Nether companion died: " + companionDeath.get());
 			}
