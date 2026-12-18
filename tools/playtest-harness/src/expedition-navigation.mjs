@@ -1154,16 +1154,16 @@ export function dryStepKey(from, to) {
   return `${from.join(',')}>${from[0] + dx},${from[2] + dz}`;
 }
 
-function hasVisibleIron(ores, block, [x, y, z]) {
+export function seesAnyBlock(targets, block, [x, y, z], maxRange = Infinity) {
   const eye = [x + 0.5, y + 1.62, z + 0.5];
-  return ores.some(ore => {
-    const delta = ore.map((coordinate, axis) => coordinate + 0.5 - eye[axis]);
+  return targets.some(target => {
+    const delta = target.map((coordinate, axis) => coordinate + 0.5 - eye[axis]);
     const range = Math.hypot(...delta);
-    if (range > 4.15) return false;
+    if (range > maxRange) return false;
     const samples = Math.ceil(range * 6);
     for (let step = 1; step < samples; step++) {
       const tile = eye.map((coordinate, axis) => Math.floor(coordinate + delta[axis] * step / samples));
-      if (tile.every((coordinate, axis) => coordinate === ore[axis])) return true;
+      if (tile.every((coordinate, axis) => coordinate === target[axis])) return true;
       if (!gap(block(...tile))) return false;
     }
     return true;
@@ -1645,7 +1645,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             // 1vS2Qv: when scouting for unseen trees, prefer a route we can walk back up.
             - (preferredGround === 'timber' && route.some((tile, i) =>
               (i ? route[i - 1] : start)[1] - tile[1] > 1) ? searchSteps : 0)
-            + (hasVisibleIron(ores, block, step) ? 35 : 0)
+            + (seesAnyBlock(ores, block, step, 4.15) ? 35 : 0)
             + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
           + (strongholdFrontier ? frontierScore(step) : 0);
         // 9VfwyN: when two walks tie, take the one farther from the old trail.

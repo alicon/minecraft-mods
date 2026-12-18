@@ -1,4 +1,4 @@
-import { hasDrySupport } from './expedition-navigation.mjs';
+import { hasDrySupport, seesAnyBlock } from './expedition-navigation.mjs';
 import { GRAVITY_BLOCK, offset, OPEN_PASSAGE, sameTile, UNSAFE_PASSAGE } from './expedition-mine-route.mjs';
 
 const CARDINAL = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -88,8 +88,10 @@ export function caveSurvey(cells) {
   function hazard(from) {
     const near = cells.filter(({ x, y, z }) => distance([x, y, z], from) <= 6);
     if (near.some(({ b }) => b === 'minecraft:sculk_shrieker')) return 'sculk shrieker nearby';
+    // igSue8, fyMvUm: ordinary sculk in a separate cave is hidden by the wall between us.
     if (near.some(({ x, y, z, b }) => /^minecraft:(?:sculk|sculk_sensor|sculk_catalyst)$/.test(b)
-      && open(at([x, y + 1, z])))) return 'deep dark nearby';
+      && open(at([x, y + 1, z])) && (b !== 'minecraft:sculk'
+        || seesAnyBlock([[x, y, z]], (...pos) => at(pos), from)))) return 'deep dark nearby';
     const priorities = [['lava', 'lava nearby'], ['water', 'water nearby'], ['gravel', 'gravel nearby']];
     return priorities.find(([name]) => near.some(({ b }) => b === `minecraft:${name}`))?.[1] ?? '';
   }
