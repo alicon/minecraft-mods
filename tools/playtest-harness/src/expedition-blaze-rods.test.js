@@ -649,7 +649,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };
   const distant = { id: archer.id, type: 'minecraft:ghast', distance: 20.2, health: 10 };
-  for (const [threats, clear, expected, shield, blocks = 0, beyond] of [
+  for (const [threats, clear, expected, shield, blocks = 0, beyond, healthAfterShot = 20] of [
     // 7BPtry: fireballs reached the landing from beyond the nearby threat list.
     [[], true, 1, undefined, 0, distant],
     // C8zwQW: after our shot, the reply came from 58 blocks away before the next step.
@@ -663,6 +663,8 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     // vbcdyL: the shield was in the hotbar as both skeletons fired back.
     [[archer], true, 1, 3, 1],
     [[archer], true, 1, 40, 1],
+    // TYrlMl: the next arrow arrived thirty-one ticks after the first draw took damage.
+    [[{ ...archer, distance: 14 }], true, 1, 3, 1, undefined, 16],
     [[{ ...archer, distance: 4 }], true, 1, 3],
     [[archer], false, 0, 3],
     [[{ ...archer, type: 'minecraft:ghast' }], true, 2],
@@ -700,7 +702,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
       if (name === 'use_item' && args.entityId === undefined) {
         assert.equal(shots, 1);
         assert.equal(selectedSlot, shield === 40 ? 0 : shield);
-        assert.ok(args.ticks > 5 && args.ticks <= 20);
+        assert.ok(healthAfterShot < 20 ? args.ticks >= 31 && args.ticks <= 40 : args.ticks > 5 && args.ticks <= 20);
         guards++;
         return { completed: true };
       }
@@ -710,7 +712,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
         shots++;
         assert.ok(shots <= expected, 'do not empty the quiver when a shot misses');
         if (shots === 1 && expected === 2) threats[0] = { ...threats[0], health: 5 };
-        return { completed: true };
+        return { completed: true, health: healthAfterShot };
       }
       if (name === 'get_blocks') throw walking;
       assert.fail(name);

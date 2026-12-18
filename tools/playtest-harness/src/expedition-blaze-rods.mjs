@@ -329,7 +329,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
         // vbcdyL, C8zwQW: face the shooter and block the reply while our arrow is in flight.
         if (threats.every(t => t.distance > 6)
             && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)) {
-          await action('use_item', { ticks: 20 });
+          // TYrlMl: hit during the draw? Keep the shield up through the next volley.
+          await action('use_item', { ticks: shot.health < player.health ? 40 : 20 });
         }
         continue;
       }
