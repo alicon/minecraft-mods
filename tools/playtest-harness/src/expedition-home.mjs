@@ -1770,9 +1770,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (stoppedAtFence && await clearOverlappingFence(action, center, fence.b)) return true;
   }
   const stoppedAtDrop = !result?.arrived && result?.reason?.includes('drop of more than 3 blocks');
-  // dsaQnz: a warning about the next drop can arrive after we reach the requested tile.
-  if (stoppedAtDrop && result.player?.onGround
-      && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis])) {
+  // dsaQnz, GnFOst, or6X2q: a warning can arrive anywhere from the rim to the landing.
+  // Once over the surveyed tile, let momentum finish a descent without walking farther.
+  if (stoppedAtDrop && result.player?.onGround && result.position?.every((coordinate, axis) =>
+    Math.floor(coordinate) === pos[axis]
+      || (axis === 1 && pos[1] < y - 1 && coordinate >= pos[1] && coordinate <= y))) {
     const settled = await settleOnDryStep(action, pos, setTimeout, true, 8, surveyedFeet,
       { allowNudge: false, onLanding: onDryArrival });
     if (!settled) rejectedSteps.add(dryStepKey(center, pos));
@@ -1782,10 +1784,6 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (stoppedAtDrop && result.player?.onGround && pos[1] === y - 1
       && result.position?.every((coordinate, axis) => axis === 1 || Math.floor(coordinate) === pos[axis])
       && await nudgeOntoDryQuarryTile(action, await action('observe'), pos, 1, false, onDryArrival)) return true;
-  // GnFOst: downhill momentum can finish a surveyed descent after the guard reports a stop.
-  if (stoppedAtDrop && result.player?.onGround && pos[1] < y - 1
-      && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis] + (axis === 1 ? 1 : 0))
-      && await settleOnDryStep(action, pos, setTimeout, true, 8, surveyedFeet, { allowNudge: false, onLanding: onDryArrival })) return true;
   if (stoppedAtDrop && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
     const current = await action('observe');
     if (current?.inWorld && current.onGround && !current.inWater && !current.onFire && !current.dead
