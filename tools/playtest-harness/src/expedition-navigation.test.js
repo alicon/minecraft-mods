@@ -25799,3 +25799,23 @@ test('0iXPTo: leave a scouting loop across fresh grass when the shorter exit ret
   const parallel = west.slice(1).map(block => ({ ...block, z: -146 }));
   assert.deepEqual(exit([...west, ...parallel, ...north]), [-145, 85, -152]);
 });
+
+test('SHD3Lu: upgrade the wooden sword before leaving the outdoor kit table', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const camp = { table: [8, 69, 44], entrance: [9, 69, 43] };
+  const crafts = [];
+  const action = async name => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 19,
+      timeOfDay: 6158, position: { x: 9.5, y: 69, z: 43.5 } };
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:cobblestone', count: crafts.length ? 38 : 49 },
+      { id: 'minecraft:stick', count: crafts.length ? 1 : 3 },
+      { id: 'minecraft:wooden_sword', count: 1, slot: 5 },
+    ] };
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    if (name === 'stop' || name === 'go_to') return {};
+    assert.fail(name);
+  };
+  await earnStoneKit(action, async item => crafts.push(item), camp, { beforeNight: true });
+  assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace', 'minecraft:stone_sword']);
+});

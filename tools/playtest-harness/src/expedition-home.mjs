@@ -6204,9 +6204,7 @@ export async function adoptAtNight(action, camp, craft,
           idleJobs.add('camp-upgrade');
           const stock = await action('get_inventory');
           // zAan8G: new supplies can fund an axe after the stone kit is complete.
-          const sword = count(stock, 'minecraft:wooden_sword') && !durableExpeditionSword(stock)
-            && count(stock, COBBLESTONE) >= 2 && count(stock, 'minecraft:stick');
-          const upgrade = sword ? STONE_SWORD : campAxe(stock);
+          const upgrade = campUpgrade(stock);
           // cmmTbN: reserve supplies for the stone kit only when we plan to build it.
           const kitPending = prepareStoneKit && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE));
           // Keep four camp planks after replacing the travel table and paying for the tool.
@@ -9118,6 +9116,13 @@ export function logsUntilCampAxe(stock) {
   return missing > 0 ? Math.ceil(missing / 4) : Infinity;
 }
 
+// SHD3Lu: make the same affordable upgrade before leaving a workbench that may be behind a door later.
+function campUpgrade(stock, stone = count(stock, COBBLESTONE)) {
+  if (count(stock, 'minecraft:wooden_sword') && !durableExpeditionSword(stock)
+      && stone >= 2 && count(stock, 'minecraft:stick')) return STONE_SWORD;
+  return campAxe(stock, stone);
+}
+
 function campAxe(stock, stone = count(stock, COBBLESTONE)) {
   // dXrucx: spend spare stone to upgrade a wooden axe, keeping any better axe.
   const axe = carriedTool(stock, 'axe');
@@ -9339,18 +9344,11 @@ async function quarryStoneKit(playerAction, craft, camp,
     }
     if (makePickaxe) await craft(STONE_PICKAXE, 1);
     if (!count(materials, FURNACE)) await craft(FURNACE, 1);
-    // CfEoES: spend only the daylight kit's surplus on an axe for camp timber.
+    // CfEoES: spend only the daylight kit's surplus on camp tools.
     const spare = beforeNight && await action('get_inventory');
-    const axe = spare && campAxe(spare, count(materials, COBBLESTONE) - cobblestoneNeeded(materials));
-    if (axe) {
-      try {
-        await craftCampTool(action, craft, axe);
-      } catch (error) {
-        if (error.code !== 'ERR_ASSERTION') throw error;
-        console.warn('Skipped the camp axe:', error.message);
-      }
-    }
-    await action('stop', { closeScreen: true });
+    const upgrade = spare && campUpgrade(spare, count(materials, COBBLESTONE) - cobblestoneNeeded(materials));
+    if (upgrade) await finishCampUpgrade(action, craft, upgrade);
+    else await action('stop', { closeScreen: true });
     if (fieldTable || nearbyTable) await reportScouting?.('Crafted the stone kit on safe ground near the quarry.');
   });
   if (beforeNight) await action('go_to', { pos: returnPoint, stopDistance: 1.6, maxTicks: 55 });
