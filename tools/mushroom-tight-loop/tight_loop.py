@@ -1161,7 +1161,7 @@ class Loop:
             merged, opened, closed = digest.github_activity(listing, now)
             plateaus = sorted(json.loads((STATE / 'plateaus.json').read_text())) if (STATE / 'plateaus.json').exists() else []
             body = STATE / 'digest.md'
-            coverage = digest.review_coverage(QA, rows, now)
+            coverage = digest.owner_coverage(QA, rows, now)
             save(STATE / 'daily-review-evidence.json', coverage)
             body.write_text(digest.compose(rows, merged, opened, closed, plateaus, now, snapshot, coverage=coverage))
             gh('issue', 'comment', '699', '-R', PROJECT, '--body-file', str(body))
