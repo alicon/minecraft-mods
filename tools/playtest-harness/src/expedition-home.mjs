@@ -3307,7 +3307,8 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
   let approach = [];
   if (!departure(start)) {
     // MEvXM6: start a crossing from a shore in the direction of the known destination.
-    const step = dryWaypoint(terrain.cells, start, [], toward, 'surface', undefined, undefined, undefined, {
+    // 1ljDWe: without a target, favor the nearest safe entry instead of exploring along the beach.
+    const step = dryWaypoint(terrain.cells, start, [], toward ?? start, 'surface', undefined, undefined, undefined, {
       survey: terrain, acceptEndpoint: departure, plannedRoute: route => { approach = route; },
       maxDrop: safeCompanionWait(player) ? 3 : 1, checkDropExit: true, longDryRoute: true,
     });
