@@ -90,7 +90,7 @@ async function craftBoat(action, plan) {
   try {
     const opened = await action('interact_block', { pos: table });
     if (opened?.screenOpened !== 'CraftingScreen') return false;
-    return boatGrid(action, plan);
+    return await boatGrid(action, plan); // GTZIiG: finish slot clicks before finally closes the workbench.
   } finally {
     await action('stop', { closeScreen: true });
     await recoverWorkbench(action, table);
