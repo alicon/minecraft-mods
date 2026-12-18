@@ -669,7 +669,12 @@ test('a starter scout takes a reachable plank before stepping down beside it (aP
   assert.deepEqual(actions, [plank, 'plank-drop']);
 });
 
-test('8pbUtq: salvage a beam over a rail before walking away', async () => {
+for (const [name, supports, floor, safe] of [
+  ['8pbUtq: salvage a beam over a rail before walking away', ['rail'], 'terracotta', true],
+  ['JwzjYp: take a beam from beside its wooden post', ['dark_oak_fence', 'dark_oak_fence'], 'terracotta', true],
+  ['leave the beam on a post above water', ['dark_oak_fence', 'dark_oak_fence'], 'water', false],
+  ['take a reachable beam on solid blocks', ['terracotta', 'terracotta'], 'terracotta', true],
+]) test(name, async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const plank = [132, 90, 203];
   const player = {
@@ -678,8 +683,8 @@ test('8pbUtq: salvage a beam over a rail before walking away', async () => {
     threats: [{ type: 'minecraft:creeper', distance: 12.2, lineOfSight: false }],
   };
   const volume = { cells: [
-    cell(131, 87, 202, 'terracotta'), cell(132, 87, 203, 'terracotta'),
-    cell(132, 88, 203, 'rail'), cell(...plank, 'dark_oak_planks'),
+    cell(131, 87, 202, 'terracotta'), cell(132, 87, 203, floor),
+    ...supports.map((block, i) => cell(132, 88 + i, 203, block)), cell(...plank, 'dark_oak_planks'),
   ] };
   const cuts = [];
   const action = async (name, args) => {
@@ -693,7 +698,7 @@ test('8pbUtq: salvage a beam over a rail before walking away', async () => {
   };
   await stepOut(action, player, [], [131, 79, 223], 'surface',
     undefined, undefined, undefined, 90, { volume, salvagePlanks: true });
-  assert.deepEqual(cuts, [plank]);
+  assert.deepEqual(cuts, safe ? [plank] : []);
 });
 
 test('rO2mL4: take the longer bank over a steeper dead end when both lead downhill', async () => {
