@@ -4786,7 +4786,7 @@ test('a wool scout gives a stationary polar bear a wide berth before crossing th
       case 'observe': return player;
       case 'get_entities':
         if (args.type === 'sheep') return { entities: [] };
-        if (args.radius === 19) checkedGroup = true;
+        if (args.radius >= 30 && args.max === 96) checkedGroup = true;
         return { entities: [bear] };
       case 'get_blocks': return { cells: ice };
       case 'go_to':
