@@ -1572,6 +1572,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   // J8zW0P: stepping back up to the ledge that just led us here repeats the same loop.
   const repeatingStep = pos && String(pos) === String(visited.at(-2)) && String(center) === String(visited.at(-3));
+  // RrrkDl: when surface scouting offers no uphill walk, build up to a surveyed exit.
+  if (preferPasture && !destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
+      && pos && pos[1] <= y && !scoutHazardPositions.length
+      && volume.cells.some(c => c.y > y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1 && hasDrySupport(c.b))
+      && await climbWithEarth(action, player)) return true;
   // U5FcCv: try a supported stair before descending farther from an uphill goal.
   const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
   const dropsAway = pos && pos[1] < y && destination && distance(pos) > distance(center);

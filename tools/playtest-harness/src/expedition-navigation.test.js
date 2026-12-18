@@ -26052,3 +26052,37 @@ test('7apKmQ: check beyond the warning radius before retreating between bears', 
   };
   assert.equal(await giveBearsSpace(action, player, [], new Set(), undefined, entities), true);
 });
+
+test('RrrkDl: clear the lip for a dirt climb before descending to searched ground', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-42, 58, 31], lip = [-42, 61, 31];
+  const cells = [cell(-42, 57, 31), cell(...lip, 'grass_block'),
+    ...[30, 29, 28].map(z => cell(-42, 62, z, 'grass_block')),
+    ...[32, 33, 34, 35, 36, 37].map(z => cell(-42, z < 34 ? 57 : z < 37 ? 56 : 55, z))];
+  const volume = { cells, origin: [-49, 56, 24], size: [15, 17, 15] };
+  const player = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: -41.59, y: 58, z: 31.5 } };
+  const dirt = { id: 'minecraft:dirt', count: 6, slot: 0 };
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return volume;
+      case 'get_inventory': return { slots: [dirt], mainHand: dirt, selectedSlot: 0 };
+      case 'look': player.crosshair = { type: 'block', pos: args.at, block: 'minecraft:grass_block' }; return {};
+      case 'break_block': moves.push(args.pos); cells.splice(1, 1); return { broken: true };
+      case 'select_slot': return { mainHand: dirt };
+      case 'place_block':
+        moves.push(args.pos);
+        cells.push(cell(...args.pos, 'dirt'));
+        player.position = { ...player.position, y: player.position.y + 1 };
+        return { placed: true };
+      case 'go_to': moves.push(args.pos); return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  await stepOut(action, player, [[-42, 56, 37], [-42, 57, 36], [-41, 58, 31], start],
+    undefined, 'timber', new Set(), undefined, undefined, 90,
+    { volume, preferPasture: true, avoidOverheadCover: true, rejectedClimbs: new Set() });
+  assert.deepEqual(moves, [lip, start, [-42, 59, 31], [-42, 60, 31], [-42, 61, 31], [-42, 63, 30]]);
+});
