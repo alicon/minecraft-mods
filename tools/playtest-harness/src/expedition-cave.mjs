@@ -7,6 +7,7 @@ import {
 import {
   feet, offset, ORE_BLOCKS, ORE_DROPS, sameTile, stockAmount, walkFlat,
 } from './expedition-mine-route.mjs';
+import { hasDrySupport } from './expedition-navigation.mjs';
 import { caveSurvey, rightWallTorch } from './expedition-cave-route.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -106,6 +107,30 @@ export async function plugSideSpring(action, source) {
   return (await action('place_block', { pos: source }))?.blockAtPos === 'minecraft:cobblestone';
 }
 
+// 27TbzG: shelter a dog left at the cave mouth from roaming mobs. Leave the front open toward camp.
+export async function shelterWaitingDog(action, dog, camp, opening, survey) {
+  if (!dog?.sitting || !dog.pos || dog.recentlyHurt) return false;
+  const [x, y, z] = dog.pos.map(Math.floor);
+  const dx = x - camp[0];
+  const dz = z - camp[2];
+  if (Math.abs(dx) + Math.abs(dz) !== 1 || y !== camp[1] || dog.pos[1] !== y
+      || Math.abs(dog.pos[0] - x - 0.5) > 0.25 || Math.abs(dog.pos[2] - z - 0.5) > 0.25) return false;
+  const rear = [x + dx, y, z + dz];
+  const plan = [rear, offset(rear, 0, 1, 0), [x + dz, y, z - dx], [x - dz, y, z + dx], [x, y + 1, z]];
+  for (const tile of plan) {
+    const block = survey.at(tile);
+    if ((block && !/^minecraft:(?:cave_)?air$/.test(block))
+        || (tile[1] === y && !hasDrySupport(survey.at(offset(tile, 0, -1, 0))))
+        || opening.some(([a, , b]) => a === tile[0] && b === tile[2])) return false;
+  }
+  if (stockAmount(await action('get_inventory'), 'cobblestone') < plan.length) return false;
+  await hold(action, 'minecraft:cobblestone');
+  for (const pos of plan) {
+    if ((await action('place_block', { pos }))?.blockAtPos !== 'minecraft:cobblestone') return false;
+  }
+  return true;
+}
+
 export async function runCaveExpedition(action, { camp, dog, targetY }, narrate, capture, record) {
   const surveyedPath = [camp];
   const visited = new Set([String(camp)]);
@@ -155,6 +180,9 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   assert.ok(opening?.length, 'No supported cave entrance found from the surface');
   assert.ok(stayed || await retryCompanionStay(action, camp, firstSurvey, dog),
     'Mushroom did not stay at the entrance camp');
+  if (await shelterWaitingDog(action, await campDog(4), camp, opening, firstSurvey)) {
+    await narrate('Action', 'Built a low shelter for Mushroom facing the cave entrance.');
+  }
   let current = camp;
   try {
     for (const next of opening) {
