@@ -9298,9 +9298,19 @@ test('the covered exit needs a continuous roof, floor and dry walls, and clear s
   for (const ground of ['mud', 'terracotta', 'yellow_terracotta', 'sandstone', 'red_sandstone']) {
     const bank = terrain.map(({ x, y, z }) => cell(x, y, z, ground));
     assert.deepEqual(plan(bank)?.floor, [8, 63, 0], ground);
-    for (const block of ['water', 'mangrove_roots', 'muddy_mangrove_roots', 'red_sand', 'gravel']) {
+    for (const block of ['water', 'mangrove_roots', 'muddy_mangrove_roots']) {
       const wall = bank.map(c => c.x === 3 && c.y === 64 && c.z === 1 ? cell(3, 64, 1, block) : c);
       assert.equal(plan(wall), null, block);
+    }
+    // syBHZc: a gravel side wall resting on solid rock stays put. Leave its support and the roof intact.
+    for (const block of ['gravel', 'sand', 'red_sand']) {
+      const wall = bank.map(c => c.x === 3 && c.y === 64 && c.z === 1 ? cell(3, 64, 1, block) : c);
+      assert.deepEqual(plan(wall)?.floor, [8, 63, 0], block);
+      assert.equal(plan(wall.filter(c => c.x !== 3 || c.y !== 63 || c.z !== 1)), null);
+      for (const [y, z] of [[64, 0], [65, 0], [62, 0]]) {
+        const unsafe = bank.map(c => c.x === 3 && c.y === y && c.z === z ? cell(3, y, z, block) : c);
+        assert.equal(plan(unsafe), null, 'keep falling blocks out of the cut, roof and floor');
+      }
     }
   }
   assert.equal(planCoveredExit(terrain, [0, 63, 0], [[0.5, 66, 0.5]], 1), null,

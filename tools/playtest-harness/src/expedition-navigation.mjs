@@ -583,6 +583,11 @@ function dugoutBlock(id) {
   return id === 'minecraft:mud' || quarryBlock(id);
 }
 
+// j6UpN2, syBHZc: sand or gravel in a wall stays put when the block under it stays solid.
+function supportedWall(block, x, y, z) {
+  return /^minecraft:(?:sand|red_sand|gravel)$/.test(block([x, y, z])) && isShelterBlock(block([x, y - 1, z]));
+}
+
 export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
@@ -593,9 +598,7 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
     return isShelterBlock(block([bx, by, bz]));
   };
   const canClear = id => dugoutBlock(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow' || sand(id);
-  // j6UpN2: a falling wall block can shield the shaft if the solid block directly below it stays in place.
-  const wallStaysSolid = (wx, wy, wz) => supported([wx, wy, wz])
-    || (/^minecraft:(?:sand|red_sand|gravel)$/.test(block([wx, wy, wz])) && isShelterBlock(block([wx, wy - 1, wz])));
+  const wallStaysSolid = (wx, wy, wz) => supported([wx, wy, wz]) || supportedWall(block, wx, wy, wz);
   const dig = [1, 2, 3].map(depth => [x, y - depth, z]);
   if (!dig.every(pos => canClear(block(pos)))
       || !supported([x, y - 4, z])
@@ -680,7 +683,9 @@ export function dugoutStone(cells, { floor: [x, y, z], exit }) {
 // z3Du5E: a guarded lid stays shut. Only tunnel through solid ground to another verified stair.
 export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
-  const solid = (x, y, z) => isShelterBlock(blocks.get(String([x, y, z])));
+  const block = pos => blocks.get(String(pos));
+  const solid = (x, y, z) => isShelterBlock(block([x, y, z]));
+  const wall = (x, y, z) => solid(x, y, z) || supportedWall(block, x, y, z);
   const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
   // MgbwrA: if the hillside falls away, take one step down to stay under a solid roof.
   for (const y of [startY, startY - 1]) {
@@ -697,8 +702,8 @@ export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
         const cut = head === y + 1 ? [y, y + 1] : [y, y + 1, head];
         if (seen.has(key) || !solid(tx, y - 1, tz) || !solid(tx, head + 1, tz)
             || !cut.every(h => dugoutBlock(blocks.get(String([tx, h, tz])))
-              && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx)
-              && solid(tx + dx, h, tz + dz))) continue;
+              && wall(tx + dz, h, tz - dx) && wall(tx - dz, h, tz + dx)
+              && wall(tx + dx, h, tz + dz))) continue;
         const tile = [tx, y, tz];
         const path = [...passage, tile];
         seen.add(key);
