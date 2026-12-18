@@ -1151,6 +1151,32 @@ for (const [trial, type, pos] of [
   }
 });
 
+test('3X5rWm: use the drawn sword when one short rush will get us between Mushroom and a melee attacker', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const sword = { slot: 3, id: 'minecraft:iron_sword', count: 1 };
+  const mushroom = { ...dog, pos: [16.57, 48.88, -3.13], distance: 2.89, health: 10.6, recentlyHurt: false };
+  const piglin = { ...spider, id: 162, type: 'minecraft:piglin', pos: [15.49, 49.02, -5.04],
+    distance: 4.57, health: 16, recentlyHurt: true };
+  const owner = { ...player, health: 16.2, position: { x: 15.43, y: 48.875, z: -0.47 },
+    mainHand: sword, threats: [{ ...piglin, lineOfSight: true }] };
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [mushroom, steps.length ? { ...piglin, distance: 2.3 } : piglin] };
+      case 'stop': return {};
+      case 'get_inventory': return { selectedSlot: 3, slots: [sword, { id: 'minecraft:bow', slot: 5 },
+        { id: 'minecraft:arrow', slot: 6, count: 63 }] };
+      case 'go_to': steps.push([name, args.entityId]); return { arrived: true, position: [15.45, 49, -2.74] };
+      case 'look': return {};
+      case 'observe': return { ...owner, crosshair: { type: 'entity', id: piglin.id } };
+      case 'attack_entity': steps.push([name, args.entityId]); return { targetAlive: false };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, owner, dog.uuid), true);
+  assert.deepEqual(steps, [['go_to', piglin.id], ['attack_entity', piglin.id]]);
+});
+
 test('JabcEy: wait for footing after knockback before chasing an attacker past sword reach', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const owner = { ...player, health: 7.2, position: { x: 11, y: 45.5, z: -23.7 }, onGround: false, inWater: false };
