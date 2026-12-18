@@ -5,7 +5,7 @@
 import { setTimeout } from 'node:timers/promises';
 import { CATCH_UP_PROGRESS } from './expedition-companion-tether.mjs';
 import { safeInteractionFooting, showCompanionRecallFood } from './expedition-gear.mjs';
-import { ARCHER, companionWaterAtFeet, isDistantDaylightSpider, settleOnDryStep } from './expedition-home.mjs';
+import { ARCHER, companionWaterAtFeet, isDistantDaylightSpider, observeAfterLanding, settleOnDryStep } from './expedition-home.mjs';
 import { headingError, headingTo } from './expedition-agility.mjs';
 import { clearWalkingLine, dryWaypoint, hasDrySupport, isWaterColumnBlock } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
@@ -292,7 +292,8 @@ async function sidestepForPlay(action, player, destination) {
 
 // Survey a change of level before moving. A free play destination can use a reachable alternative.
 async function reachPlayDestination(action, uuid, destination, wait, { exact = false, watching = false } = {}) {
-  let player = await action('observe');
+  // bOHZbS: even a flat start can report airborne until the first landing tick.
+  let player = await observeAfterLanding(action);
   if (!onDryPlayGround(player)) return false;
   // 3mKdyW: for a free play spot, follow the retreat to safety instead of turning back into the patrol.
   const origin = player.position;

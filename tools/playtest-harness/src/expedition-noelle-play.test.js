@@ -1058,6 +1058,24 @@ test('hide and seek cannot pass after skipping an unfinished zigzag leg', async 
   assert.deepEqual(state.player, [5, 64, 7]);
 });
 
+test('bOHZbS: finish landing at spawn before setting off for the first turn', async () => {
+  const { circlePoints, playLikeNoelle } = await load();
+  const { action, state, helpers } = world();
+  const home = [0, 64, 0];
+  let airborne = true;
+  const play = async (name, args) => {
+    const result = await action(name, args);
+    if (name === 'observe' && airborne) {
+      airborne = false;
+      return { ...result, onGround: false };
+    }
+    return result;
+  };
+  assert.equal(await playLikeNoelle(play, UUID, home, 'circle-run', helpers), true);
+  const laps = circlePoints(home);
+  assert.deepEqual(state.walks.slice(0, laps.length), laps);
+});
+
 test('pwiM9x: Noelle watches the original Mushroom catch up at the end of each lap', async () => {
   const { circlePoints, playLikeNoelle } = await load();
   const { action, state, helpers } = world();
