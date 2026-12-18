@@ -1,5 +1,6 @@
 """Submit short curriculum batches through the existing Java benchmark admission."""
 from argparse import ArgumentParser, Namespace
+from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -7,6 +8,7 @@ from math import log, sqrt
 import json
 import sqlite3
 from pathlib import Path
+from random import Random
 import subprocess
 import sys
 
@@ -23,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/mushroom-dojo'))
 sys.path.append(str(ROOT / 'tools/mushroom-multiverse'))
 from dojo_highlights import import_native_clips, prune_old_clips, read_clip, reel  # noqa: E402
-from curriculum import DRILLS, MINIMUM, board, matching, recommend, rows_in  # noqa: E402
+from curriculum import FINGERPRINT, SHA, success, DRILLS, MINIMUM, board, matching, recommend, rows_in  # noqa: E402
 
 SCHEDULES = ('fast-cool', 'slow-cool', 'high-reheat')
 
@@ -228,6 +230,83 @@ def profiles_for(sessions, seed):
     return profiles
 
 
+def biome_group(biome):
+    name = biome.removeprefix('minecraft:')
+    for group, features in (
+        ('dry', ('desert', 'badlands', 'savanna')),
+        ('cold', ('ice', 'snow', 'frozen', 'grove')),
+        ('wet', ('ocean', 'river', 'swamp', 'beach')),
+        ('wooded', ('forest', 'taiga', 'jungle')),
+        ('mountain', ('peaks', 'hills', 'slopes', 'windswept')),
+    ):
+        if any(feature in name for feature in features):
+            return group
+    return name
+
+
+def practice_pool(qa, drill, level, lane, revision):
+    """Most recent 256 distinct public fixed arenas at this level, one vote per start."""
+    recent = {}
+    used = set()
+    for row in rows_in(qa / 'dojo' / drill / 'results.jsonl'):
+        seed, arena = row.get('session_seed'), row.get('arena')
+        if (row.get('drill') != drill or row.get('level') != level or row.get('arm') != 'fixed'
+                or row.get('mode') != 'fixed' or row.get('origin') != 'assisted' or row.get('dogVariant')
+                or row.get('committed_profile') is not True or 'held-out' in str(row.get('report', ''))
+                or row.get('private') or row.get('sealed') or row.get('platform') not in ('mac', 'linux')
+                or type(row.get('score')) not in (float, int) or not 0 <= row['score'] <= 100
+                or type(seed) is not int or type(arena) is not int or success(row) is None
+                or not isinstance(row.get('biome'), str) or not row['biome'].startswith('minecraft:')
+                or not SHA.fullmatch(str(row.get('source_revision')))
+                or not FINGERPRINT.fullmatch(str(row.get('fingerprint')))):
+            continue
+        if row.get('platform') == lane and row['source_revision'] == revision:
+            used.add(seed)
+        key = seed, arena
+        if key not in recent or str(row.get('at')) > str(recent[key].get('at')):
+            recent[key] = row
+    rows = sorted(recent.values(), key=lambda r: str(r.get('at')))[-256:]
+    groups, worlds = defaultdict(list), defaultdict(list)
+    for row in rows:
+        group = biome_group(row['biome'])
+        groups[group].append(not success(row))
+        worlds[row['session_seed']].append((group, not success(row)))
+    pool = []
+    for seed, starts in sorted(worlds.items()):
+        if seed in used:
+            continue
+        failures = sum(failed for _, failed in starts)
+        rates = {g: sum(groups[g]) / len(groups[g]) for g, _ in starts}
+        # A world generates multiple arenas. Average their group risks, keeping a positive success floor.
+        weight = 1 + 8 * failures / len(starts) + 2 * sum(rates[g] for g, _ in starts) / len(starts)
+        pool.append(dict(seed=seed, failures=failures, arenas=len(starts),
+                         biome_rates=rates, weight=round(weight, 5)))
+    return pool
+
+
+def practice_profiles(qa, sessions, seed, lane, revision):
+    profiles = profiles_for(sessions, seed)
+    reserved = set(range(seed, seed + len(sessions)))
+    for profile in profiles.values():
+        drill, level = profile['drill'], profile['level']
+        pool = practice_pool(qa, drill, level, lane, revision)
+        if not any(row['failures'] for row in pool):
+            continue
+        profile['practice_draws'] = []
+        for index, fresh in enumerate(profile['seeds']):
+            rng = Random(f'failure-weighted-world:{drill}:{level}:{fresh}')
+            candidates = [r for r in pool if r['seed'] not in reserved]
+            # In each pair keep one fresh start. Single-session waves alternate by seeded coin toss.
+            replay = (index % 2 == 1 if len(profile['seeds']) > 1 else rng.randrange(2) == 1)
+            if candidates and replay:
+                selected = rng.choices(candidates, [r['weight'] for r in candidates])[0]['seed']
+                profile['seeds'][index] = selected
+                reserved.add(selected)
+            profile['practice_draws'].append(dict(axis='failure-weighted-world', draw_seed=fresh,
+                selected=profile['seeds'][index], candidates=candidates, replay=fresh != profile['seeds'][index]))
+    return profiles
+
+
 def portfolio_profiles(qa, plan, profiles):
     """One native worker per schedule, sharing only the drill's measurement and admission rules."""
     expanded = {}
@@ -308,8 +387,10 @@ def queue_practice(qa, pins, busy, db, as_of, *, transfer_lanes=()):
             if scheduled.exists():
                 continue
             seed = hour * 1_000 + (500 if lane == 'linux' else 0)
+            weighted = not tuning and not transfer
+            profiles = practice_profiles(qa, sessions, seed, lane, revision) if weighted else profiles_for(sessions, seed)
             write_json(scheduled, {'revision': revision, 'lane': lane, 'count': count,
-                                   'profiles': profiles_for(sessions, seed), 'preview': False,
+                                   'profiles': profiles, 'failure_weighted': weighted, 'preview': False,
                                    'hour': hour, 'seed': seed, 'seats': slots,
                                    'wave_limit': 1 if tuning or not allocation else 4,
                                    **({'tune_pairs': 6, 'parallel': True,
@@ -337,6 +418,7 @@ def import_sessions(qa, directory, plan, profiles, result):
     learned = {}
     for name, profile in profiles.items():
         drill = profile['drill']
+        draws = {draw['selected']: draw for draw in profile.get('practice_draws', [])}
         for item in result['segments'][name]['runs']:
             if item['outcome'] == 'pass' and item.get('report'):
                 clips_root = qa / 'dojo'
@@ -372,15 +454,16 @@ def import_sessions(qa, directory, plan, profiles, result):
                     entry.update(error=f"Tuning session incomplete ({item['outcome']})", scored=len(rows))
                 evidence.append(entry)
                 continue
+            receipt = {'practice_draw': draws[item['seed']]} if item['seed'] in draws else {}
             try:
                 rows = native_rows(result, item, drill, profile['level'], plan['count'])
             except ValueError as failure:
-                evidence.append({'drill': drill, 'seed': item['seed'], 'error': str(failure),
+                evidence.append({**receipt, 'drill': drill, 'seed': item['seed'], 'error': str(failure),
                                  'report': item['report']})
                 continue
             destination = directory / drill / 'results.jsonl' if plan['preview'] else qa / 'dojo' / drill / 'results.jsonl'
             append_receipts(destination, rows)
-            evidence.append({'drill': drill, 'seed': item['seed'], 'tries': len(rows), 'report': item['report']})
+            evidence.append({**receipt, 'drill': drill, 'seed': item['seed'], 'tries': len(rows), 'report': item['report']})
     for drill, members in learned.items():
         store_portfolio(qa, plan, drill, members)
     return evidence
@@ -466,7 +549,10 @@ def following_wave(qa, lane, revision, plan, index):
                                                     ratings=ratings, pins=(revision,))]
     known = {row['drill']: row for row in ratings}
     sessions = wave(DRILLS, known, focus, plan['seats'], MINIMUM, plan['count'], plan['hour'])
-    return profiles_for(sessions, plan['seed'] + 40 * index)
+    seed = plan['seed'] + 40 * index
+    if plan.get('failure_weighted') and not plan.get('preview') and not plan.get('tune_pairs'):
+        return practice_profiles(qa, sessions, seed, lane, revision)
+    return profiles_for(sessions, seed)
 
 
 def cohort(qa, directory):
@@ -511,7 +597,12 @@ def cohort(qa, directory):
                     or int(datetime.now(timezone.utc).timestamp() // 3600) != plan['hour']
                     or production_pin(qa, lane) != revision):
                 break
-            profiles = following_wave(qa, lane, revision, plan, index + 1)
+            draw = directory / f'wave-{index + 1}-profiles.json'
+            if draw.is_file():
+                profiles = read_json(draw)
+            else:
+                profiles = following_wave(qa, lane, revision, plan, index + 1)
+                write_json(draw, profiles)
         confirmation = None
         if plan.get('tune_pairs') and not preview and production_pin(qa, lane) == revision:
             try:
