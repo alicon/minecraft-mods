@@ -26931,6 +26931,38 @@ test('Rx0kdU, uN8gT9: clear headroom and step on the trunk before cutting down t
   }
 });
 
+test('dT43MO: cut the leaf over the nearby birch before walking uphill to a taller oak', async () => {
+  const { descendStarterTrunk } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -190.5, y: 73, z: 127.5 } };
+  const oak = { positions: [[-188, 72, 127], [-188, 73, 127]] };
+  const birch = { positions: [[-191, 71, 126], [-191, 72, 126]] };
+  const step = [-191, 73, 126];
+  for (const trees of [[oak, birch], [birch, oak]]) {
+    let cells = [cell(-191, 72, 127, 'birch_leaves'), cell(-190, 72, 127, 'oak_leaves'),
+      cell(-189, 73, 127, 'oak_leaves'), cell(-188, 74, 127, 'oak_leaves'), cell(...step, 'birch_leaves'),
+      ...oak.positions.map(pos => cell(...pos, 'oak_log')), ...birch.positions.map(pos => cell(...pos, 'birch_log'))];
+    const events = [];
+    let aim;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells };
+        case 'get_entities': return { entities: [] };
+        case 'get_inventory': return { slots: [] };
+        case 'look': aim = args.at; return {};
+        case 'observe': return { ...player, crosshair: { type: 'block', pos: aim, block: 'minecraft:birch_leaves' } };
+        case 'break_block':
+          events.push([name, args.pos]);
+          cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+          return { broken: true };
+        case 'go_to': events.push([name, args.pos]); return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    await descendStarterTrunk(action, player, trees, [], new Set());
+    assert.deepEqual(events, [['break_block', step], ['go_to', step]]);
+  }
+});
+
 test('JO85Cu: walk onto a tall trunk by cutting an opening above two intact logs', async () => {
   const { descendStarterTrunk } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: -3.5, y: 81, z: 0.5 } };

@@ -2456,6 +2456,9 @@ export async function descendStarterTrunk(action, player, matches, visited, reje
   if (!crown(here[0], here[2])) return false;
   // Rx0kdU, uN8gT9: step onto the trunk within one step up or down before cutting its support.
   const targets = tops.map(([a, h, b]) => [a, h < here[1] && crown(a, b) ? here[1] : h + 1, b]);
+  // dT43MO: plan the opening at the nearest trunk's height, regardless of which tree species was scanned first.
+  const range = ([a, h, b]) => Math.hypot(a - here[0], h - here[1], b - here[2]);
+  targets.sort((a, b) => range(a) - range(b));
   const options = { volume, exactTargets: targets, avoidNearbyMobs: true, checkBranches: true };
   if (safeCompanionWait(player) && !dryWaypoint(volume.cells, here, visited, targets[0], undefined, rejected,
     undefined, targets, { survey: volume, checkBranches: true })) {
