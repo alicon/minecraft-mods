@@ -13,6 +13,8 @@ REV = 'b' * 40
 class NoelleLaneTests(unittest.TestCase):
     def test_plan_runs_creative_on_mac_and_linux_on_one_revision(self):
         plan = noelle_lane.plan_for(REV)
+        self.assertTrue(plan['new_inputs_only'])
+        self.assertTrue(plan['confirm_public_failures'])
         self.assertEqual(plan['creative_hosts'], ['mac', 'linux'])
         self.assertEqual(plan['mac_creative']['revision'], REV)
         self.assertEqual({group['revision'] for host in ('mac', 'linux') for group in plan[host]}, {REV})

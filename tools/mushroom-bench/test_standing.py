@@ -335,6 +335,44 @@ class StandingBacklogTests(unittest.TestCase):
             self.assertEqual(read_json(root/'mac-trials.json')['next'], 3)
             self.assertEqual(backlog.publish.call_count, 3)
 
+    def test_confirm_one_failed_public_seed_once_even_after_restart(self):
+        from information_value import samples
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'java_information.java_build', return_value=('mod', 'harness', '1.21.11')
+        ), patch('standing.fresh_seed', side_effect=range(501, 520)):
+            backlog = Backlog.__new__(Backlog)
+            revision = 'a' * 40
+            backlog.qa = Path(directory)
+            backlog.bridge_digest = 'bridge'
+            backlog.native_revisions = {revision: revision}
+            backlog.observer_thread = None
+            backlog.world_variety = True
+            backlog.new_inputs_only = backlog.confirm_public_failures = True
+            backlog.definitions = {'S1-stone': {'stage': 'stone', 'start': {'kind': 'fresh', 'origin': 'natural'}}}
+            ordinary = Trial('ordinary', revision, 20, 'S1-stone', ('seed-1', 1, None))
+
+            def start(run):
+                return backlog.information_trial('linux', {'next': 0, 'live': {}}, [ordinary], None, run, {})
+
+            trial, _ = start('first-standing-linux')
+            with samples(backlog.qa, write=True) as db:
+                db.execute("UPDATE qa_sample SET outcome='fail', finished='done'")
+            backlog.native_revisions[revision] = 'b' * 40
+            self.assertNotEqual(start('different-build')[0].case, trial.case)
+            backlog.native_revisions[revision] = revision
+            replay, entry = start('confirmation-standing-linux')
+            self.assertEqual(replay, trial)
+            self.assertEqual(entry['confirmation_of'], 'first-standing-linux')
+            other, _ = start('second-standing-linux')
+            self.assertNotEqual(other.case, trial.case)
+            with samples(backlog.qa, write=True) as db:
+                db.execute("UPDATE qa_sample SET outcome='fail', finished='done' WHERE run_id LIKE '%-standing-linux'")
+            for i in range(3):
+                self.assertNotIn(start('next-' + str(i))[0].case, [trial.case, other.case])
+            self.assertEqual(start('second-confirmation')[0], other)
+            for i in range(6):
+                self.assertNotIn(start('later-' + str(i))[0].case, [trial.case, other.case])
+
     def test_noelle_can_take_another_fresh_creative_world_between_scout_updates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
