@@ -596,7 +596,9 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     // The previous level supports the new layer. Fill the far wall before
     // the sockets and leave the front clear until their floors are in place.
     if (!resumedLayer) {
-      for (let column = -2; column <= 3; column++) {
+      // Both ends share a stance with their neighbor. Build each outer column
+      // first so the inner wall cannot hide thin snow on the far corner.
+      for (const column of [-2, -1, 0, 1, 3, 2]) {
         const stance = at(Math.max(-1, Math.min(2, column)), layer, 1);
         await walk(stance);
         for (const row of [-2, -1, 0]) await place(at(column, layer, row), stance);
