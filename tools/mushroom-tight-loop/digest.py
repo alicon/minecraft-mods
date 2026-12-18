@@ -4,7 +4,8 @@ Posted by the tight loop once a day after DIGEST_HOUR local time. GitHub notifie
 """
 import json
 import re
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 DIGEST_HOUR = 8
 NOELLE_TARGET = 0.65
@@ -70,7 +71,52 @@ def recent_ledger(path, now):
                     yield row
 
 
-def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now, snapshot=None):
+def review_coverage(home, rows, now):
+    """Group public native failures without a model call or inferring review from delivery."""
+    from visual_review import opportunity
+
+    pending = None
+    try:
+        state = json.loads((home / 'chief-of-staff/standing-review-backlog.json').read_bytes())
+        age = now.timestamp() - datetime.fromisoformat(state['observed_at']).timestamp()
+        counts = {lane: state['pending'][lane] for lane in ('mac', 'linux')}
+        if 0 <= age <= 1200 and all(type(n) is int and n >= 0 for n in counts.values()):
+            pending = counts
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    groups = {}
+    for row in rows:
+        if (row.get('event') != 'trial' or row.get('scope') == 'bedrock'
+                or row.get('outcome') not in ('fail-bot', 'fail-mushroom') or not row.get('trial')):
+            continue
+        report = Path(row['trial'])
+        runs = home / 'bench/runs'
+        evidence = opportunity(runs, report)
+        if not evidence:
+            continue
+        revision, rung, fixture, attempt = report.relative_to(runs).parts[:4]
+        lane = next((h for h in ('mac', 'linux') if attempt.endswith('-standing-' + h)), None)
+        sheet, log = report / 'contact-sheet.png', report / 'playtest.log'
+        if not lane or sheet.is_symlink() or log.is_symlink() or not sheet.is_file():
+            continue
+        try:
+            with log.open('rb') as handle:
+                handle.seek(max(0, log.stat().st_size - 16384))
+                reasons = re.findall(r'Result \| Run stopped\. (.+)', handle.read().decode(errors='replace'))
+        except OSError:
+            continue
+        if not reasons or not reasons[-1].strip():
+            continue
+        reason = reasons[-1].strip()
+        key = (lane, revision, rung, fixture, tuple(sorted(evidence['context'].items())), row['outcome'], reason)
+        group = groups.setdefault(key, dict(lane=lane, revision=revision, rung=rung, fixture=fixture,
+                                            reason=reason, sheet=str(sheet), reports=[]))
+        if str(report) not in group['reports']:
+            group['reports'].append(str(report))
+    return dict(pending=pending, groups=sorted(groups.values(), key=lambda g: -len(g['reports'])))
+
+
+def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now, snapshot=None, *, coverage=None):
     """Markdown digest from the tight-loop ledger rows (last 24 h) and GitHub lists of {number,title}."""
     trials = [r for r in rows if r.get('event') == 'trial']
     snapshot = snapshot or {}
@@ -96,6 +142,17 @@ def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now, snapshot=None
              '- Plateaus (deep investigation, no small patches): ' + (', '.join(plateaus) if plateaus else 'none'),
              '- Weakest rungs: ' + (', '.join(f'{rung} {ok}/{total}' for _, rung, ok, total in worst) if worst else 'n/a'),
              ]
+    if coverage is not None:
+        pending = coverage['pending']
+        if pending is None:
+            lines.append('- Standing review count unavailable or stale.')
+        else:
+            lines.append(f"- {sum(pending.values())} standing sheets await review · Mac {pending['mac']} · Linux {pending['linux']}.")
+        repeats = [g for g in coverage['groups'] if len(g['reports']) > 1]
+        sample = ', '.join(f"{g['rung']} ×{len(g['reports'])} on {g['revision'][:8]}" for g in repeats[:3])
+        lines.append(f"- Public Java runs with sheets · {len(repeats)} repeated failure groups "
+                     f"on matching starts · {len(coverage['groups']) - len(repeats)} single failures."
+                     + (' ' + sample if sample else ''))
     if stale:
         lines.append('- Backlog inventory is stale or unavailable. Refresh before acting on the counts.')
     else:
