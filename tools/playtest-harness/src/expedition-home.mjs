@@ -409,6 +409,8 @@ export function canPauseForHealingMeal(player) {
     && player.health < (player.maxHealth ?? 20) && player.food < 18 && player.onGround && !player.inWater
     && !exposedToRangedFire(player) && player.lastRangedFire === undefined
     && !player.threats?.some(threat => threat.distance <= 6
+      // XydjfY: a charging mob can cross the open gap during one meal.
+      || (threat.distance <= 12 && threat.lineOfSight !== false && HOSTILE_MOUNT.test(threat.type))
       || (threat.distance <= EXTENDED_RETREAT_DISTANCE && isOverworldEnderman(player, threat)));
 }
 
