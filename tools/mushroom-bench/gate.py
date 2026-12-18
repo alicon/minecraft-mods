@@ -10,7 +10,7 @@ import re
 from urllib.request import Request, urlopen
 
 from idle_score import CAP as IDLE_PENALTY_CAP
-from postmortem import instant, review as postmortem_review
+from postmortem import instant, read_rows, verified_tags, review as postmortem_review
 from results import fisher_exact, read_log, summarize
 from postmortem_metrics import matched_rates
 
@@ -193,15 +193,10 @@ def film_tags(runs):
             if 'held-out' in report.parts or any((d / name).exists() for d in (report, *report.parents)
                                           for name in ('.mushroom-private-benchmark', '.mushroom-text-only')):
                 continue
-            tags = set()
-            for filename in ('postmortem.json', 'visual-review.json'):
-                path = report / filename
-                if not path.is_file() or path.is_symlink() or path.stat().st_size > 2_000_000:
-                    continue
-                data = json.loads(path.read_text())
-                values = data.get('verified_tags', {}) if filename == 'postmortem.json' else [data.get('class')]
-                tags.update(t for t in values if isinstance(t, str) and re.fullmatch(r'[a-z][a-z0-9:-]{0,63}', t))
-            counts.update(tags)
+            # A model label or an old postmortem is not evidence of a game event.
+            trace = report / 'actions.jsonl'
+            if trace.is_file() and not trace.is_symlink():
+                counts.update(verified_tags(report, read_rows(trace)).keys())
         except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
             continue
     return dict(sorted(counts.items()))
