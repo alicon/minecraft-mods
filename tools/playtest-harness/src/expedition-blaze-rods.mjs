@@ -337,7 +337,9 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       shooter = sky?.entities.find(t => t.type === GHAST && Number.isInteger(t.id)
         && !threats.some(near => near.id === t.id));
     }
-    if (canShoot && shooter && (!shotAt.has(shooter.id) || shooter.health < shotAt.get(shooter.id))) {
+    // HYmEDA: a miss rules out that firing position, even if we circle back to it.
+    const line = shooter && String([shooter.id, ...here]);
+    if (canShoot && shooter && (!shotAt.has(line) || shooter.health < shotAt.get(line))) {
       // 4yHA6o, cKWacY: block the opening arrow before committing to a bow draw.
       if (ARCHER.test(shooter.type) && !guarded.has(shooter.id)
           && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)
@@ -348,7 +350,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       }
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed) {
-        shotAt.set(shooter.id, shooter.health);
+        shotAt.set(line, shooter.health);
         if (threats.every(t => t.distance > 6)) {
           // LlKZU3: even a shielded blast can light the landing. Build while a long shot is in flight.
           if (shooter.type === GHAST && shooter.pos && shot.health >= player.health
