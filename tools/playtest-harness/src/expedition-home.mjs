@@ -1263,7 +1263,8 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
     const pos = [x, y, z];
     for (let floor = y - 1; floor >= y - 3; floor--) {
       const support = at(x, floor, z);
-      if (clear(support)) continue;
+      // JwzjYp: the post under a beam can stand on the same dry floor as the walkway beside it.
+      if (clear(support) || WOODEN_FENCE.test(support)) continue;
       if (!hasDrySupport(support)) break;
       const height = floor + 1;
       // m4tVnF: keep the route to a known tree, but take exposed wood along the way.
