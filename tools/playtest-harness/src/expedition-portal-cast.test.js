@@ -896,3 +896,45 @@ test('OvAuyU keeps the bank when a seated paw touches only spare intake routes',
   assert.equal(clearCastingIntakes({ sources: sources.slice(0, 12) }, dog), null);
   assert.equal(clearCastingIntakes(site, [-152.51, 99, -259.56]), site);
 });
+
+test('the outer corner snow stays visible until cleared from the last shared stance', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const player = { position: { x: -150.5, y: 99, z: -253.5 }, health: 20,
+    onGround: true, dimension: 'minecraft:overworld', inWorld: true };
+  const stone = { id: 'minecraft:cobblestone', count: 32 };
+  const corner = [-148, 99, -250];
+  const near = [-150, 99, -251];
+  const blocks = new Map([[String(corner), 'minecraft:snow']]);
+  const done = new Error('both columns built');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [stone], mainHand: stone };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'get_blocks': {
+        const b = blocks.get(String(args.center));
+        return { cells: b ? [{ b }] : [] };
+      }
+      case 'look': {
+        const pos = blocks.has(String(near)) ? near : corner;
+        player.crosshair = { pos, block: blocks.get(String(pos)) };
+        return {};
+      }
+      case 'break_block':
+        assert.deepEqual(args.pos, corner);
+        blocks.delete(String(corner));
+        return { broken: true };
+      case 'place_block':
+        blocks.set(String(args.pos), stone.id);
+        if (blocks.size === 18 && blocks.get(String(corner)) === stone.id) throw done;
+        return { blockAtPos: stone.id };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(castPortalOnDryBank(action, { origin: [-150, 99, -253], front: [-1, 0], path: [] }),
+    error => error === done);
+});
