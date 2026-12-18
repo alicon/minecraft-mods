@@ -207,8 +207,8 @@ async function voyage(action, start, route, material, companion, observe, report
       const [dx, , dz] = dog.pos;
       const gap = range(from, dog.pos);
       const offshore = (dx - x - 0.5) * -Math.sin(yaw) + (dz - z - 0.5) * Math.cos(yaw);
-      if (gap > 1.6 && gap < 3.7 && offshore > 0.6 && await companionWaterAtFeet(action, dog.pos)) {
-        aim = [dx - Math.sin(yaw) * 0.25, y + 0.89, dz + Math.cos(yaw) * 0.25];
+      if (gap > 2.4 && gap < 3.7 && offshore > 0.6 && await companionWaterAtFeet(action, dog.pos)) {
+        aim = [dx - Math.sin(yaw) * 1.1, y + 0.89, dz + Math.cos(yaw) * 1.1];
         break;
       }
       if (range(from, aim) > 5) return false;
@@ -228,7 +228,7 @@ async function voyage(action, start, route, material, companion, observe, report
   if (companion) {
     // Swim alongside the unoccupied boat so vanilla pickup can seat the following dog.
     const boarded = async () => (await observe(boat.id)).passengers?.includes(companion);
-    for (let wait = 0; wait < 20 && !await boarded(); wait++) {
+    for (let wait = 0; wait < 16 && !await boarded(); wait++) {
       const player = await action('observe');
       const dog = await findOriginalDog(action, companion);
       const view = await observe(boat.id);
@@ -237,7 +237,7 @@ async function voyage(action, start, route, material, companion, observe, report
       const hull = [view.x, y, view.z];
       const angle = bearing(dog.pos, hull) * Math.PI / 180;
       const past = [view.x - 2.8 * Math.sin(angle), y, view.z + 2.8 * Math.cos(angle)];
-      if (range(past, feet(start)) > 7) break;
+      if (range(past, feet(start)) > 9) break;
       await action('move', { yaw: bearing(feet(player), past), forward: range(feet(player), past) > 0.6,
         jump: player.inWater, ticks: 5 });
     }
