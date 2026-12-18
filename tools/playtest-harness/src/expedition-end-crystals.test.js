@@ -1364,3 +1364,38 @@ test('4uSMzs: wade back inside the pool instead of waiting by the dry edge', asy
   assert.equal(await settleInEndWater(action, player, []), false);
   assert.deepEqual(steps, []);
 });
+
+test('sbx504: step across a low dragon charge before a long walk to the cage', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const dodged = new Error('dodged');
+  const cells = [];
+  for (let x = 22; x <= 44; x++) {
+    for (let z = -58; z <= -36; z++) cells.push({ x, y: 57, z, b: 'minecraft:end_stone' });
+  }
+  const action = async (name, args) => {
+    if (name === 'observe') return {
+      inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+      gameTime: 6188, position: { x: 33.5, y: 58, z: -46.7 }, threats: [],
+    };
+    if (name === 'get_entities') {
+      if (args.type === 'mushroom_yorkie:mushroom_yorkie') return { entities: [{ uuid: 'dog', health: 12, pos: [-18, 62, 24] }] };
+      if (args.type === 'minecraft:end_crystal') return { entities: [{ uuid: 'spike', pos: [43, 80, -18] }] };
+      if (args.type === 'minecraft:ender_dragon' && args.radius >= 27 && args.max >= 9) {
+        return { entities: [{ uuid: 'dragon', distance: 27, pos: [7, 62, -47], parts: [
+          { id: 46, name: 'head', center: [13, 61, -47] }, { id: 48, name: 'body', center: [7, 62, -47] },
+        ] }] };
+      }
+      return { entities: [] };
+    }
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'set_reflexes') return {};
+    if (name === 'go_to') {
+      assert.equal(args.pos[0], 33);
+      assert.ok(args.pos[2] > -47);
+      assert.ok(args.maxTicks <= 18);
+      throw dodged;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(clearGeneratedCrystals(action, 'dog', () => assert.fail('started a shot')), e => e === dodged);
+});

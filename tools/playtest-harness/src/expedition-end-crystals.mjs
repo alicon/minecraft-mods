@@ -2,6 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, PREPARED_PLAYER_FOOD, stepOut, visible } from './expedition-home.mjs';
+import { dragonSweepDodge } from './expedition-dragon-flight.mjs';
 import { bowAim } from './expedition-ballistics.mjs';
 import { askReach, fireAtTarget, targetPoint } from './expedition-target-reach.mjs';
 import { catchEndFall, openCrystalCage } from './expedition-end-cage.mjs';
@@ -42,6 +43,13 @@ export async function dragonBreathThreat(action, clouds, position) {
   const shots = await action('get_entities', { type: 'minecraft:dragon_fireball', radius: 42, max: 8 });
   const fireballs = shots?.entities ?? [];
   return fireballs.length ? [...fireballs, ...breath] : null;
+}
+
+export async function sidestepDragonSweep(action, player, hazards, target) {
+  return player.inWater
+    ? swimAwayFromHazards(action, player, hazards, target)
+    : stepOut(action, player, [], target, 'surface', new Set(), undefined,
+      hazards.length ? hazards : undefined, 18, { hazardsUseBlockCenters: true, stayOutsideHazards: true });
 }
 
 export async function retreatFromDragonThreat(action, player, danger, { attacker, camp } = {}) {
@@ -372,6 +380,12 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   const openedCages = new Map();
   const visited = [];
   const rejected = new Set();
+  const islandCenter = y => {
+    const spikes = [...seen.values()];
+    const center = axis => Math.floor(spikes.reduce((sum, crystal) => sum + crystal.pos[axis], 0) / spikes.length);
+    return [center(0), y, center(2)];
+  };
+  let lastDragonFrame;
   let destination;
   let detourSteps = 0;
   let nextRecovery = 0;
@@ -415,8 +429,17 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     const camp = campShelter && endCampHazard(campShelter, player.position.y);
     if (player.inWater && await swimOutOfEndRunoff(action, player, camp ? [...clouds, camp] : clouds)) continue;
     let danger = await dragonBreathThreat(action, clouds, player.position);
-    if (!danger && (player.health < 16 || player.threats?.some(threat => threat.type === DRAGON && threat.distance < 15))) {
-      const dragons = await action('get_entities', { type: DRAGON, radius: 24, max: 4 });
+    if (!danger) {
+      // sbx504: a low charge can start beyond the threat list. Dodge it before committing to a walk or shot.
+      const dragons = await action('get_entities', { type: DRAGON, radius: 42, max: 16 });
+      const dragon = dragons?.entities.find(entity => entity.parts?.some(part => part.name === 'head'));
+      const frame = dragon && { tick: player.gameTime, dragon };
+      const dodge = dragonSweepDodge(player, lastDragonFrame, frame, islandCenter(here[1]));
+      lastDragonFrame = frame;
+      if (dodge) {
+        const hazards = camp ? [...clouds, camp] : clouds;
+        if (await sidestepDragonSweep(action, player, hazards, dodge.target)) continue;
+      }
       const approaching = dragons?.entities.find(dragon => dragon.distance < 15);
       // 1h3Ary: keep existing breath clouds in the route when dodging a swoop.
       if (approaching) danger = [approaching, ...clouds];
@@ -584,9 +607,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
         destination = [Math.floor(closest.pos[0]), here[1], Math.floor(closest.pos[2])];
       } else {
         // Client tracking can hide the opposite side of the island from camp.
-        const surveyed = [...seen.values()];
-        destination = [Math.floor(surveyed.reduce((sum, crystal) => sum + crystal.pos[0], 0) / surveyed.length),
-          here[1], Math.floor(surveyed.reduce((sum, crystal) => sum + crystal.pos[2], 0) / surveyed.length)];
+        destination = islandCenter(here[1]);
       }
       detourSteps = 5;
     }
