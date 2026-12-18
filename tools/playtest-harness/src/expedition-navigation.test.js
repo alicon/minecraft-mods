@@ -26346,3 +26346,21 @@ test('PDLtAi: check the floor under the moving ore before stepping off the retur
     assert.equal(gotIt, walks.length > 0);
   }
 });
+
+test('n22eZk: bake the carried hay before closing the daylight kit workbench', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const slots = [{ id: 'minecraft:hay_block', count: 1 }, { id: 'minecraft:cobblestone', count: 11 },
+    { id: 'minecraft:stick', count: 5 }, { id: 'minecraft:acacia_planks', count: 3 }];
+  const crafts = [];
+  await earnStoneKit(async name => {
+    if (name === 'get_inventory') return { slots };
+    if (name === 'observe') return { position: { x: 239.42, y: 62, z: 617.50 }, onGround: true,
+      health: 20, food: 6, gameTime: 8393, timeOfDay: 8393 };
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    if (name === 'stop' || name === 'go_to') return {};
+    assert.fail(name);
+  }, async (item, amount) => crafts.push([item, amount]), { table: [238, 63, 620], bed: [242, 63, 619] },
+  { beforeNight: true });
+  assert.deepEqual(crafts, [['minecraft:stone_pickaxe', 1], ['minecraft:furnace', 1],
+    ['minecraft:wheat', 9], ['minecraft:bread', 3]]);
+});

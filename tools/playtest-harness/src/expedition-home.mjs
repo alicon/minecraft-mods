@@ -5761,6 +5761,11 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   return { table, bed: bedPos };
 }
 
+async function bakeHayBale(craft) {
+  await craft('minecraft:wheat', 9);
+  await craft(BREAD, 3);
+}
+
 async function forageBesideShelter(action, craft, camp) {
   const { entrance } = camp;
   const visited = [];
@@ -5785,8 +5790,7 @@ async function forageBesideShelter(action, craft, camp) {
         if (await reachQuarryWorkbench(action, entrance, camp.table, SHELTER_PROVISION_RADIUS)
             && await openWorkbench(action, camp.table)) {
           try {
-            await craft('minecraft:wheat', 9);
-            await craft(BREAD, 3);
+            await bakeHayBale(craft);
           } finally {
             await action('stop', { closeScreen: true });
           }
@@ -9484,6 +9488,8 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (!count(materials, FURNACE)) await craft(FURNACE, 1);
     // CfEoES: spend only the daylight kit's surplus on camp tools.
     const spare = beforeNight && await action('get_inventory');
+    // n22eZk: when short on meals, bake carried hay while the daylight kit workbench is still open.
+    if (spare && dogMealCount(spare) < 2 && count(spare, HAY_BALE)) await bakeHayBale(craft);
     const upgrade = spare && campUpgrade(spare, count(materials, COBBLESTONE) - cobblestoneNeeded(materials));
     if (upgrade) await finishCampUpgrade(action, craft, upgrade);
     else await action('stop', { closeScreen: true });
