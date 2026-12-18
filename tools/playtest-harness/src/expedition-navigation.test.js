@@ -25213,6 +25213,28 @@ test('VARtbS: the pit pacing four blocks below the bed reads as a detour that tr
   assert.ok(scoutingDetour(pit));
 });
 
+test('FnuIPS: step off the lip onto the furnace directly below', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const drop = { id: 1044, item: { id: 'minecraft:furnace', count: 1 }, pos: [-16.77, 77, 12.11] };
+  let landed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: landed ? [drop.item] : [] };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to': return { arrived: true, position: [-16.79, 78, 12.22] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: landed ? { x: -16.5, y: 77, z: 12.5 } : { x: -16.7595, y: 78, z: 12.11 } };
+      case 'get_blocks': return { cells: [cell(-18, 77, 12, 'grass_block'), cell(-17, 76, 12, 'grass_block')] };
+      case 'move':
+        assert.ok(args.forward && !args.sneak && args.yaw > -90 && args.yaw < 0);
+        landed = true;
+        return { completed: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [-18, 78, 13], 0), true);
+});
+
 test('TWN9uz: step down to the furnace when the walk ends on the lip above it', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
   const furnace = { id: 1657, item: { id: 'minecraft:furnace', count: 1 }, pos: [-11.26, 120, -32.85] };
