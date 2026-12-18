@@ -222,3 +222,33 @@ test("a missed vest input can reacquire the same Yorkie without replacing or usi
   }
   assert.equal(messages.filter(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_REAIM ")).length, 2);
 });
+
+test("let both players settle before trusting a clear vest sightline after teleport", async () => {
+  const dog = { id: "dog", location: { x: 8, y: 231, z: 9 }, getProperty: () => "none",
+    getComponent: () => ({ tamedToPlayerId: "owner" }) };
+  const guest = { id: "guest" };
+  const returned = { typeId: "mushroom_yorkie:plated_vest", amount: 1 };
+  let ticks = 0;
+  let uses = 0;
+  const actor = {
+    name: "VestOwner", id: "owner", stopInteracting() {},
+    getComponent: () => ({ container: { setItem() {}, getItem: () => returned } }),
+    teleport(location) { this.location = location; ticks = 0; },
+    lookAtLocation() {},
+    getEntitiesFromViewDirection() {
+      // The first tick still shows the dog. The guest moves into the original line on the next tick.
+      return [{ entity: this.location.z < dog.location.z && ticks >= 2 ? guest : dog }];
+    },
+    interact() {
+      assert.ok(ticks >= 2);
+      assert.equal(this.getEntitiesFromViewDirection()[0].entity.id, dog.id);
+      uses++;
+      return true;
+    },
+  };
+  const { use } = await fixtureModule({ afterEvents: { worldLoad: { subscribe() {} } } },
+    { waitTicks(n) { ticks += n; } });
+  await use(actor, dog, returned);
+  assert.equal(uses, 1);
+  assert.notEqual(actor.location.x, dog.location.x);
+});

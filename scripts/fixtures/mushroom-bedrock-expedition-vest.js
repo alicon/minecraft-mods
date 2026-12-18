@@ -78,13 +78,14 @@ async function acquireDog(player, dog, offset) {
   for (const [dx, dz] of approaches) {
     const current = dog.location;
     player.teleport({ ...current, x: current.x + dx, z: current.z + dz });
+    // A clear first ray can still be from the move. Track the dog for both ticks before using the item.
     for (let tick = 0; tick < 2; tick++) {
       lookAtDog(player, dog);
       await system.waitTicks(1);
-      if (seesDog(player, dog)) {
-        if (dx || dz !== offset) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + player.name);
-        return;
-      }
+    }
+    if (seesDog(player, dog)) {
+      if (dx || dz !== offset) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + player.name);
+      return;
     }
   }
   throw new Error("The player's crosshair missed the dog: " + JSON.stringify({
