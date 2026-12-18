@@ -26086,3 +26086,50 @@ test('RrrkDl: clear the lip for a dirt climb before descending to searched groun
     { volume, preferPasture: true, avoidOverheadCover: true, rejectedClimbs: new Set() });
   assert.deepEqual(moves, [lip, start, [-42, 59, 31], [-42, 60, 31], [-42, 61, 31], [-42, 63, 30]]);
 });
+
+test('wJ1Stk: clear the short supported route through the canopy to a loose log', async () => {
+  const { collectLooseLogs } = await import('./expedition-home.mjs');
+  const drop = { id: 343, pos: [-415.38, 81, -145.94], item: { id: 'minecraft:oak_log' } };
+  const floor = [[-416, 81, -144], [-417, 80, -144], [-418, 80, -144], [-418, 80, -145],
+    [-418, 79, -146], [-418, 80, -147], [-417, 80, -147]];
+  for (const gap of [false, true]) {
+    let here = [-416, 82, -144], aim;
+    const cuts = [];
+    const leaves = (x, y, z) => cell(x, y, z, 'oak_leaves');
+    let cells = [cell(-417, 79, -144, 'oak_log'), cell(-417, 79, -147, 'oak_log'),
+      ...floor.flatMap(([x, y, z], i) => i === 0 ? [leaves(x, y, z)] : [
+        ...(i === 4 ? gap ? [] : [cell(x, y, z, 'oak_log')] : [leaves(x, y, z)]),
+        leaves(x, 81, z), leaves(x, 82, z), ...(i === 1 ? [] : [leaves(x, 83, z)]),
+      ])];
+    const at = pos => cells.find(c => String([c.x, c.y, c.z]) === String(pos));
+    const action = async (name, args) => {
+      const [x, y, z] = here;
+      switch (name) {
+        case 'get_entities': return { entities: x === -417 && z === -147 ? [] : [drop] };
+        case 'get_blocks': return { cells: args.size[0] === 1 ? [at(args.center)] : cells };
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x: x + 0.5, y, z: z + 0.5 },
+          crosshair: aim && { type: 'block', pos: aim, block: at(aim)?.b } };
+        case 'look': aim = args.at; return {};
+        case 'break_block':
+          assert.equal(gap, false, 'leave the canopy intact when the path has no landing');
+          assert.equal(at(args.pos).b, 'minecraft:oak_leaves');
+          cuts.push(args.pos);
+          const removed = at(args.pos);
+          cells = cells.filter(c => c !== removed);
+          return { broken: true };
+        case 'go_to': {
+          const [tx, ty, tz] = args.pos;
+          assert.ok(at([tx, ty - 1, tz]));
+          for (let h = ty; h <= Math.max(ty, y) + 1; h++) assert.equal(at([tx, h, tz]), undefined);
+          here = args.pos;
+          return { arrived: true, position: here };
+        }
+        default: assert.fail(name);
+      }
+    };
+    await collectLooseLogs(action);
+    assert.deepEqual(here, gap ? [-416, 82, -144] : [-417, 81, -147]);
+    if (!gap) assert.deepEqual(cuts.slice(0, 2), [[-417, 82, -144], [-417, 81, -144]]);
+  }
+});

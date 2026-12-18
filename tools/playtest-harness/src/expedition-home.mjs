@@ -469,25 +469,32 @@ export function routeFeet(pose, volume, tile = feet(pose)) {
 }
 
 // Wt6S2F, 3AuWV7: only trim a ridge or a low branch when it opens a short walk to the drop.
-function pickupRidgeStep(volume, here, targets, rejected, remaining) {
+function pickupRidgeStep(volume, here, targets, rejected, remaining, onTree) {
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const wet = b => isWaterColumnBlock(b) || b === 'minecraft:lava';
+  // wJ1Stk: on a branch, plan a passage at the drop's height and leave its floor intact.
+  const level = Math.max(here[1] - 1, Math.min(here[1] + 1, targets[0][1]));
   const caps = new Set(volume.cells.filter(({ x, y, z, b }) => {
-    const ridge = /^minecraft:(?:grass_block|dirt)$/.test(b) && y > targets[0][1];
-    const branch = b.endsWith('_leaves') && y === here[1] + 1;
-    return (ridge || branch) && (x !== here[0] || z !== here[2])
-      && !blocks.has(String([x, y + 1, z])) && hasDrySupport(blocks.get(String([x, y - (branch ? 2 : 1), z])))
-      && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => wet(blocks.get(String([x + dx, y, z + dz]))));
+    if (x === here[0] && z === here[2]) return false;
+    const above = blocks.get(String([x, y + 1, z]));
+    if (onTree) {
+      if (!b.endsWith('_leaves') || y < level || y > Math.max(here[1], level) + 1 || wet(above)) return false;
+    } else {
+      const ridge = /^minecraft:(?:grass_block|dirt)$/.test(b) && y > targets[0][1];
+      const branch = b.endsWith('_leaves') && y === here[1] + 1;
+      if (!(ridge || branch) || above || !hasDrySupport(blocks.get(String([x, y - (branch ? 2 : 1), z])))) return false;
+    }
+    return ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => wet(blocks.get(String([x + dx, y, z + dz]))));
   }));
   if (!caps.size) return;
   let route;
-  dryWaypoint(volume.cells.filter(cell => !caps.has(cell)), here, [], undefined, 'surface', rejected, undefined,
-    targets, { survey: volume, plannedRoute: path => { route = path; } });
+  dryWaypoint(volume.cells.filter(cell => !caps.has(cell)), here, [], undefined, onTree ? undefined : 'surface',
+    rejected, undefined, targets, { survey: volume, checkBranches: onTree, plannedRoute: path => { route = path; } });
   if (!route || route.length > remaining) return;
   const [step] = route;
-  const cap = [...caps].find(({ x, y, z, b }) =>
-    x === step[0] && z === step[2] && y === step[1] + (b.endsWith('_leaves') ? 1 : 0));
-  return { step, cap };
+  const cuts = [...caps].filter(({ x, y, z }) => x === step[0] && z === step[2]
+    && y >= step[1] && y <= Math.max(here[1], step[1]) + 1).sort((a, b) => b.y - a.y);
+  return { step, cuts };
 }
 
 export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
@@ -524,7 +531,7 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
         exactTargets.push(...pickupNeighbors([x, feetY, z], item.pos));
       }
       if (solo && safeCompanionWait(player) && !canWalk()) {
-        const next = pickupRidgeStep(volume, here, exactTargets, rejectedSteps, remaining);
+        const next = pickupRidgeStep(volume, here, exactTargets, rejectedSteps, remaining, onTree);
         // liGCTI: when no path reaches a drop beside the trunk, descend toward it one safe block at a time.
         if (!next && justBelow
             && await descendExpeditionCanopy(action, player, { maxDrop: 1 })) {
@@ -532,8 +539,7 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
           item = drops?.entities.find(entity => entity.id === drop.id);
           continue;
         }
-        if (next?.cap) {
-          const { x: tx, y: ty, z: tz, b } = next.cap;
+        for (const { x: tx, y: ty, z: tz, b } of next?.cuts ?? []) {
           // Don't dig out a neighboring block that's still supporting the edge of our feet.
           if (ty < here[1] && touchesFeet(player.position, tx, tz)) return;
           if (!(await breakVisible(action, [tx, ty, tz], undefined, { expectedBlock: b }))?.broken) return;
