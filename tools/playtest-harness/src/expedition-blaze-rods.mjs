@@ -14,10 +14,12 @@ const POWDER = 'minecraft:blaze_powder';
 const BLAZE = 'minecraft:blaze';
 const BOW = 'minecraft:bow';
 const ARROW = 'minecraft:arrow';
+const ESCORT_TICKS = 18;
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const COBBLESTONE = 'minecraft:cobblestone';
 const NETHER = 'minecraft:the_nether';
 const GHAST = 'minecraft:ghast';
+const FIREBALL = 'minecraft:fireball';
 const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
@@ -74,7 +76,7 @@ async function returnToShelter(action, landing, tolerance = 1, escortUuid) {
     }
     if (player.onGround && distance(here, landing) <= tolerance) return;
     visited.push(here);
-    await stepOut(action, player, visited, landing, undefined, rejected, undefined, undefined, escortUuid ? 18 : 90);
+    await stepOut(action, player, visited, landing, undefined, rejected, undefined, undefined, escortUuid ? ESCORT_TICKS : 90);
   }
   throw new Error('Could not return to Mushroom at the Nether shelter');
 }
@@ -269,6 +271,14 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       await setTimeout(125);
       continue;
     }
+    // ddtsGb: a fireball already in flight can hit before the bow finishes drawing.
+    const shots = await action('get_entities', { type: FIREBALL, radius: 24 });
+    const fireball = shots?.entities.find(e => e.type === FIREBALL && Number.isInteger(e.id));
+    if (fireball && await selectShieldUseSlot(action)
+        && await action('look', { entityId: fireball.id, fastAim: true })) {
+      await action('use_item', { ticks: 30 });
+      continue;
+    }
     const here = feet(player);
     const dogs = await action('get_entities', { type: DOG, radius: 48 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
@@ -337,8 +347,10 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     }
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
     visited.push(here);
+    // c7gDPx: check on Mushroom at escort pace when a nearby mob can see us.
+    const closeThreat = threats.some(t => t.lineOfSight && t.distance <= 8);
     if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
-      undefined, rejected)) blocked = 0;
+      undefined, rejected, undefined, undefined, closeThreat ? ESCORT_TICKS : 90)) blocked = 0;
     else if (++blocked >= 4) break;
   }
   throw new Error('No dry route reached a covered camp near observed fortress blocks');

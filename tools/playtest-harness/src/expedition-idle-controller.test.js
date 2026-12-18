@@ -1387,6 +1387,25 @@ test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells i
   assert.equal(Math.abs(x + 85) + Math.abs(z + 138), 1, 'chops from beside the trunk');
 });
 
+test('ORJ0LN: a survey ending at Y98 cannot show a walk over the ridge at Y99', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(3739, { position: { x: 54.5, y: 94, z: 34.5 } });
+  const cells = [{ x: 54, y: 98, z: 49, b: 'minecraft:coal_ore' }];
+  for (let z = 34; z <= 48; z++) {
+    cells.push({ x: 54, y: Math.min(98, 93 + z - 34), z, b: 'minecraft:dirt' });
+  }
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, origin: [22, 84, 2], size: [65, 15, 65] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:wooden_pickaxe', count: 1, maxDamage: 59 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return player;
+    if (name === 'look') return;
+    assert.fail(name + JSON.stringify(args));
+  };
+  await doIdleWork(action, player, { activity: 'before-bed', anchor: [54.5, 94, 34.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'stone']), leash: 5 });
+});
+
 test('hlIMKt: a player waiting for bed walks down to coal showing near camp and mines it', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   let player = pose(7591, { timeOfDay: 7591, position: { x: -37.5, y: 72, z: -52.6 } });
@@ -3079,21 +3098,17 @@ test('i2Kzwj: take needed stone on the same visit when the coal is obscured', as
   assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
 });
 
-test('ORJ0LN: a survey ending at Y98 cannot show a walk over the ridge at Y99', async () => {
+test('0X2GMv: survey from just outside the furnace work radius without walking away', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
-  const player = pose(3739, { position: { x: 54.5, y: 94, z: 34.5 } });
-  const cells = [{ x: 54, y: 98, z: 49, b: 'minecraft:coal_ore' }];
-  for (let z = 34; z <= 48; z++) {
-    cells.push({ x: 54, y: Math.min(98, 93 + z - 34), z, b: 'minecraft:dirt' });
-  }
-  const action = async (name, args) => {
-    if (name === 'get_blocks') return { cells, origin: [22, 84, 2], size: [65, 15, 65] };
-    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:wooden_pickaxe', count: 1, maxDamage: 59 }] };
-    if (name === 'get_entities') return { entities: [] };
-    if (name === 'observe') return player;
-    if (name === 'look') return;
-    assert.fail(name + JSON.stringify(args));
+  const player = pose(3745, { position: { x: -25.7066, y: 85, z: 12.6939 }, yaw: -134.84, pitch: 19.81,
+    crosshair: { type: 'block', pos: [-24, 85, 10], block: 'minecraft:furnace' } });
+  const calls = [];
+  const action = async name => {
+    calls.push(name);
+    return pose(3746, { crosshair: { type: 'miss' } });
   };
-  await doIdleWork(action, player, { activity: 'before-bed', anchor: [54.5, 94, 34.5],
-    due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'stone']), leash: 5 });
+  const options = { activity: 'cooking', anchor: [-23.5, 85, 10.5], due: 4265, tried: new Set() };
+  assert.deepEqual(await doIdleWork(action, player, options), { job: 'survey' });
+  assert.equal(await doIdleWork(action, player, options), undefined);
+  assert.deepEqual(calls, ['look', 'observe']);
 });
