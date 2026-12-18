@@ -1,5 +1,6 @@
 import { setTimeout } from 'node:timers/promises';
 import { hold } from './expedition-home.mjs';
+import { fireAtTarget } from './expedition-target-reach.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -90,6 +91,15 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   }
 
   if (attacker.distance > 4.25) {
+    // BPNjmW: protect Mushroom from a visible archer without charging into the next volley.
+    if (ARCHER.test(attacker.type) && player.threats?.some(t => t.id === attacker.id && t.lineOfSight)) {
+      const inventory = await action('get_inventory');
+      const ready = inventory?.slots.some(stack => stack.id === 'minecraft:bow' && stack.slot < 9)
+        && inventory.slots.some(stack => stack.id === 'minecraft:arrow' && stack.count > 0);
+      if (ready && (await fireAtTarget(action, { entityId: attacker.id }, 'minecraft:bow', { allowStep: false }))?.completed) {
+        return true;
+      }
+    }
     const clearSwing = await approach(action, attacker, dog.pos);
     // Finish the defense on this interrupt when the walk reaches melee range.
     // A new planning turn can lose the target when the mob moves around the dog.

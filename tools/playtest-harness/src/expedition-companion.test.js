@@ -1033,3 +1033,36 @@ test('XitRvv: keep defending an injured dog while charged hits land and the same
     assert.equal(hits.length, stop === 'defeated' ? 3 : 1, stop);
   }
 });
+
+test('BPNjmW: take a clear bow shot instead of running into the next arrow to defend Mushroom', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const archer = { ...spider, id: 176, type: 'minecraft:skeleton', distance: 4.8, pos: [4.8, 64, 0] };
+  const owner = { ...player, health: 16, threats: [{ ...archer, lineOfSight: true }] };
+  const mushroom = { ...dog, pos: [2.5, 64, 1], health: 9.2, recentlyHurt: false };
+  const bow = { id: 'minecraft:bow', slot: 5, count: 1 };
+  for (const condition of ['clear', 'blocked', 'empty']) {
+    const work = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [mushroom, archer] };
+        case 'stop': return {};
+        case 'get_inventory': return { slots: condition === 'empty' ? [bow]
+          : [bow, { id: 'minecraft:arrow', count: 62, slot: 6 }] };
+        case 'select_slot': return { mainHand: bow };
+        case 'can_reach':
+          assert.equal(args.entityId, archer.id);
+          assert.equal(args.operation, 'projectile');
+          return condition === 'clear' ? { ok: true, status: 'ok', aim: { yaw: -90, pitch: 0 } }
+            : { ok: false, status: 'blocked' };
+        case 'look': return {};
+        case 'use_item':
+        case 'go_to':
+          work.push([name, args.entityId]);
+          return { completed: true, arrived: false };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, dog.uuid), true);
+    assert.deepEqual(work, [[condition === 'clear' ? 'use_item' : 'go_to', archer.id]]);
+  }
+});
