@@ -4166,6 +4166,13 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
   const rejected = new Set();
   const attempted = new Set();
   const attemptedDrops = new Set();
+  // IBgLJG: extra timber is only worth a dry walk, including the pickup after chopping.
+  const collect = async (drop, ticks = 55) => {
+    if (options.optional) {
+      await collectItemOnFoot(action, drop, undefined, ticks, { safeToCollect: safeCompanionWait });
+    } else if (await collectDroppedLog(action, drop, ticks)) return;
+    attemptedDrops.add(drop.id);
+  };
   const detoured = new Set();
   const scan = { blocks: WOOD_LOGS, radius: knobs.scanRadius, max: 40 };
   const withinCamp = pos => !camp || Math.hypot(...pos.map((axis, index) => axis - camp[index])) <= CAMP_SUPPLY_RADIUS;
@@ -4214,7 +4221,7 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
           attemptedDrops.add(drop.id);
           const item = drop.item.id;
           const before = count(await action('get_inventory'), item);
-          await collectDroppedLog(action, drop, 40);
+          await collect(drop, 40);
           await setTimeout(350);
           if (count(await action('get_inventory'), item) > before) return item;
         }
@@ -4250,10 +4257,17 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
         await stepOut(action, player, visited, tree.pos, 'surface', rejected);
       }
     }
-    const approached = await approachHarvestLog(action, { ...knobs, pos: tree.pos });
-    if (!approached?.arrived) {
-      // h1OU3j: turn back at a dangerous drop when gathering extra camp timber.
-      if (options.optional && approached?.reason?.startsWith('drop of more than ')) return;
+    if (options.optional) {
+      const player = await observeAfterLanding(action);
+      if (!safeCompanionWait(player)) return;
+      visited.push(feet(player));
+      const approach = await approachStarterTrunk(action, player, [tree.pos], visited, rejected);
+      if (approach === 'unreachable') return;
+      if (approach === 'routed') {
+        candidates.unshift(tree);
+        continue;
+      }
+    } else if (!(await approachHarvestLog(action, { ...knobs, pos: tree.pos }))?.arrived) {
       if (detoured.has(column)) continue;
       detoured.add(column);
       for (let detour = 0; detour < knobs.detours; detour++) {
@@ -4289,7 +4303,7 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
       const drops = await action('get_entities', { type: 'item', radius: 7 });
       const matching = drops.entities.filter(candidate => candidate.item?.id === tree.name);
       const log = matching.find(candidate => !attemptedDrops.has(candidate.id));
-      if (log && !await collectDroppedLog(action, log)) attemptedDrops.add(log.id);
+      if (log) await collect(log);
       await setTimeout(350);
       if (count(await action('get_inventory'), tree.name) > stock) return tree.name;
       if (matching.length && !matching.some(candidate => !attemptedDrops.has(candidate.id))) break;
@@ -5902,7 +5916,12 @@ async function useNativeBed(action, bed, onMissing) {
   const other = halves[0];
   const position = standing.position;
   if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) > BED_REACH) return false;
-  const retry = await action('interact_block', { pos: [other.x, y, other.z] });
+  const pos = [other.x, y, other.z];
+  let retry = await action('interact_block', { pos });
+  // NWGb8i: when terrain blocks both halves, clear the sightline before trying again.
+  if (use?.status === 'blocked' && retry?.status === 'blocked' && await clearBlockSightline(action, pos)) {
+    retry = await action('interact_block', { pos });
+  }
   if (retry?.screenOpened === 'InBedChatScreen') return true;
   await setTimeout(350);
   return (await action('observe'))?.screen === 'InBedChatScreen';
@@ -7298,13 +7317,13 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
   }
 }
 
-async function clearTableSightline(action, table) {
+async function clearBlockSightline(action, target) {
   let cleared = false;
   for (let cut = 0; cut < 3; cut++) {
-    const reach = await action('can_reach', { pos: table, operation: 'block', suggest: true });
+    const reach = await action('can_reach', { pos: target, operation: 'block', suggest: true });
     if (reach?.status !== 'blocked' || !Array.isArray(reach.blockedAt)) break;
     const blocker = reach.blockedAt;
-    if (String(blocker) === String(table)) break;
+    if (String(blocker) === String(target)) break;
     const player = await action('observe');
     if (!player?.inWorld || !player.onGround || player.dead || player.health < 8
         || blocker[1] < Math.floor(player.position.y) || isBelowFootprint(player.position, ...blocker)) break;
@@ -7337,7 +7356,7 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
       }
       // nRpzvT: the table sat inside a hillside and a stone corner hid it from the
       // player's eyes. A player digs out whatever stands in the line, then clicks again.
-      if (await clearTableSightline(action, table) && await openWorkbench(action, table)) return true;
+      if (await clearBlockSightline(action, table) && await openWorkbench(action, table)) return true;
     }
     // bvJmr6: only charge a detour if we did not reach a new block closer to the table.
     const remaining = Math.floor(distance);
