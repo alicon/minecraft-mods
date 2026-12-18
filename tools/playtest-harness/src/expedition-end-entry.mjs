@@ -1,3 +1,4 @@
+import { mobRoute, mobPathEnabled } from './mob-path.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import assert from 'node:assert/strict';
@@ -345,6 +346,7 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 }
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
+  const vanilla = mobPathEnabled() && mobRoute();
   let insideThrows = 0;
   let sameTile = 0;
   let sinceBest = 0;
@@ -446,7 +448,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         await report('portal_survey', { center: ring.center, from: here });
       }
     }
-    if (ring && String(ring.center) !== String(knownRing?.center)) knownRing = ring;
+    // A new support can obstruct a frame without changing the center. Keep the last
+    // complete survey only while the ring is out of view.
+    if (ring) knownRing = ring;
     // An opening may have been mined while another driver held the wheel.
     if (knownRing && previousRoom && !room.stats?.unloadedChunks) {
       const blocks = new Map(room.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
@@ -543,6 +547,14 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
       return stalled && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold');
     };
+    if (vanilla && !needsRecovery && !room.stats?.unloadedChunks && player.onGround) {
+      const step = await vanilla(action, here, movementGoals, pos => rejected.has(dryStepKey(here, pos)));
+      if (step?.open && await useShelterDoor(action, step.open)) continue;
+      if (step?.pos) {
+        await advance(step.pos);
+        continue; // A refused step can include a regroup. Survey again before moving.
+      }
+    }
     if (scout?.step) {
       await advance(scout.step);
       continue;
