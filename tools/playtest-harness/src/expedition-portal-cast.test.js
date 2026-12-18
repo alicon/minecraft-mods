@@ -507,7 +507,7 @@ test('a dry casting stair can trim the leaves blocking its next descending step'
   assert.equal(walked, 2);
 });
 
-for (const layout of ['gated mold', 'water beside the frame', 'previously filled well',
+for (const layout of ['spent intake', 'only previously tried intakes', 'gated mold', 'water beside the frame', 'previously filled well',
   'a well that freezes during the lava trip', 'snow covering the lava pour line']) {
   test(`one bucket casts an obsidian cell and recovers the water using ${layout}`, async () => {
     const { castPortalCell } = await import('./expedition-portal-cast.mjs');
@@ -584,7 +584,11 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
       }
       return {};
     };
+    const spent = layout === 'spent intake';
+    const triedIntakes = new Set(spent ? [String(flowing)] :
+      layout === 'only previously tried intakes' ? [String(flowing), String(source)] : []);
     const result = await castPortalCell(action, {
+      triedIntakes,
       target, well, sources: [flowing, source],
       toWell: () => route.push('well'), toLava: () => {
         route.push('source');
@@ -605,9 +609,11 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
     });
     assert.deepEqual(result, target);
     const activeRoute = ['source', 'source:3,64,4', 'source:4,64,4', 'target', 'well'];
+    if (spent) activeRoute.splice(1, 1);
     if (!resumed) activeRoute.unshift('well');
     if (gated) activeRoute.splice(-1, 0, 'gate');
     assert.deepEqual(route, activeRoute);
+    assert.ok(triedIntakes.has(String(source)));
     assert.equal(bucket, 'minecraft:water_bucket');
   });
 }
