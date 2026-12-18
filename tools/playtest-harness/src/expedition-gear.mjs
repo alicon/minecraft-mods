@@ -149,6 +149,7 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
   if (!supplies.slots.some(stack => stack.id.endsWith('_log'))
       && supplies.slots.filter(stack => stack.id.endsWith('_planks')).reduce((total, stack) => total + stack.count, 0) < 3) return;
   const nearCamp = pos => Math.hypot(...pos.map((coordinate, axis) => coordinate - camp.bed[axis])) <= 8;
+  // 7AO9el: stay close for a wool hunt, but craft at camp with a healthy dog within the local scan.
   const safeToGather = async () => {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.dimension !== 'minecraft:overworld' || !player.onGround
@@ -156,7 +157,8 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
         || !Number.isFinite(player.timeOfDay) || player.timeOfDay >= 9_800
         || !nearCamp(feet(player)) || player.threats?.some(threat => threat.distance <= 10)) return false;
     const nearby = await action('get_entities', { type: DOG, radius: 10 });
-    return nearby?.entities.some(entity => entity.uuid === uuid && entity.health >= 9 && entity.distance <= 6);
+    return nearby?.entities.some(entity => entity.uuid === uuid && entity.health >= 9
+      && (entity.distance <= 6 || woolColor(supplies)));
   };
   if (!await safeToGather()) return;
   let color = woolColor(supplies) ?? await matchWoolWithDye(action, craft, supplies);
