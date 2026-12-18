@@ -193,7 +193,7 @@ async function voyage(action, start, route, material, companion, observe, report
   const prior = new Set((await action('get_entities', { type: material.boat, radius: 8 }))?.entities.map(e => e.uuid));
   await hold(action, material.boat);
   const [x, y, z] = route.launch;
-  await action('look', { at: [x + 0.5, y + 0.58, z + 0.5] });
+  if (!await action('look', { at: [x, y, z] })) return false;
   if (!(await action('use_item'))?.success) return false;
   let boat;
   for (let retry = 0; retry < 6 && !boat; retry++) {
