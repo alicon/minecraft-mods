@@ -41,7 +41,7 @@ export function surveyVoyages(cells, origin, toward) {
     for (let block = 1; block <= 24; block++) {
       const x = Math.floor(origin[0] + block * dx);
       const z = Math.floor(origin[2] + block * dz);
-      if (WATER.test(at(x, y - 1, z)) && open(x, y, z)) {
+      if (WATER.test(at(x, y - 1, z)) && open(x, y, z) && open(x, y + 1, z)) {
         if (lastWet?.[0] === x && lastWet[2] === z) continue;
         launch ??= [x, y - 1, z];
         lastWet = [x, y - 1, z];
@@ -127,7 +127,7 @@ async function findOriginalDog(action, uuid) {
   return (await action('get_entities', { type: DOG, radius: 24 }))?.entities.find(entity => entity.uuid === uuid);
 }
 
-async function recoverBoat(action, boat, item) {
+export async function recoverBoat(action, boat, item, observe) {
   const count = async () => (await action('get_inventory')).slots
     .filter(stack => stack.id === item).reduce((n, stack) => n + stack.count, 0);
   const stock = await count();
@@ -135,6 +135,8 @@ async function recoverBoat(action, boat, item) {
     const entity = (await action('get_entities', { type: item, radius: 8 }))?.entities
       .find(candidate => candidate.uuid === boat.uuid);
     if (!entity) break;
+    const view = await observe(entity.id);
+    if (view?.boat !== boat.uuid || view.passengers?.length !== 0) return false;
     if (entity.distance > 3.5 || !await action('look', { entityId: entity.id })) return false;
     await action('attack_entity', { entityId: entity.id });
     await setTimeout(75);
@@ -270,7 +272,7 @@ async function voyage(action, start, route, material, companion, observe, report
     if (!await boarded()) {
       const player = await action('observe');
       if (player?.inWater) await swimToDryGround(action, player, false, feet(start));
-      await recoverBoat(action, boat, material.boat);
+      await recoverBoat(action, boat, material.boat, observe);
       return false;
     }
   }
@@ -323,7 +325,7 @@ async function voyage(action, start, route, material, companion, observe, report
   }
   const boatOnLanding = (await action('get_entities', { type: material.boat, radius: 8 }))?.entities
     .find(entity => entity.uuid === boat.uuid);
-  const recovered = boatOnLanding ? await recoverBoat(action, boatOnLanding, material.boat) : false;
+  const recovered = boatOnLanding ? await recoverBoat(action, boatOnLanding, material.boat, observe) : false;
   player = await action('observe');
   // vyzPQz: walking into the dropped boat can end a tick before touching water.
   if (completed && recovered && (!player?.onGround || player.inWater)) {
@@ -334,7 +336,7 @@ async function voyage(action, start, route, material, companion, observe, report
       player = await action('observe');
     }
   }
-  const landed = Boolean(completed && player?.onGround && !player.inWater && range(feet(player), completed.bank) <= 5);
+  const landed = Boolean(completed && recovered && player?.onGround && !player.inWater && range(feet(player), completed.bank) <= 5);
   await report('landed', { mode: 'boat', boat: boat.uuid, dog: companion ?? null, landed, recovered, position: feet(player) });
   return { player, landed };
 }

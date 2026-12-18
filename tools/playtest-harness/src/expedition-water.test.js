@@ -44,3 +44,23 @@ test('N4TkAD uses five matching planks in an empty workbench when the boat recip
   }, {boat, planks}));
   assert.deepEqual(used, [1,3,4,5,6]);
 });
+
+test('a low ceiling over water is not a breathing route', async () => {
+  const { surveyVoyages } = await water;
+  const cells = channel(8);
+  cells.push({ x: 4, y: 64, z: 0, b: 'minecraft:stone' });
+  assert.ok(!surveyVoyages(cells, [0.5, 63, 0.5], [28, 63, 0.5]).some(route => route.yaw === -90));
+});
+
+test('never punch a boat still carrying Mushroom, even when it is close', async () => {
+  const { recoverBoat } = await water;
+  const boat = { id: 2, uuid: 'hull', distance: 1, pos: [3, 63, 0] };
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [boat] };
+    assert.fail(name);
+  };
+  for (const state of [{}, { boat: 'hull', passengers: ['original'] }, { boat: 'other', passengers: [] }]) {
+    assert.equal(await recoverBoat(action, boat, 'minecraft:oak_boat', async () => state), false);
+  }
+});
