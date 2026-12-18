@@ -336,6 +336,12 @@ final class ExpeditionForestFireClientScenario {
 					safeTicks = alive && nearest >= SAFE_DISTANCE && !dog.isOnFire()
 							&& horizontalDistance(dog.position(), initialHazard) >= SAFE_DISTANCE
 							&& dog.position().distanceTo(threatenedPosition) >= 2.5 ? safeTicks + SAMPLE_TICKS : 0;
+					// #1357: keep the owner-still path separate from the later rescue and reunion.
+					System.out.println("Forest fire autonomous retreat sample: tick=" + (tick - threatAt)
+							+ " dog=" + dog.position() + " health=" + dog.getHealth()
+							+ " ignition=" + initialHazard + " clearance=" + horizontalDistance(dog.position(), initialHazard)
+							+ " nearest=" + nearest + " spread=" + spread + " safeTicks=" + safeTicks
+							+ " ownerMoved=" + ownerInterference);
 					if (safeTicks >= 15) escapeAt = tick;
 				}
 				helpReleased = readyForHelp(tick);
