@@ -5949,10 +5949,15 @@ async function forageBesideShelter(action, craft, camp) {
   }
 }
 
+// 7vqX3q: the outside landing can be beyond porch stairs. The first indoor step is always beside the door.
+function insideShelterDoor([x, y, z], [outsideX, , outsideZ]) {
+  return [x + Math.sign(x - outsideX), y, z + Math.sign(z - outsideZ)];
+}
+
 export async function placeCampWorkbench(action, { bed, door, entrance }, required = true) {
   if (!door) return placeBeside(action, 'minecraft:crafting_table', { required });
   const [x, y, z] = entrance;
-  const inside = [2 * door[0] - x, door[1], 2 * door[2] - z];
+  const inside = insideShelterDoor(door, entrance);
   // Leave a full step in every direction at the porch, including its only
   // walkable exit when the natural house has planters or rails on both sides.
   const aroundEntrance = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
@@ -6043,7 +6048,7 @@ async function prepareCampWithCover(action, craft, camp,
   const spareDaylight = !needFood && safeIdleWork(player);
   if (!needFood && !canMakeStoneKit && !spareDaylight) return;
   const { bed, door, entrance } = camp;
-  const inside = [2 * door[0] - entrance[0], door[1], 2 * door[2] - entrance[2]];
+  const inside = insideShelterDoor(door, entrance);
   if (!await leaveShelter(action, camp)) return;
   try {
     await reportScouting?.(prepareStoneKit
@@ -6184,7 +6189,7 @@ export async function walkIntoBedReach(action, bed, { door, entrance } = {}, fro
     const [x, , z] = feet(from);
     const dx = entrance[0] - door[0], dz = entrance[2] - door[2];
     if ((x - door[0]) * dx + (z - door[2]) * dz > 0) {
-      return enterShelter(action, { door, inside: [door[0] - dx, door[1], door[2] - dz] });
+      return enterShelter(action, { door, inside: insideShelterDoor(door, entrance) });
     }
   }
   await action('go_to', { pos: [bed[0], bed[1], bed[2]], stopDistance: 1.8, maxTicks: 60 });

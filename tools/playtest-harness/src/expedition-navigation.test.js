@@ -11215,7 +11215,7 @@ test('O8qNI9: the first-meal trip leaves a village bed in daylight with no food'
 test('htkfJJ: finish the drop from the shelter door before looking for the first meal', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const camp = { bed: [-21, 65, 34], door: [-22, 65, 32], entrance: [-22, 64, 30] };
-  const inside = [-22, 65, 34];
+  const inside = [-22, 65, 33]; // Beside the door, one block in from the stair.
   const slots = ['crafting_table', 'oak_log', 'torch', 'cobblestone', 'oak_planks', 'wooden_sword',
     'stick', 'wooden_pickaxe', 'birch_planks'].map((item, slot) => ({ id: `minecraft:${item}`, slot, count: 1 }));
   // The native trace never made a food scan. Offer a meal only once the player has landed.

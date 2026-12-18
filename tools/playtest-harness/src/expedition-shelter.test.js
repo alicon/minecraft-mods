@@ -13,6 +13,25 @@ const house = [
   cell(2, 66, 0, 'oak_planks'), cell(3, 66, 0, 'oak_planks'),
 ];
 
+test('7vqX3q: keep the step just inside the door clear when porch stairs lead to the yard', async () => {
+  const { placeCampWorkbench } = await import('./expedition-home.mjs');
+  const camp = { bed: [-143, 71, 183], door: [-146, 71, 182], entrance: [-148, 70, 182] };
+  const table = { id: 'minecraft:crafting_table', slot: 1, count: 1 };
+  const cells = [cell(-145, 70, 182, 'oak_planks'), cell(-144, 70, 182, 'oak_planks')];
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x: -144.63, y: 71, z: 183.62 }, health: 20, onGround: true };
+    if (name === 'get_inventory') return { slots: [table] };
+    if (name === 'select_slot') return { mainHand: table };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'place_block') {
+      cells.push(cell(...args.pos, 'crafting_table'));
+      return { placed: true, blockAtPos: table.id };
+    }
+    assert.fail(name);
+  };
+  assert.deepEqual(await placeCampWorkbench(action, camp, false), [-144, 71, 182]);
+});
+
 test('a sheltered bed needs a complete bed, overhead cover and a supported doorway', async () => {
   const { shelteredBed } = await import('./expedition-shelter.mjs');
   assert.deepEqual(shelteredBed(house, bed), { bed, door, entrance, inside });
