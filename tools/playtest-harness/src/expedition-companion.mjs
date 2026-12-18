@@ -105,6 +105,12 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     return true;
   }
 
+  // s5QWpz: deal with a visible rush before committing to a bow draw or a chase.
+  if (attacker.distance > MELEE_DEFENSE_DISTANCE) {
+    attacker = threats.filter(t => t.distance <= MELEE_DEFENSE_DISTANCE && t.type !== 'minecraft:creeper'
+      && player.threats?.some(seen => seen.id === t.id && seen.lineOfSight))
+      .sort((a, b) => a.distance - b.distance)[0] ?? attacker;
+  }
   if (attacker.distance > MELEE_DEFENSE_DISTANCE) {
     // 3X5rWm: a full bow draw takes longer than one short rush with a sword already out.
     const closeFight = SWORDS.includes(player.mainHand?.id) && attacker.distance <= 2 * MELEE_APPROACH_DISTANCE

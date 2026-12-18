@@ -1357,3 +1357,36 @@ test('ebUKsN: after taking a hit during a rescue shot, block the reply before dr
     assert.deepEqual(uses, guard ? [[5, 24], [2, 40]] : [[5, 24]]);
   }
 });
+
+test('s5QWpz: meet a visible rush before drawing a bow at a more distant threat to Mushroom', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const companion = { ...dog, pos: [14.44, 46, -11.21], distance: 6.8, health: 6.4, recentlyHurt: false };
+  const attacker = { ...spider, id: 127, type: 'minecraft:piglin', distance: 4.7, pos: [16.05, 48, -8.29] };
+  const rush = { ...attacker, id: 128, distance: 4.1, pos: [19.51, 47.86, -12.37] };
+  const bow = { slot: 5, id: 'minecraft:bow', count: 1 };
+  const sword = { slot: 3, id: 'minecraft:iron_sword', count: 1 };
+  for (const visible of [true, false]) {
+    const owner = { ...player, mainHand: sword, health: 16.6, position: { x: 20.6, y: 47, z: -8.5 },
+      threats: [{ ...attacker, lineOfSight: true }, { ...rush, lineOfSight: visible }] };
+    let selectedSlot = sword.slot;
+    const hits = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [companion, attacker, rush] };
+        case 'get_inventory': return { selectedSlot, slots: [bow, sword, { slot: 6, id: 'minecraft:arrow', count: 12 }] };
+        case 'select_slot': selectedSlot = args.slot; return { mainHand: selectedSlot === bow.slot ? bow : sword };
+        case 'stop': return {};
+        case 'can_reach': return { ok: true, status: 'ok', aim: { yaw: 90, pitch: 0 } };
+        case 'look':
+          if (visible) assert.equal(args.entityId, rush.id);
+          return {};
+        case 'observe': return { ...owner, crosshair: { id: rush.id } };
+        case 'attack_entity': hits.push([selectedSlot, args.entityId]); return { targetAlive: false };
+        case 'use_item': hits.push([selectedSlot, args.entityId]); return { completed: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, companion.uuid), true);
+    assert.deepEqual(hits, [visible ? [sword.slot, rush.id] : [bow.slot, attacker.id]]);
+  }
+});
