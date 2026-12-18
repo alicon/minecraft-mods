@@ -56,6 +56,9 @@ async function exercise(loss) {
       // Replay the native cloud at the close perch position. The observer at
       // the old staging point gets no breath, just as in the failed trial.
       if (ticks < 10 || owner.location.x >= 10) return [stale];
+      if (loss === "second-impact" && ticks >= retreatTick + 20) {
+        return [stale, breath, { id: "late", location: { x: 15, y: 63, z: 0 } }];
+      }
       if (loss === "overlap") return [breath, { id: "nearby", location: { x: 10, y: 63, z: 0 } }];
       return [stale, breath];
     },
@@ -169,4 +172,17 @@ test("the cloud fixture avoids placing Mushroom in a swooping head (#2335)", asy
   assert.equal(start.position.x, breath.location.x - 2.25);
   assert.equal(owner.location.x, breath.location.x + 6.5);
   assert.equal(start.dragons[0].head.x, 10.75);
+});
+
+test("a second impact inside the survival window cannot earn a clear retreat", async () => {
+  const { reports } = await exercise("second-impact");
+  assert.equal(reports.MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT, undefined);
+  const reason = reports.MUSHROOM_TEST_FAIL.split("\n")[0];
+  const detail = JSON.parse(reason.slice(reason.indexOf("{")));
+  assert.equal(detail.originalId, "original");
+  assert.equal(detail.goal, "camp");
+  assert.equal(detail.clearance, 0.5);
+  assert.equal(detail.nearestCloud, "late");
+  assert.equal(detail.clearTicks, 0);
+  assert.equal(detail.health, 14);
 });
