@@ -150,3 +150,32 @@ export function monitorPlayerLoop(report) {
     },
   };
 }
+
+// Only count the native mover naming the same obstacle on successive attempts.
+export function obstacleNoticer() {
+  let streak;
+  let spoke = -Infinity;
+  const lines = new Set();
+  return (name, observation, now = performance.now()) => {
+    if (name !== 'go_to') return;
+    const match = observation?.arrived === false &&
+      /^blocked by minecraft:([a-z0-9_]+) at (-?\d+,-?\d+,-?\d+)\b/.exec(observation.reason);
+    if (!match) {
+      streak = undefined;
+      return;
+    }
+    if (match[0] !== streak?.key || now - streak.start > 30_000) {
+      streak = { key: match[0], start: now, count: 0 };
+    }
+    if (++streak.count !== 3) return;
+    const event = { kind: 'repeated_block', count: streak.count, position: match[2].split(',').map(Number),
+      block: match[1], durationMs: Math.round(now - streak.start) };
+    const line = 'Three tries against this ' + match[1].replaceAll('_', ' ') + '. I think it’s winning.';
+    if (now - spoke >= 30_000 && !lines.has(line)) {
+      event.line = line;
+      lines.add(line);
+      spoke = now;
+    }
+    return event;
+  };
+}

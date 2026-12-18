@@ -1132,6 +1132,24 @@ class FilmReviewTests(unittest.TestCase):
             (path/'.mushroom-private-benchmark').touch()
             self.assertNotIn('film_tags', compare()['segments']['S4-blaze'])
 
+    def test_notices_count_events_per_strategy_even_on_passes_and_exclude_private_traces(self):
+        from gate import cohort_table
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            before, after = attempt(3), attempt(8)
+            after['segments']['S4-blaze']['runs'][0]['report'] = folder
+            (path/'actions.jsonl').write_text(
+                '{"at":"2026-12-01T00:00:00Z","action":"noticed","kind":"repeated_block","count":3}\n'
+                '{"at":"2026-12-01T00:00:03Z","action":"noticed","kind":"repeated_block","count":6}\n'
+                '{"at":"2026-12-01T00:00:03Z","action":"noticed","kind":"bad | text"}\n{')
+            summary = compare_gate(before, after, ['S4-blaze'])
+            self.assertEqual(summary['segments']['S4-blaze']['notices'], {'base':{},'candidate':{'repeated_block':2}})
+            self.assertIn('candidate notices · repeated_block ×2', str(cohort_table(summary)))
+            (path/'.mushroom-private-benchmark').touch()
+            private = compare_gate(before, after, ['S4-blaze'])
+            self.assertEqual(summary['verdict'], private['verdict'])
+            self.assertNotIn('notices', private['segments']['S4-blaze'])
+
 class PairedReviewTests(unittest.TestCase):
     def test_review_compares_only_public_same_fixture_across_arms_with_twelve_frames_total(self):
         from visual_review import index_winners, paired_frames

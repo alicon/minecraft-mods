@@ -105,3 +105,22 @@ test('the shelter marker belongs to the active controller and survives nested sh
   }, status);
   await assert.rejects(access(marker), { code: 'ENOENT' });
 });
+
+test('three contacts with the same log produce one grounded line and one structured notice', async () => {
+  const { obstacleNoticer } = await import('./expedition-player-monitor.mjs');
+  const notice = obstacleNoticer();
+  const hit = { arrived: false, reason: 'blocked by minecraft:oak_log at -1,65,3 (head)' };
+  assert.equal(notice('go_to', hit, 0), undefined);
+  assert.equal(notice('go_to', hit, 100), undefined);
+  assert.equal(notice('go_to', { ...hit, arrived:true }, 200), undefined);
+  for (const t of [300, 400]) assert.equal(notice('go_to', hit, t), undefined);
+  const event = notice('go_to', hit, 500);
+  assert.equal(event.kind, 'repeated_block');
+  assert.equal(event.count, 3);
+  assert.deepEqual(event.position, [-1,65,3]);
+  assert.equal(event.durationMs, 200);
+  assert.match(event.line, /oak log/i);
+  assert.equal(notice('go_to', hit, 600), undefined);
+  assert.equal(notice('go_to', hit, 70000), undefined);
+  assert.equal(notice('go_to', hit, 135000), undefined);
+});
