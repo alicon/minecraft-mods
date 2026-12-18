@@ -2493,7 +2493,7 @@ export async function escapePowderSnow(action, player) {
   player = await action('observe');
   if (!player?.onGround || player.inWater) return true;
   const start = feet(player);
-  const survey = await action('get_blocks', { center: start, size: [11, 17, 11], format: 'json' });
+  const survey = await action('get_blocks', { center: start, size: [13, 17, 13], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return true;
   await followPowderSnowExit(action, start, powderSnowExit(survey.cells, start));
   return true;
@@ -5051,8 +5051,10 @@ async function fishFromBank(action, fish) {
   }
 }
 
+const FORAGE_WALK_TICKS = 90;
+
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
-  { stayNearby, keepCompanion, shelterEntrance, hayForFood } = {}) {
+  { stayNearby, keepCompanion, shelterEntrance, hayForFood, explorationSector } = {}) {
   const nearby = await action('get_entities', { radius: 32, max: 96 });
   const hostiles = (nearby?.entities ?? []).filter(entity => entity.hostile);
   const safeAround = position => !hostiles.some(threat => Math.hypot(...threat.pos.map((axis, index) =>
@@ -5146,7 +5148,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     }
     // Check the dog again before a long bank walk takes the player up several levels.
     if (await stepOut(action, player, visited, destination, ground, rejectedSteps,
-      undefined, undefined, keepCompanion ? 22 : 90, { preferPasture: ground === 'grass' })) {
+      undefined, undefined, keepCompanion ? 22 : FORAGE_WALK_TICKS, { preferPasture: ground === 'grass', explorationSector })) {
       if (visibleFood) return { pos: visibleFood.pos, stepsLeft: 5, distance: visibleFood.distance };
       if (remembered?.stepsLeft > 1) return { ...remembered, stepsLeft: remembered.stepsLeft - 1 };
     } else if (looseMeal) attempts.drops.add(looseMeal.id);
@@ -5155,7 +5157,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
 
 export async function forageExpeditionMeal(action, {
   camp, toward, minimum = 1, regroup, restUntilDaylight, companionUuid, nearbyCompanion, minimumCompanionHealth = 9,
-  maxAttempts = Infinity, daylightRecovery = false,
+  maxAttempts = Infinity, daylightRecovery = false, explorationSector,
 } = {}) {
   if (daylightRecovery) return gatherDaylightFood(action);
   const visited = [];
@@ -5254,7 +5256,7 @@ export async function forageExpeditionMeal(action, {
     }
     forageStart = feet(player);
     sighting = await seekExpeditionFood(action, player, visited, rejectedSteps, attempts, searchToward, sighting,
-      { keepCompanion });
+      { keepCompanion, explorationSector });
     // Short walks keep Mushroom close. Finish a promising approach while fresh
     // sightings get closer, within the same bound as a directed food search.
     if (keepCompanion && sighting?.distance < closestMeal - 0.5) {
@@ -5781,6 +5783,11 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   return { table, bed: bedPos };
 }
 
+async function bakeHayBale(craft) {
+  await craft('minecraft:wheat', 9);
+  await craft(BREAD, 3);
+}
+
 async function forageBesideShelter(action, craft, camp) {
   const { entrance } = camp;
   const visited = [];
@@ -5805,8 +5812,7 @@ async function forageBesideShelter(action, craft, camp) {
         if (await reachQuarryWorkbench(action, entrance, camp.table, SHELTER_PROVISION_RADIUS)
             && await openWorkbench(action, camp.table)) {
           try {
-            await craft('minecraft:wheat', 9);
-            await craft(BREAD, 3);
+            await bakeHayBale(craft);
           } finally {
             await action('stop', { closeScreen: true });
           }
@@ -6155,6 +6161,7 @@ export async function adoptAtNight(action, camp, craft,
 
   const idleJobs = new Set();
   let shelterWorkInterrupted = false;
+  let mealTrips = 0;
   const bedApproach = [];
   const rejectedBedSteps = new Set();
   const triedBedDrops = new Set();
@@ -6332,10 +6339,14 @@ export async function adoptAtNight(action, camp, craft,
         }
         // 60MSsz: a desert field camp stood idle for six daylight minutes with nothing for Mushroom to eat, then the
         // morning rabbit chase ran out of tries. A player who has no dog food uses the daylight to find some.
-        if (!door && !fallen && !priorDog && daylight < FIELD_CAMP_WORK_END && !idleJobs.has('dog-meal')
+        // xRuen0: if we came back empty with time to go out and back, try a different direction.
+        const maxAttempts = 28;
+        const roundTrip = 2 * maxAttempts * FORAGE_WALK_TICKS;
+        const canSearch = !mealTrips || (mealTrips === 1 && daylight + roundTrip < FIELD_CAMP_WORK_END);
+        if (!door && !fallen && !priorDog && daylight < FIELD_CAMP_WORK_END && canSearch
             && !dogMealCount(await action('get_inventory'))) {
-          idleJobs.add('dog-meal');
-          await forageExpeditionMeal(action, { camp: bed, maxAttempts: 28 });
+          await forageExpeditionMeal(action, { camp: bed, maxAttempts, explorationSector: mealTrips || undefined });
+          mealTrips++;
           continue;
         }
         // 3hE218: use a spare torch to light an unlit field camp while daylight is safe.
@@ -9506,6 +9517,8 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (!count(materials, FURNACE)) await craft(FURNACE, 1);
     // CfEoES: spend only the daylight kit's surplus on camp tools.
     const spare = beforeNight && await action('get_inventory');
+    // n22eZk: when short on meals, bake carried hay while the daylight kit workbench is still open.
+    if (spare && dogMealCount(spare) < 2 && count(spare, HAY_BALE)) await bakeHayBale(craft);
     const upgrade = spare && campUpgrade(spare, count(materials, COBBLESTONE) - cobblestoneNeeded(materials));
     if (upgrade) await finishCampUpgrade(action, craft, upgrade);
     else await action('stop', { closeScreen: true });

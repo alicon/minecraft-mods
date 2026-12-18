@@ -414,8 +414,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .sort((a, b) => range(a.stance, a.ore) - range(b.stance, b.ore)
         || range(a.stance, origin) - range(b.stance, origin));
     // Each spot with no way there costs a path search, so try a few dozen.
-    const spots = new Map(stances.map(({ stance }) => [String(stance), stance]));
-    for (const stance of [...spots.values()].slice(0, stanceTries)) {
+    const spots = new Map();
+    for (const { stance, ore } of stances) {
+      const key = String(stance);
+      if (!spots.has(key)) spots.set(key, { stance, targets: [] });
+      spots.get(key).targets.push(String(ore));
+    }
+    for (const { stance, targets } of [...spots.values()].slice(0, stanceTries)) {
       const legs = outboundLegs(view, stance);
       if (!legs) continue;
       // HWZq7H: leave every block under the walk home, including stairs between waypoints.
@@ -423,7 +428,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const keepFloor = ([x, y, z]) => protectedGround.add(String([x, y - 1, z]));
       keepFloor(stance);
       const returnLegs = walkLegs(view, stance, home, steps => steps.forEach(keepFloor));
-      if (!returnLegs) continue;
+      // EDgLeg: skip a mining trip if every target supports the walk home.
+      if (!returnLegs || targets.every(key => protectedGround.has(key))) continue;
       for (const [index, leg] of legs.entries()) {
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
         const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });

@@ -185,6 +185,40 @@ for (const [backup, expected] of [['wooden_pickaxe', 6], ['stone_axe', 7]]) {
   });
 }
 
+test('SYxk3F: draw a backup without interrupting native creeper evasion', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const creeper = { ...spider, type: 'minecraft:creeper', distance: 3.5, lineOfSight: true };
+  const owner = { ...player, agent: { moveTicksLeft: 5 }, threats: [creeper], selectedSlot: 0 };
+  const picked = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [dog, creeper] };
+    if (name === 'get_inventory') return { slots: [{ slot: 6, id: 'minecraft:wooden_pickaxe' }], selectedSlot: 0 };
+    if (name === 'select_slot') return picked.push(args.slot);
+    assert.fail(name);
+  };
+  assert.equal(await defendCompanion(action, owner, dog.uuid), true);
+  assert.deepEqual(picked, [6]);
+});
+
+test('SYxk3F: guard an empty hand after combat resets the slot while a skeleton is still close', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const skeleton = { ...spider, type: 'minecraft:skeleton', distance: 6, pos: [-6, 64, 0] };
+  const owner = { ...player, selectedSlot: 0, threats: [{ ...skeleton, lineOfSight: true }] };
+  const picked = [];
+  let current = { slots: [{ slot: 6, id: 'minecraft:wooden_pickaxe' }], selectedSlot: 0 };
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [{ ...dog, recentlyHurt: false, health: 12 }, skeleton] };
+    if (name === 'get_inventory') return current;
+    if (name === 'select_slot') return picked.push(args.slot);
+    assert.fail(name);
+  };
+  assert.equal(await defendCompanion(action, owner, dog.uuid), false);
+  assert.deepEqual(picked, [6]);
+  current = { ...current, selectedSlot: 3, mainHand: { id: 'minecraft:bread' } };
+  await defendCompanion(action, owner, dog.uuid);
+  assert.deepEqual(picked, [6], 'leave a newly selected item alone');
+});
+
 test('an earned sword in the backpack is equipped before striking the original dog’s attacker', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const zombie = { ...spider, type: 'minecraft:zombie', distance: 2.9 };

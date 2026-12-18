@@ -3212,6 +3212,23 @@ test('a quarry can cut through a terracotta cap and stand on the next layer (B7X
   assert.equal(quarryStep([...bank, cell(122, 106, 204, 'water')], from, undefined, []), null);
 });
 
+test('JQGrfb: cut a sand cap over solid sandstone without undermining a dune', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const start = [-81, 68, 261];
+  const cap = [cell(-81, 67, 261, 'sand'), cell(-81, 66, 261, 'sandstone'),
+    cell(-80, 67, 261, 'sand'), cell(-80, 66, 261, 'sandstone'),
+    cell(-79, 67, 261, 'sand'), cell(-79, 66, 261, 'sandstone')];
+  const plan = cells => quarryStep(cells, start, undefined, [], { wantedBlocks: new Set(['minecraft:stone']) });
+  assert.deepEqual(plan(cap), { landing: [-80, 67, 261], clear: [[-80, 67, 261]] });
+  assert.equal(plan(cap.filter(c => c.x !== -80 || c.y !== 66)), null);
+  assert.equal(plan([...cap, cell(-80, 70, 261, 'sand')]), null);
+  const second = [cell(-79, 65, 261, 'stone'), ...cap.filter(c => c.x === -79)];
+  assert.deepEqual(quarryStep(second, [-80, 67, 261], undefined, [start], { wantedBlocks: new Set(['minecraft:stone']) }),
+    { landing: [-79, 66, 261], clear: [[-79, 67, 261], [-79, 66, 261]] });
+  assert.equal(plan([...cap, cell(-80, 67, 260, 'water')]), null);
+  assert.equal(plan([...cap, cell(-80, 67, 260, 'sand')]), null);
+});
+
 test('a stone kit quarry takes the stair that cuts recipe stone', async () => {
   const { quarryStep } = await import('./expedition-navigation.mjs');
   const start = [457, 59, 666];
@@ -26421,4 +26438,22 @@ test('PDLtAi: check the floor under the moving ore before stepping off the retur
     assert.deepEqual(walks, floor === 'cave_air' ? [] : [768]);
     assert.equal(gotIt, walks.length > 0);
   }
+});
+
+test('n22eZk: bake the carried hay before closing the daylight kit workbench', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const slots = [{ id: 'minecraft:hay_block', count: 1 }, { id: 'minecraft:cobblestone', count: 11 },
+    { id: 'minecraft:stick', count: 5 }, { id: 'minecraft:acacia_planks', count: 3 }];
+  const crafts = [];
+  await earnStoneKit(async name => {
+    if (name === 'get_inventory') return { slots };
+    if (name === 'observe') return { position: { x: 239.42, y: 62, z: 617.50 }, onGround: true,
+      health: 20, food: 6, gameTime: 8393, timeOfDay: 8393 };
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    if (name === 'stop' || name === 'go_to') return {};
+    assert.fail(name);
+  }, async (item, amount) => crafts.push([item, amount]), { table: [238, 63, 620], bed: [242, 63, 619] },
+  { beforeNight: true });
+  assert.deepEqual(crafts, [['minecraft:stone_pickaxe', 1], ['minecraft:furnace', 1],
+    ['minecraft:wheat', 9], ['minecraft:bread', 3]]);
 });
