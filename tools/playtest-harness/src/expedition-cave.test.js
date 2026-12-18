@@ -452,18 +452,44 @@ test('nQu3RQ: walk to the safe rim for Stay, then retrace the same dry steps', a
   }
 });
 
+test('5fylEL: reopen only the temporary plug on the step after the water drains', async () => {
+  const { drainSpring } = await import('./expedition-cave.mjs');
+  const here = [4, -12, 19];
+  const source = [4, -13, 20];
+  const stone = { id: 'minecraft:cobblestone', count: 16, slot: 3 };
+  const pick = { id: 'minecraft:iron_pickaxe', count: 1, slot: 2, damage: 0, maxDamage: 250 };
+  const calls = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'scan_blocks': return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
+      case 'get_inventory': return { slots: [stone, pick] };
+      case 'select_slot': return { mainHand: args.slot === pick.slot ? pick : stone };
+      case 'place_block': calls.push(['plug', args.pos]); return { blockAtPos: stone.id };
+      case 'look': return {};
+      case 'observe': return { crosshair: { block: stone.id, pos: source } };
+      case 'break_block': calls.push(['clear', args.pos]); return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const noPick = (name, args) => name === 'get_inventory' ? { slots: [stone] } : action(name, args);
+  assert.equal(await drainSpring(noPick, source, here), false);
+  assert.deepEqual(calls, []);
+  assert.equal(await drainSpring(action, source, here), true);
+  assert.deepEqual(calls, [['plug', source], ['clear', source]]);
+});
+
 test('ggbCZF: plug only a confirmed source with available stone from dry footing', async () => {
-  const { plugSideSpring } = await import('./expedition-cave.mjs');
+  const { drainSpring } = await import('./expedition-cave.mjs');
   const source = [5, -13, 32];
   const stone = { id: 'minecraft:cobblestone', count: 2, slot: 3 };
-  for (const test of ['flow', 'no stone', 'source', 'blocked']) {
+  for (const test of ['flow', 'multiple', 'no stone', 'source', 'blocked']) {
     const placed = [];
     const action = async (name, args) => {
       switch (name) {
         case 'scan_blocks':
           assert.equal(args.waterSourcesOnly, true);
           return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water',
-            positions: [test === 'flow' ? [4, -13, 32] : source] }] };
+            positions: test === 'multiple' ? [source, [4, -13, 32]] : [test === 'flow' ? [4, -13, 32] : source] }] };
         case 'get_inventory': return { slots: test === 'no stone' ? [] : [stone] };
         case 'select_slot': return { mainHand: stone };
         case 'place_block':
@@ -472,7 +498,7 @@ test('ggbCZF: plug only a confirmed source with available stone from dry footing
         default: assert.fail(name);
       }
     };
-    assert.equal(await plugSideSpring(action, source), test === 'source');
+    assert.equal(await drainSpring(action, source, [4, -13, 31]), test === 'source');
     assert.deepEqual(placed, test === 'source' || test === 'blocked' ? [source] : []);
   }
 });
