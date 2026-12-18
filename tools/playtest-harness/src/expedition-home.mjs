@@ -1806,15 +1806,26 @@ export async function readySword(action, inventory) {
   return true;
 }
 
-// o14kV2: take one finishing swing at the mob that just hit us, without chasing it.
-async function finishAttacker(action, player, target) {
-  if (!(target.health > 0 && target.health <= 3 && target.distance <= 3)
-      || !player.events?.some(event => event.includes(`damage from ${target.type} #${target.id},`))) return false;
+const recentAttacker = new WeakMap();
+
+// o14kV2: finish a weak attacker already under the sword, without chasing it.
+async function repelAttacker(action, player, target, trail) {
+  const hit = player.events?.some(event => event.includes(`damage from ${target.type} #${target.id},`));
+  if (hit && Number.isFinite(player.gameTime)) recentAttacker.set(trail, { id: target.id, tick: player.gameTime });
+  if (!(target.health > 0 && target.distance <= 3 && SWORDS.includes(player.mainHand?.id))) return false;
   let aimed = player;
+  if (!(hit && target.health <= 3)) {
+    // HXdqck: if the same pursuer catches up within four seconds, knock it back with a ready sword.
+    const last = recentAttacker.get(trail);
+    if (!last || last.id !== target.id || !(player.gameTime >= last.tick && player.gameTime <= last.tick + 80)
+        || target.type === 'minecraft:creeper' || !player.onGround || player.inWater || !(player.attackStrength >= 0.95)) return false;
+    aimed = await aimAtEntity(action, target.id);
+  }
   for (let check = 0; check <= 4; check++) {
     if (check) aimed = await aimAtEntity(action, target.id);
     if (aimed?.crosshair?.id !== target.id || !SWORDS.includes(aimed.mainHand?.id)) return false;
     if (aimed.attackStrength >= 0.95) {
+      recentAttacker.delete(trail);
       const strike = await action('attack_entity', { entityId: target.id });
       return Number.isFinite(strike?.attackStrength);
     }
@@ -1975,7 +1986,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     break;
   }
   if (!danger) return false;
-  if (await finishAttacker(action, player, danger)) return true;
+  if (await repelAttacker(action, player, danger, visited)) return true;
   if (mountedTarget && await engageCloseThreat(action, player, mountedTarget)) return true;
   // X86xDp: running from a lone skeleton at close range led it sixty blocks away from Mushroom.
   if (!wounded && player.onGround && !player.inWater && hazards.length === 1 && threats.length === 1

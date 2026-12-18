@@ -25354,6 +25354,40 @@ test('U5FcCv: cut a step toward the flock before dropping farther away', async (
   assert.deepEqual(cuts, [[93, 93, 1], [93, 92, 1]]);
 });
 
+test('HXdqck: knock a pursuer back once when it catches up to a retreating player', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const piglin = { id: 228, type: 'minecraft:piglin', hostile: true, health: 8, distance: 2.23,
+    lineOfSight: true, pos: [10, 43, -25] };
+  const player = { inWorld: true, onGround: true, health: 9.8, gameTime: 665, position: { x: 9.5, y: 43, z: -27.5 },
+    mainHand: { id: 'minecraft:iron_sword' }, attackStrength: 1, threats: [piglin] };
+  const first = { ...player, gameTime: 611, threats: [{ ...piglin, distance: 5.12 }],
+    events: ['took 4.7 damage from minecraft:piglin #228, health 8.8/20'] };
+  for (const [changes, aimedId, expected] of [
+    [{}, 228, 1], [{}, 85, 0], [{ gameTime: 900 }, 228, 0], [{ gameTime: 0 }, 228, 0],
+    [{ attackStrength: 0.1 }, 228, 0], [{ onGround: false }, 228, 0],
+    [{ threats: [{ ...piglin, id: 229 }] }, 229, 0], [{ threats: [{ ...piglin, distance: 4 }] }, 228, 0],
+  ]) {
+    const trail = [];
+    const walking = new Error('still escaping');
+    const hits = [];
+    const retreat = current => retreatFromNearbyMob(async (name, args) => {
+      if (name === 'get_entities') return { entities: current.threats };
+      if (name === 'look') return {};
+      if (name === 'observe') return { ...current, crosshair: { type: 'entity', id: aimedId } };
+      if (name === 'attack_entity') {
+        hits.push(args.entityId);
+        return { attackStrength: 1 };
+      }
+      if (name === 'set_reflexes' || name === 'get_blocks') throw walking;
+      assert.fail(name);
+    }, current, trail, new Set());
+    await assert.rejects(retreat(first), e => e === walking);
+    if (expected) assert.equal(await retreat(player), true);
+    await assert.rejects(retreat({ ...player, ...changes }), e => e === walking);
+    assert.deepEqual(hits, expected ? [228] : []);
+  }
+});
+
 test('o14kV2: finish a weak attacker under the sword before backing toward a drop', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const piglin = { type: 'minecraft:piglin', id: 706, health: 3, hostile: true, lineOfSight: true,
