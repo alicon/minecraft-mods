@@ -3754,8 +3754,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, lastRetreat, 90,
           { avoidNearbyMobs: true, allowTwoBlockDrop: sustainedSearch && bearing.sector === 0, checkDropExit: !companion,
             maxDrop: downhillTimber ? 3 : undefined,
-            // S0x2kB: keep the search for a higher tree outside, even when a cave points straight at it.
-            avoidOverheadCover: !target || highTree, preferPasture: !target, explorationSector: bearing.sector,
+            // S0x2kB, efXWdj: stay outside when approaching a high or distant tree.
+            avoidOverheadCover: !target || highTree || distantTree, preferPasture: !target, explorationSector: bearing.sector,
             // 9Hp4Mk: take reachable planks for starter tools before scouting farther for trees.
             salvagePlanks: true,
             // ucfpf0: a tree in sight doesn't make a repeated ledge any easier to leave.

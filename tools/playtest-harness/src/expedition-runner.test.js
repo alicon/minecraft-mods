@@ -1175,6 +1175,19 @@ test('the timber scout follows a dry detour around a ravine to the oak (cDF6XT)'
   assert.deepEqual(next, [32, 81, -42]);
 });
 
+test('efXWdj: stay outside when a distant spruce is level with the scout', { timeout: 25_000 }, async t => {
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -16.35, y: 84, z: -7.48 }, yaw: 94, food: 20, stage: 'stone',
+    cells: [
+      { x: -17, y: 83, z: -8, b: 'minecraft:dirt' },
+      ...[-9, -10].map(z => ({ x: -17, y: 82, z, b: 'minecraft:stone' })),
+      { x: -17, y: 88, z: -10, b: 'minecraft:packed_ice' },
+    ],
+    timber: [{ name: 'minecraft:spruce_log', positions: [[-60, 84, -55]] }],
+  });
+  assert.deepEqual(step, [-17, 83, -9]);
+});
+
 test('S0x2kB: stay outside the cave on the way to the distant oak', { timeout: 25_000 }, async t => {
   const step = await firstStarterScoutStep(t, {
     position: { x: -15.5, y: 60, z: -47.5 }, yaw: -180, food: 20,
