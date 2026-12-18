@@ -1,0 +1,35 @@
+"""Exercise recording on public, disposable Java starts, separate from gameplay results."""
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import verify_launch_frames as probe
+
+
+class DedicatedFrames(unittest.TestCase):
+    def test_defense_variants_and_equipment_are_visible_and_do_not_use_a_save(self):
+        for name in ('equipment', 'defense', 'evade', 'quarry-tools', 'eye-route',
+                     'scouted-trail', 'ender-supplies', 'end-kit', 'quarry-iron'):
+            segment, case, visible = probe.scenario(Path('.'), 'linux', name + '-recording', 'a' * 40)
+            self.assertTrue(visible)
+            self.assertEqual(case, ('seed-14721', 14721, None))
+            self.assertEqual(segment['start']['origin'], 'assisted')
+            self.assertEqual(segment['work_type'], 'exploration')
+            self.assertEqual(segment['stage'], 'defense' if name == 'evade' else name)
+            env = segment['environment']
+            self.assertEqual('MUSHROOM_EXPEDITION_DEFENSE_CREEPER_EVADE' in env, name == 'evade')
+            self.assertEqual(env['MUSHROOM_DEEP_DIVE'], '1')
+
+    def test_linux_uses_bridge_from_prepared_runtime_not_the_mac_cache(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            with patch.multiple(probe, installed_walk_profile=lambda *_: {}, native_bridge=lambda *_: None,
+                                prepare_linux_revisions=lambda *_: None, production_pin=lambda *_: 'main',
+                                snapshot=lambda *_: ('archive', 'digest'), read_json=lambda *_: {},
+                                request_work=lambda *_: nullcontext(), admit_workers=lambda *_, **kw: [(1, nullcontext())],
+                                check_frame=lambda *_: None), patch.object(probe, 'launch_linux_trial') as launch:
+                launch.return_value = {'report': str(home / 'linux-equipment-recording/report'), 'outcome': 'pass'}
+                probe.run_lane(home, home, 'linux', 'a' * 40, ['equipment-recording'])
+                self.assertIsNone(launch.call_args.args[2])

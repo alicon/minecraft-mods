@@ -11,7 +11,7 @@ from threading import Event
 from bench import DEFAULT_QA_HOME, git, installed_walk_profile, native_bridge, production_pin
 from bench_mix import request_work
 from contact_sheet import frame_data
-from fixtures import read_json, sha256, write_json
+from fixtures import read_json, write_json
 from gate_runtime import prepare_linux_revisions
 from linux_worker import launch_linux_trial
 from worker import admit_workers, clean_source_build, launch_trial, queue_gate_trials, snapshot, unpack
@@ -47,7 +47,35 @@ RECORDINGS = {
 }
 
 
+DEDICATED = {
+    'equipment': 'companion equipment',
+    'defense': 'companion defense',
+    'quarry-tools': 'native quarry tools',
+    'evade': 'native live creeper evade',
+    'scouted-trail': 'native scouted trail',
+    'eye-route': 'native eye route',
+    'ender-supplies': 'native pearl and Eye',
+    'end-kit': 'earned End kit',
+    'quarry-iron': 'native quarry iron',
+}
+DEDICATED_MODES = {name + '-recording': name for name in DEDICATED}
+
+
 def scenario(home, host, mode, revision=None):
+    if mode in DEDICATED_MODES:
+        name = DEDICATED_MODES[mode]
+        marker = 'Expedition ' + DEDICATED[name] + ' passed'
+        env = dict(MUSHROOM_EXPEDITION_POLICY='rules', MUSHROOM_EXPEDITION_WATCHER='0',
+                   MUSHROOM_EXPEDITION_LIVE_VIEW='1', MUSHROOM_DEEP_DIVE='1',
+                   MUSHROOM_DEEP_DIVE_PERIOD='0.5' if name in ('equipment', 'defense', 'quarry-tools', 'evade') else '2')
+        if name == 'evade':
+            env['MUSHROOM_EXPEDITION_DEFENSE_CREEPER_EVADE'] = '1'
+        return {
+            'id': 'recording-' + name, 'stage': 'defense' if name == 'evade' else name,
+            'start': {'origin': 'assisted'}, 'max_ticks': 6000, 'work_type': 'exploration', 'environment': env,
+            'pass': {'native_markers': [marker], 'log_markers': ['Benchmark native | ' + marker], 'status': 'finished'},
+        }, ('seed-14721', 14721, None), True
+
     if mode in RECORDINGS:
         from creative_rotation import CreativeRotation
         name, seed, cycle = RECORDINGS[mode]
@@ -121,7 +149,7 @@ def check_frame(report, mode, revision, walking_digest):
         raise ValueError('The frame report lacks the exact native source witness')
     if not (report / 'live-view-enabled').is_file():
         raise ValueError('The launcher did not write the native live view marker')
-    if mode in RECORDINGS:
+    if mode in RECORDINGS or mode in DEDICATED_MODES:
         check_recording(report)
         return
     frame = (report / 'progress-screenshots' / '00-launcher-frame-smoke.png').read_bytes()
@@ -174,9 +202,10 @@ def run_lane(home, output, host, revision, modes):
     pool = home / 'dads-beast'
     profile = installed_walk_profile(home, host)
     walking_digest = profile.get('baritone_sha256')
-    bridge = native_bridge(home, profile.get('bridge_sha256'))
-    if bridge is None:
-        raise ValueError(f'The {host} production bridge is unavailable')
+    if host == 'mac':
+        bridge = native_bridge(home, profile.get('bridge_sha256'))
+        if bridge is None:
+            raise ValueError('The mac production bridge is unavailable')
     archive, digest = snapshot(revision, home / 'bench' / 'snapshots')
     settings = read_json(pool / 'pool-config.json').get('linux_benchmark')
     if host == 'linux':
@@ -191,10 +220,10 @@ def run_lane(home, output, host, revision, modes):
             demand = (queue_gate_trials(pool, host, 1200, stop) if role == 'exam'
                       else request_work(pool, host, role))
             with demand:
-                (slot, lease), = admit_workers(pool, 1, 1200, host, work_type=role)
+                (slot, lease), = admit_workers(pool, 1, 1200, host, work_type=role, defer_to_gate=mode in DEDICATED_MODES)
             with lease:
                 if host == 'linux':
-                    result = launch_linux_trial(pool, digest, sha256(bridge), revision, root,
+                    result = launch_linux_trial(pool, digest, None, revision, root,
                                                 segment, case, slot, 20, stop, settings=settings, watch=visible)
                 else:
                     if walking_digest:
@@ -226,7 +255,7 @@ def main():
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--hosts', nargs='+', choices=('mac', 'linux'), default=['mac', 'linux'])
-    parser.add_argument('--modes', nargs='+', choices=(*MODES, *RECORDINGS), default=list(MODES))
+    parser.add_argument('--modes', nargs='+', choices=(*MODES, *RECORDINGS, *DEDICATED_MODES), default=list(MODES))
     args = parser.parse_args()
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
     clock = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
