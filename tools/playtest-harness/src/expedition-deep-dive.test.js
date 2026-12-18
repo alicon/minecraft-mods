@@ -286,3 +286,46 @@ test('ZU1le6: return to the pier after evading a creeper instead of waiting acro
     assert.equal(moves, outcome === 'danger' ? 0 : 1);
   }
 });
+
+test('vKpCnb: make the final short swim to the pier instead of getting out across the pool', async () => {
+  const { swimToPier } = await import('./expedition-deep-dive.mjs');
+  const deck = [-6, 64, 0];
+  const cells = [];
+  for (let x = -9; x <= 2; x++) {
+    for (let z = -2; z <= 8; z++) {
+      const b = z >= 7 ? 'stone' : x <= -6 && z <= 2 ? 'oak_planks' : 'water';
+      cells.push({ x, y: 63, z, b: 'minecraft:' + b });
+    }
+  }
+  const start = { inWorld: true, health: 20, air: 300, inWater: true, position: { x: -3.5, y: 63.5, z: 4.5 } };
+  const shore = { ...start, inWater: false, onGround: true, position: { x: -5.5, y: 64, z: 2.5 } };
+  const moves = [];
+  const action = (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return shore;
+    assert.equal(name, 'move');
+    moves.push(args);
+  };
+  assert.equal(await swimToPier(action, start, deck), true);
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0].yaw >= 90 && moves[0].yaw <= 180, JSON.stringify(moves));
+});
+
+test('vKpCnb: after an emergency exit, return to the pier before calling the dog over', async () => {
+  const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
+  const deck = [-6, 64, 0];
+  const dry = { inWorld: true, onGround: true, health: 20, position: { x: -3.34, y: 64, z: 7.22 } };
+  let back = false;
+  const action = (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, deck);
+      back = true;
+      return { arrived: true };
+    }
+    assert.ok(back);
+    if (name === 'observe') return { ...dry, position: { x: -5.5, y: 64, z: 0.5 } };
+    assert.equal(name, 'get_entities');
+    return { entities: [{ uuid: 'dog', distance: 2, health: 12 }] };
+  };
+  assert.equal(await regroupOnPier(action, dry, 'dog', deck, async () => {}), true);
+});

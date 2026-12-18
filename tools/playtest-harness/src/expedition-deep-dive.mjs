@@ -73,28 +73,36 @@ export async function breatheAtDoor(action, observe, target, approach, wait = se
   return (await observe()).doorPocket === true;
 }
 
+// vKpCnb: a nearby bank can be on the other side of the pool from Mushroom's pier.
+export function swimToPier(action, player, deck) {
+  return swimToDryGround(action, player, false, deck, {
+    acceptBank: landing => Math.hypot(...landing.map((v, i) => v - deck[i])) <= 4,
+  });
+}
+
 export async function regroupOnPier(action, dry, uuid, deck, wait = setTimeout) {
   if (!dry.onGround || dry.inWater || !uuid) return false;
-  // 1xA4Ed: the player bridge can omit the owner flag. Follow the dog that started the dive.
-  const dog = await findMushroom(action, uuid);
-  if (!(dog?.health > 0) || dog.tameable?.ownedByPlayer === false) return false;
-  // 3BU0js: finish a swim together, even when the player reaches the pier first.
-  const near = 4;
-  if (dog.distance > near) await showCompanionRecallFood(action);
   const onPier = player => {
     if (!player?.onGround || player.inWater || player.dead) return false;
     const { dx, dy, dz } = towards(deck, player);
     return Math.hypot(dx, dy, dz) <= 4.5;
   };
   // ZU1le6: a creeper can drive the player off the pier while they watch Mushroom.
-  const onStall = async () => {
-    const player = await action('observe');
+  const returnToPier = async player => {
     if (onPier(player)) return true;
     if (!player?.inWorld || player.dead || player.threats?.some(isCloseCreeper)) return false;
-    if (player.inWater) await swimToDryGround(action, player, false, deck);
+    if (player.inWater) await swimToPier(action, player, deck);
     else await action('go_to', { pos: deck, stopDistance: 1, maxTicks: 80 });
     return onPier(await action('observe'));
   };
+  if (!await returnToPier(dry)) return false;
+  const onStall = async () => returnToPier(await action('observe'));
+  // 1xA4Ed: the player bridge can omit the owner flag. Follow the dog that started the dive.
+  const dog = await findMushroom(action, uuid);
+  if (!(dog?.health > 0) || dog.tameable?.ownedByPlayer === false) return false;
+  // 3BU0js: finish a swim together, even when the player reaches the pier first.
+  const near = 4;
+  if (dog.distance > near) await showCompanionRecallFood(action);
   // sw2aAK: a single stroke past the pier can put a swimmer briefly within reach.
   return await cameAlong(action, dog.uuid, { near, confirmations: 2, wait, onStall })
     && onPier(await action('observe'));
@@ -179,7 +187,7 @@ export async function runDeepDive(action, report, narrate, mark) {
     }
     const player = await observe();
     if (player.inWater && !player.waterBreathing && player.air <= 100) await breathe();
-    if (!await swimToDryGround(action, player, false, deck)) return false;
+    await swimToPier(action, player, deck);
     const dry = await observe();
     return regroupOnPier(action, dry, config.dog_uuid, deck);
   }
