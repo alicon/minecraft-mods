@@ -2537,6 +2537,44 @@ test('a known tree guides the dry approach to a crossing (MEvXM6)', async () => 
   assert.equal(await leaveSearchedShore(action, player(), tile => String(tile) === String(bank), tree), true);
 });
 
+test('HXnLYp: follow a checked hillside down to a shore below the first six blocks', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const ridge = [74, 74, 74, 74, 72, 71, 69, 67, 66, 66, 65, 63];
+  const player = { inWorld: true, onGround: true, health: 20, air: 300, position: { x: 101.5, y: 74, z: 113.5 } };
+  const water = cell(101, 62, 125, 'water');
+  for (const broken of [true, false]) {
+    const cells = ridge.flatMap((y, i) => broken && i === 6 ? [] : [cell(101, y - 1, 113 + i, 'grass_block')]);
+    for (let x = 97; x <= 105; x++) if (x !== 101) cells.push(cell(x, 62, 124, 'grass_block'));
+    cells.push(water);
+    const steps = [];
+    const atShore = new Error('look across the water');
+    let position = player.position;
+    const action = async (name, args) => {
+      if (name === 'observe') return { ...player, position };
+      if (name === 'get_blocks') {
+        if (position.y === 63 && args.size[0] >= 35) throw atShore;
+        const [x, y, z] = args.center;
+        return { cells: cells.filter(c => [c.x - x, c.y - y, c.z - z].every((d, i) => Math.abs(d) < args.size[i] / 2)) };
+      }
+      if (name === 'look') return {};
+      assert.equal(name, 'go_to');
+      const [x, y, z] = args.pos;
+      assert.ok(position.y - y <= 2);
+      position = { x: x + 0.5, y, z: z + 0.5 };
+      steps.push(args.pos);
+      return { arrived: true, position: Object.values(position), player: { onGround: true } };
+    };
+    const cross = () => leaveSearchedShore(action, player, () => true, [118, 70, 157]);
+    if (broken) {
+      assert.equal(await cross(), false);
+      assert.deepEqual(steps, []);
+    } else {
+      await assert.rejects(cross(), atShore);
+      assert.deepEqual(steps.at(-1), [101, 63, 124]);
+    }
+  }
+});
+
 for (const distance of [13, 24]) test(`ve9qXp: check a bank ${distance} blocks away below a three-block ledge`, async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const bank = [-64 + distance, 63, 16];
