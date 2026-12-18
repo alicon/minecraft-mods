@@ -857,6 +857,48 @@ test('WryeRo: offer the wounded dog in reach a meal before retreating from dista
   }
 });
 
+test('aEi3Zt: screen the second archer before drawing a bow in crossfire', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const archer = { id: 186, type: 'minecraft:skeleton', health: 20, lineOfSight: true, distance: 7 };
+  const second = { ...archer, id: 164, distance: 13, pos: [39.34, 39.88, -4.99] };
+  const slots = ['iron_sword', 'shield', 'bow', 'arrow', 'cobblestone']
+    .map((name, slot) => ({ id: 'minecraft:' + name, slot, count: name === 'cobblestone' ? 64 : 1 }));
+  slots[1].maxDamage = 336;
+  const protectedSpot = { x: 47, y: 43, z: -13, b: 'minecraft:soul_soil' };
+  for (const support of [true, false]) {
+    const used = [];
+    let selectedSlot = 0;
+    const fired = new Error('bow released');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 13.5, food: 20, gameTime: 1215,
+        position: { x: 48.66, y: 44, z: -13.85 },
+        threats: used.length === 3 ? [archer] : [archer, { ...second, pos: undefined }] };
+      if (name === 'get_entities' && args.type === 'minecraft:fireball') return { entities: [] };
+      if (name === 'get_entities' && args.type === archer.type) return { entities: [archer, second] };
+      if (name === 'get_entities') return { entities: [{ uuid: original, health: 12, distance: 2, pos: [48, 44, -15] }] };
+      if (name === 'get_inventory') return { slots, selectedSlot };
+      if (name === 'select_slot') return { mainHand: slots[selectedSlot = args.slot] };
+      if (name === 'get_blocks') return { cells: support ? [protectedSpot] : [] };
+      if (name === 'place_block') {
+        assert.equal(slots[selectedSlot].id, 'minecraft:cobblestone');
+        used.push(args.pos);
+        return { blockAtPos: 'minecraft:cobblestone' };
+      }
+      if (name === 'look') return { entityId: args.entityId };
+      if (name === 'can_reach') return { ok: true, status: 'ok' };
+      if (name === 'use_item') {
+        used.push(slots[selectedSlot].id);
+        if (args.entityId === archer.id) throw fired;
+        return { completed: true, health: 13.5 };
+      }
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === fired);
+    assert.deepEqual(used, ['minecraft:shield', ...(support ? [[47, 44, -13], [47, 45, -13]] : []), 'minecraft:bow']);
+  }
+});
+
 test('LlKZU3 and pEmM2X: screen or sidestep a long shot, then face the ghast with the shield', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const ghast = { type: 'minecraft:ghast', id: 170, health: 10, distance: 60.7, pos: [66.2, 47.84, 10.21] };
