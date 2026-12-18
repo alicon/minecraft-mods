@@ -4965,6 +4965,27 @@ async function forageBlocks(action, player, visited, rejectedSteps, attempted,
   return false;
 }
 
+// DKPB4d: take a fish within sword reach from the bank. Leave the ice under both of us intact.
+async function fishFromBank(action, fish) {
+  let aimed = await aimAtEntity(action, fish.id);
+  if (!safeCompanionWait(aimed)) return;
+  const hit = aimed.crosshair;
+  if (hit?.block === 'minecraft:ice' && hit.pos) {
+    const [x, y, z] = hit.pos;
+    if (y !== Math.floor(aimed.position.y) - 1 || touchesFeet(aimed.position, x, z)) return;
+    const dogs = await action('get_entities', { type: DOG, radius: 8 });
+    if (!dogs || dogs.entities.some(dog => touchesFeet({ x: dog.pos[0], z: dog.pos[2] }, x, z))) return;
+    if (!(await action('break_block', { pos: hit.pos, maxTicks: 30 }))?.broken) return;
+  } else if (hit?.id !== fish.id) return;
+  const stock = await action('get_inventory');
+  const sword = SWORDS.find(item => count(stock, item));
+  if (sword) await hold(action, sword);
+  aimed = await aimAtEntity(action, fish.id);
+  if (safeCompanionWait(aimed) && aimed.crosshair?.id === fish.id) {
+    await action('attack_entity', { entityId: fish.id });
+  }
+}
+
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
   { stayNearby, keepCompanion, shelterEntrance, hayForFood } = {}) {
   const nearby = await action('get_entities', { radius: 32, max: 96 });
@@ -5005,6 +5026,15 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
     .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
   let animal = reachableAnimal(nearby?.entities);
+  if (!looseMeal && !animal && safeCompanionWait(player)) {
+    const fish = nearby?.entities.find(entity => RAW_FISH.includes(entity.type) && entity.distance <= 3
+      && inForageRange(entity) && safeAround(entity.pos) && !attempts.hunts.has(entity.id));
+    if (fish) {
+      attempts.hunts.set(fish.id, [fish.pos]);
+      await fishFromBank(action, fish);
+      return;
+    }
+  }
   // VHExB2: finish gathering nearby crops when we can turn hay into bread at camp.
   if (!looseMeal && (hayForFood || !animal) && await forageBlocks(action, player, visited, rejectedSteps, attempts.blocks,
     { stayNearby, keepCompanion, shelterEntrance, hayForFood, safeChest: animal ? undefined : safeAround })) return;

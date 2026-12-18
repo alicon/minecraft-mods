@@ -26156,3 +26156,40 @@ test('wJ1Stk, zWgf9z: clear the short supported route through the canopy to a lo
     if (!gap) assert.deepEqual(cuts.slice(0, 2), [[-417, 82, -144], [-417, 81, -144]]);
   }
 });
+
+test('DKPB4d: take a cod or salmon from the bank without digging under either player or Mushroom', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const sword = { id: 'minecraft:wooden_sword', count: 1, slot: 3 };
+  for (const situation of ['open', 'ice', 'owner', 'dog', 'moved', 'stone']) {
+    const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 410,
+      position: { x: 277.5, y: 63, z: -449.44 } };
+    const fish = { id: 711, type: situation === 'open' ? 'minecraft:cod' : 'minecraft:salmon',
+      pos: [278.13, 61, -451.06], health: 3, distance: 2.36 };
+    const dog = { id: 702, type: 'mushroom_yorkie:mushroom_yorkie', uuid: 'original', health: 12,
+      pos: [277.5, 63, situation === 'dog' ? -450.5 : -446.25], distance: 3.73 };
+    const cap = [277, 62, situation === 'owner' ? -450 : -451];
+    const cuts = [];
+    let caught = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: caught ? [sword, { id: fish.type, count: 1 }] : [sword] };
+        case 'select_slot': return { mainHand: sword };
+        case 'get_entities': return { entities: args.type ? [dog] : [dog, fish] };
+        case 'look': return {};
+        case 'observe': return { ...player, crosshair: situation === 'open' || cuts.length
+          ? { type: 'entity', id: situation === 'moved' ? dog.id : fish.id }
+          : { type: 'block', pos: cap, block: situation === 'stone' ? 'minecraft:stone' : 'minecraft:ice' } };
+        case 'break_block': cuts.push(args.pos); return { broken: true };
+        case 'attack_entity':
+          assert.equal(args.entityId, fish.id);
+          caught = true;
+          return { targetAlive: false };
+        case 'get_blocks': return { cells: [] };
+        default: assert.fail(name);
+      }
+    };
+    const success = await forageExpeditionMeal(action, { companionUuid: dog.uuid, maxAttempts: 1 });
+    assert.equal(success, ['open', 'ice'].includes(situation), situation);
+    assert.deepEqual(cuts, ['ice', 'moved'].includes(situation) ? [cap] : [], situation);
+  }
+});
