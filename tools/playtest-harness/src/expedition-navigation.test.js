@@ -26156,3 +26156,35 @@ test('wJ1Stk, zWgf9z: clear the short supported route through the canopy to a lo
     if (!gap) assert.deepEqual(cuts.slice(0, 2), [[-417, 82, -144], [-417, 81, -144]]);
   }
 });
+
+test('Rx0kdU: clear headroom and step on the trunk before cutting down through its logs', async () => {
+  const { descendStarterTrunk } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -416.67, y: 81, z: -146.5 } };
+  for (const [top, cover] of [[80, 'oak_leaves'], [79, 'oak_leaves'], [80, 'stone']]) {
+    const logs = [[-416, top, -147], [-416, top - 1, -147]];
+    const cap = [-416, 82, -147];
+    let cells = [cell(-417, 80, -147, 'oak_leaves'), cell(-417, 79, -147, 'oak_log'),
+      ...logs.map(pos => cell(...pos, 'oak_log')), cell(...cap, cover)];
+    const events = [];
+    let aim;
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aim, block: 'minecraft:' + cover } };
+      if (name === 'look') { aim = args.at; return {}; }
+      if (name === 'break_block') {
+        assert.deepEqual(args.pos, cap);
+        events.push(args.pos);
+        cells = cells.filter(c => c.y !== 82);
+        return { broken: true };
+      }
+      if (name === 'go_to') {
+        events.push(args.pos);
+        return { arrived: true, position: args.pos };
+      }
+      assert.fail(name);
+    };
+    await descendStarterTrunk(action, player, [{ positions: logs }], [], new Set());
+    assert.deepEqual(events, cover === 'stone' ? [] : [cap, [-416, top + 1, -147]]);
+  }
+});
