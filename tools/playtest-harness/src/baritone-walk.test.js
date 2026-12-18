@@ -312,3 +312,21 @@ test('mL4ZL8: resume a prepared detour once after verified stationary regroup, n
     assert.equal(result.arrived,!backedUp);
   }
 });
+
+test('a regroup that changes the stance gets one fresh survey and retains the original deadline', async () => {
+  const { ridgeRoute } = await import('./baritone-walk.mjs');
+  const attempts = [];
+  const interrupted = {arrived:false, reason:'interrupted: regrouped with Mushroom'};
+  const next = {...ready,position:{x:1.5,y:60,z:.5}};
+  const walk = async (stance, args) => {
+    attempts.push([stance.position.x,args.maxTicks]);
+    return interrupted;
+  };
+  assert.equal(await ridgeRoute(ready,move,walk,async()=>next,async()=>true),interrupted);
+  assert.equal(attempts.length,2);
+  assert.equal(attempts[1][0],1.5);
+  assert.ok(attempts[1][1] <= move.maxTicks);
+  attempts.length = 0;
+  await ridgeRoute(ready,move,walk,async()=>({...next,onFire:true}),async()=>true);
+  assert.equal(attempts.length,1);
+});

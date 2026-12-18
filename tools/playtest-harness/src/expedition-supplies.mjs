@@ -10,7 +10,7 @@ import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
 import { openWorkbench, recoverBlockedCraft } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
-import { baritoneClient, blockedWalkRecovery, followMovingEntity, ridgeWaypoint } from './baritone-walk.mjs';
+import { baritoneClient, blockedWalkRecovery, followMovingEntity, ridgeWaypoint, ridgeRoute } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse, starterHousePlanks } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -198,9 +198,7 @@ const recoverBlockedWalk = walkBridge
       && companionTether.pausePath(player, companion),
     afterPause: player => companionTether.beforeTravel(player, companion),
     preparedRidge: ridgeFixture,
-    together: async () => (await playerAction('get_entities', {
-      type: 'mushroom_yorkie:mushroom_yorkie', radius: 8,
-    }))?.entities?.some(dog => dog.uuid === companion && dog.health > 0 && dog.distance <= 8),
+    together: ridgeTogether,
     needsLight: needsRidgeLight,
     lightAndCheck: lightAndCheckRidge,
     dig: pos => breakVisible((name, args) => playerAction(name, args), pos).catch(() => null),
@@ -352,7 +350,17 @@ function ridgeStock(stock) {
     stock.slots.reduce((total, slot) => total + (slot.id === 'minecraft:' + item ? slot.count : 0), 0)]));
 }
 
-async function walkRidge(start, args, blocked) {
+async function ridgeTogether() {
+  const dogs = await playerAction('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 8 });
+  return dogs?.entities?.some(dog => dog.uuid === companion && dog.health > 0 && dog.distance <= 8);
+}
+
+function walkRidge(start, args, blocked) {
+  return ridgeRoute(start, args, (player, goal) => surveyRidge(player, goal, blocked),
+    () => playerAction('observe'), ridgeTogether);
+}
+
+async function surveyRidge(start, args, blocked) {
   const goal = args.pos.map(Math.floor);
   if (!start?.position || !start.onGround || start.dimension !== OVERWORLD || !goal.every(Number.isFinite)) return blocked;
   const from = ['x', 'y', 'z'].map(axis => Math.floor(start.position[axis]));

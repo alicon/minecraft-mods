@@ -264,3 +264,15 @@ export function ridgeWaypoint(start, goal, area) {
   const mid = seam[Math.floor(seam.length/2)];
   return [x+mid*dx,y,z+mid*dz];
 }
+
+/** A regroup invalidates the old movement command. Survey from the actual landing before trying once more. */
+export async function ridgeRoute(start, args, walk, observe, together) {
+  const began = performance.now();
+  const first = await walk(start, args);
+  if (first?.reason !== 'interrupted: regrouped with Mushroom') return first;
+  const player = await observe();
+  if (!safe(player) || !player.onGround || player.screen || player.agent?.moveTicksLeft !== 0
+      || !await together()) return first;
+  const maxTicks = args.maxTicks - Math.ceil((performance.now() - began) / 50);
+  return maxTicks > 0 ? walk(player, { ...args, maxTicks }) : first;
+}
