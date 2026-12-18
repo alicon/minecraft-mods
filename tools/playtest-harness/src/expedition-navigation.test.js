@@ -8945,6 +8945,56 @@ test('a visible hazard moving away does not buy another dawn wait', async () => 
     tick => tick >= 24_396 ? 4.7 : 3, true), /exit stayed unsafe/);
 });
 
+test('6QkVTN: eat in the sealed dugout and recover lost health before testing the exit', async () => {
+  const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
+  const meal = { id: 'minecraft:mutton', count: 5, slot: 2 };
+  const exitCheck = new Error('checking the surface');
+  for (const exposed of [false, true]) {
+    let poll = 0;
+    let ate = false;
+    const action = async (name, args) => {
+      if (name === 'set_reflexes' || name === 'look') return {};
+      if (name === 'observe') return {
+        inWorld: true, onGround: true, position: { x: 183.49, y: 61, z: -35.58 },
+        gameTime: 3277 + poll * 50, timeOfDay: poll ? 12 : 23_962, food: ate ? 19 : 17,
+        health: [9.5, 7.5, 8.5, 9.5][poll], maxHealth: 20,
+        threats: poll && !exposed ? [] : [{ type: 'minecraft:witch', distance: 2.8, lineOfSight: exposed }],
+      };
+      if (name === 'get_inventory') return { slots: [meal] };
+      if (name === 'select_slot') return { mainHand: meal };
+      if (name === 'use_item') {
+        assert.equal(poll, 0);
+        assert.equal(ate, false);
+        ate = true;
+        return { completed: true, food: 19 };
+      }
+      if (name === 'get_entities') throw exitCheck;
+      assert.fail(name);
+    };
+    const wait = async () => { assert.ok(++poll <= 3); };
+    const leave = leaveEmergencyDugout(action, { floor: [183, 61, -36] }, { wait, waitThroughNight: true });
+    if (exposed) await assert.rejects(leave, /dugout did not keep the player safe/);
+    else await assert.rejects(leave, error => error === exitCheck);
+    assert.equal(ate, !exposed);
+    assert.equal(poll, exposed ? 1 : 3);
+  }
+});
+
+test('a meal cannot excuse lasting health loss or open a damaged dugout', async () => {
+  const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
+  let checks = 0;
+  const action = async name => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'observe') return { inWorld: true, onGround: true, threats: [], gameTime: 12_000 + 50 * checks,
+      position: { x: 0, y: 64, z: 0 }, health: checks ? 7 : 9, food: 19, timeOfDay: checks ? 30 : 23_990 };
+    assert.fail(name);
+  };
+  const wait = async () => { assert.ok(++checks < 100); };
+  await assert.rejects(leaveEmergencyDugout(action, { floor: [0, 64, 0] }, { wait, waitThroughNight: true }),
+    /dugout did not keep the player safe/);
+  assert.ok(checks > 1);
+});
+
 test('o8oEDS reports a closed world separately from a player hurt in a sealed dugout', async () => {
   await assert.rejects(verifyDugoutOpening([40_154, 40_155], () => [], undefined, { inWorld: false }),
     { message: 'The world closed while waiting in the dugout' });
