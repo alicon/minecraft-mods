@@ -65,3 +65,13 @@ test('companion landings wait briefly, distinguish teleports and count the origi
   assert.deepEqual(outcome.landings.map(x => [x.station, x.wait, x.together, x.followed, x.teleported]),
     [[1,6,true,false,true],[2,5,true,true,false]]);
 });
+
+test('C8pcPe lines up beside the corner pillar while the approach pad is still underfoot', async () => {
+  const { parkourPulse } = await import('./dojo-parkour.mjs');
+  const { AGILITY } = await import('./expedition-agility.mjs');
+  const corner = {kind:'corner', launch:[8.5,291,-3.5], land:[7.5,291,-6.5]};
+  const pose = {position:{x:8.5,y:291,z:0.5},onGround:true};
+  assert.equal(parkourPulse(pose, corner, AGILITY).target.x, 7.5);
+  pose.position = {x:7.5,y:291,z:-3.4};
+  assert.equal(parkourPulse(pose, corner, AGILITY).target.x, 7.5);
+});

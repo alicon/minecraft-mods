@@ -49,9 +49,11 @@ export function parkourPulse(pose, station, params) {
   }
   if (station.kind === 'water-drop') return { target: land, gait: { ...base, ticks: 2 } };
   const jump = toLip <= params.jumpAt;
-  // Aim past takeoff so a corner approach does not turn back at the launch block's center.
+  // The pillar occupies the old lane just beyond the gap. Shift on the wide approach pad.
+  // At the lip keep the chosen lane and aim past takeoff so we never turn back.
+  const lane = toLip > 1.25 ? land : here;
   const target = station.kind === 'corner' && !jump
-    ? { x: launch.x + ax * 0.75, z: launch.z + az * 0.75 } : land;
+    ? { x: ax ? launch.x + ax * 0.75 : lane.x, z: az ? launch.z + az * 0.75 : lane.z } : land;
   return { target, gait: { ...base, ticks: jump ? params.jumpPulse : toLip < 1.25 ? 1 : params.cruiseTicks, sprint, jump } };
 }
 
