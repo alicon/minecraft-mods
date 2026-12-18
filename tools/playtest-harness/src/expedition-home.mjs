@@ -1487,7 +1487,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const onCanopy = dropCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
     && cell.y === y - 1 && canDescend(cell.b));
   // PCUAli: walk toward a level or higher sighting before cutting the branch beneath us.
-  const crossCanopy = destination?.[1] >= y;
+  // 1ZTCSA: try walking toward adjacent ground before cutting down onto another canopy layer.
+  const besideGround = onCanopy && !destination
+    && volume.cells.some(c => c.x === x && c.z === z && c.y === y - 2 && canopyBlock(c.b))
+    && volume.cells.some(c => Math.abs(c.x - x) + Math.abs(c.z - z) === 1
+      && c.y >= y - 2 && c.y <= y && hasDrySupport(c.b) && !canopyBlock(c.b));
+  const crossCanopy = destination?.[1] >= y || besideGround;
   if (onCanopy && !crossCanopy && await dropCanopy(player)) return true;
   // hIKsI8, O0VC9i: take a clear level line across open scouting ground in one walk.
   const smoothWalk = destination ? preferredGround === 'surface' && !avoidOverheadCover
