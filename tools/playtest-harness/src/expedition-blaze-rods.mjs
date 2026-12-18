@@ -329,7 +329,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
     const threats = player.threats ?? [];
     const canShoot = threats.every(t => t.distance > 3) && hasItem(stock, BOW) && hasItem(stock, ARROW);
-    let shooter = threats.find(t => t.lineOfSight && Number.isInteger(t.id)
+    let [shooter, other] = threats.filter(t => t.lineOfSight && Number.isInteger(t.id)
       && (ARCHER.test(t.type) || t.type === BLAZE || t.type === GHAST));
     if (canShoot && !shooter) {
       // 7BPtry: ghasts fire from beyond the nearby threat list. Check the arrow path from here.
@@ -348,6 +348,17 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
         await action('use_item', { ticks: 30 });
         continue;
       }
+      const canScreen = stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2);
+      // aEi3Zt: shield one direction, put solid cover between us and the other shooter.
+      if (other && canScreen) {
+        const nearby = await action('get_entities', { type: other.type, radius: 24 });
+        const flank = nearby?.entities.find(entity => entity.id === other.id);
+        if (flank?.pos) {
+          const area = await action('get_blocks', { center: here, size: [7, 5, 7], format: 'json' });
+          if (area?.cells && !area.stats?.unloadedChunks
+              && await buildFireballCover(action, area.cells, [flank.pos], player)) continue;
+        }
+      }
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed) {
         shotAt.set(line, shooter.health);
@@ -358,7 +369,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
             const area = await action('get_blocks', { center: here, size: [7, 5, 7], format: 'json' });
             if (area?.cells && !area.stats?.unloadedChunks) {
               const blocked = new Set();
-              const screened = stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2)
+              const screened = canScreen
                 && await buildFireballCover(action, area.cells, [shooter.pos], player, new Set(), blocked);
               if (!screened && !blocked.size) {
                 const pos = ghastSidestep(player, area.cells, shooter.pos);
