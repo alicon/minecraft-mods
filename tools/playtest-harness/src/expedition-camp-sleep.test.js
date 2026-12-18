@@ -505,3 +505,35 @@ async function checkSpareCooking(woodenTool, expectedTick) {
   await assert.rejects(adoptAtNight(action, { bed: [-80, 88, -1] }, assert.fail,
     { prepareStoneKit: false }), error => error === ready);
 }
+
+test('xRuen0: scout fresh ground after returning hungry if there is daylight for the round trip', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const ground = Array.from({ length: 23 * 23 }, (_, i) => ({
+    x: i % 23 - 11, y: 84, z: Math.floor(i / 23) - 11, b: 'minecraft:grass_block',
+  }));
+  for (const backAt of [4100, 11000]) {
+    const done = new Error('done');
+    const walks = [];
+    const action = async (name, args) => {
+      const now = walks.length >= 28 ? backAt : 1550;
+      switch (name) {
+        case 'observe': return { ...player, raining: false, timeOfDay: now, gameTime: now,
+          position: { x: 0.5, y: 85, z: 0.5 } };
+        case 'get_entities': return { entities: [] };
+        case 'get_inventory': return { slots: [] };
+        case 'get_blocks': return { cells: ground };
+        case 'go_to':
+          walks.push(args.pos);
+          if (walks.length === 29) throw done;
+          return { arrived: true, position: [0.5, 85, 0.5] };
+        case 'look': case 'stop': return {};
+        default: assert.fail(name);
+      }
+    };
+    action.idlePulse = async () => { throw done; };
+    await assert.rejects(adoptAtNight(action, { bed: [0, 85, 0] }, undefined,
+      { sleepStarted: true }), error => error === done);
+    assert.equal(walks.length, backAt === 4100 ? 29 : 28);
+    if (walks.length > 28) assert.notDeepEqual(walks.at(-1), walks[0]);
+  }
+});
