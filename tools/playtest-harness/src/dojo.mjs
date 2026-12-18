@@ -197,8 +197,8 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     if (lag) await lag.before(name);
     const result = await smoothAction(name, args);
     if (name === 'observe') idle.see(result);
-    if (['first-night', 'one-block', 'raid-defense', 'clutch'].includes(drill)
-        && ['break_block','place_block','go_to','craft','attack_entity'].includes(name)) {
+    if (['first-night', 'one-block', 'raid-defense', 'clutch', 'pet-zoo', 'horse', 'shears'].includes(drill)
+        && ['break_block','place_block','go_to','craft','attack_entity','interact_entity'].includes(name)) {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation: result }));
     }
     return result;
