@@ -586,3 +586,42 @@ test('FAnVCM: fight off the interruption and recheck a surveyed stair once befor
     assert.deepEqual(here, camp);
   }
 });
+
+test('X7zYuN: call a seated dog back off leaves before descending the cave', async () => {
+  const { runCaveExpedition } = await import('./expedition-cave.mjs');
+  const dog = { id: 223, uuid: 'original', health: 12, sleeping: false,
+    sitting: true, pos: [-0.54, 77, -3.16], distance: 3.94 };
+  const cells = Array.from({ length: 8 }, (_, x) => ({ x, y: 75 - Math.max(0, x - 5), z: 0, b: 'minecraft:stone' }));
+  cells.push({ x: -1, y: 76, z: -4, b: 'minecraft:birch_leaves' }, { x: 0, y: 75, z: -1, b: 'minecraft:grass_block' });
+  const beef = { slot: 1, id: 'minecraft:cooked_beef', count: 32 };
+  const entered = new Error('started descent');
+  const cues = [];
+  let selectedSlot = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [{ ...dog }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+        position: { x: 0.5, y: 76, z: 0.5 }, crosshair: { type: 'entity', id: dog.id } };
+      case 'look': return {};
+      case 'get_inventory': return { slots: [beef], selectedSlot, mainHand: selectedSlot === 1 ? beef : undefined };
+      case 'select_slot':
+        selectedSlot = args.slot;
+        if (selectedSlot === 1) Object.assign(dog, { pos: [0.5, 76, -0.5], distance: 1 });
+        return { selectedSlot, mainHand: selectedSlot === 1 ? beef : undefined };
+      case 'interact_entity':
+        assert.equal(args.entityId, 223);
+        assert.equal(selectedSlot, 0);
+        dog.sitting = !dog.sitting;
+        cues.push(dog.sitting);
+        return { success: true };
+      case 'go_to': throw entered;
+      default: assert.fail(name);
+    }
+  };
+  const quiet = async () => {};
+  await assert.rejects(runCaveExpedition(action, { camp: [0, 76, 0], dog: dog.uuid, targetY: -47 },
+    quiet, quiet, quiet), error => error === entered);
+  assert.deepEqual(cues, [false, true]);
+  assert.deepEqual(dog.pos, [0.5, 76, -0.5]);
+});

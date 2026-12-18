@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { askCompanionToStay, retryCompanionStay } from './expedition-gear.mjs';
+import { askCompanionToStay, recallNearbySeatedCompanion, retryCompanionStay, showCompanionRecallFood } from './expedition-gear.mjs';
 import {
-  breakVisible, climbQuarry, eatExpeditionMeal, hold, lightPassage, mineVisible, observeAfterLanding, reachQuarryLanding, settleOnDryStep, swimToDryGround,
+  breakVisible, climbQuarry, eatExpeditionMeal, hold, lightPassage, mineVisible, observeAfterLanding, reachQuarryLanding, settleOnDryStep, swimToDryGround, waitForForagingCompanion,
 } from './expedition-home.mjs';
 import {
   feet, offset, ORE_BLOCKS, ORE_DROPS, sameTile, stockAmount, walkFlat,
@@ -186,7 +186,20 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   assert.ok(opening?.length, 'No supported cave entrance found from the surface');
   assert.ok(stayed || await retryCompanionStay(action, camp, firstSurvey, dog),
     'Mushroom did not stay at the entrance camp');
-  if (await shelterWaitingDog(action, await campDog(4), camp, opening, firstSurvey)) {
+  // X7zYuN: a tree cut at the cave mouth left Mushroom on leaves that decayed while we were below.
+  const support = pup => pup?.pos && firstSurvey.at(offset(pup.pos.map(Math.floor), 0, -1, 0));
+  let waiting = await campDog(4);
+  if (support(waiting)?.endsWith('_leaves')) {
+    await narrate('Action', 'Call Mushroom back onto solid ground before heading down.');
+    assert.ok(await recallNearbySeatedCompanion(action, dog) && await showCompanionRecallFood(action)
+      && await waitForForagingCompanion(action, await action('observe'), waiting, 2, { stableArrival: true })
+      && await askCompanionToStay(action, dog), 'Could not call Mushroom off the leaves');
+    waiting = await campDog(4);
+    const ground = support(waiting);
+    assert.ok(waiting?.sitting && hasDrySupport(ground) && !ground.endsWith('_leaves'),
+      'Mushroom still needs stable ground at camp');
+  }
+  if (await shelterWaitingDog(action, waiting, camp, opening, firstSurvey)) {
     await narrate('Action', 'Built a low shelter for Mushroom facing the cave entrance.');
   }
   let current = camp;
