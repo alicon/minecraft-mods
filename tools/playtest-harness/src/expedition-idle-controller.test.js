@@ -3302,3 +3302,20 @@ test('8pTlch: reach a workbench beyond camp from dry ground inside camp', async 
   };
   assert.deepEqual(await openNearbyExpeditionTable(action, { fieldCamp }), fieldCamp.table);
 });
+
+test('EDgLeg: skip the quarry when the only stone supports the walk home', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(11715, { timeOfDay: 11715, position: { x: -305.5, y: 73, z: 90.5 } });
+  const cells = [{ x: -308, y: 63, z: 76, b: 'minecraft:stone' },
+    { x: -307, y: 64, z: 76, b: 'minecraft:stone' },
+    { x: -306, y: 72, z: 90, b: 'minecraft:grass_block' }];
+  for (let z = 77; z <= 90; z++) cells.push({ x: -307, y: Math.min(72, z - 12), z, b: 'minecraft:grass_block' });
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 }] };
+    if (name === 'go_to') assert.fail(`walked toward protected stone via ${args.pos}`);
+  };
+  await doIdleWork(action, player, { activity: 'before-bed', anchor: [-304.5, 73, 88.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']) });
+});
