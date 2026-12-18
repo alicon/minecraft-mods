@@ -254,8 +254,9 @@ test('casting stops if the original companion leaves the dry stay', async () => 
   const action = async (name, args) => {
     if (name === 'get_entities') return { entities: dogs };
     assert.equal(name, 'get_blocks');
-    assert.deepEqual(args.center, expectedFloor);
-    return { cells: [{ b: floor }] };
+    const [x, y, z] = expectedFloor;
+    assert.deepEqual(args.center, [x, y + 1, z]);
+    return { cells: [162, 163].flatMap(x => [166, 167].map(z => ({ x, y, z, b: floor }))) };
   };
   assert.equal((await verifyCastingCampStay(action, 'original', stayAt)).uuid, 'original');
   // The native dog slid a fraction of a block after sitting on the dry bank.
@@ -789,4 +790,17 @@ test('verifyCastingCampStay tolerates slight sub-block footing like dirt_path (#
     : { cells: [{ x: -5, y: 112, z: 14, b: 'minecraft:dirt_path' }], stats: { unloadedChunks: 0 } };
   const verified = await verifyCastingCampStay(action, 'original', [-4.5, 113, 14.5]);
   assert.equal(verified.uuid, 'original');
+});
+
+test('nDjnb2: solid ground under Mushroom does not prove that his body stayed dry', async () => {
+  const { verifyCastingCampStay } = await import('./expedition-portal-cast.mjs');
+  const dog = { uuid: 'original', sitting: true, sleeping: false, health: 12, pos: [-152.75, 99.07, -259.57] };
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [dog] };
+    assert.equal(name, 'get_blocks');
+    const cells = [-153, -154].map(x => ({ x, y: 98, z: -260, b: 'minecraft:stone' }));
+    if (args.size[0] >= 3) cells.push({ x: -153, y: 99, z: -260, b: 'minecraft:water' });
+    return { cells };
+  };
+  await assert.rejects(verifyCastingCampStay(action, 'original', [-152.48, 99, -259.55]), /dry footing/);
 });

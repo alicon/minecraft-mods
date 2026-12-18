@@ -81,8 +81,8 @@ export async function verifyCastingCampStay(action, uuid, [x, y, z]) {
   if (!(dog.health >= 9)) {
     throw await companionPrerequisiteError(uuid, 'The original Mushroom needs care before casting can continue', ['M6-care']);
   }
-  const floor = [Math.floor(dog.pos[0]), Math.round(dog.pos[1]) - 1, Math.floor(dog.pos[2])];
-  if (!hasDrySupport(await observeBlock(action, floor))) {
+  // nDjnb2: solid ground under the dog does not rule out runoff through his body.
+  if (!await dryCastingFootprint(action, dog.pos)) {
     throw await companionPrerequisiteError(uuid, 'Mushroom lost dry footing beside the casting bank', ['M5-stuck']);
   }
   return dog;
@@ -382,11 +382,16 @@ export async function waitForCastingPark(action, uuid, [x, y, z], {
 }
 
 export async function safeNearbyCastingPark(action, site, parking, pos) {
-  const [x, y, z] = [Math.floor(pos[0]), Math.round(pos[1]), Math.floor(pos[2])];
+  const [x, , z] = pos.map(Math.floor);
   const [dx, dz] = site.front;
   // Keep Mushroom at least as far forward of the mold as the planned stay.
   if (Math.abs(pos[1] - parking[1]) > 0.25 || (x - parking[0]) * dx + (z - parking[2]) * dz < 0) return false;
   const intakeTiles = new Set((site.sources ?? []).flatMap(source => (source.path ?? []).map(String)));
+  return dryCastingFootprint(action, pos, intakeTiles);
+}
+
+async function dryCastingFootprint(action, pos, intakeTiles = new Set()) {
+  const [x, y, z] = [Math.floor(pos[0]), Math.round(pos[1]), Math.floor(pos[2])];
   const terrain = await action('get_blocks', { center: [x, y, z], size: [9, 7, 9], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
   const blocks = new Map(terrain.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
@@ -559,7 +564,11 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
         if (!sameCell(feet(player), stance) || !player.onGround) await route([departure, ...climb(layer), stance]);
       } else {
         await walk(stance);
+        // nDjnb2: Mushroom moved between the two cuts. Retain a fresh
+        // footprint survey before each cut, including the first one.
+        await verifyCampStay();
         await clear(well);
+        await verifyCampStay();
         await clear(target);
       }
       if (onPrepared) {
