@@ -27124,3 +27124,20 @@ test('OmbL2l: pick up the last matching wool on the ground before hunting again'
   }), 'white');
   assert.equal(collected, true);
 });
+
+test('1ZTCSA: walk onto grass before cutting down to another layer of canopy', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = [81, 82].map(y => cell(121, y, 40, 'red_mushroom_block'));
+  cells.push(cell(120, 83, 40, 'grass_block'), cell(120, 84, 41, 'grass_block'));
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 121.5, y: 83, z: 40.5 } };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') moves.push(args.pos);
+    if (name === 'observe') return player;
+    return { arrived: true };
+  };
+  await stepOut(action, player, [[121, 83, 40]], undefined, 'grass', new Set(), undefined, undefined, 90,
+    { preferPasture: true, leaveCanopy: () => assert.fail('cut the floor beside a grass step') });
+  assert.deepEqual(moves[0], [120, 84, 40]);
+});
