@@ -219,6 +219,31 @@ async function climb(action, arena, player, params) {
   }
 }
 
+async function rideHorse(action, arena, state, player, params) {
+  if (state.driving) {
+    const target = center(arena.target);
+    if (Math.hypot(target.x - player.position.x, target.z - player.position.z) < 1.5) return sleep(150);
+    return steerToward(action, player, target, { ticks: Math.min(4, params.travelTicks) });
+  }
+  if (state.mounted) {
+    // Let the untamed horse buck us off or show hearts before trying again.
+    if (!state.tamed) return sleep(200);
+    return action('move', { sneak: true, ticks: 3 });
+  }
+  const herd = await action('get_entities', { type: 'minecraft:horse', radius: 32 });
+  const horse = herd?.entities?.find(entity => entity.id === arena.horse);
+  if (!horse) return sleep(150);
+  if (horse.distance > 3) return action('go_to', { entityId: horse.id, stopDistance: 2, maxTicks: 36 });
+  if (state.tamed && !state.saddled) {
+    await hold(action, 'minecraft:saddle');
+  } else {
+    // The found saddle is the only item in this arena. Keep a free hand to mount.
+    await action('select_slot', { slot: 1 });
+  }
+  await action('interact_entity', { entityId: horse.id });
+  await sleep(200);
+}
+
 async function water(action, arena, state, player, params) {
   const target = center(arena.target);
   if (arena.drill === 'row') {
@@ -366,6 +391,7 @@ async function act(action, arena, state, player, params, memory) {
     case 'climb': return climb(action, arena, player, params);
     case 'pet-terrain':
       return state.dog_distance > params.waitDistance ? sleep(150) : climb(action, arena, player, params);
+    case 'horse': return rideHorse(action, arena, state, player, params);
     case 'swim': case 'row': case 'pet-water': return water(action, arena, state, player, params);
     case 'one-block': return action('break_block', { pos: arena.target, maxTicks: params.mineTicks });
     case 'clutch':

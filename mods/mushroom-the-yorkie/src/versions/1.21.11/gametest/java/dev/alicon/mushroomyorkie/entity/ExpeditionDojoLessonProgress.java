@@ -1,5 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.animal.equine.Horse;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.List;
@@ -87,6 +89,7 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("origin", "assisted");
 		row.addProperty("required", required);
 		row.addProperty("max_ticks", switch (drill) {
+			case "horse" -> 1_500;
 			case "first-night" -> 1_350;
 			case "smelt" -> 1_250;
 			case "safe-descent" -> 2_000;
@@ -106,6 +109,7 @@ final class ExpeditionDojoLessonProgress {
 			row.add("work", blocks);
 		}
 		if (dog != null) row.addProperty("dog", dog.getId());
+		if (drill.equals("horse")) row.addProperty("horse", actors.getFirst().getId());
 		if (drill.equals("row")) row.addProperty("boat", actors.getFirst().getId());
 		row.addProperty("fingerprint", "%016x".formatted(fingerprint));
 		return row;
@@ -160,6 +164,13 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("required", required);
 		row.addProperty("ticks", ticks);
 		row.addProperty("completed", completed);
+		if (drill.equals("horse")) {
+			var horse = (Horse) actors.getFirst();
+			row.addProperty("mounted", owner.getVehicle() == horse);
+			row.addProperty("tamed", horse.isTamed());
+			row.addProperty("saddled", horse.getItemBySlot(EquipmentSlot.SADDLE).is(Items.SADDLE));
+			row.addProperty("driving", horse.getControllingPassenger() == owner);
+		}
 		if (drill.equals("raid-defense")) {
 			row.addProperty("villagers", alive(net.minecraft.world.entity.EntityType.VILLAGER));
 			row.addProperty("enemies", alive(net.minecraft.world.entity.EntityType.PILLAGER));
@@ -214,6 +225,10 @@ final class ExpeditionDojoLessonProgress {
 			case "vein", "strip-branch" -> mined;
 			case "lava-dig" -> !ignited && hp == owner.getMaxHealth() ? mined : 0;
 			case "swim" -> yes(submerged && near(target, 3) && owner.onGround() && !owner.isInWater());
+			case "horse" -> yes(actors.getFirst() instanceof Horse horse && horse.isAlive() && horse.isTamed()
+					&& horse.getItemBySlot(EquipmentSlot.SADDLE).is(Items.SADDLE)
+					&& horse.getControllingPassenger() == owner && horse.position().distanceTo(Vec3.atBottomCenterOf(target)) <= 2
+					&& dogAtGoal());
 			case "row" -> yes(boarded && owner.isPassenger() && near(target, 2.75));
 			case "clutch" -> yes(owner.getY() < origin.getY() + 2 && owner.isInWater()
 					&& count(Items.BUCKET) >= 1 && hp == owner.getMaxHealth());
