@@ -19,6 +19,7 @@ from pathlib import Path
 import sys
 
 from fixtures import write_json
+from skill_chunks import candidates
 from contact_sheet import build as build_contact_sheet
 
 # Tool calls that change the world or the body. Everything else (looking, reading state, progress markers such
@@ -43,7 +44,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 13
+VERSION = 14
 
 
 def instant(value):
@@ -609,7 +610,7 @@ def review(path):
                 source = sources.setdefault(row['source'], [0, 0])
                 source[0] += int(row['mismatch'])
                 source[1] += 1
-    return {'version': VERSION, 'skill_sources': sources, 'skill_predictions': predictions, 'run': actions.parent.name, 'actions': len(rows),
+    return {'version': VERSION, 'skill_chunks': candidates(rows), 'skill_sources': sources, 'skill_predictions': predictions, 'run': actions.parent.name, 'actions': len(rows),
             'idle_seconds': round(sum(f['seconds'] for section in ordinary for f in idle_stretches(section, IDLE_WORK_SECONDS, productive=True)), 1),
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
