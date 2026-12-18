@@ -125,6 +125,25 @@ final class ExpeditionDojoLesson {
 			}
 			case "eat" -> kit(Items.COOKED_BEEF, 4);
 			case "raid-defense" -> buildVillage();
+			case "pet-zoo" -> {
+				buildPaddock();
+				int entry = 4 + level;
+				target = at(entry + 5, 0, 0);
+				for (int z = -4; z <= 4; z++) {
+					if (Math.abs(z) > 1) put(entry, 0, z, Blocks.OAK_FENCE);
+					put(entry + 7, 0, z, Blocks.OAK_FENCE);
+				}
+				work.add(put(0, 0, -2, Blocks.CRAFTING_TABLE));
+				work.add(at(entry, 0, -1));
+				work.add(at(entry, 0, 1));
+				work.add(at(entry, 0, 0));
+				kit(Items.STRING, 5);
+				kit(Items.OAK_FENCE, 2);
+				kit(Items.OAK_FENCE_GATE, 1);
+				kit(Items.WHEAT, 2);
+				spawn(EntityType.SHEEP, at(2, 0, -1));
+				spawn(EntityType.SHEEP, at(2, 0, 1));
+			}
 			case "shears" -> {
 				buildPaddock();
 				kit(Items.IRON_INGOT, 2);
@@ -459,6 +478,10 @@ final class ExpeditionDojoLesson {
 	}
 
 	void clear() {
+		if (drill.equals("pet-zoo")) {
+			for (var lamb : world.getEntitiesOfClass(net.minecraft.world.entity.animal.sheep.Sheep.class,
+					new AABB(origin).inflate(24, 4, 24), sheep -> sheep.isBaby())) lamb.discard();
+		}
 		for (var actor : actors) actor.discard();
 		var drops = new AABB(origin).inflate(24, drill.equals("safe-descent") ? 46 : 25, 24);
 		for (var item : world.getEntitiesOfClass(ItemEntity.class, drops)) item.discard();
