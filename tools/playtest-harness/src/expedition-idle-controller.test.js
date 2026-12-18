@@ -2062,6 +2062,44 @@ test('OYWnRC: a blocked step on the way to stone leaves another approach open', 
   assert.notDeepEqual(walks[1], walks[0]);
 });
 
+test('9QaK4C: remember an unsafe mining spot across errands and use a different approach', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const home = [-159, 95, -46];
+  const blocked = [-165, 95, -46];
+  const player = pose(10036, { timeOfDay: 10036, position: { x: -158.6, y: 95, z: -45.5 } });
+  const cells = [];
+  for (let x = -165; x <= -159; x++) for (const z of [-45, -46]) {
+    cells.push({ x, y: 94, z, b: 'minecraft:grass_block' });
+  }
+  cells.push({ x: -166, y: 95, z: -46, b: 'minecraft:coal_ore' }, { x: -166, y: 96, z: -46, b: 'minecraft:stone' });
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
+  const walks = [];
+  let here = home;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [pick], mainHand: pick, selectedSlot: 8 };
+      case 'get_entities': return { entities: [] };
+      case 'select_slot': return { mainHand: pick };
+      case 'go_to':
+        walks.push(args.pos);
+        if (walks.length > 2 && args.pos[0] === -165) return { arrived: false };
+        here = args.pos;
+        return { arrived: true };
+      case 'observe': return { ...player, position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 },
+        threats: [{ type: 'minecraft:zombie', distance: 6.1, lineOfSight: false }] };
+      default: assert.fail(name);
+    }
+  };
+  const tried = new Set(['look', 'sapling', 'no-tree']);
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor: [-158.5, 95, -45.5], due: 12542, tried });
+  await pulse();
+  assert.deepEqual(walks, [blocked, home]);
+  await pulse();
+  assert.deepEqual(walks.at(-1), [-165, 95, -45]);
+  assert.ok(!walks.slice(2).some(step => String(step) === String(blocked)));
+});
+
 test('rCnY2Z: finish the last step down before mining camp coal', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(8341, { timeOfDay: 8341, position: { x: -470.5, y: 71, z: 25.5 } });

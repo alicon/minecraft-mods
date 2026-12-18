@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -92,7 +93,9 @@ final class MushroomInvariantMonitor {
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
 			var active = activeFor(entity);
 			if (active != null) active.recordCombatHealthLoss(entity, source, !blocked && damage > 0);
-			if (!blocked && damage > 0 && entity instanceof ServerPlayer owner && source.getEntity() instanceof LivingEntity) {
+			// A hit can get through a raised shield. Keep counting the damage (4jfdgg).
+			if (!blocked && damage > 0 && entity instanceof ServerPlayer owner && source.getEntity() instanceof LivingEntity
+					&& !owner.getUseItem().has(DataComponents.BLOCKS_ATTACKS)) {
 				observeOwnerCombat(owner.level().getServer(), owner);
 			}
 			if (!blocked && damage > 0 && source.is(DamageTypes.STARVE)

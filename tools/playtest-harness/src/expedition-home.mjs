@@ -573,7 +573,7 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
   }
 }
 
-export async function hunt(action, animal, dropMatches, canContinue, clearObstruction, { paired = false } = {}) {
+export async function hunt(action, animal, dropMatches, canContinue, clearObstruction, { paired = false, onSighting } = {}) {
   const inventory = await action('get_inventory');
   const sword = SWORDS.find(item => count(inventory, item) > 0);
   // Mining tools lose extra durability in combat. Keep the pickaxe for
@@ -594,8 +594,12 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   let useSurveyedRoute = false;
   let blockedApproaches = 0;
   let aimClearances = 0;
-  const findPrey = async () => (await action('get_entities', { type: animal.type, radius: 16 }))
-    ?.entities.find(entity => entity.id === animal.id);
+  const findPrey = async () => {
+    const prey = (await action('get_entities', { type: animal.type, radius: 16 }))
+      ?.entities.find(entity => entity.id === animal.id);
+    if (prey?.pos) onSighting?.(prey);
+    return prey;
+  };
   for (let hit = 0; hit < 12;) {
     if (canContinue && !await canContinue()) return false;
     const present = await findPrey();
@@ -3647,7 +3651,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       const attempts = (triedAnimals.get(target.id)?.attempts ?? 0) + 1;
       triedAnimals.set(target.id, { round, distance: target.distance, attempts });
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
-      const earned = await hunt(action, target, earns);
+      let current = target;
+      const earned = await hunt(action, target, earns, undefined, undefined, {
+        onSighting: animal => { current = animal; },
+      });
       pursuit = undefined;
       if (earned) continue;
       const heightGap = player.position.y - target.pos[1];
@@ -3661,6 +3668,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           continue;
         }
       }
+      // Y8y50r: after a chase, steer toward the animal's current position, not where the hunt began.
+      if (target === sheep) sheep = current;
+      target = current;
     }
     const mixed = craft && inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) >= 3;
     // RLCOu8: take a nearby dye source that can finish the bed before chasing a distant flock.

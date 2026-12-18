@@ -49,6 +49,7 @@ final class ExpeditionDojoLessonProgress {
 	private boolean lavaEncounter;
 	private boolean creeperBlast;
 	private boolean fallFailure;
+	private boolean fell;
 
 	ExpeditionDojoLessonProgress(ServerLevel world, ServerPlayer owner, String drill, int level, BlockPos origin,
 			BlockPos start, BlockPos target, int required, List<BlockPos> work, List<Entity> actors,
@@ -106,6 +107,7 @@ final class ExpeditionDojoLessonProgress {
 			boolean lava = owner.isInLava();
 			if (drill.equals("safe-descent") && inLava && !lava && owner.onGround()) lavaEscapes++;
 			inLava = lava || (inLava && !owner.onGround());
+			if (drill.equals("one-block") && owner.getY() < origin.getY() - 1) fell = true;
 			progress = measure();
 			completed = progress >= required;
 		}
@@ -114,6 +116,20 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("required", required);
 		row.addProperty("ticks", ticks);
 		row.addProperty("completed", completed);
+		if (drill.equals("raid-defense")) {
+			row.addProperty("villagers", alive(net.minecraft.world.entity.EntityType.VILLAGER));
+			row.addProperty("enemies", alive(net.minecraft.world.entity.EntityType.PILLAGER));
+		}
+		if (drill.equals("first-night")) {
+			row.addProperty("clock_multiplier", 10);
+			row.addProperty("dawn", ticks >= 1_200);
+			row.addProperty("sheltered", near(target, 1.25) && ownerInShelter());
+		}
+		if (drill.equals("one-block")) row.addProperty("fell", fell);
+		if (drill.equals("clutch")) {
+			row.addProperty("landed", owner.isAlive() && owner.getY() < origin.getY() + 2
+					&& owner.getY() >= origin.getY() && (owner.onGround() || owner.isInWater()));
+		}
 		row.addProperty("health", owner.isAlive() ? hp : 0);
 		row.addProperty("dead", !owner.isAlive());
 		row.addProperty("lava_encounter", lavaEncounter);
@@ -137,6 +153,8 @@ final class ExpeditionDojoLessonProgress {
 	private int measure() {
 		int mined = count(Items.RAW_IRON);
 		return switch (drill) {
+			case "one-block" -> fell ? 0 : (int) List.of(Items.DIRT, Items.OAK_LOG, Items.OAK_PLANKS,
+					Items.MOSS_BLOCK, Items.PUMPKIN, Items.WHITE_WOOL).stream().filter(item -> count(item) > 0).count();
 			case "tree" -> Math.min(remaining(Blocks.OAK_LOG), count(Items.OAK_LOG));
 			case "nearest-tree" -> yes(near(target, 2.75));
 			case "reach-log" -> yes(near(target, 2.4) && owner.onGround() && !owner.isInWater()
@@ -160,6 +178,9 @@ final class ExpeditionDojoLessonProgress {
 			case "stone-tools" -> count(Items.STONE_PICKAXE);
 			case "eat" -> yes(owner.getFoodData().getFoodLevel() >= baselineFood + 5 && count(Items.COOKED_BEEF) < 4);
 			case "light" -> (int) work.stream().filter(pos -> world.getBlockState(pos).is(Blocks.TORCH)).count();
+			case "raid-defense" -> yes(alive(net.minecraft.world.entity.EntityType.PILLAGER) == 0
+					&& alive(net.minecraft.world.entity.EntityType.VILLAGER) == 3);
+			case "first-night" -> yes(ticks >= 1_200 && near(target, 1.25) && ownerInShelter());
 			case "shelter" -> yes(near(target, 1.25) && ownerInShelter());
 			case "shield" -> yes(owner.getOffhandItem().is(Items.SHIELD) && owner.getOffhandItem().getDamageValue() > 0 && hp > 0);
 			case "creeper" -> yes(hp == startHealth && actors.getFirst().isAlive() && owner.distanceTo(actors.getFirst()) >= 8 + level);
@@ -174,6 +195,10 @@ final class ExpeditionDojoLessonProgress {
 		};
 	}
 
+	private long alive(net.minecraft.world.entity.EntityType<?> type) {
+		return actors.stream().filter(actor -> actor.getType() == type && actor.isAlive()).count();
+	}
+
 	private boolean ownerInShelter() {
 		if (!world.getBlockState(target.above(2)).is(Blocks.OAK_PLANKS)) return false;
 		int walls = 0;
@@ -181,7 +206,7 @@ final class ExpeditionDojoLessonProgress {
 			var wall = target.relative(direction);
 			if (world.getBlockState(wall).is(Blocks.OAK_PLANKS) && world.getBlockState(wall.above()).is(Blocks.OAK_PLANKS)) walls++;
 		}
-		return walls >= 3;
+		return walls >= (drill.equals("first-night") ? 4 : 3);
 	}
 
 	private boolean dogAtGoal() {

@@ -13685,6 +13685,34 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('q4um43: follow the rim to a sheep one block lower across a ravine', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 17, type: 'minecraft:sheep', pos: [116.9, 60, 146.16], distance: 4.92 };
+  const position = { x: 113.714, y: 61, z: 142.546 };
+  const cells = [
+    cell(112, 60, 141), cell(113, 59, 141), cell(114, 57, 141), cell(112, 61, 142),
+    cell(113, 60, 142), cell(114, 58, 142), cell(113, 61, 143), cell(114, 60, 143),
+    cell(114, 61, 144), cell(115, 57, 144), cell(115, 61, 145), cell(116, 59, 146),
+  ];
+  let step;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [sheep] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+      case 'look': return {};
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        assert.equal(args.entityId, undefined, 'direct chase fell to Y37');
+        step = args.pos;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, sheep, () => false, () => !step);
+  assert.deepEqual(step, [113, 60, 141]);
+});
+
 test('RKUrMg: take the dry step down when the rim hides an animal already within reach', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 41, type: 'minecraft:rabbit', pos: [13.9, 65, -528.1], distance: 1.27 };
@@ -26739,30 +26767,27 @@ test('jmTr40: after the dawn wait use a clear sand stair away from the husk ride
   assert.equal(await choose([rider, { hostile: true, pos: [-64, 76, 367] }]), plan);
 });
 
-test('q4um43: follow the rim to a sheep one block lower across a ravine', async () => {
-  const { hunt } = await import('./expedition-home.mjs');
-  const sheep = { id: 17, type: 'minecraft:sheep', pos: [116.9, 60, 146.16], distance: 4.92 };
-  const position = { x: 113.714, y: 61, z: 142.546 };
-  const cells = [
-    cell(112, 60, 141), cell(113, 59, 141), cell(114, 57, 141), cell(112, 61, 142),
-    cell(113, 60, 142), cell(114, 58, 142), cell(113, 61, 143), cell(114, 60, 143),
-    cell(114, 61, 144), cell(115, 57, 144), cell(115, 61, 145), cell(116, 59, 146),
-  ];
-  let step;
+test('Y8y50r: scout toward the fleeing sheep after losing the close chase', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 1823, type: 'minecraft:sheep', pos: [-162.48, 99, -209.81], distance: 1.29, color: 'white' };
+  const fled = { ...sheep, pos: [-171.94, 92, -207.27], distance: 6.76, health: 0.9420805 };
+  let chasing = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return { slots: [] };
-      case 'get_entities': return { entities: [sheep] };
-      case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18,
+        position: chasing ? { x: -166.5, y: 96, z: -207.68 } : { x: -163.7, y: 99, z: -210.2 } };
+      case 'get_entities':
+        if (args.type === sheep.type) chasing = true;
+        return { entities: args.type?.endsWith('sheep') ? [chasing ? fled : sheep] : [] };
+      case 'get_blocks': return { cells: [cell(-167, 95, -208)] };
       case 'look': return {};
-      case 'get_blocks': return { cells };
-      case 'go_to':
-        assert.equal(args.entityId, undefined, 'direct chase fell to Y37');
-        step = args.pos;
-        return { arrived: true };
       default: assert.fail(name);
     }
   };
-  await hunt(action, sheep, () => false, () => !step);
-  assert.deepEqual(step, [113, 60, 141]);
+  const decision = new Error('first scouting decision');
+  await assert.rejects(gatherWool(action, () => assert.fail('dry ground'), undefined, undefined, message => {
+    assert.match(message, /Saw a sheep about 7 blocks away/);
+    throw decision;
+  }), decision);
 });

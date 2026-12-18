@@ -181,6 +181,33 @@ Begin a new transfer drill with a saved public trace that reproduces the
 production failure. Use separate starts for candidate selection and the paired
 promotion gate.
 
+### Assisted survival drills
+
+Use separate practice state directories with the Dojo launcher. For example,
+a fixed two-attempt session at the highest bucket drop uses the following command.
+
+```sh
+python3 tools/mushroom-dojo/dojo.py run --drill clutch --level 5 --mode fixed --tries 2 --state "$(mktemp -d)"
+```
+
+- `parkour --dog` records distance, waiting ticks, reunion, native follow credit and
+  teleports at each landing. Proximity after a teleport does not earn follow credit.
+  Companion attempts stay outside the player-only transfer sample.
+- `clutch` drops 20, 30, 40, 50 or 60 blocks. Surviving a landing earns 50 points
+  plus 2.5 per health point retained. Completion requires a full-health bucket save.
+- `one-block` starts empty on one regenerating block. Collect two through six
+  distinct resource types. Falling loses the attempt.
+- `first-night` starts empty at dusk. Harvest the logs, craft planks and build
+  shelter before the zombies arrive. The sky clock advances ten times per simulation
+  tick. Dawn takes 1,200 ticks. Success requires shelter and survival.
+- `raid-defense` gives the player a sword and shield to protect three villagers.
+  Defeat the pillagers to earn 25 points per survivor and 1.25 per retained health
+  point. Completion requires all three villagers alive.
+
+Read each row in `dojo-results.jsonl` for the gameplay outcome. A successful
+session launch can contain failed attempts. These assisted exercises do not
+establish a natural Survival gain.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation

@@ -219,6 +219,8 @@ final class ExpeditionParkourCourse {
 		state.addProperty("ticks", Math.max(0, world.getGameTime() - started));
 		state.addProperty("completed", cursor == stations.size());
 		if (dog != null) {
+			state.addProperty("dog_uuid", dog.getUUID().toString());
+			state.addProperty("dog_distance", dog.distanceTo(owner));
 			state.addProperty("dog_cleared", dogCursor);
 			state.addProperty("dog_falls", dogFalls);
 			state.addProperty("dog_teleports", dogTeleports);
