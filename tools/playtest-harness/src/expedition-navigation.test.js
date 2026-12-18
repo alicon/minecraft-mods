@@ -26723,3 +26723,30 @@ test('jmTr40: after the dawn wait use a clear sand stair away from the husk ride
   assert.equal(await choose([{ ...rider, pos: [-80, 76, 368] }]), plan);
   assert.equal(await choose([rider, { hostile: true, pos: [-64, 76, 367] }]), plan);
 });
+
+test('q4um43: follow the rim to a sheep one block lower across a ravine', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 17, type: 'minecraft:sheep', pos: [116.9, 60, 146.16], distance: 4.92 };
+  const position = { x: 113.714, y: 61, z: 142.546 };
+  const cells = [
+    cell(113, 60, 142), cell(114, 58, 142), cell(113, 61, 143), cell(114, 60, 143),
+    cell(114, 61, 144), cell(115, 57, 144), cell(115, 61, 145), cell(116, 59, 146),
+  ];
+  let step;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [sheep] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+      case 'look': return {};
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        assert.equal(args.entityId, undefined, 'direct chase fell to Y37');
+        step = args.pos;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, sheep, () => false, () => !step);
+  assert.deepEqual(step, [113, 62, 143]);
+});

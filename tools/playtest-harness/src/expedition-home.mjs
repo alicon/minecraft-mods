@@ -602,7 +602,8 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     if (!present || !canYieldDrops(present)) return false;
     const livestock = animal.type === 'minecraft:sheep' || BACKUP_MEAT[animal.type];
     const before = livestock && present.pos ? await action('observe') : undefined;
-    const lowerGround = before?.position && before.position.y - present.pos[1] > 1;
+    // q4um43: even a one-block descent can hide a ravine between us and the animal.
+    const lowerGround = before?.position && before.position.y - present.pos[1] >= 1;
     if (before && (before.dead || before.inWater || before.onGround === false)) return false;
     // A nearby animal can be below a cliff with no direct descent.
     const directChase = !lowerGround && !useSurveyedRoute;
