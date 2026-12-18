@@ -2057,6 +2057,15 @@ async function wallOffArcher(action, player, archer) {
   return placed > 0;
 }
 
+// sXfclj: with three clear shots the next volley can erase the digging
+// window. Use the first safe patch after damage, while the group is distant.
+function needsCrossfireCover(player) {
+  if (!(player.health >= 8 && player.health < 20) || player.onFire || isBedtime(player)
+      || !player.threats?.every(t => t.distance > 7)) return false;
+  const archers = player.threats.filter(t => t.lineOfSight && ARCHER.test(t.type) && t.distance <= 16);
+  return archers.length >= (player.health <= 14 ? 2 : 3);
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape, destination } = {}) {
   const retreatReach = Math.hypot(8, 8);
@@ -2158,7 +2167,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     // NGKY9G: drop the escape bearing if it would leave us closer to another threat.
     const bearing = !stalled && saferHazardStep(hazards, blockCenter(here), blockCenter(away)) ? away : undefined;
     // z794Xz: when the wall breaks sight, use that cover to dig before stepping back into the same archer's view.
-    const underFire = exposedToRangedThreat || (wounded && fled.has(danger.id));
+    const underFire = exposedToRangedThreat || (wounded && fled.has(danger.id)) || needsCrossfireCover(player);
     const preferShelter = underFire && allowRetreatGap && threats.every(t => t.distance > 7);
     const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, gaps,
       pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, pursuers, preferShelter, onBlocked: reason => {
@@ -8145,10 +8154,7 @@ export async function shelterUnderRangedFire(action, player, {
     const surface = volume.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(plan.cap));
     // COjzLh: an empty-handed scout under sustained crossfire needs the same
     // dirt lid in daylight. Keep running if a pursuer is already close.
-    const crossfire = player.health >= 8 && player.health <= 14 && !player.onFire && !isBedtime(player)
-      && player.threats?.every(t => t.distance > 7)
-      && player.threats.filter(t => t.lineOfSight && ARCHER.test(t.type) && t.distance <= 16).length >= 2;
-    if ((!waitThroughNight && !crossfire) || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
+    if ((!waitThroughNight && !needsCrossfireCover(player)) || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
         || cutBlocks.some(requiresPickaxe)) return false;
   }
   if (cutBlocks.some(requiresPickaxe)) {
