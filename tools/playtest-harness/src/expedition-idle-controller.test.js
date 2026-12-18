@@ -3004,17 +3004,26 @@ test('NHLjlA: use spare sticks for an axe before closing the sword workbench', a
   assert.deepEqual(crafts, ['stone_sword', 'stone_axe']);
 });
 
-async function campSwordCrafts(timeOfDay, cobblestone, stick) {
+test('EBN3bn: put the camp sword in the wooden sword’s hotbar slot', async () => {
+  const swaps = [];
+  await campSwordCrafts(9795, 13, 6, swaps);
+  assert.deepEqual(swaps, [{ slot: 34, action: 'swap', hotbar: 5 }]);
+});
+
+async function campSwordCrafts(timeOfDay, cobblestone, stick, swaps = []) {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [50, 64, 30], door: [48, 64, 31], table: [49, 64, 30] };
   const stock = { cobblestone, oak_log: 16, oak_planks: 1, crafting_table: 1,
     wooden_sword: 1, wooden_pickaxe: 1, stick };
   const crafts = [];
-  const action = async name => {
+  const action = async (name, args) => {
+    if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 33, slot: 34 }] };
+    if (name === 'click_slot') return swaps.push(args);
     if (name === 'observe') return pose(timeOfDay, { timeOfDay, food: 17,
       position: { x: 50.42, y: 64, z: 31.48 }, crosshair: { pos: camp.table } });
     if (name === 'get_inventory') return { slots: Object.entries(stock).map(([item, count]) => ({
-      id: 'minecraft:' + item, count, ...(item === 'stone_sword' && { damage: 0, maxDamage: 131 }),
+      id: 'minecraft:' + item, count, ...(item === 'wooden_sword' && { slot: 5 }),
+      ...(item === 'stone_sword' && { slot: 33, damage: 0, maxDamage: 131 }),
     })) };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'get_blocks') return { cells: [{ x: 49, y: 64, z: 30, b: 'minecraft:crafting_table' }] };
