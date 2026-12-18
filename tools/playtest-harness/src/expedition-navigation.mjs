@@ -1240,6 +1240,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       if (y > (roofs.get(column) ?? -Infinity)) roofs.set(column, y);
     }
     if (!/^minecraft:(?:cactus|fire|soul_fire|lava)$/.test(b)) continue;
+    // A flame we're already in must not fence off all four exits. Other hazards keep their margins.
+    if ((b === 'minecraft:fire' || b === 'minecraft:soul_fire')
+        && x === start[0] && z === start[2] && (y === start[1] || y === start[1] + 1)) continue;
     surveyedLava ||= b === 'minecraft:lava';
     for (const [dx, dz] of CARDINAL) {
       hazardMargins.add(`${x + dx},${y},${z + dz}`);

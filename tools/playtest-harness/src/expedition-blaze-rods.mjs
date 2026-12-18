@@ -285,7 +285,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   const shotAt = new Map();
   for (let attempt = 0; attempt < 120; attempt++) {
     const player = await action('observe');
-    assert.ok(player?.inWorld && !player.dead && player.health >= 10 && !player.onFire, 'Fortress scouting became unsafe');
+    assert.ok(player?.inWorld && !player.dead && player.health >= 10, 'Fortress scouting became unsafe');
     if (!player.onGround) {
       await setTimeout(125);
       continue;
@@ -299,6 +299,14 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       continue;
     }
     const here = feet(player);
+    // f6EL1D: a blocked blast can still set the ground on fire. Recover on the approach trail.
+    if (player.onFire) {
+      const back = trail.findLast(tile => distance(tile, here) > 1);
+      const area = await action('get_blocks', { center: here, size: [17, 9, 17], format: 'json' });
+      const step = area?.cells && !area.stats?.unloadedChunks && dryWaypoint(area.cells, here, [], back);
+      await restAtShelter(action, step || back || exit.landing);
+      continue;
+    }
     const dogs = await action('get_entities', { type: DOG, radius: 48 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (dog) lastDogPosition = dog.pos.map(Math.floor);

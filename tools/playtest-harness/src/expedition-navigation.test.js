@@ -905,6 +905,20 @@ test('a desert scout leaves clearance at the cactus beside its turn', async () =
   assert.ok(route.every(([x, , z]) => Math.abs(x - 89) + Math.abs(z + 31) > 1));
 });
 
+test('walk out of a burning tile without cutting past the next hazard', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 50, 0];
+  const floor = Array.from({ length: 9 }, (_, i) => cell(i - 4, 49, 0, 'netherrack'));
+  for (const flame of ['fire', 'soul_fire']) {
+    for (const hazard of ['fire', 'soul_fire', 'lava', 'cactus']) {
+      const cells = [...floor, cell(0, 50, 0, flame), cell(1, 50, 1, hazard)];
+      const step = dryWaypoint(cells, start, [], [-3, 50, 0]);
+      assert.ok(step && step[0] < 0);
+      assert.equal(dryWaypoint(cells.filter(c => c.x >= 0), start, [], [3, 50, 0]), null);
+    }
+  }
+});
+
 test('a wool scout leaves clearance beside surveyed fire (ybCGpa)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [192, 62, 10];

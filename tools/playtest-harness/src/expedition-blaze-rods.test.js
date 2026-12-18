@@ -677,6 +677,45 @@ test('ddtsGb, 26z5Qm: watch for incoming fire across the whole ghast approach', 
   }
 });
 
+test('f6EL1D: step back off a shielded blast, recover and check on the original dog again', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const resumed = new Error('checking the escort');
+  const cells = [];
+  for (let x = 5; x <= 11; x++) for (let z = -2; z <= 1; z++) {
+    cells.push({ x, y: 49, z, b: 'minecraft:netherrack' });
+  }
+  cells.push({ x: 9, y: 50, z: 0, b: 'minecraft:fire' });
+  let position = { x: 9.55, y: 50, z: 0.29 };
+  let recovered = false;
+  let interruptOnDamage = true;
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:the_nether', onGround: true,
+      position, health: 19.83, food: 20, onFire: !recovered, gameTime: 310 };
+    if (name === 'set_reflexes') {
+      interruptOnDamage = args?.interruptOnDamage ?? interruptOnDamage;
+      return { interruptOnDamage };
+    }
+    if (name === 'get_entities') {
+      if (args.type === 'mushroom_yorkie:mushroom_yorkie') {
+        assert.ok(recovered && interruptOnDamage);
+        throw resumed;
+      }
+      return { entities: [] };
+    }
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      assert.equal(interruptOnDamage, false);
+      assert.ok(args.pos[0] < 9 && args.pos[1] === 50, 'retreat toward the last safe footing');
+      position = { x: args.pos[0] + 0.5, y: 50, z: args.pos[2] + 0.5 };
+      recovered = true;
+      return { arrived: true, position: Object.values(position) };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(scoutNetherFortress(action, original, { landing: [6, 50, -1] }), error => error === resumed);
+});
+
 test('Hqz7OZ: finish the fight before stopping to eat in sight of two archers', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const slots = ['bow', 'arrow', 'cooked_beef'].map((id, slot) => ({ id: 'minecraft:' + id, slot, count: 1 }));
