@@ -139,11 +139,22 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   // FCBgFZ: switching back to food between checks kept resetting the sword. Keep aiming
   // through one cooldown, stopping as soon as anything comes between us and the attacker.
   const charge = urgentStrike ? 0.75 : 0.88;
-  for (let check = 0; aimed.attackStrength < charge && check < 4; check++) {
-    aimed = await aimAtAttacker(action, target);
-    if (aimed?.crosshair?.id !== target || aimed.dead || aimed.health < 7) return true;
-  }
-  if (aimed.attackStrength >= charge) await action('attack_entity', { entityId: target });
+  // XitRvv: keep the sword out while the same attacker is in reach and taking damage.
+  let previousHealth;
+  do {
+    for (let check = 0; aimed.attackStrength < charge && check < 4; check++) {
+      aimed = await aimAtAttacker(action, target);
+      if (aimed?.crosshair?.id !== target || aimed.dead || aimed.health < 7) return true;
+    }
+    if (!(aimed.attackStrength >= charge)) break;
+    const health = aimed.threats?.find(mob => mob.id === target)?.health;
+    if (previousHealth !== undefined && !(health < previousHealth)) break;
+    const hit = await action('attack_entity', { entityId: target });
+    if (!hit?.targetAlive || !(health > 0)) break;
+    previousHealth = health;
+    await setTimeout(110);
+    aimed = await action('observe');
+  } while (aimed?.crosshair?.id === target && !aimed.dead && aimed.health >= 7);
   return true;
 }
 

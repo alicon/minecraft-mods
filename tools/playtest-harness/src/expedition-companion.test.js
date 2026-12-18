@@ -999,3 +999,37 @@ test('FCBgFZ: after switching from food to a sword, finish the swing while the a
     assert.equal(checks, secondTarget === dog.id ? 2 : 4);
   }
 });
+
+test('XitRvv: keep defending an injured dog while charged hits land and the same attacker stays in reach', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const archer = { ...spider, type: 'minecraft:skeleton', id: 210, pos: [0.7, 64, 0], distance: 0.7, health: 19 };
+  for (const stop of ['defeated', 'blocked', 'dog', 'owner hurt']) {
+    const hits = [];
+    let recharging = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [dog, archer] };
+        case 'get_inventory': return { slots: [{ slot: 3, id: 'minecraft:iron_sword' }], selectedSlot: 3 };
+        case 'stop':
+        case 'look': return {};
+        case 'observe': {
+          const hp = stop === 'blocked' ? 19 : 19 - 7 * hits.length;
+          const attackStrength = recharging ? 0.12 : 1;
+          recharging = false;
+          return { ...player, attackStrength, threats: [{ ...archer, health: hp }],
+            health: hits.length && stop === 'owner hurt' ? 5 : 19,
+            crosshair: { type: 'entity', id: hits.length && stop === 'dog' ? dog.id : archer.id } };
+        }
+        case 'attack_entity':
+          assert.equal(args.entityId, archer.id);
+          assert.ok(!recharging && hits.length < 3);
+          hits.push(args.entityId);
+          recharging = true;
+          return { targetAlive: hits.length < 3 };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, player, dog.uuid), true);
+    assert.equal(hits.length, stop === 'defeated' ? 3 : 1, stop);
+  }
+});
