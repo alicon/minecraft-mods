@@ -50,3 +50,17 @@ test('one-block mines only the regenerating origin and scores unique native pick
     assert.equal(result.score, fell ? 0 : 50);
   }
 });
+
+test('first night collects logs from an empty start and reserves a full night for shelter', async () => {
+  const { lessonTry, PRODUCTION_LESSON } = await import('./dojo-lesson.mjs');
+  const arena = {drill:'first-night', level:1, work:[[1,64,0]], target:[3,64,0], max_ticks:1350, origin:'assisted'};
+  const mined = [];
+  await lessonTry(async (name,args) => {
+    if (name==='observe') return {position:{x:0,y:64,z:0}};
+    if (name==='get_inventory') return {slots:[]};
+    if (name==='break_block') { mined.push(args.pos); return {broken:true}; }
+  }, arena, PRODUCTION_LESSON, {say:async()=>{},readState:async()=>({
+    completed:false,dead:false,ticks:mined.length?1350:0,health:20,progress:0,required:1,
+  })});
+  assert.deepEqual(mined, arena.work);
+});

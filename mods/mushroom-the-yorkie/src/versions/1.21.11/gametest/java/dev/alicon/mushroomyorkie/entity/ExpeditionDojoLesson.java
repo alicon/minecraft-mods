@@ -44,6 +44,7 @@ final class ExpeditionDojoLesson {
 	private int required = 1;
 	private final List<Block> sequence = new ArrayList<>();
 	private int nextBlock;
+	private long regenerated = -1;
 	private String variant;
 	private BlockPos bypass;
 
@@ -400,6 +401,17 @@ final class ExpeditionDojoLesson {
 	JsonObject observe() {
 		if (!sequence.isEmpty() && world.getBlockState(target).isAir()) {
 			world.setBlockAndUpdate(target, sequence.get(nextBlock++ % required).defaultBlockState());
+			regenerated = world.getGameTime();
+			for (var drop : world.getEntitiesOfClass(ItemEntity.class, new AABB(target))) {
+				drop.setPos(drop.getX(), origin.getY() + 0.1, drop.getZ());
+			}
+		}
+		// The client predicts air during the break. Resolve a shallow overlap with the
+		// replacement block for a few ticks, never a player who left its footprint.
+		if (regenerated >= 0 && world.getGameTime() - regenerated <= 4 && owner.getY() < origin.getY()
+				&& owner.getY() > origin.getY() - 0.5 && owner.blockPosition().equals(target)) {
+			owner.teleportTo(owner.getX(), origin.getY(), owner.getZ());
+			owner.setDeltaMovement(Vec3.ZERO);
 		}
 		return progress.observe();
 	}
