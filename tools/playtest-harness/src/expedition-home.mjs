@@ -27,6 +27,8 @@ const WOOD_TYPES = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'c
 export const WOOD_LOGS = WOOD_TYPES.map(wood => `${wood}_log`);
 const BLOCK_REACH = 4.1;
 const WOOL = /^minecraft:(.+)_wool$/;
+const STRING = 'minecraft:string';
+const WHITE_WOOL = 'minecraft:white_wool';
 const VANILLA_BED = /^minecraft:\w+_bed$/;
 const MUTTON = 'minecraft:mutton';
 const INK_SAC = 'minecraft:ink_sac';
@@ -1264,16 +1266,16 @@ export async function cutCobweb(action, pos) {
   return Boolean(result?.broken);
 }
 
-async function salvageNearbyPlanks(action, player, here, volume, visited, rejectedSteps, allowDetour) {
+async function salvageNearbyMaterial(action, player, here, volume, visited, rejectedSteps, allowDetour, webSword) {
   if (volume.stats?.unloadedChunks || !safeCompanionWait(player)) return false;
-  const planks = volume.cells.filter(({ b }) => b.endsWith('_planks'));
-  if (!planks.length) return false;
+  const materials = volume.cells.filter(({ b }) => webSword ? b === 'minecraft:cobweb' : b.endsWith('_planks'));
+  if (!materials.length) return false;
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
   // 8pbUtq: rails leave room for both the player and a falling plank above the solid floor.
   const clear = block => !block || /:(?:air|cave_air|void_air|(?:powered_|detector_|activator_)?rail)$/.test(block);
   const stances = [];
-  for (const { x, y, z, b } of planks) {
+  for (const { x, y, z, b } of materials) {
     if (/:(?:sand|red_sand|gravel|water|lava|powder_snow)$/.test(at(x, y + 1, z))) continue;
     const pos = [x, y, z];
     for (let floor = y - 1; floor >= y - 3; floor--) {
@@ -1289,13 +1291,15 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
       if (canReachStarterWood(player.position, pos)) adjacent.unshift(here);
       for (const stance of adjacent) {
         const [sx, sy, sz] = stance;
-        const attempt = `salvage-plank:${stance}>${pos}`;
+        const attempt = `salvage-${b}:${stance}>${pos}`;
         if (rejectedSteps.has(attempt) || !hasDrySupport(at(sx, sy - 1, sz))
             || !clear(at(sx, sy, sz)) || !clear(at(sx, sy + 1, sz))) continue;
         if (String(stance) !== String(here)) {
           stances.push(stance);
           continue;
         }
+        // NRRe5Z: a sword drops string while shears just lift the web.
+        if (webSword && !await hold(action, webSword, { allowConsumed: true })) return false;
         const result = await breakVisible(action, pos, { at: pos }, { expectedBlock: b });
         if (!result?.broken) {
           rejectedSteps.add(attempt);
@@ -1303,7 +1307,7 @@ async function salvageNearbyPlanks(action, player, here, volume, visited, reject
           return true; // Reobserve before choosing another approach.
         }
         const loose = await action('get_entities', { type: 'item', radius: 6 });
-        const drop = loose?.entities?.find(item => item.item?.id === b && item.pos
+        const drop = loose?.entities?.find(item => item.item?.id === (webSword ? STRING : b) && item.pos
           && Math.hypot(item.pos[0] - x - 0.5, item.pos[2] - z - 0.5) <= 1.5
           && item.pos[1] >= height && item.pos[1] <= y + 1);
         if (drop) await collectDroppedLog(action, drop);
@@ -1371,7 +1375,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, plannedRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
-    guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks,
+    guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks, webSword,
     requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, preferShelter, needTorchCoal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
@@ -1400,6 +1404,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // NbJZyL: get out of powder snow before choosing the next walking direction.
   if (volume.cells?.some(cell => cell.b === 'minecraft:powder_snow' && cell.x === x && cell.z === z
       && (cell.y === y || cell.y === y + 1))) return escapePowderSnow(action, player);
+  if (webSword && await salvageNearbyMaterial(action, player, center, volume, visited, rejectedSteps, true, webSword)) return true;
   // Cobwebs pin the player in place: cut any web at body height around them before stepping, like a player would.
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
     && Math.abs(cell.z - z) <= 1 && cell.y >= y && cell.y <= y + 1);
@@ -1410,7 +1415,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const besideCoal = ([x, y, z]) => coal.find(({ ore }) => ore.y === y && Math.abs(ore.x - x) + Math.abs(ore.z - z) === 1);
   const adjacentCoal = besideCoal(center);
   if (adjacentCoal && await takeTorchCoal(action, adjacentCoal)) return true;
-  if (salvagePlanks && await salvageNearbyPlanks(action, player, center, volume, visited, rejectedSteps, !destination)) return true;
+  if (salvagePlanks && await salvageNearbyMaterial(action, player, center, volume, visited, rejectedSteps, !destination)) return true;
   const defaultDropCanopy = !leaveCanopy && preferredGround === 'surface' && !avoid && !exactTargets
     ? current => descendExpeditionCanopy(action, current, { maxDrop: 3, visited, toward: destination, rejected: rejectedSteps })
     : undefined;
@@ -3268,6 +3273,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const inventory = await action('get_inventory');
     const color = woolColor(inventory);
     if (color) return color;
+    const missing = 3 - count(inventory, WHITE_WOOL);
+    if (craft && count(inventory, STRING) >= 4 * missing) {
+      await craft(WHITE_WOOL, missing);
+      if (count(await action('get_inventory'), WHITE_WOOL) >= 3) return 'white';
+    }
     const dyed = craft && await matchWoolWithDye(action, craft, inventory);
     if (dyed) return dyed;
 
@@ -3766,6 +3776,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         // OOgxqt, 6mPyC3: steer around bears and creepers before the next walk triggers another retreat.
         scoutHazardPositions: entities.filter(entity => entity.type === POLAR_BEAR
           || entity.type === 'minecraft:creeper').map(entity => entity.pos),
+        webSword: craft && !target && !lastSeen && !lastRetreat && !avoid && here.timeOfDay < FIELD_CAMP_WORK_END
+          && SWORDS.find(id => inventory.slots.some(stack => stack.id === id && durability(stack) > 2)),
         needTorchCoal: (!target || (target === sheep && sheep.distance > NEARBY_FLOCK_RANGE))
           && !lastSeen && !lastRetreat && safeToLightShelter(here)
           && here.timeOfDay < FIELD_CAMP_WORK_END && !hasShelterLightingSupplies(inventory)
