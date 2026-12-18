@@ -11849,11 +11849,10 @@ test('route sleep tries the other reachable half when the first Use leaves the p
   assert.deepEqual(clicks, [bed, foot]);
 });
 
-test('NWGb8i: clear the snow blocking both bed clicks before retrying sleep', async () => {
+async function sleepBehindSnow(bed, foot, roof, position, expected) {
   const { sleepNearby } = await import('./expedition-home.mjs');
-  const bed = [-141, 68, 547], foot = [-142, 68, 547], roof = [-141, 70, 547];
   const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
-    timeOfDay: 12568, position: { x: -140.481572, y: 70, z: 546.559937 } };
+    timeOfDay: 12568, position };
   let cleared = false, slept = false;
   const clicks = [];
   const action = async (name, args) => {
@@ -11863,11 +11862,11 @@ test('NWGb8i: clear the snow blocking both bed clicks before retrying sleep', as
         : [cell(...bed, 'red_bed'), cell(...foot, 'red_bed')] };
       case 'interact_block':
         clicks.push(args.pos);
-        if (!cleared) return { status: 'blocked', blockedAt: clicks.length === 1 ? [-141, 70, 546] : roof };
+        if (!cleared) return { status: 'blocked', blockedAt: roof };
         slept = true;
         return { screenOpened: 'InBedChatScreen' };
       case 'can_reach':
-        assert.deepEqual(args.pos, foot);
+        assert.deepEqual(args.pos, expected.at(-1));
         return cleared ? { status: 'reachable' } : { status: 'blocked', blockedAt: roof };
       case 'break_block':
         assert.deepEqual(args.pos, roof);
@@ -11877,7 +11876,19 @@ test('NWGb8i: clear the snow blocking both bed clicks before retrying sleep', as
     }
   };
   assert.equal(await sleepNearby(action, player), true);
-  assert.deepEqual(clicks, [bed, foot, foot]);
+  assert.deepEqual(clicks, expected);
+}
+
+test('NWGb8i: clear the snow blocking both bed clicks before retrying sleep', async () => {
+  const bed = [-141, 68, 547], foot = [-142, 68, 547];
+  await sleepBehindSnow(bed, foot, [-141, 70, 547],
+    { x: -140.481572, y: 70, z: 546.559937 }, [bed, foot, foot]);
+});
+
+test('p0xE54: clear the snow in front of the only bed half within reach', async () => {
+  const bed = [149, 63, 68];
+  await sleepBehindSnow(bed, [149, 63, 69], [150, 64, 67],
+    { x: 150.5002, y: 64, z: 66.6366 }, [bed, bed]);
 });
 
 test('18BaSe: use the exposed side of the camp bed from the lower ground', async () => {

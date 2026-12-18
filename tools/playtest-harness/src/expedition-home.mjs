@@ -5917,14 +5917,15 @@ async function useNativeBed(action, bed, onMissing) {
     && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1);
   if (halves.length !== 1) return false;
   const other = halves[0];
-  const position = standing.position;
-  if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) > BED_REACH) return false;
-  const pos = [other.x, y, other.z];
-  let retry = await action('interact_block', { pos });
-  // NWGb8i: when terrain blocks both halves, clear the sightline before trying again.
-  if (use?.status === 'blocked' && retry?.status === 'blocked' && await clearBlockSightline(action, pos)) {
+  const alternate = [other.x, y, other.z];
+  // NWGb8i, p0xE54: try the other half if close enough, then clear the view to a half we can use.
+  const tryOther = withinBedReach(standing, alternate);
+  const pos = tryOther ? alternate : bed;
+  let retry = tryOther ? await action('interact_block', { pos }) : use;
+  if (use?.status === 'blocked' && retry?.status === 'blocked' && withinBedReach(standing, pos)
+      && await clearBlockSightline(action, pos)) {
     retry = await action('interact_block', { pos });
-  }
+  } else if (!tryOther) return false;
   if (retry?.screenOpened === 'InBedChatScreen') return true;
   await setTimeout(350);
   return (await action('observe'))?.screen === 'InBedChatScreen';
