@@ -20,6 +20,7 @@ const COBBLESTONE = 'minecraft:cobblestone';
 const NETHER = 'minecraft:the_nether';
 const GHAST = 'minecraft:ghast';
 const FIREBALL = 'minecraft:fireball';
+const GHAST_RANGE = 64;
 const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
@@ -285,8 +286,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       await setTimeout(125);
       continue;
     }
-    // ddtsGb: a fireball already in flight can hit before the bow finishes drawing.
-    const shots = await action('get_entities', { type: FIREBALL, radius: 24 });
+    // ddtsGb, 26z5Qm: a fireball outside the near scan can arrive during one draw or guard.
+    const shots = await action('get_entities', { type: FIREBALL, radius: GHAST_RANGE });
     const fireball = shots?.entities.find(e => e.type === FIREBALL && Number.isInteger(e.id));
     if (fireball && await selectShieldUseSlot(action)
         && await action('look', { entityId: fireball.id, fastAim: true })) {
@@ -333,7 +334,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       && (ARCHER.test(t.type) || t.type === BLAZE || t.type === GHAST));
     if (canShoot && !shooter) {
       // 7BPtry: ghasts fire from beyond the nearby threat list. Check the arrow path from here.
-      const sky = await action('get_entities', { type: GHAST, radius: 64 });
+      const sky = await action('get_entities', { type: GHAST, radius: GHAST_RANGE });
       shooter = sky?.entities.find(t => t.type === GHAST && Number.isInteger(t.id)
         && !threats.some(near => near.id === t.id));
     }
