@@ -280,6 +280,35 @@ class MainQualificationTest(unittest.TestCase):
                     self.assertEqual(request.call_count, 2)
                     self.assertFalse((home / 'main-qualification').exists())
 
+    def test_queued_pushes_cannot_hide_the_last_green_build_or_reuse_a_queued_rerun(self):
+        history = [f'{i:040x}' for i in range(17, 0, -1)]
+        runs = [dict(databaseId=i, headSha=sha, status='queued') for i, sha in enumerate(history)]
+        runs[-1]['status'] = 'completed'
+        runs.append(dict(databaseId=400, headSha=history[1], status='completed'))
+        viewed = []
+
+        def request(home, action, *args):
+            if action == 'list':
+                return runs[:int(args[args.index('--limit') + 1])]
+            viewed.append(int(args[0]))
+            item = next(r for r in runs if r['databaseId'] == viewed[-1])
+            if item['status'] == 'queued':
+                return dict(item, attempt=1, jobs=[])
+            return dict(item, attempt=1,
+                        jobs=[dict(name=name, url='https://example.org/build', conclusion='success')
+                              for name in main.CHECKS])
+
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            with (patch.object(main, 'main_tip', return_value=history[0]),
+                  patch.object(release, 'git', return_value='\n'.join(history)),
+                  patch.object(main, 'workflow_request', side_effect=request),
+                  patch.object(main, 'advancing', return_value=True)):
+                selected = main.qualified_source(home, home, {'b' * 40})
+            self.assertIsNotNone(selected)
+            self.assertEqual(selected[0], history[-1])
+            self.assertEqual(viewed, [16])
+
     def test_pending_tip_qualifies_newest_green_first_parent_for_lagging_host(self):
         with TemporaryDirectory() as scratch:
             home = Path(scratch)
@@ -336,7 +365,7 @@ class MainQualificationTest(unittest.TestCase):
             self.assertEqual(submit.call_args.args[0].revision, green)
             self.assertEqual(len(listed), 1)
             self.assertEqual(listed[0], ('--branch', 'main', '--event', 'push', '--workflow', 'build.yml',
-                                         '--limit', str(main.MAIN_WINDOW), '--json', 'databaseId,headSha'))
+                                         '--limit', str(main.MAIN_WINDOW), '--json', 'databaseId,headSha,status'))
             self.assertEqual(viewed, [1, 4, 5])
             self.assertEqual([p.name for p in (queue / 'main-qualification').iterdir()], [green])
             self.assertIn(green, (queue / 'main-qualification' / green / 'ci-5-2/harness.log').read_text())
