@@ -14,7 +14,18 @@ from visual_review import (REVIEW_PROTOCOL, SHA, SLUG, WINDOW, measurement_claim
 API = f'/repos/{REPO}'
 REF = 'qa/visual-class-proofs'
 SAMPLE = 3
-COMMENT = re.compile(r'https://github\.com/alicon/minecraft-mods/issues/553#issuecomment-[0-9]+')
+COMMENT = re.compile(r'https://github\.com/alicon/minecraft-mods/issues/([1-9][0-9]*)#issuecomment-[0-9]+')
+
+
+def public_comment(url, issue):
+    match = COMMENT.fullmatch(url) if isinstance(url, str) else None
+    return bool(match and type(issue) is int and match[1] == str(issue))
+
+
+def review_thread(worker):
+    # Only workers predating rotation lack a per-publication thread.
+    path = worker / 'review-issue.json'
+    return read_packet(path).get('issue') if path.exists() else 553
 
 
 def pages(github, route):
@@ -163,13 +174,14 @@ def outcomes(home, request, rows, previous=()):
         claim = measurement_claim(request, trial)
         worker = home / 'tight-loop/workers' / claim
         url = read_packet(worker / 'receipt.json').get('result', '')
-        if not COMMENT.fullmatch(url) or opportunity(home / 'bench/runs', trial) != row:
+        issue = review_thread(worker)
+        if not public_comment(url, issue) or opportunity(home / 'bench/runs', trial) != row:
             continue
         try:
             review = validate_measurement(read_packet(worker / 'measurement.json'), trial, request['slug'])
         except ValueError:
             continue
-        reviewed[trial.name] = {'run': trial.name, 'outcome': review['outcome'], 'url': url,
+        reviewed[trial.name] = {'run': trial.name, 'outcome': review['outcome'], 'url': url, 'thread': issue,
                                 'frames': review['evidence_frames']}
     return list(reviewed.values())
 
