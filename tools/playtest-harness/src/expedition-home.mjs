@@ -7120,8 +7120,9 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
 
   // The native lookahead can include the next column beyond this stair.
   // Recheck the actual landing before moving the last fraction of a block.
-  const view = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
-  if (!view || view.stats?.unloadedChunks || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
+  const view = await action('get_blocks', { center: landing, size: [3, 9, 3], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks
+      || !quarryLandingIsClear(view.cells, landing, masonry, { walking: !masonry })) return false;
   await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 1 });
   return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet, { onLanding });
 }
