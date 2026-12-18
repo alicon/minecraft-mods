@@ -1315,6 +1315,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const previous = !destination && !exactTargets && visited.findLast(([x, , z]) => x !== start[0] || z !== start[2]);
   // zvVFAH: a timber route that starts by retracing the last walk earns no outward bonus.
   const backStep = preferredGround === 'timber' && previous && dryStepKey(start, previous);
+  const approach = preferredGround === 'grass' && previous
+    ? new Set([previous, ...walkedBetween(previous, start)].map(([x, , z]) => `${x},${z}`)) : null;
   // 0ef55E: a distant route is replanned after the first straight leg. Lead with the stronger bearing.
   let heading = CARDINAL;
   const startRange = destination ? distance(start, destination) : 0;
@@ -1571,8 +1573,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const retracing = backStep && dryStepKey(start, route[0]) === backStep;
         const outward = preferredGround === 'timber' ? (retracing ? 0 : Math.max(0, radialGain)) : radialGain;
         // 6omImc: a longer crossing of the ice doesn't expand the search for pasture.
-        const spread = reach + outward;
-        const progress = preferredGround === 'grass' && ICE.test(support) ? Math.min(0, spread) : spread;
+        let progress = reach + outward;
+        if (preferredGround === 'grass' && ICE.test(support)) progress = Math.min(0, progress);
+        // dBRLLv: steps back along the approach don't earn distance toward new pasture.
+        if (approach && progress > 0) {
+          const overlap = route.filter(([x, , z]) => approach.has(`${x},${z}`)).length;
+          progress = Math.max(0, progress - overlap);
+        }
         const exposedRock = preferredGround === 'stone' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
           const pz = tz + oz;
