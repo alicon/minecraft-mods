@@ -55,6 +55,78 @@ class PublicFramesTest(unittest.TestCase):
                 log.write(json.dumps(row) + '\n')
         return report
 
+    def mac_trial(self, lane):
+        self.ledger.write_bytes(b'')
+        source = self.trial(2)
+        run = self.bench / lane / self.revision / 'circle' / 'seed-2' / 'timestamp-standing-mac'
+        run.mkdir(parents=True)
+        report = source.rename(run / source.name)
+        self.ledger.write_text(self.ledger.read_text().replace(str(source), str(report)))
+        row = dict(host='mac', outcome='pass', returncode=0, timed_out=False, report=str(report), seed=2)
+        creative = lane == 'creative'
+        receipt = (run / 'creative-result.json' if creative else
+                   self.bench / 'results' / self.revision / f'{run.name}.json')
+        segment = 'noelle-play' if creative else 'circle'
+        self.write(receipt, dict(revision=self.revision, run_id=run.name, scenario='circle' if creative else None,
+                   finished_at='2020-03-02T01:01:01+00:00',
+                   segments={segment: {'k': 1, 'pass': 1, 'invalid': False, 'runs': [row]}}))
+        digest = hashlib.sha256(os.fsencode(report)).hexdigest()
+        return report, receipt, self.home / 'chief-of-staff/standing-reviews' / digest
+
+    def test_mac_requires_review_acknowledgment_and_exact_score_in_each_lane(self):
+        for lane in ('creative', 'runs'):
+            with self.subTest(lane=lane):
+                report, receipt, ack = self.mac_trial(lane)
+                ship.reclaim_public_frames(self.home)
+                self.assertEqual(len(self.frames(report)), 8)
+                self.write(ack, b'')
+                original = receipt.read_bytes()
+                ship.reclaim_public_frames(self.home)
+                ship.reclaim_public_frames(self.home)
+                self.assertEqual(len(self.frames(report)), 4)
+                self.assertEqual(receipt.read_bytes(), original)
+                self.assertEqual((report / 'contact-sheet.png').read_bytes(), self.png)
+                self.assertEqual((report / 'actions.jsonl').read_bytes(), b'{}\n')
+        self.assertEqual(len(self.audit.read_text().splitlines()), 2)
+
+    def test_mac_does_not_infer_a_pass_from_the_ledger_alone(self):
+        report, receipt, ack = self.mac_trial('creative')
+        self.write(ack, b'')
+        record = json.loads(receipt.read_bytes())
+        summary = record['segments']['noelle-play']
+        row = summary['runs'][0]
+        for field, changes in ((record, [dict(scenario='other'), dict(revision='c' * 40), dict(run_id='other'),
+                                         dict(finished_at='2099-01-01T00:00:00Z'), dict(segments={})]),
+                               (summary, [dict(k=2), {'pass': 0}, dict(invalid=True), dict(runs=[row, row])]),
+                               (row, [dict(host='linux'), dict(report='other'), dict(outcome='fail-bot'),
+                                      dict(seed=0), dict(timed_out=True), dict(returncode=1)])):
+            for change in changes:
+                with self.subTest(change=change), patch.dict(field, change):
+                    self.write(receipt, record)
+                    ship.reclaim_public_frames(self.home)
+                    self.assertEqual(len(self.frames(report)), 8)
+        self.write(receipt, record)
+        os.utime(receipt)
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+        self.write(receipt, record)
+        receipt.symlink_to(receipt.rename(self.home / 'other.json'))
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+
+    def test_mac_rejects_redirected_scores_and_unrelated_segments(self):
+        report, receipt, ack = self.mac_trial('runs')
+        self.write(ack, b'')
+        record = json.loads(receipt.read_bytes())
+        self.write(receipt, dict(record, segments={'other': record['segments']['circle']}))
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+        self.write(receipt, record)
+        results = self.bench / 'results'
+        results.symlink_to(results.rename(self.home / 'elsewhere'))
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+
     def frames(self, report):
         return sorted(path.name for path in (report / 'progress-screenshots').iterdir())
 
