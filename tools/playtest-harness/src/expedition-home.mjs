@@ -1558,7 +1558,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
       return swimToDryGround(action, player, true, destination, { acceptBank });
     }
   }
-  const retracing = turnsBack && pos[1] <= y;
+  // wpAxVT: climbing back onto the step we just left can still take us farther from the flock.
+  const retracing = turnsBack && (pos[1] <= y || destination && distance(pos) > distance(center));
   // HhWhXC: When scouting freely, take a dry shelter exit before retracing the hall.
   if (retracing && !destination && !exactTargets && !avoid && !stayNear && !requireStoneFace
       && player.onGround && !player.inWater && !volume.stats?.unloadedChunks) {

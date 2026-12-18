@@ -11846,6 +11846,37 @@ test('route sleep tries the other reachable half when the first Use leaves the p
   assert.deepEqual(clicks, [bed, foot]);
 });
 
+test('NWGb8i: clear the snow blocking both bed clicks before retrying sleep', async () => {
+  const { sleepNearby } = await import('./expedition-home.mjs');
+  const bed = [-141, 68, 547], foot = [-142, 68, 547], roof = [-141, 70, 547];
+  const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+    timeOfDay: 12568, position: { x: -140.481572, y: 70, z: 546.559937 } };
+  let cleared = false, slept = false;
+  const clicks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return slept ? { ...player, timeOfDay: 20 } : player;
+      case 'get_blocks': return { cells: args.size[0] === 1 ? [cell(...roof, 'snow_block')]
+        : [cell(...bed, 'red_bed'), cell(...foot, 'red_bed')] };
+      case 'interact_block':
+        clicks.push(args.pos);
+        if (!cleared) return { status: 'blocked', blockedAt: clicks.length === 1 ? [-141, 70, 546] : roof };
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      case 'can_reach':
+        assert.deepEqual(args.pos, foot);
+        return cleared ? { status: 'reachable' } : { status: 'blocked', blockedAt: roof };
+      case 'break_block':
+        assert.deepEqual(args.pos, roof);
+        cleared = true;
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await sleepNearby(action, player), true);
+  assert.deepEqual(clicks, [bed, foot, foot]);
+});
+
 test('18BaSe: use the exposed side of the camp bed from the lower ground', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [8, 82, -40];
@@ -25904,33 +25935,32 @@ test('CZCgii: clear a double fence post beside an open mineshaft passage', async
   }
 });
 
-test('NWGb8i: clear the snow blocking both bed clicks before retrying sleep', async () => {
-  const { sleepNearby } = await import('./expedition-home.mjs');
-  const bed = [-141, 68, 547], foot = [-142, 68, 547], roof = [-141, 70, 547];
-  const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
-    timeOfDay: 12568, position: { x: -140.481572, y: 70, z: 546.559937 } };
-  let cleared = false, slept = false;
-  const clicks = [];
-  const action = async (name, args) => {
-    switch (name) {
-      case 'observe': return slept ? { ...player, timeOfDay: 20 } : player;
-      case 'get_blocks': return { cells: args.size[0] === 1 ? [cell(...roof, 'snow_block')]
-        : [cell(...bed, 'red_bed'), cell(...foot, 'red_bed')] };
-      case 'interact_block':
-        clicks.push(args.pos);
-        if (!cleared) return { status: 'blocked', blockedAt: clicks.length === 1 ? [-141, 70, 546] : roof };
-        slept = true;
-        return { screenOpened: 'InBedChatScreen' };
-      case 'can_reach':
-        assert.deepEqual(args.pos, foot);
-        return cleared ? { status: 'reachable' } : { status: 'blocked', blockedAt: roof };
-      case 'break_block':
-        assert.deepEqual(args.pos, roof);
-        cleared = true;
-        return { broken: true };
-      default: assert.fail(name);
-    }
-  };
-  assert.equal(await sleepNearby(action, player), true);
-  assert.deepEqual(clicks, [bed, foot, foot]);
+test('wpAxVT: cut the next bamboo stalk before stepping back uphill away from the flock', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-123, 67, -144];
+  const ridge = [-122, 68, -144];
+  const flock = [-146.9, 69, -158.4];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, air: 300,
+    threats: [], position: { x: -122.78, y: 67, z: -143.51 } };
+  const floor = [cell(-122, 67, -144, 'podzol'), cell(-123, 66, -144, 'grass_block')];
+  const cane = [67, 68, 69].map(y => cell(-124, y, -144, 'bamboo'));
+  for (const supported of [true, false]) {
+    const cells = [...floor, ...cane];
+    if (supported) cells.push(cell(-124, 66, -144, 'podzol'));
+    const work = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+      if (name === 'break_block' || name === 'go_to') {
+        work.push([name, args.pos]);
+        return { arrived: true, broken: true };
+      }
+      assert.fail(name);
+    };
+    await stepOut(action, player, [ridge, start], flock, undefined, new Set(), undefined, undefined, 90,
+      { rejectedClimbs: new Set(), checkDropExit: true, maxDrop: 3 });
+    assert.deepEqual(work, supported ? [['break_block', [-124, 67, -144]]] : [['go_to', ridge]]);
+  }
 });
