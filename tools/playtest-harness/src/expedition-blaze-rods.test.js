@@ -747,7 +747,9 @@ test('4yHA6o and cKWacY: the scout blocks the next archer before drawing and rec
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const slots = ['iron_sword', 'bow', 'arrow', 'shield']
     .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: 1, maxDamage: 336 }));
-  for (const [health, closes] of [[12.3, true], [12.3, false], [15.3, false], [20, true]]) {
+  const runner = { id: 131, type: 'minecraft:enderman', distance: 9, health: 38, lineOfSight: true };
+  for (const [health, closes, flank] of [[12.3, true], [12.3, false], [15.3, false], [20, true],
+    [10.2, false, runner], [10.2, false, { ...runner, lineOfSight: false }]]) {
     let selectedSlot = 0;
     const used = [];
     const walked = new Error('resumed scouting');
@@ -755,7 +757,7 @@ test('4yHA6o and cKWacY: the scout blocks the next archer before drawing and rec
       if (name === 'scan_blocks') return { matches: [] };
       if (name === 'observe') return { inWorld: true, onGround: true, health, food: 17, gameTime: 693,
         position: { x: 22.8, y: 45, z: -4.3 }, threats: [{ id: 135, type: 'minecraft:skeleton',
-          distance: closes && used.length ? 2 : 5.8, health: 20, lineOfSight: true }] };
+          distance: closes && used.length ? 2 : 5.8, health: 20, lineOfSight: true }, ...(flank && used.length ? [flank] : [])] };
       if (name === 'get_entities') return { entities: [{ uuid: original, health: 10, distance: 2, pos: [23, 45, -3] }] };
       if (name === 'get_inventory') return { slots, selectedSlot };
       if (name === 'select_slot') return { mainHand: slots[selectedSlot = args.slot] };
@@ -770,7 +772,7 @@ test('4yHA6o and cKWacY: the scout blocks the next archer before drawing and rec
       assert.fail(name);
     };
     await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === walked);
-    assert.deepEqual(used, closes ? ['minecraft:shield'] : ['minecraft:shield', 'minecraft:bow']);
+    assert.deepEqual(used, closes || flank?.lineOfSight ? ['minecraft:shield'] : ['minecraft:shield', 'minecraft:bow']);
   }
 });
 
