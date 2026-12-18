@@ -6045,13 +6045,19 @@ async function prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit,
   await action('look', { pitch: 4 });
 }
 
-async function lightFieldBed(action, player, bed) {
+async function prepareCampTorches(action, player, bed, sheltered) {
   const torch = 'minecraft:torch';
   const stock = await action('get_inventory');
   if (!hasShelterLightingSupplies(stock) || count(stock, torch) === 1) return;
   // f0AnHA: make missing torches while there's time to smelt one log and pack the furnace before dusk.
   const smelt = FIELD_CAMP_WORK_END - player.timeOfDay >= FURNACE_COOK_TICKS + CAMP_FURNACE_HANDLING_TICKS
     && Boolean(usableQuarryPickaxe(stock));
+  // uhm8s8: use spare daylight even in a lit shelter to pack a first batch of travel torches.
+  if (sheltered) {
+    if (count(stock, torch)) return;
+    await lightPassage(action, { smelt, reserve: 1, placeTorch: async () => undefined });
+    return count(await action('get_inventory'), torch) > 0;
+  }
   const placeTorch = async (act, _here, cells) => {
     // B3gdHm: if the saved half has no usable torch site, try the other half.
     const anchor = cells.find(({ x, y, z, b }) => x === bed[0] && y === bed[1] && z === bed[2] && VANILLA_BED.test(b));
@@ -6274,10 +6280,10 @@ export async function adoptAtNight(action, camp, craft,
           continue;
         }
         // 3hE218: use a spare torch to light an unlit field camp while daylight is safe.
-        if (!door && daylight < FIELD_CAMP_WORK_END && safeToLightShelter(player) && !idleJobs.has('camp-light')) {
+        if (daylight < FIELD_CAMP_WORK_END && safeToLightShelter(player) && !idleJobs.has('camp-light')) {
           idleJobs.add('camp-light');
           try {
-            if (await lightFieldBed(action, player, bed)) {
+            if (await prepareCampTorches(action, player, bed, Boolean(door))) {
               // NwWBXz: recheck the travel kit after charcoal and torches can use the last sticks.
               idleJobs.delete('quarry-kit');
               continue;
