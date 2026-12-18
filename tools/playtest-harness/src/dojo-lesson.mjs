@@ -271,26 +271,29 @@ async function craftTools(action, arena, memory) {
 }
 
 async function shelter(action, arena, memory, params) {
-  await hold(action, 'minecraft:oak_planks');
   const night = arena.drill === 'first-night';
+  // A failed build still earns its native score. Do not void its opponent.
+  if (!await hold(action, 'minecraft:oak_planks', { allowConsumed: night })) return sleep(300);
+  const side = night && arena.start?.[0] > arena.target[0] ? -1 : 1;
   const sides = [[0, 0, 1], [0, 0, -1]];
-  const back = [1, 0, 0];
+  const back = [side, 0, 0];
   const walls = night && params.backWallFirst ? [back, ...sides] : [...sides, back];
   if (!memory.finishedWork) {
-    await move(action, offset(arena.target, -1, 0, 0), 28, 0.5);
+    await move(action, offset(arena.target, -side, 0, 0), 28, night ? 0.3 : 0.5);
     for (const [x, , z] of walls) {
       for (const y of night ? [0, 1] : [0, 1, 2]) await action('place_block', { pos: offset(arena.target, x, y, z) });
     }
     if (night) {
       await action('move', { jump: true, ticks: params.roofJumpTicks ?? 4 });
-      await action('place_block', { pos: offset(arena.target, 1, 2, 0) });
+      await action('place_block', { pos: offset(arena.target, side, 2, 0) });
     }
     const roof = await action('place_block', { pos: offset(arena.target, 0, 2, 0) });
     memory.finishedWork = roof?.blockAtPos === 'minecraft:oak_planks';
   }
+  if (night && !memory.finishedWork) return;
   const entry = await move(action, arena.target, 20, night ? 0.3 : 0.35);
   if (night && entry?.arrived && memory.finishedWork) {
-    for (const y of [0, 1]) await action('place_block', { pos: offset(arena.target, -1, y, 0) });
+    for (const y of [0, 1]) await action('place_block', { pos: offset(arena.target, -side, y, 0) });
   }
 }
 

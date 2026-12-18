@@ -149,3 +149,21 @@ test('first-night annealing changes the support jump and construction order with
   assert.notEqual(base.walls[0], tuned.walls[0]);
   assert.deepEqual(tuned.walls.sort(), base.walls.sort());
 });
+
+test('oYvWKK builds from the entry side on mirrored arenas and scores depleted attempts', async () => {
+  const { lessonTry } = await import('./dojo-lesson.mjs');
+  const arena = { drill: 'first-night', start: [-4,285,3], work: [], target: [-8,285,3], max_ticks: 1350 };
+  const moves = [];
+  let empty = false, polls = 0;
+  const result = await lessonTry(async (name, args) => {
+    if (name === 'observe') return { position: { x: -6, y: 285, z: 3 } };
+    if (name === 'get_inventory') return { slots: empty ? [] : [{ id: 'minecraft:oak_planks', count: 12, slot: 0 }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:oak_planks' } };
+    if (name === 'go_to') moves.push(args.pos);
+    if (name === 'place_block') { empty = true; return { success: false }; }
+    return { arrived: true };
+  }, arena, {}, { say: async () => {}, readState: async () =>
+    ({ health: 20, required: 1, progress: 0, completed: false, ticks: ++polls >= 4 ? 1350 : 0 }) });
+  assert.deepEqual(moves, [[-7,285,3]]);
+  assert.equal(result.completed, false);
+});
