@@ -1121,6 +1121,15 @@ try {
     await verifyAndStockCamp(action, { bed: fixture.bed });
     await narrate('Result', 'The original Mushroom returned to a usable camp with a tool and a meal in its chest.');
   }
+  else if (stage === 'field-sleep' && process.env.MUSHROOM_EXPEDITION_ENDERMAN_APPROACH === '1') {
+    const [x, y, z] = [start.position.x, start.position.y, start.position.z].map(Math.floor);
+    for (const pos of [[x - 1, y + 1, z], [x - 1, y + 1, z - 1], [x + 1, y + 2, z - 1], [x + 1, y + 2, z - 7]]) {
+      await action('look', { pitch: 26 });
+      assert.ok((await action('go_to', { pos, stopDistance: 0.3, maxTicks: 90 }))?.arrived);
+    }
+    const camp = { bed: [x + 2, y + 2, z - 7], table: [x + 2, y + 2, z - 5] };
+    companion = await adoptAtNight(action, camp, craft, { prepareStoneKit: false });
+  }
   else if (stage === 'field-sleep') {
     companion = (await readFile(join(dirname(statusFile), 'field-sleep-dog'), 'utf8')).trim();
     const { x, y, z } = start.position;
