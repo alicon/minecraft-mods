@@ -975,18 +975,21 @@ test('the timber scout keeps the hill between it and a pursuing pillager (wxxGwN
   assert.ok(next[0] < -39, `keep heading west instead of walking uphill into the pursuer, got ${next}`);
 });
 
-test('Le5VUc: chop the reachable part of a spruce from the canopy', { timeout: 25_000 }, async t => {
+test('Le5VUc: use the branch to reach the spruce and chop from here only if the gap is impassable', { timeout: 25_000 }, async t => {
   const positions = [76, 77, 78, 79, 80, 81, 82].map(y => [-3, y, 0]);
-  const next = await firstStarterScoutStep(t, {
-    position: { x: 0.5, y: 82, z: 0.5 }, yaw: 0, food: 20, recordCut: true,
-    timber: [{ name: 'minecraft:spruce_log', positions }],
-    cells: [
-      ...positions.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:spruce_log' })),
-      ...[[0, 81], [-1, 81], [-1, 82], [-2, 81], [-2, 82], [-2, 83], [-3, 83]]
-        .map(([x, y]) => ({ x, y, z: 0, b: 'minecraft:spruce_leaves' })),
-    ],
-  });
-  assert.deepEqual(next, { break: [-3, 81, 0] });
+  for (const gap of [true, false]) {
+    const next = await firstStarterScoutStep(t, {
+      position: { x: 0.5, y: 82, z: 0.5 }, yaw: 0, food: 20, recordCut: true,
+      timber: [{ name: 'minecraft:spruce_log', positions }],
+      cells: [
+        ...positions.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:spruce_log' })),
+        ...[[0, 81], [-1, 81], [-1, 82], [-2, 81], [-2, 82], [-2, 83], [-3, 83]]
+          .filter(([x]) => !gap || x !== -1)
+          .map(([x, y]) => ({ x, y, z: 0, b: 'minecraft:spruce_leaves' })),
+      ],
+    });
+    assert.deepEqual(next, gap ? { break: [-3, 81, 0] } : [-1, 83, 0]);
+  }
 });
 
 test('e20hIA: take a log within reach before scouting for a taller trunk', { timeout: 25_000 }, async t => {
