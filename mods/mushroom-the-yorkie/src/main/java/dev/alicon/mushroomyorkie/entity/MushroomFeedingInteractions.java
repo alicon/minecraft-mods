@@ -86,6 +86,14 @@ public final class MushroomFeedingInteractions {
 		return true;
 	}
 
+	private static void healFromHand(MushroomYorkieEntity yorkie, float amount) {
+		float before = yorkie.getHealth();
+		yorkie.heal(amount);
+		if (yorkie.getHealth() > before) {
+			yorkie.structureScentGoal.rejoinBeforeLeading();
+		}
+	}
+
 	private static void feedTreat(MushroomYorkieEntity yorkie, Player player, InteractionHand hand, ItemStack stack) {
 		yorkie.useInteractionItem(player, hand, stack);
 		yorkie.needs.feedTreat();
@@ -93,7 +101,7 @@ public final class MushroomFeedingInteractions {
 		if (yorkie.level() instanceof ServerLevel level && !yorkie.leaveItTraining.suppressesBarking()) {
 			yorkie.mutePeacefulMobBarking(level);
 		}
-		yorkie.heal(3.0F);
+		healFromHand(yorkie, 3.0F);
 		MushroomYorkieSounds.playTreatPickup(yorkie);
 		MushroomYorkieSounds.playTreatTrick(yorkie);
 	}
@@ -103,7 +111,7 @@ public final class MushroomFeedingInteractions {
 		boolean calmingFood = MushroomFoodPolicy.calmsPeacefulMobBarking(stack);
 		yorkie.useInteractionItem(player, hand, stack);
 		yorkie.needs.eatPlayerFood(nutrition);
-		yorkie.heal(Math.max(1.0F, Math.min(4.0F, nutrition * 0.5F)));
+		healFromHand(yorkie, Math.max(1.0F, Math.min(4.0F, nutrition * 0.5F)));
 		MushroomYorkieSounds.playFoodSound(yorkie);
 		if (yorkie.level() instanceof ServerLevel level) {
 			if (calmingFood) {

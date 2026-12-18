@@ -32,6 +32,12 @@ public final class DomesticCareGameTests {
 		PlayerFoodScenarios.feed(helper, false);
 	}
 
+	/** A healing meal brings Mushroom back to his owner before the next adventure. */
+	@GameTest(template = "fabric-gametest-api-v1:empty")
+	public void regroupsAfterHealingMeal(GameTestHelper helper) {
+		PlayerFoodScenarios.regroupsAfterHealingMeal(helper);
+	}
+
 	/** A bite from the owner must keep the lead attached. */
 	@GameTest(template = "fabric-gametest-api-v1:empty")
 	public void feedsNormalFoodWhileLeashed(GameTestHelper helper) {
