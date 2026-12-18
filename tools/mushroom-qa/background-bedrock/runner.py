@@ -297,8 +297,9 @@ def tick_rejoin(home, revision, rotation_path, rotation, now, publish, *, compan
                           if portal else "Both visits and the avatar walk passed. The portal rejoin lacked verified evidence.")
                 if portal:
                     paired = rejoin.run(home, revision, directory, companion_bundle=companion_bundle, paired=True)
-                    reason = ("Owner and guest both walked before and after restart with the original dog. "
-                              "Mushroom also returned safely after a portal trip and after his owner disconnected while carrying him." if paired
+                    reason = ("Owner and guest walked, disconnected, rejoined after restart and walked again. "
+                              "Mushroom returned from the portal. After the carry disconnect, the guest tried to lift "
+                              "the same dog again. Only the owner could lift him, set him down and resume follow." if paired
                               else "Portal passed. The guest walk or carry check lacked verified restart evidence.")
         else:
             reason = "The rejoin smoke lacked complete client and server evidence."

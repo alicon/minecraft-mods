@@ -128,7 +128,8 @@ def verified_carry(visits):
     if (not all(isinstance(first[k], str) and first[k] for k in ids)
             or len({first[k] for k in ids}) != 3 or not 0 < first["health"] <= 20
             or any(first[k] != second[k] for k in (*ids, "health"))
-            or first["guestTried"] is not True or not math.isfinite(first["walked"]) or first["walked"] < 2
+            or any(row.get("guestTried") is not True for row in (first, second))
+            or not math.isfinite(first["walked"]) or first["walked"] < 2
             or not all(type(row["ticks"]) is int for row in (first, second))
             or first["ticks"] < 20 or second["ticks"] <= 0 or second["followed"] is not True):
         return False

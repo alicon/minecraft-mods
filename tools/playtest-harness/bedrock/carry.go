@@ -15,7 +15,8 @@ import (
 // Leave time between inputs so the observer can check guest refusal and the owner's release.
 func carryControls(visit int, guest bool, tick uint64) (sneak, use, walk bool) {
 	if guest {
-		return visit == 1 && tick >= 35 && tick < 49, visit == 1 && tick == 42, false
+		// On rejoin the owner has carried Mushroom a few blocks down the meadow.
+		return tick >= 35 && tick < 49, tick == 42, visit == 2 && tick >= 12 && tick < 22
 	}
 	if visit == 1 {
 		// Sit, wait for the guest, lift, stand and walk. Disconnect while carrying.
