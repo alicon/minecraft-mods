@@ -25548,3 +25548,21 @@ test('wAeqYM: look down the whole slope before giving up on a lower tree', async
   assert.deepEqual(await walk(bank), [[15, 80, -48]]);
   assert.deepEqual(await walk(bank.slice(0, 7)), []);
 });
+
+test('0iXPTo: leave a scouting loop across fresh grass when the shorter exit retraces the ridge', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const start = [-145, 86, -145];
+  const searched = [-148, -147, -146].map(x => [x, 86, -145]);
+  const west = Array.from({ length: 7 }, (_, i) => cell(-145 - i, i < 4 ? 85 : 84, -145));
+  const north = Array.from({ length: 7 }, (_, i) => cell(-145, i < 6 ? 85 : 84, -146 - i));
+  const exit = cells => {
+    let route;
+    scoutingStairExit(cells, start, new Set(), undefined, {
+      onlyIfTrapped: true, searched, onWalkExit: path => { route = path; },
+    });
+    return route?.at(-1);
+  };
+  assert.deepEqual(exit(west), [-151, 85, -145]);
+  const parallel = west.slice(1).map(block => ({ ...block, z: -146 }));
+  assert.deepEqual(exit([...west, ...parallel, ...north]), [-145, 85, -152]);
+});

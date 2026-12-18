@@ -1024,11 +1024,14 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
   const destinations = onCanopyExit ? targets.filter(reachesGround) : targets;
   if (!destinations.length) return;
   const queue = [{ cells, pos: start, steps: [] }];
-  const routeOut = (terrain, from, plannedRoute, onReach) => dryWaypoint(terrain, from, [], undefined,
+  // 0iXPTo: when walking out of a loop, a block beside the old trail still counts as searched.
+  const trail = onWalkExit ? searched.flatMap(([x, y, z]) =>
+    [[x, y, z], ...CARDINAL.map(([dx, dz]) => [x + dx, y, z + dz])]) : [];
+  const routeOut = (terrain, from, plannedRoute, onReach) => dryWaypoint(terrain, from, trail, undefined,
     onCanopyExit ? undefined : 'surface', new Set(), undefined,
     // The new stair can itself be six blocks out. Prove a route beyond the landing.
     destinations.filter(([x, y, z]) => x !== from[0] || y !== from[1] || z !== from[2]),
-    { longDryRoute: true, survey, plannedRoute, onReach });
+    { longDryRoute: true, survey, plannedRoute, onReach, preferFreshRoute: true });
   // vbGFAL: if the only way up starts across the hollow, walk to the foot of those stairs.
   const approach = route => {
     // Reserve most of the search for proving the climb, even on a broad floor.
@@ -1221,8 +1224,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       stayNear, longDryRoute = false, preferInland = false, checkBranches = false,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
       stayOutsideHazards = false, smoothFrom, recenter = false,
-      searchSteps = 12, minimumRange = 0, plannedRoute, onReach, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
-      minimumHazardClearance = 0, checkDropExit = false, requireStoneFace = false } = {}) {
+      searchSteps = 12, minimumRange = 0, plannedRoute, onReach, acceptEndpoint, knownAir, strongholdFrontier,
+      preferFreshRoute = false, escapeHazards = false, minimumHazardClearance = 0, checkDropExit = false, requireStoneFace = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   // ybCGpa, Z9Fg4t: Leave a clear column beside fire and lava in case they spread.
@@ -1429,7 +1432,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     && (hasOverheadCover(...start) || preferPasture && visits.get(`${start[0]},${start[2]}`) > 2);
   // sYld6J: Honor a scout's turn even when the run has no campaign exploration settings.
   const openExplore = Boolean((explorationState || explorationSector > 0) && !destination && !targets);
-  const diversifyTargets = Boolean(targets && (strongholdFrontier && visited.length
+  const diversifyTargets = Boolean(targets && ((strongholdFrontier || preferFreshRoute) && visited.length
     || explorationState && (explorationState.failedZones?.length || explorationState.attempt > 0)));
   const bestRouteCosts = new Map();
   const sectorTurn = openExplore ? (explorationSector === undefined
