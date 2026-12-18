@@ -734,6 +734,13 @@ export function quarryStep(cells, [x, y, z], bed, walked,
     wantedBlocks, bedRing = 2 } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
+  // JQGrfb: sand beside a cut stays put when its own column rests on solid ground.
+  const sand = id => id === 'minecraft:sand' || id === 'minecraft:red_sand';
+  const supportedSand = ([sx, sy, sz]) => {
+    if (masonry || level || !wantedBlocks || !sand(at([sx, sy, sz]))) return false;
+    while (sand(at([sx, sy, sz]))) sy--;
+    return quarryBlock(at([sx, sy, sz]));
+  };
   const candidates = [];
   const drops = level ? [0] : masonry ? [1, 2, 3] : [1];
   for (const [dx, dz] of CARDINAL) {
@@ -754,10 +761,11 @@ export function quarryStep(cells, [x, y, z], bed, walked,
         at(pos) && (!gap(at(pos)) || !masonry && pos[1] !== y + 1));
       if (clear.some(pos => protectedGround?.has(String(pos)))) continue;
       // Y33Oac: dig through dirt paths like dirt, but keep the full-block footing check below the cut.
-      if (!clear.every(pos => gap(at(pos)) || at(pos) === 'minecraft:dirt_path' || quarryBlock(at(pos), masonry))) continue;
+      if (!clear.every(pos => gap(at(pos)) || at(pos) === 'minecraft:dirt_path' || quarryBlock(at(pos), masonry)
+          || supportedSand(pos))) continue;
       const exposed = [[tx, y + 2, tz], ...CARDINAL.flatMap(([sx, sz]) =>
         height.map(by => [tx + sx, by, tz + sz]))];
-      if (exposed.some(pos => isQuarryHazard(at(pos)))) continue;
+      if (exposed.some(pos => isQuarryHazard(at(pos)) && (pos[1] === y + 2 || !supportedSand(pos)))) continue;
       if (explorationState && !masonry && !level && failedZonePenalty(landing, 14, 1) > 0) continue;
       candidates.push({ landing, clear });
       break;

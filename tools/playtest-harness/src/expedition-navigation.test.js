@@ -3212,6 +3212,23 @@ test('a quarry can cut through a terracotta cap and stand on the next layer (B7X
   assert.equal(quarryStep([...bank, cell(122, 106, 204, 'water')], from, undefined, []), null);
 });
 
+test('JQGrfb: cut a sand cap over solid sandstone without undermining a dune', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const start = [-81, 68, 261];
+  const cap = [cell(-81, 67, 261, 'sand'), cell(-81, 66, 261, 'sandstone'),
+    cell(-80, 67, 261, 'sand'), cell(-80, 66, 261, 'sandstone'),
+    cell(-79, 67, 261, 'sand'), cell(-79, 66, 261, 'sandstone')];
+  const plan = cells => quarryStep(cells, start, undefined, [], { wantedBlocks: new Set(['minecraft:stone']) });
+  assert.deepEqual(plan(cap), { landing: [-80, 67, 261], clear: [[-80, 67, 261]] });
+  assert.equal(plan(cap.filter(c => c.x !== -80 || c.y !== 66)), null);
+  assert.equal(plan([...cap, cell(-80, 70, 261, 'sand')]), null);
+  const second = [cell(-79, 65, 261, 'stone'), ...cap.filter(c => c.x === -79)];
+  assert.deepEqual(quarryStep(second, [-80, 67, 261], undefined, [start], { wantedBlocks: new Set(['minecraft:stone']) }),
+    { landing: [-79, 66, 261], clear: [[-79, 67, 261], [-79, 66, 261]] });
+  assert.equal(plan([...cap, cell(-80, 67, 260, 'water')]), null);
+  assert.equal(plan([...cap, cell(-80, 67, 260, 'sand')]), null);
+});
+
 test('a stone kit quarry takes the stair that cuts recipe stone', async () => {
   const { quarryStep } = await import('./expedition-navigation.mjs');
   const start = [457, 59, 666];
