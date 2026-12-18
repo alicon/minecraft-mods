@@ -277,3 +277,18 @@ test('the assisted ridge compares routes from the original approach with a bound
   await recover({...move,maxTicks:920},{arrived:false,reason:'ridge approach'});
   assert.deepEqual(calls,[['/path_to',920]]);
 });
+
+test('only a surveyed, supported ore seam beats a long detour', async () => {
+  const { ridgeWaypoint } = await import('./baritone-walk.mjs');
+  const start = [0,60,0], goal = [24,60,0];
+  const cells = [];
+  for (let x=4;x<20;x++) for (let z=-16;z<=16;z++) for(let y=59;y<=64;y++) {
+    cells.push({x,y,z,b:x===5 && !z && y===60 ? 'minecraft:coal_ore' : 'minecraft:stone'});
+  }
+  const choose = rows => ridgeWaypoint(start,goal,{cells:rows});
+  assert.deepEqual(choose(cells),[12,60,0]);
+  assert.equal(choose(cells.filter(c=>Math.abs(c.z)<=2)),null);
+  assert.equal(choose(cells.filter(c=>c.x!==8||c.y!==59||c.z!==0)),null);
+  assert.equal(choose([...cells,{x:9,y:61,z:1,b:'minecraft:lava'}]),null);
+  assert.equal(choose(cells.filter(c=>c.y<62)),null);
+});

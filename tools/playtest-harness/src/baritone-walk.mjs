@@ -218,3 +218,40 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
     record('path-terminal', { mode: 'follow_entity', dog: uuid, status, reason, progressBlocks, closestGap, widestGap });
   }
 }
+
+/** A dry ore seam can justify a short intermediate goal. Leave cheap climbs and detours to Baritone. */
+export function ridgeWaypoint(start, goal, area) {
+  const [x,y,z] = start;
+  const dx = Math.sign(goal[0]-x), dz = Math.sign(goal[2]-z);
+  const length = Math.abs(goal[0]-x)+Math.abs(goal[2]-z);
+  if (goal[1] !== y || Math.abs(dx)+Math.abs(dz) !== 1 || length > 30 || length < 8
+      || !area?.cells || area.stats?.unloadedChunks) return null;
+  const blocks = new Map();
+  for (const cell of area.cells) {
+    const along = (cell.x-x)*dx+(cell.z-z)*dz;
+    const side = (cell.z-z)*dx-(cell.x-x)*dz;
+    if (Math.abs(side) <= 2 && along >= 0 && along <= length
+        && /:(?:water|lava|gravel|sand|fire|magma_block)$/.test(cell.b)) return null;
+    blocks.set([along,cell.y-y,side].join(), cell.b);
+  }
+  const at = (i,h,s=0) => blocks.get([i,h,s].join());
+  const solid = b => /^minecraft:(?:stone|cobblestone|andesite|granite|diorite|obsidian|coal_ore|iron_ore)$/.test(b);
+  const seam = [];
+  let ore = false;
+  for (let i=1;i<length;i++) {
+    if (!at(i,0) || at(i,0)==='minecraft:air') continue;
+    if (![ -1,0,1,2,3,4 ].every(h=>solid(at(i,h)))) return null;
+    for (const h of [0,1]) {
+      if (at(i,h)==='minecraft:obsidian') return null;
+      ore ||= at(i,h).endsWith('_ore');
+    }
+    seam.push(i);
+  }
+  if (!ore || seam.length < 3 || seam.length > 16 || seam.at(-1)-seam[0]+1 !== seam.length) return null;
+  // Require at least as much solid wall on both sides as the entire cut is long.
+  for (let side=-seam.length;side<=seam.length;side++) {
+    if (![0,1,2,3,4].every(h=>solid(at(seam[0],h,side)))) return null;
+  }
+  const mid = seam[Math.floor(seam.length/2)];
+  return [x+mid*dx,y,z+mid*dz];
+}

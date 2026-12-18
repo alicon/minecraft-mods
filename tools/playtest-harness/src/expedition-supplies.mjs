@@ -10,7 +10,7 @@ import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
 import { openWorkbench, recoverBlockedCraft } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
-import { baritoneClient, blockedWalkRecovery, followMovingEntity } from './baritone-walk.mjs';
+import { baritoneClient, blockedWalkRecovery, followMovingEntity, ridgeWaypoint } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse, starterHousePlanks } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -1193,7 +1193,21 @@ try {
     companion = fixture.dog;
     assert.ok(walkBridge && /^[a-f0-9-]{36}$/i.test(companion));
     await hold(playerAction, 'minecraft:diamond_pickaxe');
-    const result = await recoverBlockedWalk({ pos: fixture.goal, stopDistance: 0.35, maxTicks: 920 },
+    const from = ['x','y','z'].map(axis => Math.floor(start.position[axis]));
+    const center = from.map((v,i) => Math.floor((v+fixture.goal[i])/2));
+    center[1]++;
+    const area = await playerAction('get_blocks', {center, size:[33,7,33], format:'json'});
+    const waypoint = ridgeWaypoint(from, fixture.goal, area);
+    recordPath('ridge-choice', { from, waypoint, goal:fixture.goal, loaded:area?.stats });
+    const started = performance.now();
+    if (waypoint) {
+      const cut = await recoverBlockedWalk({ pos: waypoint, stopDistance: 0.35, maxTicks: 460 },
+        { arrived: false, reason: 'surveyed ore seam' });
+      assert.ok(cut?.arrived, 'Could not reach the supported ore seam: ' + cut?.reason);
+      await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 8 });
+    }
+    const maxTicks = 920 - Math.ceil((performance.now()-started)/50);
+    const result = await recoverBlockedWalk({ pos: fixture.goal, stopDistance: 0.35, maxTicks },
       { arrived: false, reason: 'ridge approach' });
     assert.ok(result?.arrived, 'Could not finish the native ridge route: ' + result?.reason);
     await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 6 });
