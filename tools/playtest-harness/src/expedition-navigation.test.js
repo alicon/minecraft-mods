@@ -27188,3 +27188,17 @@ test('1ZTCSA: walk onto grass before cutting down to another layer of canopy', a
     { preferPasture: true, leaveCanopy: () => assert.fail('cut the floor beside a grass step') });
   assert.deepEqual(moves[0], [120, 84, 40]);
 });
+
+test('iB3Rv7: clear overhead stone before the next step even on a sand route', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const terrain = [];
+  for (let x = -926; x <= -922; x++) {
+    for (let z = 824; z <= 826; z++) {
+      for (let y = 59; y <= (x >= -923 ? 65 : 62); y++) terrain.push(cell(x, y, z, 'stone'));
+    }
+  }
+  const plan = planEmergencyDugout(terrain, [-925, 63, 825], undefined, { allowSand: true });
+  assert.deepEqual(plan.exit[2].clear, [
+    [-923, 64, 825], [-922, 63, 825], [-922, 64, 825], [-922, 65, 825],
+  ]);
+});

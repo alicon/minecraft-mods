@@ -638,6 +638,13 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
     if (!sand(id)) return isQuarryHazard(id);
     return oy ? !cleared.some(cut => String(cut) === String(pos)) : !supported(pos);
   });
+  // iB3Rv7: clear our ceiling first. Only dig top down in a column with falling sand.
+  const orderCuts = (clear, [lx, , lz]) => {
+    const forward = ([bx, , bz]) => bx === lx && bz === lz;
+    if (clear.some(pos => forward(pos) && sand(block(pos)))) {
+      clear.sort((a, b) => Number(forward(a)) - Number(forward(b)) || b[1] - a[1]);
+    }
+  };
   let coveredExit;
   for (const [dx, dz] of CARDINAL) {
     const exit = [];
@@ -652,8 +659,7 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
       if (!supported(footprint[0])
           || footprint.slice(1).some(pos => !opened.has(String(pos)) && !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));
-      // Remove upper sand before its support. Never leave a falling block above an opened step.
-      if (allowSand) clear.sort((a, b) => b[1] - a[1]);
+      orderCuts(clear, landing);
       if (clear.some((pos, index) => exposesHazard(pos, clear.slice(0, index)))) break;
       exit.push({ landing, clear });
       previous = landing;
@@ -669,7 +675,7 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
         const [rx, ry, rz] = landing;
         if (!gap(block([rx, ry + 2, rz]))) return [];
         const clear = [landing, [rx, ry + 1, rz]].filter(pos => !gap(block(pos)));
-        if (allowSand) clear.reverse();
+        orderCuts(clear, landing);
         if (clear.some((pos, index) => !canClear(block(pos)) || exposesHazard(pos, clear.slice(0, index)))) return [];
         return [{ landing, clear }];
       }).sort((a, b) => a.clear.length - b.clear.length)[0];
