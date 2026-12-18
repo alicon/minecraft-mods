@@ -55,7 +55,7 @@ final class ExpeditionDojoLesson {
 		this.owner = owner;
 		this.drill = drill;
 		this.level = level;
-		this.origin = new BlockPos(center.getX() + random.nextInt(-9, 10), 283 + random.nextInt(7),
+		this.origin = new BlockPos(center.getX() + random.nextInt(-9, 10), (drill.equals("clutch") ? 246 : 283) + random.nextInt(7),
 				center.getZ() + random.nextInt(-9, 10));
 		this.side = random.nextBoolean() ? 1 : -1;
 		this.start = at(0, 0, 0);
@@ -290,7 +290,11 @@ final class ExpeditionDojoLesson {
 	}
 
 	private void buildDrop() {
-		int drop = 8 + 3 * level;
+		int drop = 10 + 10 * level;
+		// Keep the entire drop inside build height and clear any high mountain in the flight path.
+		for (int x = -2; x <= 9; x++) for (int z = -2; z <= 2; z++) {
+			for (int y = 0; y <= drop + 2; y++) put(x, y, z, Blocks.AIR);
+		}
 		start = at(0, drop, 0);
 		floor(-2, 1, -1, 1, drop - 1, Blocks.STONE);
 		target = at(4, 0, 0);
@@ -366,6 +370,7 @@ final class ExpeditionDojoLesson {
 			default -> 650;
 		});
 		row.add("start", coords(start));
+		if (drill.equals("clutch")) row.addProperty("drop", start.getY() - origin.getY());
 		if (variant != null) row.addProperty("variant", variant);
 		if (bypass != null) row.add("bypass", coords(bypass));
 		if (!drill.equals("nearest-tree")) {

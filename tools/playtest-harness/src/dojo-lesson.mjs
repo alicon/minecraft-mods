@@ -380,7 +380,7 @@ export async function lessonTry(action, arena, params, { readState, say }) {
   let state = await readState();
   let displayed = '';
   try {
-    while (!state.completed && !state.dead && state.ticks < arena.max_ticks) {
+    while (!state.completed && !state.dead && !(arena.drill === 'clutch' && state.landed) && state.ticks < arena.max_ticks) {
       const display = `${arena.drill.replaceAll('-', ' ')} · level ${arena.level} · ${state.progress}/${state.required} · ${Math.floor(state.ticks / 20)}s`;
       if (display !== displayed) {
         await say(display);
@@ -402,6 +402,10 @@ export async function lessonTry(action, arena, params, { readState, say }) {
       if (!player?.position) throw new Error('The lesson lost the live player pose');
       await act(action, arena, state, player, params, memory);
       state = await readState();
+    }
+    if (arena.drill === 'clutch') {
+      const score = state.landed && !state.dead ? 50 + 2.5 * Math.min(20, state.health) : 0;
+      return { ...state, origin: arena.origin, drop: arena.drop, score };
     }
     const score = arena.drill === 'reach-log'
       ? (state.completed ? Math.round((100 - 40 * Math.min(1, state.ticks / arena.max_ticks)) * 10) / 10 : 0)

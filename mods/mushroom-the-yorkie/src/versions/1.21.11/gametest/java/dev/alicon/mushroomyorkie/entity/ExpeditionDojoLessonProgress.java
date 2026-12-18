@@ -114,6 +114,10 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("required", required);
 		row.addProperty("ticks", ticks);
 		row.addProperty("completed", completed);
+		if (drill.equals("clutch")) {
+			row.addProperty("landed", owner.isAlive() && owner.getY() < origin.getY() + 2
+					&& owner.getY() >= origin.getY() && (owner.onGround() || owner.isInWater()));
+		}
 		row.addProperty("health", owner.isAlive() ? hp : 0);
 		row.addProperty("dead", !owner.isAlive());
 		row.addProperty("lava_encounter", lavaEncounter);
