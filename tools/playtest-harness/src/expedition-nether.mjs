@@ -1,6 +1,7 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
+import { blocksFireball } from './expedition-blaze-rods.mjs';
 import { portalScoutGoals } from './expedition-coach.mjs';
 import { createScoutingBearing, dryStepKey, dryWaypoint, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, canRecoverDaylightFood, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
@@ -55,7 +56,7 @@ function distance(pos, player) {
   return Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
 }
 
-export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearable = false } = {}) {
+export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearable = false, ghasts = [], nether = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(pos.join(','));
   const air = pos => at(pos) === undefined || AIR.test(at(pos));
@@ -110,20 +111,34 @@ export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearab
       }
     }
   }
+  // 2SSOV2: wait out the cooldown behind the frame when the nearest bank is in the open.
+  const cover = new Set(obsidian.map(({ x, y, z }) => String([x, y, z])));
+  // A Nether lava source above a flat bank can spread seven steps during the wait.
+  const lava = nether ? cells.filter(c => c.b === 'minecraft:lava') : [];
+  const inFlow = ([x, y, z]) => lava.some(c => c.y >= y && Math.abs(c.x - x) + Math.abs(c.z - z) <= 7);
+  const exposed = ([x, y, z]) => ghasts.some(pos => !blocksFireball(cover, pos, [x + 0.5, y, z + 0.5]));
   return found.sort((a, b) => Number(b.lit) - Number(a.lit)
     || (a.clear?.length ?? 0) - (b.clear?.length ?? 0)
     || a.missing.length - b.missing.length
+    || Number(inFlow(a.landing)) - Number(inFlow(b.landing))
+    || Number(exposed(a.landing)) - Number(exposed(b.landing))
     || distance(a.landing, player) - distance(b.landing, player))[0];
 }
 
 async function waitForPortalLanding(action, dimension, failure) {
   let landing;
+  let partialViews = 0;
   // The client can see the player and Mushroom in the new dimension before it receives the portal blocks.
   await waitFor(action, async player => {
     if (player.dimension !== dimension || player.dead) return false;
     const area = await action('get_blocks', { center: feet(player), size: [19, 13, 19], format: 'json' });
     if (!area?.cells?.some(cell => cell.b === PORTAL)) return false;
-    landing = findPortalFrame(area.cells, player.position);
+    // zmi6U0: the frame arrived before the opposite bank and its lavafall.
+    const nether = dimension === NETHER;
+    if (nether && area.stats?.emptySectionsSkipped && partialViews++ < 6) return false;
+    const sky = nether && await action('get_entities', { type: 'minecraft:ghast', radius: 64 });
+    const ghasts = sky?.entities?.filter(entity => entity.type === 'minecraft:ghast' && entity.pos).map(entity => entity.pos);
+    landing = findPortalFrame(area.cells, player.position, 0, { ghasts, nether });
     return landing?.lit;
   }, failure);
   return landing;
@@ -1117,6 +1132,22 @@ async function lightPortalFrame(action, hold, { frame, lighter }) {
   return frame.opening;
 }
 
+// yUu4vB: if the original corridor floods, step sideways on the bank and
+// verify the adjacent opening is still dry before committing to the crossing.
+async function besideFloodedEntrance(action, exit, bank) {
+  const alternate = findPortalFrame(bank.cells, (await action('observe')).position);
+  if (!alternate?.lit || alternate.axis !== exit.axis) return;
+  const adjacent = [-1, 1].some(offset => ['landing', 'opening'].every(key =>
+    String(atOffset(exit[key], exit.axis, offset, 0)) === String(alternate[key])));
+  if (!adjacent) return;
+  await walkToPortalLanding(action, alternate.landing);
+  const check = await action('get_blocks', { center: alternate.opening, size: [9, 7, 9], format: 'json' });
+  if (!check?.cells || check.stats?.unloadedChunks) return;
+  const confirmed = findPortalFrame(check.cells, (await action('observe')).position);
+  if (confirmed?.lit && String(confirmed.opening) === String(alternate.opening)
+      && String(confirmed.landing) === String(alternate.landing)) return confirmed.opening;
+}
+
 export async function netherRoundTrip(action, uuid, hold, prepare, startDimension = OVERWORLD, workInNether) {
   let entrance;
   if (startDimension === OVERWORLD) {
@@ -1150,7 +1181,8 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
     const lava = bank.cells.find(c => c.b === 'minecraft:lava' && c.y >= Math.min(ly, y) - 1 && c.y <= y + 1
       && c.x >= Math.min(x, lx) - 1 && c.x <= Math.max(x, lx) + 1
       && c.z >= Math.min(z, lz) - 1 && c.z <= Math.max(z, lz) + 1);
-    if (lava) {
+    const opening = lava ? await besideFloodedEntrance(action, exit, bank) : exit.opening;
+    if (!opening) {
       // DyCLQE (#891): retreat along observed dry footing before the bank floods too.
       const here = feet(await action('observe'));
       const survey = await action('get_blocks', { center: here, size: [13, 9, 13], format: 'json' });
@@ -1164,7 +1196,7 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
       }
       throw new Error(`Lava in the portal return corridor at ${lava.x},${lava.y},${lava.z}`);
     }
-    await walk(action, exit.opening);
+    await walk(action, opening);
     await withCompanion(action, OVERWORLD, uuid);
     if (workInNether) {
       // Leave the portal before the caller crafts with the supplies.

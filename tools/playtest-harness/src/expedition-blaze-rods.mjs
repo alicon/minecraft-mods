@@ -81,7 +81,7 @@ async function returnToShelter(action, landing, tolerance = 1, escortUuid) {
   throw new Error('Could not return to Mushroom at the Nether shelter');
 }
 
-function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
+export function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
   const from = [sx, sy + 0.9, sz];
   const width = 0.25 / (Math.hypot(px - sx, pz - sz) || 1);
   // Check both sides of the body so a shot past the edge of a corner
