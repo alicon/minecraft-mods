@@ -3306,6 +3306,16 @@ for (const [type, start, landing, base = type, top = type] of [
   cells.push(cell(x, y + 2, z, 'water'));
   assert.equal(await cutScoutingFoothold(action, state(), { ...options, rejectedClimbs: new Set() }), false);
   assert.equal(cut.length, 2);
+
+  // XRsA72: gravel off to one side and soil above the step cannot open a way up this wall.
+  cells.pop();
+  cells.push(cell(x, y - 2, z + 1, base), cell(x, y - 1, z + 1, 'gravel'), cell(x, y + 2, z + 1, 'dirt'));
+  const scouting = { anchor: landing, allowCeiling: true, handCutBareRock: true };
+  assert.equal(await cutScoutingFoothold(action, state(), { ...scouting, rejectedClimbs: new Set() }), true);
+  at = start;
+  cells.push(cell(start[0], y, start[2] - 1, 'dirt'));
+  assert.equal(await cutScoutingFoothold(action, state(), { ...scouting, rejectedClimbs: new Set() }), false);
+  assert.equal(cut.length, 4);
 });
 
 test('a planned portal stair clears the lower face that hides the higher cut', async () => {
