@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { ARCHER, breakVisible, canPauseForHealingMeal, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
-  routeFeet, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
+  overlapsFootprint, routeFeet, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
@@ -26,7 +26,6 @@ const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
 const FIREBALL_COVER = /^minecraft:(?:netherrack|nether_(?:bricks|quartz_ore|gold_ore)|red_nether_bricks|cobblestone|obsidian|bedrock|blackstone|basalt|smooth_basalt|(?:polished_|gilded_)blackstone|(?:cracked_)?polished_blackstone_bricks)$/;
 const SIDES = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-const NEARBY_COVER = [...SIDES, [-1, -1], [-1, 1], [1, -1], [1, 1]];
 const CARE_HEALTH = 11.5;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((axis, index) => axis - b[index]));
@@ -100,15 +99,18 @@ function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
 
 async function buildFireballCover(action, cells, shooters, player,
   cover = new Set(), blocked = new Set(), placed = new Set()) {
-  const [x, y, z] = routeFeet(player, { cells });
-  const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const [, y] = routeFeet(player, { cells });
+  const blocks = new Set(cells.map(({ x, y, z }) => String([x, y, z])));
   const pose = [player.position.x, player.position.y, player.position.z];
-  // Use the shooter's angle, including diagonals, to cover the current footing.
-  for (const [dx, dz] of NEARBY_COVER) {
-    const base = [x + dx, y, z + dz];
-    const top = [x + dx, y + 1, z + dz];
-    if (blocked.has(String(base)) || blocks.has(String(base)) || blocks.has(String(top))
-        || !hasDrySupport(blocks.get(String([x + dx, y - 1, z + dz])))) continue;
+  // mVUCUE: the nearest column can leave a flank exposed. Check every reachable floor face, closest first.
+  const faces = cells.filter(c => c.y === y - 1 && hasDrySupport(c.b))
+    .map(({ x, z }) => ({ x, z, reach: Math.hypot(x + 0.5 - pose[0], y - pose[1] - 1.62, z + 0.5 - pose[2]) }))
+    .filter(c => c.reach <= 4.5 && !overlapsFootprint(player.position, c.x, c.z))
+    .sort((a, b) => a.reach - b.reach);
+  for (const { x, z } of faces) {
+    const base = [x, y, z];
+    const top = [x, y + 1, z];
+    if (blocked.has(String(base)) || blocks.has(String(base)) || blocks.has(String(top))) continue;
     const projectedCover = new Set([...cover, String(base), String(top)]);
     if (!shooters.every(shooter => blocksFireball(projectedCover, shooter, pose))) continue;
     const stock = await action('get_inventory');
