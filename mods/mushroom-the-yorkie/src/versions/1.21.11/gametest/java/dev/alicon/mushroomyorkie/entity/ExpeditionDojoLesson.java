@@ -1,6 +1,5 @@
 package dev.alicon.mushroomyorkie.entity;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -403,38 +402,7 @@ final class ExpeditionDojoLesson {
 	}
 
 	JsonObject layout(int attempt, int key) {
-		var row = new JsonObject();
-		row.addProperty("try", attempt);
-		row.addProperty("arena", key);
-		row.addProperty("level", level);
-		row.addProperty("biome", world.getBiome(origin).unwrapKey()
-				.map(biome -> biome.identifier().toString()).orElse("unknown"));
-		row.addProperty("drill", drill);
-		row.addProperty("origin", "assisted");
-		row.addProperty("required", required);
-		row.addProperty("max_ticks", switch (drill) {
-			case "first-night" -> 1_350;
-			case "smelt" -> 1_250;
-			case "safe-descent" -> 2_000;
-			case "reach-log", "ledge", "hole", "creeper" -> 260;
-			case "zombie", "skeleton", "tree", "pet-terrain" -> 360;
-			case "raid-defense", "shelter", "night-group", "strip-branch" -> 1_000;
-			default -> 650;
-		});
-		row.add("start", coords(start));
-		if (drill.equals("clutch")) row.addProperty("drop", start.getY() - origin.getY());
-		if (variant != null) row.addProperty("variant", variant);
-		if (bypass != null) row.add("bypass", coords(bypass));
-		if (!drill.equals("nearest-tree")) {
-			row.add("target", coords(target));
-			var blocks = new JsonArray();
-			for (var pos : work) blocks.add(coords(pos));
-			row.add("work", blocks);
-		}
-		if (dog != null) row.addProperty("dog", dog.getId());
-		if (drill.equals("row")) row.addProperty("boat", actors.getFirst().getId());
-		row.addProperty("fingerprint", "%016x".formatted(fingerprint()));
-		return row;
+		return progress.layout(attempt, key, variant, bypass, fingerprint());
 	}
 
 	JsonObject observe() {
@@ -505,13 +473,5 @@ final class ExpeditionDojoLesson {
 		long hash = origin.asLong() ^ drill.hashCode() ^ level;
 		for (var pos : before.keySet()) hash = 31 * hash + pos.asLong() + Block.getId(world.getBlockState(pos));
 		return 31 * hash + start.asLong() + target.asLong();
-	}
-
-	private static JsonArray coords(BlockPos pos) {
-		var row = new JsonArray();
-		row.add(pos.getX());
-		row.add(pos.getY());
-		row.add(pos.getZ());
-		return row;
 	}
 }
