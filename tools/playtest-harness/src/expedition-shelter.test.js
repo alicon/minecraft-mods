@@ -1098,3 +1098,27 @@ test('8mXjBa: descend a surveyed shelf toward a village instead of retracing the
   };
   await assert.rejects(gatherWool(action, async () => false, undefined, async () => {}), e => e === descended);
 });
+
+test('BhK4Rr: line up with the opening when the walk catches the post beside the door', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [374, 69, 1];
+  const entrance = [372, 68, 1];
+  let position = { x: 375.3, y: 69, z: 2.68 };
+  let steps = 0;
+  const action = async (name, args) => {
+    if (name === 'go_to') return { arrived: false,
+      reason: 'blocked by minecraft:white_terracotta at 374,69,2 (feet); break it or go around' };
+    if (name === 'observe') return { inWorld: true, position, onGround: true };
+    assert.equal(name, 'move', 'Get in front of the doorway before trying to use it');
+    assert.ok(args.back);
+    if (!steps++) {
+      // Back northwest from the wall onto the door line.
+      assert.ok(args.yaw > 270 && args.yaw < 360);
+      position = { x: 375.3, y: 69, z: 1.5 };
+    } else {
+      position = { x: 372.5, y: 68, z: 1.5 };
+    }
+  };
+  assert.ok(await leaveShelter(action, { door, entrance }));
+  assert.equal(steps, 2);
+});
