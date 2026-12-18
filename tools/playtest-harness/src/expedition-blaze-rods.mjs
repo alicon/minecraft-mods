@@ -358,7 +358,9 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // Hqz7OZ: keep defending until it is safe to put the shield away for a meal.
     if (meal && player.health < 16 && canPauseForHealingMeal(player) && await eatExpeditionMeal(action, player, meal)) continue;
     // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
-    const canShoot = threats.every(t => t.distance > 3) && hasItem(stock, BOW) && hasItem(stock, ARROW);
+    // qa9luZ: a melee threat nine blocks away reached us during one 24-tick draw.
+    const canShoot = threats.every(t => t.distance > 3 && (!t.lineOfSight || rangedThreat(t) || t.distance > 9))
+      && hasItem(stock, BOW) && hasItem(stock, ARROW);
     const shooters = visible.filter(rangedThreat);
     if (canShoot && !shooters.length) {
       // 7BPtry: ghasts fire from beyond the nearby threat list. Check the arrow path from here.
