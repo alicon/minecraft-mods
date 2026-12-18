@@ -208,7 +208,12 @@ async function voyage(action, start, route, material, companion, observe, report
       const gap = range(from, dog.pos);
       const offshore = (dx - x - 0.5) * -Math.sin(yaw) + (dz - z - 0.5) * Math.cos(yaw);
       if (gap > 2.4 && gap < 3.7 && offshore > 0.6 && await companionWaterAtFeet(action, dog.pos)) {
-        aim = [dx - Math.sin(yaw) * 1.1, y + 0.89, dz + Math.cos(yaw) * 1.1];
+        await action('look', { yaw: bearing(from, dog.pos), pitch: 30, fastAim: true });
+        const current = await findOriginalDog(action, companion);
+        from = feet(await action('observe'));
+        if (!current || range(from, current.pos) < 2.3) return false;
+        const angle = bearing(current.pos, from) * Math.PI / 180;
+        aim = [current.pos[0] - Math.sin(angle) * 1.3, y + 1, current.pos[2] + Math.cos(angle) * 1.3];
         break;
       }
       if (range(from, aim) > 5) return false;
