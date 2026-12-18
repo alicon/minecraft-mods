@@ -161,7 +161,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			}
 			var server = world.getServer();
 			MushroomInvariantMonitor.install(server, ownerId, originalDog::get, status.getParent());
-			if ("1".equals(System.getenv("MUSHROOM_MOB_PATH"))) ExpeditionMobPath.install(server, ownerId, status.getParent());
+			String pathMode = System.getenv("MUSHROOM_MOB_PATH");
+			if ("1".equals(pathMode) || (pathMode == null && "reach-portal-room".equals(System.getenv("MUSHROOM_EXPEDITION_SEGMENT")))) {
+				ExpeditionMobPath.install(server, ownerId, status.getParent());
+			}
 			if (!"0".equals(System.getenv("MUSHROOM_EXPEDITION_PASSAGE_LIGHTING"))) {
 				ExpeditionPassageLight.install(server, ownerId, status.getParent());
 			}
