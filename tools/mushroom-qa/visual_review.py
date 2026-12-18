@@ -38,7 +38,7 @@ def public_trial(runs, trial):
                    for flag in MARKERS)
 
 
-def validate(review, trial):
+def validate(review, trial, *, native_frames=None):
     if not isinstance(review, dict) or review.keys() != FIELDS.keys():
         raise ValueError('Unexpected visual review fields')
     slug = review['class']
@@ -55,10 +55,18 @@ def validate(review, trial):
     if not isinstance(frames, list) or not 1 <= len(frames) <= 12:
         raise ValueError('Expected one to twelve evidence frames')
     for frame in frames:
-        if not isinstance(frame, str) or not re.fullmatch(FRAME, frame):
+        if native_frames is None:
+            directory = trial / 'progress-screenshots'
+            valid = isinstance(frame, str) and re.fullmatch(FRAME, frame)
+        else:
+            directory = trial
+            valid = (isinstance(frame, str) and frame in native_frames and Path(frame).name == frame
+                     and Path(frame).suffix.lower() in {'.jpg', '.jpeg', '.png'})
+        if not valid:
             raise ValueError('Invalid frame name')
-        path = trial / 'progress-screenshots' / frame
-        if path.resolve() != trial.resolve() / 'progress-screenshots' / frame or not path.is_file() or frames.count(frame) != 1:
+        path = directory / frame
+        if (directory.is_symlink() or path.resolve() != directory.resolve() / frame
+                or not path.is_file() or frames.count(frame) != 1):
             raise ValueError('Missing, linked or duplicated frame')
     return review
 

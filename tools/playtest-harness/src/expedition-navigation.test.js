@@ -20736,6 +20736,44 @@ test('the scout finishes a surveyed one-block descent after the drop guard stops
   }
 });
 
+test('dNPPDw: finish a snowy step only if the rim still has a dry, supported landing', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const landing = [281, 69, 171];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 282.6, y: 70, z: 171.51 } };
+  const floor = cell(281, 68, 171, 'grass_block');
+  const snow = cell(...landing, 'snow');
+  const route = [cell(282, 69, 171, 'grass_block'), cell(282, 70, 171, 'snow'), floor, snow];
+  for (const [checked, safe] of [
+    [[floor, snow], true],
+    [[snow], false],
+    [[floor, cell(...landing, 'powder_snow')], false],
+    [[floor, snow, cell(281, 70, 171)], false],
+    [[floor, snow, cell(280, 69, 171, 'lava')], false],
+  ]) {
+    let moves = 0;
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: args.size[0] === 3 ? checked : route };
+      if (name === 'go_to') {
+        assert.deepEqual(args.pos, landing);
+        return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+          position: [281.88, 70, 171.49], player: { onGround: true } };
+      }
+      if (name === 'move') {
+        assert.equal(args.ticks, 1);
+        assert.equal(args.forward, true);
+        assert.ok(Math.abs(args.yaw - 89) < 2);
+        moves++;
+        return {};
+      }
+      assert.equal(name, 'observe');
+      return { ...player, position: { x: moves ? 281.6 : 281.88, y: moves ? 69 : 70, z: 171.49 } };
+    };
+    assert.equal(await stepOut(action, player, [], undefined, undefined, new Set(), undefined, undefined, 45,
+      { exactTargets: [landing], longDryRoute: true }), safe);
+    assert.equal(moves, safe ? 1 : 0);
+  }
+});
+
 for (const y of [91, 92.92]) test(`or6X2q: let the surveyed descent from ${y} settle after a drop warning`, async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const landing = [-202, 89, -114];
