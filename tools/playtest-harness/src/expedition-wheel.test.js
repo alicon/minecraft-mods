@@ -174,7 +174,7 @@ test('a scoped watcher cedes a stalled route after twenty seconds and cannot imm
   await heartbeat('door');
   assert.equal(await check(handoff, mover), true);
   assert.equal(rows.at(-1).reason, 'no_progress');
-  assert.equal(rows.at(-1).watcher_drive_seconds, 20);
+  assert.equal(rows.at(-1).watcher_drive_seconds, 19.5);
   assert.equal(rows.at(-1).watcher_progress, 0);
   assert.equal(calls.at(-1), 'stop');
   assert.equal(handoff.needsRecovery, true);
@@ -201,6 +201,24 @@ test('only a new best distance extends a scoped lease, even if the player backtr
   await heartbeat();
   assert.equal(await check(handoff, mover), true);
   assert.equal(rows.at(-1).watcher_progress, 1);
-  assert.equal(rows.at(-1).watcher_drive_seconds, 35);
+  assert.equal(rows.at(-1).watcher_drive_seconds, 34.5);
   assert.equal(rows.at(-1).reason, 'no_progress');
+});
+
+test('a delayed last timer still returns a stalled portal route inside twenty seconds', async t => {
+  const { watcherWheel, requestName } = await import('./expedition-wheel.mjs');
+  const report = await fixture(t);
+  let elapsed = 0;
+  const rows = [];
+  const clock = () => elapsed;
+  await writeFile(join(report, requestName), JSON.stringify({
+    at: new Date(0).toISOString(), id: 'slow', walk_contract: 1,
+  }));
+  const check = watcherWheel(report, { now: clock, monotonic: clock, log: row => rows.push(row),
+    wait: async ms => { elapsed += ms + 5; } });
+  await check({ goals: [[10, 64, 0]], rejected: new Set() }, async () => ({
+    inWorld: true, onGround: true, position: { x: 0.5, y: 64, z: 0.5 },
+  }));
+  assert.equal(rows.at(-1).reason, 'no_progress');
+  assert.ok(elapsed <= 20_000, String(elapsed));
 });
