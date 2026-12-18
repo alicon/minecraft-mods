@@ -199,6 +199,18 @@ class PostmortemTests(unittest.TestCase):
                 observe(4, 0), observe(27, 0)]
         self.assertEqual(kinds(run(rows)), ['idle'])
 
+    def test_rapid_returns_to_two_blocks_are_visible_without_flagging_small_adjustments(self):
+        # tc7x4V alternated between adjacent cells fifteen times in six seconds.
+        rows = [go_to(i * .4, (i % 2, 64, 0), i % 2) for i in range(15)]
+        self.assertIn('hollow-arrival', kinds(run(rows)))
+        self.assertNotIn('hollow-arrival', kinds(run(rows[:6])))
+        self.assertNotIn('hollow-arrival', kinds(run(rows[::2])))
+        advancing = rows[:]
+        for i in (10, 5):
+            advancing.insert(i, dict(at=at(i * .4 - .1), action='objective_progress',
+                                     objective='lap', completed=i))
+        self.assertNotIn('hollow-arrival', kinds(run(advancing)))
+
     def test_arrival_groups_on_one_target_do_not_claim_the_gap_between_them(self):
         target = (1, 64, 0)
         rows = [go_to(t, target, 1) for t in (0, 9, 18, 120, 129, 138)]
