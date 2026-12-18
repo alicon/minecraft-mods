@@ -17694,6 +17694,30 @@ test('regrouping reaches Mushroom below a surveyed three-block canopy landing', 
   assert.ok(reunited.distance <= 2.5);
 });
 
+test('ca4PgC: keep climbing when the drop warning comes after landing on the stair', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const walks = [], placements = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: walks.length ? { x: -106.54, y: 73, z: 10.87 } : { x: -106.68, y: 72, z: 11.5 } };
+      case 'get_blocks': return { cells: [cell(-107, 72, 10, 'cobblestone'), cell(-107, 73, 9, 'dirt')] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:cobblestone', slot: 0, count: 5 }] };
+      case 'select_slot': return { mainHand: { id: 'minecraft:cobblestone' } };
+      case 'break_block': return { broken: false };
+      case 'place_block': placements.push(args.pos); return { error: 'cell is occupied by minecraft:cobblestone' };
+      case 'go_to':
+        walks.push(args.pos);
+        return walks.length === 1 ? { arrived: false, position: [-106.54, 73, 10.87],
+          reason: 'drop of more than 3 blocks ahead, stopped' } : { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await tunnelTowardCompanion(action, async () => ({ pos: [-106, 75, 8], distance: 4 }), 2);
+  assert.deepEqual(placements, []);
+  assert.deepEqual(walks, [[-107, 73, 10], [-107, 74, 9]]);
+});
+
 test('5Yvguq: use the solid clay as the next stair instead of trying to place a floor inside it', async () => {
   const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
   const events = [];
