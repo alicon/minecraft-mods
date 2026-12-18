@@ -73,7 +73,8 @@ class FleetStatusTests(unittest.TestCase):
     def test_watcher_status_uses_the_effective_api_limit(self):
         path = watch_spend.ledger(self.home)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('{"usd": 7.44}')
+        path.write_text('{"usd": 7.44, "calls": {"review": 3}}')
+        self.assertIn('3 review starts today', watcher_spend(self.home, 0)['label'])
         with patch.dict('os.environ', {'MUSHROOM_WATCH_DAILY_USD': ''}), \
                 patch('watch_spend.legacy_watcher_limit', return_value='70'):
             row = watcher_spend(self.home, 0)

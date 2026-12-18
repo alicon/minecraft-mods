@@ -172,7 +172,12 @@ def watcher_spend(home, now):
         'looks-only': ' · OpenAI API steering paused for today',
         'available': '',
     }[mode]
-    return check('spend', 'OpenAI API watcher', state, f'${spent:.2f} of ${cap:.2f} today (Mac){note}')
+    calls = watch_spend.read_object(watch_spend.ledger(home)).get('calls')
+    reviews = calls.get('review') if isinstance(calls, dict) else None
+    label = 'OpenAI API watcher'
+    if type(reviews) is int and reviews > 0:
+        label += f' · {reviews} review starts today'
+    return check('spend', label, state, f'${spent:.2f} of ${cap:.2f} today (Mac){note}')
 
 
 def disk(home):

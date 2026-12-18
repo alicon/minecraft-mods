@@ -18,6 +18,24 @@ class BudgetTest(unittest.TestCase):
         self.env.stop()
         self.home.cleanup()
 
+    def test_review_reservation_survives_restart_and_only_charges_one_external_call(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda n: budget.reserve_review('ab' * 32, str(n)), range(8)))
+        self.assertEqual(results.count('reserved'), 1)
+        self.assertEqual(results.count('repeat'), 7)
+        self.assertEqual(budget.reserve_review('ab' * 32, 'new'), 'repeat')
+        day = json.loads(budget.ledger().read_text())
+        self.assertEqual(day['calls']['review'], 1)
+        self.assertEqual(day['usd'], 0)
+        self.assertEqual(budget.reserve_review('ab' * 32, str(results.index('reserved'))), 'reserved')
+        day['usd'] = 1
+        budget.ledger().write_text(json.dumps(day))
+        self.assertEqual(budget.reserve_review('cd' * 32, 'x'), 'budget')
+        budget.ledger().unlink()
+        self.assertEqual(budget.reserve_review('cd' * 32, 'x'), 'reserved')
+        self.assertEqual(budget.reserve_review('ab' * 32, 'new'), 'repeat')
+
     def test_costs_cached_and_uncached_input_and_output(self):
         usage = {'prompt_tokens': 1_000_000, 'prompt_tokens_details': {'cached_tokens': 400_000},
                  'completion_tokens': 100_000}
