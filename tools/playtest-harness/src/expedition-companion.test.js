@@ -1224,3 +1224,39 @@ test('SAVt7z: face the visible threat within reach of both of us before it lands
     assert.deepEqual(hits, intervene ? [201] : []);
   }
 });
+
+test('ZqUUme: guard against a second rush before chasing a knocked-back attacker', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const companion = { ...dog, health: 9.2, recentlyHurt: false, distance: 4, pos: [19.52, 47, -11.6] };
+  const hoglin = { ...spider, id: 192, type: 'minecraft:hoglin', distance: 3.44, health: 19, pos: [18.99, 47.14, -11.47] };
+  const piglin = { ...spider, id: 190, type: 'minecraft:piglin', distance: 4.28, health: 16, pos: [17.14, 45, -13.51] };
+  const sword = { id: 'minecraft:iron_sword', slot: 3 };
+  const shield = { id: 'minecraft:shield', slot: 2, maxDamage: 336, damage: 0 };
+  for (const visible of [true, false]) {
+    const owner = { ...player, onGround: true, health: 14.17, position: { x: 15.73, y: 48, z: -10.8 },
+      mainHand: sword, crosshair: { type: 'miss' }, threats: [
+        { ...hoglin, distance: 3.7, lineOfSight: true }, { ...piglin, distance: 3.8, lineOfSight: visible },
+      ] };
+    let selectedSlot = sword.slot;
+    const decisions = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [companion, hoglin, piglin] };
+        case 'get_inventory': return { selectedSlot, slots: [sword, shield] };
+        case 'select_slot': selectedSlot = args.slot; return {};
+        case 'observe': return owner;
+        case 'stop': case 'look': return {};
+        case 'use_item':
+          assert.equal(selectedSlot, shield.slot);
+          decisions.push(['guard', args.ticks]);
+          return { completed: true };
+        case 'go_to':
+          decisions.push(['approach', args.entityId]);
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, companion.uuid), true);
+    assert.deepEqual(decisions, [visible ? ['guard', 12] : ['approach', hoglin.id]]);
+  }
+});
