@@ -7941,6 +7941,8 @@ export async function sunproofHostilesNear(action, radius = 24) {
 
 async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
   let coveredHealth;
+  let healingChecks = 0;
+  let triedMealAt;
   let sawNight = !waitThroughNight;
   let triedLight = false;
   let triedStone = false;
@@ -7955,10 +7957,27 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     const hidden = await action('observe');
     if (hidden?.inWorld === false && !hidden.dead) throw new Error('The world closed while waiting in the dugout');
     assert.ok(hidden?.inWorld && !hidden.dead && Number.isFinite(hidden.health)
-      && (coveredHealth === undefined || hidden.health >= coveredHealth)
       && String(dugoutFeet(hidden)) === String(plan.floor), 'The dugout did not keep the player safe');
     coveredHealth ??= hidden.health;
     if (hidden.timeOfDay >= 12_000) sawNight = true;
+    // 6QkVTN: lingering damage can outlast the retreat. Eat behind the lid and
+    // recover to at least our entry health before opening or working on the exit.
+    if (hidden.onGround && !hidden.inWater && !hidden.onFire && !hidden.screen
+        && !hidden.threats?.some(t => t.lineOfSight !== false) && healingChecks < 48) {
+      let ate = false;
+      if (hidden.health < (hidden.maxHealth ?? 20) && hidden.food < 18 && hidden.food !== triedMealAt) {
+        const meal = expeditionPlayerMeal(await action('get_inventory'));
+        ate = meal && await eatExpeditionMeal(action, hidden, meal);
+        triedMealAt = ate ? undefined : hidden.food;
+      }
+      if (ate || (hidden.health < coveredHealth && hidden.food >= 18)) {
+        healingChecks++;
+        action.reportStationary?.('healing', hidden.gameTime);
+        await wait(2_500);
+        continue;
+      }
+    }
+    assert.ok(hidden.health >= coveredHealth, 'The dugout did not keep the player safe');
     // Q1VXqi: after sunrise, resume scouting when only distant mobs behind terrain remain.
     const daylight = sawNight && hidden.timeOfDay < 12_000;
     const threats = daylight ? (hidden.threats ?? []).filter(threat =>
