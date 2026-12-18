@@ -2665,8 +2665,9 @@ export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [5, 9, 5], format: 'json' });
-  // S1VApo: where there is soft ground, go around. Save hand-cut stone for bare cliffs.
-  if (detour.handCutBareRock && volume?.cells && !volume.cells.some(cell => DIGGABLE.test(cell.b))) {
+  // S1VApo, XRsA72: prefer soft ground only at the height of the opening we need for a step up.
+  if (detour.handCutBareRock && volume?.cells
+      && !volume.cells.some(cell => cell.y > here[1] && cell.y <= here[1] + 2 && DIGGABLE.test(cell.b))) {
     // CtQ042: before tunneling by hand, follow a dry route around the wall even if it starts away from the tree.
     const survey = await action('get_blocks', { center: here, size: [35, 21, 35], format: 'json' });
     if (!survey?.cells || survey.stats?.unloadedChunks) return false;
