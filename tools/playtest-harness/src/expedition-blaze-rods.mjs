@@ -177,6 +177,18 @@ async function openTemporaryCoverExit(action, player, landing, placed) {
   return true;
 }
 
+// ddtsGb, 26z5Qm, M65Bvy: a fireball can arrive during a draw or while recovering from the last hit.
+async function guardFireball(action) {
+  const shots = await action('get_entities', { type: FIREBALL, radius: GHAST_RANGE });
+  const fireball = shots?.entities.find(e => e.type === FIREBALL && Number.isInteger(e.id));
+  if (!fireball || !await selectShieldUseSlot(action)
+      || !await action('look', { entityId: fireball.id, fastAim: true })) return false;
+  // TgM5ZA: hold through impact. At roughly 1.5 blocks per tick a long shot can outlast a fixed guard.
+  const ticks = Math.max(20, Math.ceil((fireball.distance ?? GHAST_RANGE) / 1.5) + 4);
+  await action('use_item', { ticks });
+  return true;
+}
+
 export async function restAtShelter(action, landing) {
   const visited = [];
   const rejected = new Set();
@@ -198,6 +210,7 @@ export async function restAtShelter(action, landing) {
         await setTimeout(500);
         continue;
       }
+      if (player.onGround && await guardFireball(action)) continue;
       const here = feet(player);
       const view = await action('get_entities', { type: BLAZE, radius: 28, max: 24 });
       if (!view?.entities || !player.onGround) {
@@ -306,16 +319,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       await setTimeout(125);
       continue;
     }
-    // ddtsGb, 26z5Qm: a fireball outside the near scan can arrive during one draw or guard.
-    const shots = await action('get_entities', { type: FIREBALL, radius: GHAST_RANGE });
-    const fireball = shots?.entities.find(e => e.type === FIREBALL && Number.isInteger(e.id));
-    if (fireball && await selectShieldUseSlot(action)
-        && await action('look', { entityId: fireball.id, fastAim: true })) {
-      // TgM5ZA: hold through impact. At roughly 1.5 blocks per tick a long shot can outlast a fixed guard.
-      const ticks = Math.max(20, Math.ceil((fireball.distance ?? GHAST_RANGE) / 1.5) + 4);
-      await action('use_item', { ticks });
-      continue;
-    }
+    if (await guardFireball(action)) continue;
     const here = feet(player);
     // f6EL1D: a blocked blast can still set the ground on fire. Recover on the approach trail.
     if (player.onFire) {
