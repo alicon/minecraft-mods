@@ -246,3 +246,24 @@ test('7xP36i retries only a lost status reply and records the unanswered endpoin
     ['path-timeout', '/path_status'], ['path-timeout', '/path_status'],
   ]);
 });
+
+test('a dark ridge releases the lease for one light and companion check before resuming', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  for (const retry of [false,true]) {
+    const order = [];
+    let starts = 0;
+    const bridge = async route => {
+      order.push(route);
+      if (route === '/path_to' && ++starts === 1) return { state:'pathing', inputsHeld:true };
+      return {state:route === '/path_cancel' ? 'stopped' : 'arrived', inputsHeld:false};
+    };
+    const action = async name => name === 'observe' ? ready : {arrived:true};
+    const recover = blockedWalkRecovery(action, bridge, undefined, {
+      needsLight: () => true,
+      lightAndCheck: async () => { order.push('light-and-check'); return retry; },
+    });
+    const result = await recover(move, blocked);
+    assert.deepEqual(order, ['/path_to','/path_cancel','light-and-check',...(retry ? ['/path_to'] : [])]);
+    assert.equal(result.arrived, retry);
+  }
+});

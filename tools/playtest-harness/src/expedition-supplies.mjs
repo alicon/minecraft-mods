@@ -196,6 +196,8 @@ const recoverBlockedWalk = walkBridge
     pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
       && companionTether.pausePath(player, companion),
     afterPause: player => companionTether.beforeTravel(player, companion),
+    needsLight: needsRidgeLight,
+    lightAndCheck: lightAndCheckRidge,
     dig: pos => breakVisible((name, args) => playerAction(name, args), pos).catch(() => null),
   })
   : null;
@@ -336,6 +338,36 @@ function confirmReplacement(uuid) {
 const passageLighting = process.env.MUSHROOM_EXPEDITION_PASSAGE_LIGHTING !== '0';
 let nextLightingCheck = 0;
 let lastPassageTorch;
+
+const ridgeFixture = ['ridge-tunnel', 'ridge-detour'].includes(process.env.MUSHROOM_EXPEDITION_STAGE);
+const ridgeLighting = ridgeFixture || process.env.MUSHROOM_EXPEDITION_RIDGE_LIGHTING === '1';
+
+function ridgeStock(stock) {
+  return Object.fromEntries(['cobblestone', 'coal', 'raw_iron', 'torch'].map(item => [item,
+    stock.slots.reduce((total, slot) => total + (slot.id === 'minecraft:' + item ? slot.count : 0), 0)]));
+}
+
+async function needsRidgeLight(player) {
+  if (!ridgeLighting || !passageLighting || !companion || companionEmergency || player.screen
+      || !player.position || !safeToLightShelter(player, true, { inPlace: true })) return false;
+  const sample = await readFile(join(dirname(statusFile), 'passage-light.json'), 'utf8')
+    .then(JSON.parse).catch(() => null);
+  return sample?.under_cover && sample.dimension === player.dimension
+    && Math.max(sample.block_light, sample.sky_light) <= 7
+    && ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 1);
+}
+
+async function lightAndCheckRidge(player) {
+  const before = ridgeStock(await playerAction('get_inventory'));
+  recordPath('ridge-stock', { before, position: player.position });
+  nextLightingCheck = 0;
+  await lightAtWaypoint();
+  const dogs = await playerAction('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
+  const dog = dogs?.entities?.find(entity => entity.uuid === companion && entity.health > 0);
+  recordPath('ridge-check', { dog: dog?.uuid, distance: dog?.distance,
+    after: ridgeStock(await playerAction('get_inventory')) });
+  return Boolean(dog && dog.distance <= 12 && !await checkCompanion(await playerAction('observe')));
+}
 
 async function lightAtWaypoint() {
   if (companionEmergency || !passageLighting || performance.now() < nextLightingCheck) return;
@@ -1154,6 +1186,15 @@ try {
         message => narrate('Decision', message));
     });
     await withCompanion(action, OVERWORLD, companion);
+  }
+  else if (ridgeFixture) {
+    const fixture = JSON.parse(await readFile(join(dirname(statusFile), 'path-handoff-fixture.json'), 'utf8'));
+    companion = fixture.dog;
+    assert.ok(walkBridge && /^[a-f0-9-]{36}$/i.test(companion));
+    const result = await action('go_to', { pos: fixture.goal, stopDistance: 0.35, maxTicks: 240 });
+    assert.ok(result?.arrived, 'Could not finish the native ridge route: ' + result?.reason);
+    await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 6 });
+    recordPath('ridge-exit', { dog: companion, inventory: ridgeStock(await playerAction('get_inventory')) });
   }
   else if (stage === 'noelle-play') {
     companion = (await readFile(join(dirname(statusFile), 'noelle-companion'), 'utf8')).trim();

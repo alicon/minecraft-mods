@@ -41,7 +41,7 @@ function safe(player, dimension = 'minecraft:overworld') {
 }
 
 /** Let Baritone try one blocked route, then return control to the ordinary mover. */
-export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig } = {}) {
+export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig, needsLight, lightAndCheck } = {}) {
   let lastObstruction;
   return async (args, walked) => {
     if (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)
@@ -62,21 +62,38 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
     const deadline = performance.now() + 4000 + 125 * maxTicks;
     let status;
     let paused = false;
-    try {
-      status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: true });
-      record('path-started', { status, target: [x, y, z], reason: walked.reason });
-      while (status.state === 'pathing' && performance.now() < deadline) {
-        const observed = await action('observe');
-        if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
-        paused = Boolean(await pause?.(observed));
-        if (paused) break;
-        status = await bridge('/path_status', {});
-        if (status.state === 'pathing') await sleep(125);
+    const started = performance.now();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let dark = false;
+      const remaining = maxTicks - Math.ceil((performance.now() - started) / 50) * attempt;
+      if (remaining <= 0) return walked;
+      status = undefined;
+      try {
+        status = await bridge('/path_to', { pos: { x, y, z }, maxTicks: remaining, allowBreak: true, allowPlace: true });
+        record('path-started', { status, target: [x, y, z], reason: walked.reason });
+        while (status.state === 'pathing' && performance.now() < deadline) {
+          const observed = await action('observe');
+          if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
+          paused = Boolean(await pause?.(observed));
+          if (paused) break;
+          if (!attempt && observed.onGround && await needsLight?.(observed)) {
+            dark = true;
+            break;
+          }
+          status = await bridge('/path_status', {});
+          if (status.state === 'pathing') await sleep(125);
+        }
+      } finally {
+        if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
+        assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
+        record('path-terminal', { status, target: [x, y, z] });
       }
-    } finally {
-      if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
-      assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
-      record('path-terminal', { status, target: [x, y, z] });
+      if (!dark) break;
+      // The torch and inventory grid belong to Rules. Never touch them while path inputs are held.
+      const landed = await action('observe');
+      if (!safe(landed) || !landed.onGround || !await lightAndCheck?.(landed)) return walked;
+      const resume = await action('observe');
+      if (!safe(resume) || !resume.onGround || resume.screen || resume.agent?.moveTicksLeft !== 0) return walked;
     }
     if (paused) {
       return (await afterPause?.(await action('observe'))) ?? walked;
