@@ -24671,6 +24671,27 @@ test('TWN9uz: step down to the furnace when the walk ends on the lip above it', 
   assert.deepEqual(steps, [[-12, 120, -33]]);
 });
 
+test('9QOXer: finish landing on the furnace before planning another pickup', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const drop = { id: 3082, item: { id: 'minecraft:furnace', count: 1 }, pos: [200.19, 76, -79.12] };
+  let observations = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: observations >= 2 ? [drop.item] : [] };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        return { arrived: true, position: [200.45, 80.18, -79.24] };
+      case 'observe': {
+        const onGround = ++observations >= 2;
+        return { inWorld: true, onGround, health: 20, position: { x: 200.45, y: onGround ? 76 : 80.18, z: -79.24 } };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [201, 79, -80], 0), true);
+});
+
 test('a dropped furnace below the bank never justifies a step into water', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
   const action = async (name, args) => {

@@ -6437,7 +6437,9 @@ export async function collectCampFurnace(action, furnace, before) {
       const rise = drop.pos[1] - pickup?.position?.[1];
       const stranded = pickup?.arrived && (rise < -0.5 || rise > 1.5);
       if (underCanopy || stranded || (!pickup?.arrived && /(?:^|: )blocked by /.test(pickup?.reason ?? ''))) {
-        const player = await action('observe');
+        // 9QOXer: the walk can finish in midair directly over the drop.
+        const player = await observeAfterLanding(action);
+        if (count(await action('get_inventory'), FURNACE) > before) return true;
         if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 14
             || player.threats?.some(threat => threat.distance <= 6)) break;
         if (await clearPickupLeaves(action, pickup, triedLeaves, drop)) continue;
