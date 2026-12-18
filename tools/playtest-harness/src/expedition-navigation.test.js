@@ -26157,10 +26157,10 @@ test('wJ1Stk, zWgf9z: clear the short supported route through the canopy to a lo
   }
 });
 
-test('Rx0kdU: clear headroom and step on the trunk before cutting down through its logs', async () => {
+test('Rx0kdU, uN8gT9: clear headroom and step on the trunk before cutting down through its logs', async () => {
   const { descendStarterTrunk } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: -416.67, y: 81, z: -146.5 } };
-  for (const [top, cover] of [[80, 'oak_leaves'], [79, 'oak_leaves'], [80, 'stone']]) {
+  for (const [top, cover] of [[81, 'oak_leaves'], [80, 'oak_leaves'], [79, 'oak_leaves'], [80, 'stone']]) {
     const logs = [[-416, top, -147], [-416, top - 1, -147]];
     const cap = [-416, 82, -147];
     let cells = [cell(-417, 80, -147, 'oak_leaves'), cell(-417, 79, -147, 'oak_log'),
