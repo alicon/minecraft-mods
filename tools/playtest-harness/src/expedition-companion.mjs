@@ -115,7 +115,13 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
       const ready = inventory?.slots.some(stack => stack.id === 'minecraft:bow' && stack.slot < 9)
         && inventory.slots.some(stack => stack.id === 'minecraft:arrow' && stack.count > 0);
       const shot = ready && await fireAtTarget(action, { entityId: attacker.id }, 'minecraft:bow', { allowStep: false });
-      if (shot?.completed) return true;
+      if (shot?.completed) {
+        // ebUKsN: if the draw cost health, block the next volley unless Mushroom is in melee reach.
+        if (shot.health < player.health && !threats.some(t => distance(t.pos, dog.pos) <= 3)) {
+          await faceWithShield(action, attacker.id, 40);
+        }
+        return true;
+      }
       // v2RZRa: when the shot hits cover and Mushroom is fine, block the reply from here.
       if (shot?.status === 'blocked' && ARCHER.test(attacker.type) && dog.health === DOG_FULL_HEALTH
           && !dog.recentlyHurt && await faceWithShield(action, attacker.id, 20)) return true;
