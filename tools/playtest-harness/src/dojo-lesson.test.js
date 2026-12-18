@@ -112,6 +112,7 @@ test('Pk9ay8 jumps to reach the top support and seals the entrance from inside',
     if (name==='observe') return {position:{x:0,y:288,z:-8}};
     if (name==='get_inventory') return {slots:[{id:'minecraft:oak_planks',count:12,slot:0}]};
     if (name==='select_slot') return {mainHand:{id:'minecraft:oak_planks'}};
+    if (name==='go_to') assert.ok(args.stopDistance >= 0.3);
     if (name==='move') jumped ||= args.jump;
     if (name==='place_block') { placed.push(args.pos); return {success:true,blockAtPos:'minecraft:oak_planks'}; }
     return {arrived:true};

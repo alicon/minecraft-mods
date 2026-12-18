@@ -281,7 +281,7 @@ async function shelter(action, arena, memory) {
     const roof = await action('place_block', { pos: offset(arena.target, 0, 2, 0) });
     memory.finishedWork = roof?.blockAtPos === 'minecraft:oak_planks';
   }
-  const entry = await move(action, arena.target, 20, night ? 0.16 : 0.35);
+  const entry = await move(action, arena.target, 20, night ? 0.3 : 0.35);
   if (night && entry?.arrived && memory.finishedWork) {
     for (const y of [0, 1]) await action('place_block', { pos: offset(arena.target, -1, y, 0) });
   }
