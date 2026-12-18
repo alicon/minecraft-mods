@@ -642,7 +642,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         // Only trees that can grow from a single sapling.
         const sapling = supply?.slots?.find(stack => /^minecraft:(?:oak|spruce|birch|jungle|acacia|cherry)_sapling$/.test(stack.id));
         if (sapling && cover) {
-          const cleared = await clearGrass(cover);
+          const cleared = await clearPlant(cover);
           if (cleared?.broken) tried.delete(String([cover.x, cover.y, cover.z]));
           return cleared;
         }
