@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { ARCHER, breakVisible, canPauseForHealingMeal, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
-  selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
+  routeFeet, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
@@ -99,7 +99,7 @@ function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
 
 async function buildFireballCover(action, cells, shooters, player,
   cover = new Set(), blocked = new Set(), placed = new Set()) {
-  const [x, y, z] = feet(player);
+  const [x, y, z] = routeFeet(player, { cells });
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const pose = [player.position.x, player.position.y, player.position.z];
   // Use the shooter's angle, including diagonals, to cover the current footing.
