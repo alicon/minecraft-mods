@@ -4165,6 +4165,13 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
   const rejected = new Set();
   const attempted = new Set();
   const attemptedDrops = new Set();
+  // IBgLJG: extra timber is only worth a dry walk, including the pickup after chopping.
+  const collect = async (drop, ticks = 55) => {
+    if (options.optional) {
+      await collectItemOnFoot(action, drop, undefined, ticks, { safeToCollect: safeCompanionWait });
+    } else if (await collectDroppedLog(action, drop, ticks)) return;
+    attemptedDrops.add(drop.id);
+  };
   const detoured = new Set();
   const scan = { blocks: WOOD_LOGS, radius: knobs.scanRadius, max: 40 };
   const withinCamp = pos => !camp || Math.hypot(...pos.map((axis, index) => axis - camp[index])) <= CAMP_SUPPLY_RADIUS;
@@ -4213,7 +4220,7 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
           attemptedDrops.add(drop.id);
           const item = drop.item.id;
           const before = count(await action('get_inventory'), item);
-          await collectDroppedLog(action, drop, 40);
+          await collect(drop, 40);
           await setTimeout(350);
           if (count(await action('get_inventory'), item) > before) return item;
         }
@@ -4249,10 +4256,17 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
         await stepOut(action, player, visited, tree.pos, 'surface', rejected);
       }
     }
-    const approached = await approachHarvestLog(action, { ...knobs, pos: tree.pos });
-    if (!approached?.arrived) {
-      // h1OU3j: turn back at a dangerous drop when gathering extra camp timber.
-      if (options.optional && approached?.reason?.startsWith('drop of more than ')) return;
+    if (options.optional) {
+      const player = await observeAfterLanding(action);
+      if (!safeCompanionWait(player)) return;
+      visited.push(feet(player));
+      const approach = await approachStarterTrunk(action, player, [tree.pos], visited, rejected);
+      if (approach === 'unreachable') return;
+      if (approach === 'routed') {
+        candidates.unshift(tree);
+        continue;
+      }
+    } else if (!(await approachHarvestLog(action, { ...knobs, pos: tree.pos }))?.arrived) {
       if (detoured.has(column)) continue;
       detoured.add(column);
       for (let detour = 0; detour < knobs.detours; detour++) {
@@ -4288,7 +4302,7 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
       const drops = await action('get_entities', { type: 'item', radius: 7 });
       const matching = drops.entities.filter(candidate => candidate.item?.id === tree.name);
       const log = matching.find(candidate => !attemptedDrops.has(candidate.id));
-      if (log && !await collectDroppedLog(action, log)) attemptedDrops.add(log.id);
+      if (log) await collect(log);
       await setTimeout(350);
       if (count(await action('get_inventory'), tree.name) > stock) return tree.name;
       if (matching.length && !matching.some(candidate => !attemptedDrops.has(candidate.id))) break;
