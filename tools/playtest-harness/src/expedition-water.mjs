@@ -318,6 +318,15 @@ async function voyage(action, start, route, material, companion, observe, report
     .find(entity => entity.uuid === boat.uuid);
   const recovered = boatOnLanding ? await recoverBoat(action, boatOnLanding, material.boat) : false;
   player = await action('observe');
+  // vyzPQz: walking into the dropped boat can end a tick before touching water.
+  if (completed && recovered && (!player?.onGround || player.inWater)) {
+    const [bx, by, bz] = completed.bank;
+    const bank = [bx + 0.5, by, bz + 0.5];
+    for (let i = 0; i < 5 && safe(player) && (!player.onGround || player.inWater); i++) {
+      await action('move', { yaw: bearing(feet(player), bank), forward: true, jump: true, ticks: 6 });
+      player = await action('observe');
+    }
+  }
   const landed = Boolean(completed && player?.onGround && !player.inWater && range(feet(player), completed.bank) <= 5);
   await report('landed', { mode: 'boat', boat: boat.uuid, dog: companion ?? null, landed, recovered, position: feet(player) });
   return { player, landed };
