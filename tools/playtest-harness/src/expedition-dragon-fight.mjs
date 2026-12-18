@@ -108,7 +108,8 @@ export function dragonSweepDodge(player, previous, current, fountain) {
     const gap = Math.abs((x - px) * dz - (z - pz) * dx) / speed;
     if (along <= 0 || gap > 5.5) continue;
     const closest = along / speed;
-    if (tracked && (closest < 1 || closest > 23)) continue;
+    // KFOxos: step now if the sweep will enter the dodge window before the next observation.
+    if (tracked && (closest < 1 || closest > 23 + elapsed)) continue;
     if (Math.abs(py + closest * dy - y - 1) > 6) continue;
     const [fx, , fz] = fountain;
     const options = [-1, 1].map(side => [x - side * 8 * dz / speed, y, z + side * 8 * dx / speed]);
