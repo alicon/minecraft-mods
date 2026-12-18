@@ -972,6 +972,66 @@ function runOverview(record) {
       milestones.length ? el("ul",{},milestones.map(message=>el("li",{},message)))
         : !(bedrockReport && meta.status === "passed") && el("p",{},"No completed milestone was recorded.")));
 }
+function trialFilm(record, key) {
+  const film = record.film;
+  if (!film?.frames?.length) return null;
+  const slider = el("input", {type:"range", min:0, max:film.frames.length-1, value:0, "aria-label":"Replay frame"});
+  const still = el("img", {class:"main-image", alt:"Recorded trial gameplay"});
+  const position = el("output");
+  const note = el("p", {class:"callout"});
+  const rating = el("div", {class:"actions"});
+  let timer, playing=false;
+  const stop = () => { playing=false; clearTimeout(timer); play.textContent="Play"; };
+  const play = button("Play", () => {
+    if (playing) return stop();
+    playing=true;
+    play.textContent="Pause";
+    if (slider.valueAsNumber===film.frames.length-1) show(0);
+    else advance();
+  });
+  function advance() {
+    clearTimeout(timer);
+    if (!playing) return;
+    if (slider.valueAsNumber>=film.frames.length-1 || !dialog.open || !slider.isConnected) return stop();
+    timer=setTimeout(()=>show(slider.valueAsNumber+1),750);
+  }
+  function show(index) {
+    slider.value=index;
+    const name=film.frames[index];
+    still.src="./api/qa/trial-frame?"+new URLSearchParams({key,frame:name});
+    const seconds=film.elapsed?.[index];
+    const time=Number.isFinite(seconds) ? " · ~"+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0") : "";
+    position.textContent="Frame "+(index+1)+" of "+film.frames.length+time;
+    note.textContent=film.notes[name] ? "Reviewer suggestion · "+film.notes[name] : "";
+    note.hidden=!film.notes[name];
+    rating.replaceChildren();
+    if (film.notes[name] && record.can_manage && !record.read_only) {
+      for (const verdict of ["👍 Agree","👎 Disagree"]) {
+        rating.append(button(verdict,async()=>{
+          stop();
+          const body="Film review · "+name+" · "+verdict+" · "+film.notes[name];
+          rating.replaceChildren("Saving…");
+          try {
+            await api("feedback",{key,kind:"observation",author:"Owner",body});
+            if (slider.valueAsNumber===index) rating.replaceChildren("Saved to feedback");
+          } catch(error) {
+            if (slider.valueAsNumber===index) rating.replaceChildren(error.message);
+          }
+        },"secondary"));
+      }
+    }
+  }
+  still.onload=advance;
+  still.onerror=()=>{stop(); position.textContent="Frame no longer available";};
+  slider.oninput=()=>{stop();show(slider.valueAsNumber);};
+  dialog.addEventListener("close",stop,{once:true});
+  const jumps=Object.keys(film.notes).map(name=>film.frames.indexOf(name)).filter(i=>i>=0)
+    .map(i=>button("Note at frame "+(i+1),()=>{stop();show(i);},"secondary"));
+  show(0);
+  return el("section",{class:"trial-film"},el("h3",{},"Trial replay"),still,
+    el("div",{class:"actions"},play,slider,position),el("div",{class:"actions"},jumps),note,rating);
+}
+
 async function showRecord(key,resetScroll = true) {
   state.record=key;
   if (!dialog.open) dialog.showModal();
@@ -1013,6 +1073,7 @@ async function showRecord(key,resetScroll = true) {
           record.quest?.mode === "assisted" && el("span",{},"Assisted playtest"),timeNode(record.at)) : recordMeta(record),
         el("h2",{id:"detail-heading"},metadata.workspace_findings?.objective || record.display_title || record.title),
         isRun && runOverview(record),
+        isRun && trialFilm(record,key),
         isRun ? el("details",{class:"run-evidence"},el("summary",{},"Run trace and captures"),
           el("p",{class:"run-id"},record.run_id),trace) : trace,
         refs,record.can_manage&&pokeForm(record),campaign,related,track,review));
