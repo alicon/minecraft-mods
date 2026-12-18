@@ -37,6 +37,7 @@ def prepared_case(home, host, rung):
 # Opt in separately from launcher smoke. These run real assisted gameplay until termination.
 RECORDINGS = {
     'feeding-recording': ('companion-feed', 4641236226323606131, None),
+    'camp-recording': ('creative-camp-return', 3220038464522891344, None),
     'portal-recording': ('creative-portal-round-trip', 5234523512475297202, None),
     'fire-recording': ('creative-forest-fire-creep', -8452510662035336543, 0),
     'mine-recording': ('strip-mining-deep-ores', 2049094004319605882, 1),
@@ -113,6 +114,33 @@ def check_frame(report, mode, revision, walking_digest):
         raise ValueError('The scored launcher must keep the watcher disabled')
 
 
+def camp_interrupted(report):
+    """5bxrla lost the bed when a mineshaft scent interrupted chest restocking."""
+    import json
+    notice = report / 'scent-follow-notice'
+    if not notice.is_file():
+        return False
+    parts = notice.read_text().splitlines()
+    if len(parts) != 2 or parts[1] != 'structure.mushroom_yorkie.mineshaft':
+        return False
+    when = int(parts[0]) / 1000
+    before = None
+    with (report / 'actions.jsonl').open() as trace:
+        for line in trace:
+            event = json.loads(line)
+            if event.get('action') != 'get_container':
+                continue
+            view = event.get('observation') or {}
+            window = view.get('containerId')
+            if not view.get('open') or view.get('title') != 'Chest' or window is None:
+                before = None
+            elif datetime.fromisoformat(event['at'].replace('Z', '+00:00')).timestamp() <= when:
+                before = window
+            else:
+                return before == window
+    return False
+
+
 def native_report(root, report):
     if report == root:
         candidates = list(root.glob('expedition-survival.*')) + list(root.glob('reports/expedition-survival.*'))
@@ -163,6 +191,8 @@ def run_lane(home, output, host, revision, modes):
             report = native_report(root, Path(result['report']))
             check_frame(report, mode, revision, walking_digest)
             results[mode] = {'frame': 'pass', 'report': str(report), 'trial_outcome': result['outcome']}
+            if mode == 'camp-recording':
+                results[mode]['mineshaft_during_chest'] = camp_interrupted(report)
         except (OSError, RuntimeError, SubprocessError, ValueError) as error:
             results[mode] = {'frame': 'fail', 'error': str(error)}
         write_json(output / f'{host}.json', results)
@@ -186,7 +216,15 @@ def main():
         receipts = list(workers.map(
             lambda host: run_lane(args.qa_home, output, host, revision, dict.fromkeys(args.modes)),
             dict.fromkeys(args.hosts)))
-    return int(any(result['frame'] != 'pass' for lane in receipts for result in lane.values()))
+    return int(any(not probe_passed(mode, result) for lane in receipts for mode, result in lane.items()))
+
+
+def probe_passed(mode, result):
+    if result['frame'] != 'pass':
+        return False
+    if mode == 'camp-recording':
+        return result['trial_outcome'] == 'pass' and result['mineshaft_during_chest'] is True
+    return True
 
 
 if __name__ == '__main__':

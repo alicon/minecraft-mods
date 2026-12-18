@@ -589,3 +589,18 @@ when the implementer provides the commit or trial. Each step updates the same
 decision visible in `kb.py brief --full`. Conflicting evidence for a reply is
 rejected. The command only records receipts. It cannot authenticate a reply,
 send a message, grant promotion or change a production pin.
+
+### Camp restocking during a mineshaft scent
+
+Run the opt-in Linux Java replay for #217 and #475 from the repository root.
+
+```sh
+python3 tools/mushroom-bench/verify_launch_frames.py --revision HEAD --hosts linux --modes camp-recording
+```
+
+This uses the assisted camp-return scenario on seed `3220038464522891344`.
+The host receipt records frame validation, the native trial outcome and
+`mineshaft_during_chest`. The check requires all three. A successful visit
+without a mineshaft notice between two observations of the same open chest
+leaves the interruption untested. The native objective checks the original
+dog, the camp and its reserves. This replay uses an exploration slot.
