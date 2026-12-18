@@ -29,12 +29,23 @@ async function traverse(action, from, to, onRetreat) {
 
 // jB8M4e: retrying the same climb while fleeing drew the creeper down 28 more stairs.
 async function clearPursuit(action) {
-  for (let shots = 0; shots <= 4; shots++) {
+  let defending;
+  let shots = 0;
+  for (let check = 0; check < 24; check++) {
     const player = await observeAfterLanding(action);
     if (!player?.inWorld || !player.onGround || player.dead || player.health < 12 || player.inWater || player.onFire) return;
     const creeper = caveThreats(player).find(mob => mob.type === 'minecraft:creeper' && mob.distance <= 8);
     if (!creeper) return player;
+    // pibFqF: the melee reflex has already landed a hit. Swapping to a bow
+    // resets the sword and loses the draw when the pursuer rushes back in.
+    if (player.mainHand?.id?.endsWith('_sword') && creeper.health < 20 && creeper.distance <= 6) {
+      if (!defending || defending.health > creeper.health) defending = { health: creeper.health, check };
+      if (check - defending.check >= 8) return;
+      await setTimeout(200);
+      continue;
+    }
     if (!creeper.lineOfSight || creeper.hissing || creeper.distance < 4 || shots === 4) return;
+    shots++;
     const stock = await action('get_inventory');
     if (!stockAmount(stock, 'bow') || !stockAmount(stock, 'arrow')) return;
     const shot = await fireAtTarget(action, { entityId: creeper.id }, 'minecraft:bow', { allowStep: false });

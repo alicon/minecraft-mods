@@ -208,6 +208,23 @@ Read each row in `dojo-results.jsonl` for the gameplay outcome. A successful
 session launch can contain failed attempts. These assisted exercises do not
 establish a natural Survival gain.
 
+## Replay the marked cave stair
+
+From the repository root, run the assisted check for #1395 on an exact commit.
+
+```sh
+python3 tools/mushroom-bench/verify_launch_frames.py --revision HEAD --hosts linux --modes marked-stair-return
+```
+
+The adventurer kit uses seed `-7318174735143476230` at 20 TPS. The player
+leaves Mushroom at camp, marks the path down to Y=42 and turns back. The
+server releases one creeper on the return stair at `[-45, 48, -42]`.
+Check the recording and `cave-expedition-native.json` for the interruption,
+retreat, death count, return to the surface and original dog's safety.
+The controller keeps its normal escape reflex. The separate pass marker
+applies only to this assisted exercise. The full cave objective still
+requires diamond collection.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation
