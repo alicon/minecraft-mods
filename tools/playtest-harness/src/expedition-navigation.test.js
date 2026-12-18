@@ -26961,11 +26961,11 @@ test('JO85Cu: walk onto a tall trunk by cutting an opening above two intact logs
   }
 });
 
-test('PDLtAi: check the floor under the moving ore before stepping off the return stair', async () => {
+test('PDLtAi, I2nnce: check the floor under the moving ore before stepping off the return stair', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:iron_pickaxe', slot: 8, count: 1, maxDamage: 250 };
   const drop = { id: 768, pos: [4.67, -13.78, 19.38], item: { id: 'minecraft:raw_iron', count: 1 } };
-  for (const floor of ['cave_air', 'deepslate']) {
+  for (const floor of ['cave_air', null, 'deepslate']) {
     const walks = [];
     let scans = 0;
     const action = async (name, args) => {
@@ -26973,7 +26973,7 @@ test('PDLtAi: check the floor under the moving ore before stepping off the retur
         case 'observe': return { inWorld: true, health: 20, onGround: true,
           position: { x: 5.5, y: -14, z: 18.5 }, crosshair: { pos: [4, -14, 19], block: 'minecraft:deepslate_iron_ore' } };
         case 'get_blocks': return { cells: [cell(4, -14, 19, 'deepslate_iron_ore'), cell(4, -15, 20, 'cave_air'),
-          cell(4, -16, 20, floor), cell(4, -17, 20, 'deepslate')] };
+          ...(floor ? [cell(4, -16, 20, floor)] : []), cell(4, -17, 20, 'deepslate')] };
         case 'get_inventory': return { slots: walks.length ? [pick, drop.item] : [pick] };
         case 'get_entities': return { entities: [++scans === 1 ? drop : { ...drop, pos: [4.31, -14.53, 20.29] }] };
         case 'look': return {};
@@ -26985,7 +26985,7 @@ test('PDLtAi: check the floor under the moving ore before stepping off the retur
     };
     const gotIt = await mineVisible(action, [0, 76, 0], new Set(), new Set(['minecraft:deepslate_iron_ore']),
       new Set([drop.item.id]));
-    assert.deepEqual(walks, floor === 'cave_air' ? [] : [768]);
+    assert.deepEqual(walks, floor === 'deepslate' ? [768] : []);
     assert.equal(gotIt, walks.length > 0);
   }
 });

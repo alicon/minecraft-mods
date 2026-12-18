@@ -6840,8 +6840,16 @@ async function collectMineDrop(action, item, bed, protectedGround, triedDrops, c
   // PDLtAi: ore can still be falling past the last step we could jump back from.
   const [dx, dy, dz] = item.pos.map(Math.floor);
   if (dy < Math.floor(y)) {
-    const floor = cells?.find(cell => cell.x === dx && cell.y === dy - 1 && cell.z === dz);
-    if (floor && !hasDrySupport(floor.b)) return;
+    const below = cell => cell.x === dx && cell.y === dy - 1 && cell.z === dz;
+    let floor = cells?.find(below);
+    // I2nnce: sparse surveys omit air. Following a falling drop across
+    // a missing floor cost 15 HP even though the item was only one step down.
+    if (!floor) {
+      const area = await action('get_blocks', { center: [dx, dy, dz], size: [3, 5, 3], format: 'json' });
+      if (area?.stats?.unloadedChunks) return;
+      floor = area?.cells?.find(below);
+    }
+    if (!floor || !hasDrySupport(floor.b)) return;
   }
   // O5iAtf: During one camp wait, walk for each loose drop once, even across mining trips.
   const key = `mine-drop:${item.id}`;
