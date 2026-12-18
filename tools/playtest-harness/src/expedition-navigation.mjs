@@ -142,7 +142,7 @@ function inland(at, [x, y, z]) {
 export const SWIM_WARNING_DISTANCE = 7;
 
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
-  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank, skipEdge, hazards = [], wetFooting } = {}) {
+  { fromShore = false, requireContinuation = fromShore, toward, bank, acceptBank, skipEdge, hazards = [], wetFooting, seekAir = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
@@ -152,7 +152,23 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   const departure = at(x, surface + 1, z);
   // A lily pad can be the starting perch above surveyed water (yM1T6w).
   const floatingPerch = departure === 'minecraft:lily_pad' && gap(at(x, surface + 2, z));
-  if (surface + 2 > ceiling || (!gap(departure) && !floatingPerch)) return null;
+  if (surface + 2 > ceiling) return null;
+  if (!gap(departure) && !floatingPerch) {
+    // JZIjom: a swimmer pressed against a ceiling can take a single stroke into daylight.
+    if (seekAir && !fromShore && surface >= y + 1) {
+      for (const [dx, dz] of CARDINAL) {
+        const tx = x + dx;
+        const tz = z + dz;
+        if (skipEdge?.(x, z, tx, tz)) continue;
+        let top = y;
+        while (top <= surface && isWaterColumnBlock(at(tx, top, tz))) top++;
+        if (top > surface && gap(at(tx, top, tz)) && gap(at(tx, top + 1, tz))) {
+          return { surface, waypoint: [tx, tz], seekAir: true };
+        }
+      }
+    }
+    return null;
+  }
 
   const visited = new Set([`${x},${z}`]);
   const queue = [{ tile: [x, z], path: [] }];

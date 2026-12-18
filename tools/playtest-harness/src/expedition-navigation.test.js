@@ -2706,6 +2706,45 @@ test('a wool scout can leave a lily pad for a bank with a dry route onward (yM1T
   assert.deepEqual(waterExitWaypoint(terrain.slice(0, 3), origin, 69), { surface: 62, waypoint: null });
 });
 
+test('JZIjom: swim out from under the ledge to breathe before aiming for the bank', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const terrain = [cell(-1209, 63, -506, 'dirt'), ...[-1209, -1210].flatMap(x =>
+    [61, 62].map(y => cell(x, y, -506, 'water')))];
+  const start = { inWorld: true, air: 198, health: 20, inWater: true,
+    position: { x: -1208.5, y: 61.2, z: -505.5 } };
+  const land = { ...start, air: 300, onGround: true, inWater: false, position: { x: -1210.5, y: 63, z: -505.5 } };
+  for (const interrupted of [false, true]) {
+    let escapeFluids = true;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells: terrain };
+        case 'set_reflexes': escapeFluids = args.escapeFluids ?? escapeFluids; return { escapeFluids };
+        case 'move':
+          assert.deepEqual(args, { yaw: 90, forward: true, jump: true, ticks: 8 });
+          assert.equal(escapeFluids, false);
+          if (interrupted) throw new Error('stroke interrupted');
+          return { completed: true };
+        case 'observe': return land;
+        default: assert.fail(name);
+      }
+    };
+    if (interrupted) await assert.rejects(swimToDryGround(action, start), /stroke interrupted/);
+    else assert.equal(await swimToDryGround(action, start), true);
+    assert.equal(escapeFluids, true);
+  }
+});
+
+test('a breathing stroke needs clear water now and air above the destination', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const trapped = [cell(0, 61, 0, 'water'), cell(0, 62, 0, 'water'), cell(0, 63, 0, 'ice')];
+  const deeper = [...trapped, cell(0, 60, 0, 'water'), cell(1, 60, 0, 'water'), cell(1, 61, 0, 'water'), cell(1, 62, 0, 'water')];
+  assert.deepEqual(waterExitWaypoint(deeper, [0, 60, 0], 66, { seekAir: true })?.waypoint, [1, 0]);
+  for (const obstruction of [cell(1, 61, 0, 'stone'), cell(1, 63, 0, 'lava'), cell(1, 64, 0, 'packed_ice')]) {
+    const cells = [...trapped, cell(1, 61, 0, 'water'), cell(1, 62, 0, 'water'), obstruction];
+    assert.equal(waterExitWaypoint(cells, [0, 61, 0], 67, { seekAir: true }), null);
+  }
+});
+
 test('a submerged wool scout rises for air before aiming and returning to dry ground', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const start = { inWorld: true, health: 10, onGround: false, air: 214, inWater: true,
