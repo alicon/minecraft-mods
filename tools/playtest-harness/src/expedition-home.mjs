@@ -8251,9 +8251,28 @@ export async function leaveEmergencyDugout(action, plan, { report, waitThroughNi
     if (out !== 'retreated') return out;
     // Dawn already came. A tunnel dug while waiting will have its own intact roof.
     const previous = plan;
+    const sealed = await resealDugout(action, plan);
     ({ health, plan } = await waitForDugoutClearance(action, plan, { report, wait }));
-    reopened = plan === previous;
+    reopened = !sealed && plan === previous;
   }
+}
+
+// sCVsZA: the floor is no longer protected after cutting an exit. Close
+// the entry at eye level first, then replace the roof before waiting.
+async function resealDugout(action, plan) {
+  const first = plan.exit[0];
+  if (!first?.clear.some(pos => String(pos) === String(first.landing))) return false;
+  const stock = await action('get_inventory');
+  if (!count(stock, 'minecraft:dirt')) return false;
+  if (stock.mainHand?.id !== 'minecraft:dirt' && !await hold(action, 'minecraft:dirt', { allowConsumed: true })) return false;
+  for (const pos of [first.landing, plan.cap]) {
+    const view = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+    if (!view?.cells || view.stats?.unloadedChunks || view.cells.length) continue;
+    const result = await action('place_block', { pos });
+    if (pos === plan.cap) return result?.blockAtPos === 'minecraft:dirt';
+    if (result?.blockAtPos === 'minecraft:dirt' && count(stock, 'minecraft:dirt') < 2) return false;
+  }
+  return false;
 }
 
 async function moveUnderCover(action, player, plan, threats, wait) {
