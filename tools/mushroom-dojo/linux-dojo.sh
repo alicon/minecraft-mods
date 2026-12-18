@@ -21,7 +21,11 @@ cp -a "$SRC/tools/playtest-harness" "$WORK/tools/"
 cp -a "$SRC/tools/mushroom-dojo" "$WORK/tools/"
 if [ -f "$SRC/tools/mushroom-bench/postmortem.py" ]; then
   mkdir -p "$WORK/tools/mushroom-bench"
-  cp "$SRC/tools/mushroom-bench/postmortem.py" "$SRC/tools/mushroom-bench/fixtures.py" "$WORK/tools/mushroom-bench/"
+  for module in postmortem fixtures contact_sheet skill_chunks; do
+    # Older exact revisions predate the contact sheet and skill sequence modules.
+    file="$SRC/tools/mushroom-bench/$module.py"
+    if [ -f "$file" ]; then cp "$file" "$WORK/tools/mushroom-bench/"; fi
+  done
 fi
 printf '#!/bin/sh\nexec /usr/bin/python3 "$MUSHROOM_LINUX_RUNNER" "$MUSHROOM_LINUX_MANIFEST" "$@"\n' > "$WORK/gradlew"
 chmod 700 "$WORK/gradlew"
