@@ -387,6 +387,21 @@ export async function waitForCastingPark(action, uuid, [x, y, z], {
   return undefined;
 }
 
+// OvAuyU: a paw shifted across a tile boundary after the sit click. Drop
+// only the affected routes, provided the frame can still be completed.
+export function clearCastingIntakes(site, [x, y, z], remaining = FRAME_CELLS) {
+  if (!site.sources?.length) return site;
+  const occupied = new Set();
+  for (const dx of [-0.4, 0.4]) {
+    for (const dz of [-0.4, 0.4]) {
+      occupied.add(String([Math.floor(x + dx), Math.round(y), Math.floor(z + dz)]));
+    }
+  }
+  const sources = site.sources.filter(source => !source.path?.some(tile => occupied.has(String(tile))));
+  if (sources.length === site.sources.length) return site;
+  return sources.length >= remaining ? { ...site, sources } : null;
+}
+
 export async function safeNearbyCastingPark(action, site, parking, pos) {
   const [x, , z] = pos.map(Math.floor);
   const [dx, dz] = site.front;
@@ -532,6 +547,8 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   await route(site.path);
   if (companionUuid && resume?.stayAt) {
     const seated = await verifyCastingCampStay(action, companionUuid, resume.stayAt);
+    site = clearCastingIntakes(site, seated.pos, resume.remaining);
+    assert.ok(site, 'Too few routes clear of Mushroom to resume casting');
     stayAt = seated.pos;
   } else if (companionUuid) {
     await route(parking);
@@ -560,7 +577,8 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     const alternate = Math.hypot(dog.pos[0] - x - 0.5, dog.pos[2] - z - 0.5) > 1.5;
     const seated = await verifyCastingCampStay(action, companionUuid,
       alternate ? dog.pos : [x + 0.5, y, z + 0.5]);
-    if (!await safeNearbyCastingPark(action, site, park, seated.pos)) {
+    site = clearCastingIntakes(site, seated.pos);
+    if (!site || !await safeNearbyCastingPark(action, site, park, seated.pos)) {
       throw await companionPrerequisiteError(companionUuid, 'Mushroom could not settle clear of the casting work', ['M7-stay']);
     }
     stayAt = seated.pos;
