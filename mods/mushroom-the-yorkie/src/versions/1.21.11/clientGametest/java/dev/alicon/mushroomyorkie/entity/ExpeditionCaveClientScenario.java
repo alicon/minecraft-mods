@@ -133,8 +133,8 @@ final class ExpeditionCaveClientScenario {
 		setOre(level, route, diamond, Blocks.DEEPSLATE_DIAMOND_ORE);
 		setOre(level, route, diamond + 2, Blocks.DEEPSLATE_REDSTONE_ORE);
 		setOre(level, route, diamond + 4, Blocks.DEEPSLATE_DIAMOND_ORE);
-		var water = route.get(iron - 4).relative(right(route, iron - 4).getOpposite(), 2).below();
-		var lava = route.get(diamond - 1).relative(right(route, diamond - 1).getOpposite(), 2).below();
+		var water = sideWall(route, iron - 4, 2).below();
+		var lava = sideWall(route, diamond - 1, 2).below();
 		level.setBlockAndUpdate(water, Blocks.WATER.defaultBlockState());
 		level.setBlockAndUpdate(lava, Blocks.LAVA.defaultBlockState());
 		for (int i = 12; i < route.size() - 10; i++) {
@@ -144,7 +144,7 @@ final class ExpeditionCaveClientScenario {
 			}
 		}
 		if (ravine) {
-			var chamber = route.getLast().relative(right(route, route.size() - 1).getOpposite(), 2);
+			var chamber = sideWall(route, route.size() - 1, 2);
 			level.setBlockAndUpdate(chamber, Blocks.SCULK_SHRIEKER.defaultBlockState());
 		}
 		var hostile = EntityType.ZOMBIE.create(level, EntitySpawnReason.TRIGGERED);
@@ -200,8 +200,22 @@ final class ExpeditionCaveClientScenario {
 		return to.getZ() > from.getZ() ? Direction.WEST : Direction.EAST;
 	}
 
+	// NqlgF1: at an inside bend the next stair can occupy the left wall.
+	// Keep the full wall thickness between a pocket and every leg of the route.
+	private static BlockPos sideWall(List<BlockPos> route, int index, int depth) {
+		var point = route.get(index);
+		var right = right(route, index);
+		var left = point.relative(right.getOpposite(), depth);
+		for (var step : route) {
+			if (Math.abs(step.getX() - left.getX()) + Math.abs(step.getZ() - left.getZ()) < depth) {
+				return point.relative(right, depth);
+			}
+		}
+		return left;
+	}
+
 	private static void setOre(ServerLevel level, List<BlockPos> route, int index, Block ore) {
-		var point = route.get(index).relative(right(route, index).getOpposite()).above();
+		var point = sideWall(route, index, 1).above();
 		level.setBlockAndUpdate(point, ore.defaultBlockState());
 	}
 
