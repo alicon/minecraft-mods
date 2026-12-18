@@ -46,12 +46,17 @@ final class ExpeditionCaveClientScenario {
 		};
 		var fixture = server.computeOnServer(minecraft -> build(minecraft.overworld(),
 				minecraft.getPlayerList().getPlayer(ownerId), ravine, kit));
+		boolean returnCheck = "1".equals(System.getenv("MUSHROOM_CAVE_RETURN_CHECK"));
+		var stair = fixture.camp().offset(19, -28, 6);
+		if (returnCheck && (ravine || !fixture.route().contains(stair))) {
+			throw new IllegalArgumentException("The marked stair check requires the cave entrance route");
+		}
 		identifyDog.accept(fixture.dog());
 		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.camp()));
 		Files.writeString(status.resolveSibling("cave-expedition-fixture.json"),
 				"""
 				{"camp":[%s],"dog":"%s","targetY":%d}
-				""".formatted(fixture.camp().toShortString(), fixture.dog(), fixture.targetY()));
+				""".formatted(fixture.camp().toShortString(), fixture.dog(), returnCheck ? stair.getY() - 6 : fixture.targetY()));
 		Path scoreFile = status.resolveSibling("cave-expedition-native.json");
 		Path controller = status.resolveSibling("cave-expedition-return.json");
 		Path screenshot = status.resolveSibling("cave-expedition-screenshot");
@@ -63,11 +68,30 @@ final class ExpeditionCaveClientScenario {
 		System.out.printf("Expedition cave fixture ready: profile=%s kit=%s origin=assisted%n", profile, fixture.kit());
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
+		boolean released = false;
+		boolean retreated = false;
 		for (int tick = 0; tick < MAX_TICKS; tick += 10) {
 			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			var result = Files.readString(status);
 			deepest = Math.min(deepest, server.computeOnServer(minecraft ->
 					minecraft.getPlayerList().getPlayer(ownerId).blockPosition().getY()));
+			if (returnCheck && Files.isRegularFile(controller)) {
+				var pos = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition());
+				if (!released && pos.getY() >= stair.getY() - 2 && pos.getY() < stair.getY()) {
+					server.runOnServer(minecraft -> {
+						var level = minecraft.overworld();
+						var creeper = Objects.requireNonNull(EntityType.CREEPER.create(level, EntitySpawnReason.TRIGGERED));
+						creeper.setPos(Vec3.atBottomCenterOf(stair));
+						creeper.setTarget(minecraft.getPlayerList().getPlayer(ownerId));
+						if (!level.addFreshEntity(creeper)) throw new AssertionError("Could not place the return threat");
+					});
+					released = true;
+					System.out.println("Cave return creeper at " + stair.toShortString() + " from " + pos.toShortString());
+				} else if (released && !retreated && pos.getY() <= stair.getY() - 3) {
+					retreated = true;
+					System.out.println("Cave return retreated to " + pos.toShortString());
+				}
+			}
 			if (Files.isRegularFile(screenshot)) {
 				String request = Files.readString(screenshot);
 				if (!request.isBlank() && !request.equals(lastScreenshot)) {
@@ -82,12 +106,20 @@ final class ExpeditionCaveClientScenario {
 				var seconds = Math.max(1, (System.nanoTime() - began) / 1_000_000_000.0);
 				var score = server.computeOnServer(minecraft -> score(minecraft.overworld(),
 						minecraft.getPlayerList().getPlayer(ownerId), fixture, profile, minY, startTick, seconds, turnback));
+				if (returnCheck) {
+					score.addProperty("profile", "marked-stair-return");
+					score.addProperty("threat_released", released);
+					score.addProperty("retreated", retreated);
+					score.addProperty("passed", released && retreated && score.get("deaths").getAsInt() == 0
+							&& score.get("returned_to_surface").getAsBoolean() && score.get("original_mushroom_safe").getAsBoolean());
+				}
 				Files.writeString(scoreFile, score.toString());
 				if (!"finished".equals(result) || !score.get("passed").getAsBoolean()) {
 					throw new AssertionError("Cave expedition missed its native objective: " + score);
 				}
 				context.takeScreenshot("expedition-survival-cave-return");
-				System.out.println("Expedition native cave round trip passed: " + score);
+				System.out.println((returnCheck ? "Expedition marked stair recovery passed: "
+						: "Expedition native cave round trip passed: ") + score);
 				return;
 			}
 			context.waitTicks(10);
