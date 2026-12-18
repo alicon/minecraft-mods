@@ -7494,6 +7494,18 @@ test('a wool scout notices repeated footing across a small island before another
   assert.equal(scoutingDetour(freshGround), null);
 });
 
+test('i2nKWr: coming back to the foot of the same hill is a loop even after climbing it', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const lap = [
+    [-9, 91, 7], [-11, 93, 7], [-16, 96, 7], [-16, 95, 8], [-16, 94, 10], [-12, 92, 10], [-13, 92, 10], [-13, 91, 11],
+    [-13, 92, 10], [-13, 93, 9], [-13, 95, 3], [-12, 95, 3], [-11, 94, 3], [-7, 91, 3], [-7, 89, 7], [-7, 90, 6],
+  ];
+  assert.deepEqual(scoutingDetour(lap)?.origin, lap.at(-1));
+  const climb = lap.map(([x, , z], i) => [x, 91 + Math.floor(i / 3), z]);
+  assert.equal(scoutingDetour(climb), null);
+  assert.equal(scoutingDetour([...lap.slice(0, -1), [-3, 90, 7]]), null);
+});
+
 test('DmmSq1: the wool scout leaves a small patch after walking several lengths of it', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const trail = [
