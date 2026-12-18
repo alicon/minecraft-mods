@@ -502,14 +502,16 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
   const visited = [];
   const rejectedSteps = new Set();
   let item = drop;
-  for (let remaining = 6; remaining && item?.pos; remaining--) {
+  // zWgf9z: budget a step per block of survey radius for a detour around a gap.
+  const radius = 8;
+  for (let remaining = radius; remaining && item?.pos; remaining--) {
     if (canContinue && !await canContinue()) return;
     const player = await action('observe');
     if (!player?.inWorld || player.dead || !player.onGround || player.inWater || !safeToCollect(player)) return;
     const here = feet(player);
     const target = item.pos.map(Math.floor);
     if (String(here) === String(target)) return;
-    const volume = await action('get_blocks', { center: here, size: [17, 13, 17], format: 'json' });
+    const volume = await action('get_blocks', { center: here, size: [2 * radius + 1, 13, 2 * radius + 1], format: 'json' });
     if (!volume?.cells || volume.stats?.unloadedChunks) return;
     // VdtAsT: a falling drop can be one block above the safe footing where it will land.
     const [x, y, z] = target;
