@@ -103,8 +103,11 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   }
 
   if (attacker.distance > MELEE_DEFENSE_DISTANCE) {
+    // 3X5rWm: a full bow draw takes longer than one short rush with a sword already out.
+    const closeFight = SWORDS.includes(player.mainHand?.id) && attacker.distance <= 2 * MELEE_APPROACH_DISTANCE
+      && Math.abs(attacker.pos[1] - player.position?.y) <= 1 && distance(attacker.pos, dog.pos) <= 3;
     // BPNjmW, Zz7NwE: take a clear shot from here before crossing open ground to protect Mushroom.
-    if (player.threats?.some(t => t.id === attacker.id && t.lineOfSight)) {
+    if (!closeFight && player.threats?.some(t => t.id === attacker.id && t.lineOfSight)) {
       const inventory = await action('get_inventory');
       const ready = inventory?.slots.some(stack => stack.id === 'minecraft:bow' && stack.slot < 9)
         && inventory.slots.some(stack => stack.id === 'minecraft:arrow' && stack.count > 0);
