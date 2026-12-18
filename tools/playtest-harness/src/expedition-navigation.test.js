@@ -2407,6 +2407,33 @@ test('a scout skips a swim back to the bank it can walk along (utLUeg)', async (
     { surface: 62, waypoint: [134, 17], bank: nearBank });
 });
 
+test('jOf2Rx: take the surveyed dry way to fresh pasture before turning back along the ice', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const cells = [cell(-1, 62, 0, 'water'), ...Array.from({ length: 52 }, (_, x) => cell(x, 62, 0, 'ice')),
+    cell(52, 62, 0)];
+  let x = 0;
+  const player = () => ({ inWorld: true, onGround: true, health: 20, air: 300,
+    position: { x: x + 0.5, y: 63, z: 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') return player();
+    if (name === 'get_blocks') {
+      return { cells: cells.filter(c => Math.abs(c.x - args.center[0]) < args.size[0] / 2
+        && Math.abs(c.z - args.center[2]) < args.size[2] / 2) };
+    }
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] > x && args.pos[0] <= 52);
+      x = args.pos[0];
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await leaveSearchedShore(action, player(), () => false), false);
+  assert.equal(x, 0);
+  assert.equal(await leaveSearchedShore(action, player(), ([bx]) => bx >= 8), true);
+  assert.equal(x, 52);
+});
+
 test('A9tnqS: walk past a landlocked pool to the shore that reaches fresh ground', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   // The two stretches of water are separated by a short dry walk.
