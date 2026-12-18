@@ -513,12 +513,11 @@ async function clearPickupStep(action, player, cuts) {
 }
 
 export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
-    { safeToCollect = player => player.health >= 8, solo = false } = {}) {
+    { safeToCollect = player => player.health >= 8, solo = false, radius = 8 } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   let item = drop;
   // zWgf9z: budget a step per block of survey radius for a detour around a gap.
-  const radius = 8;
   for (let remaining = radius; remaining && item?.pos; remaining--) {
     if (canContinue && !await canContinue()) return;
     const player = await action('observe');
@@ -552,7 +551,7 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
         // liGCTI: when no path reaches a drop beside the trunk, descend toward it one safe block at a time.
         if (!next && justBelow
             && await descendExpeditionCanopy(action, player, { maxDrop: 1 })) {
-          const drops = await action('get_entities', { type: 'item', radius: 12 });
+          const drops = await action('get_entities', { type: 'item', radius: Math.max(12, radius) });
           item = drops?.entities.find(entity => entity.id === drop.id);
           continue;
         }
@@ -567,7 +566,7 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
       { volume: footing, exactTargets, checkBranches: onTree });
     // uuM0l7: let an unreachable drop settle and retry only if it changed blocks.
     if (!moved) await setTimeout(350);
-    const drops = await action('get_entities', { type: 'item', radius: 12 });
+    const drops = await action('get_entities', { type: 'item', radius: Math.max(12, radius) });
     item = drops?.entities.find(entity => entity.id === drop.id);
     if (!moved && item?.pos && String(item.pos.map(Math.floor)) === String(target)) return;
   }
@@ -3357,6 +3356,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const rejectedSteps = new Set();
   const rejectedClimbs = new Set();
   const triedAnimals = new Map();
+  const triedWool = new Set();
   const triedDyeSources = new Set();
   const triedNearbyFood = new Set();
   const blockedShelters = new Set();
@@ -3656,6 +3656,16 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (await giveBearsSpace(action, player, visited, rejectedSteps, rememberEscape, entities)) {
       pursuit = undefined;
       await reportScouting?.('Giving the polar bears space before resuming the wool search.');
+      continue;
+    }
+    // OmbL2l: a wolf can leave the missing wool on the ground. Take it before hunting again.
+    const loose = entities.filter(e => e.type === 'minecraft:item' && WOOL.test(e.item?.id)
+      && e.pos && e.distance <= 24 && !triedWool.has(e.id))
+      .sort((a, b) => count(inventory, b.item.id) - count(inventory, a.item.id) || a.distance - b.distance)[0];
+    if (loose && safeCompanionWait(player)) {
+      triedWool.add(loose.id);
+      await collectItemOnFoot(action, loose, undefined, 65, { safeToCollect: safeCompanionWait, solo: true,
+        radius: Math.max(8, Math.ceil(loose.distance)) });
       continue;
     }
     if (lookForFood) {
