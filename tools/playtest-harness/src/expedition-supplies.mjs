@@ -695,7 +695,7 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
     const notice = noticeObstacle(name, observation);
     if (notice) {
       recordPath('noticed', notice);
-      if (notice.line) await narrate('Decision', notice.line);
+      if (notice.line) await narrate('Notice', notice.line);
     }
     playerLoop.observe(name, observation);
     idleHands.observe(name, observation);

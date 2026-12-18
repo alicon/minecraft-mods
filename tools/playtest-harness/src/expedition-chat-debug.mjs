@@ -88,6 +88,7 @@ export function latestDebugMessages(log, reviews, now) {
     if (!match || !recent(match[1])) continue;
     const [, , kind, body] = match;
     if (['Avatar', 'Companion', 'Design'].includes(kind)) messages.set(kind, chatLine(kind, body));
+    if (kind === 'Notice') messages.set('Notice', chatLine('Rules', body));
     if (kind === 'Decision' && body.startsWith('Campaign coach chose ')) {
       messages.set('Adviser', chatLine('Adviser', body.replace('Campaign coach chose ', '')));
     } else if (rulesEvents.has(kind)) {
@@ -110,7 +111,7 @@ export function latestDebugMessages(log, reviews, now) {
     ].filter(Boolean).join(', ');
     messages.set('Watchdog', chatLine('Watchdog', `${row.goal.replaceAll('-', ' ')} → ${row.result.replaceAll('-', ' ')}${details ? ` (${details})` : ''}.`));
   }
-  return ['Avatar', 'Companion', 'Design', 'Adviser', 'Watchdog', 'Rules'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
+  return ['Avatar', 'Companion', 'Design', 'Adviser', 'Watchdog', 'Notice', 'Rules'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
 }
 
 async function connect(configPath, gameLog) {
