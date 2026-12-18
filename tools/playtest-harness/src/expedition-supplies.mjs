@@ -189,7 +189,7 @@ let actionCalls = 0;
 let avatarSkillBoundary;
 let lastRulesArrival = 0;
 const walkBridge = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
-  ? baritoneClient('Codex Expedition Survival') : null;
+  ? baritoneClient('Codex Expedition Survival', undefined, recordPath) : null;
 const recoverBlockedWalk = walkBridge
   ? blockedWalkRecovery((name, args) => playerAction(name, args), walkBridge, recordPath, {
     pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
