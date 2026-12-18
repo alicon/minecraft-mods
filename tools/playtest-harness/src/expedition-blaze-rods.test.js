@@ -732,6 +732,11 @@ test('f6EL1D: step back off a shielded blast, recover and check on the original 
       return { entities: [] };
     }
     if (name === 'get_blocks') return { cells };
+    if (name === 'look') {
+      // The flame isn't under the crosshair. Fall back to the original retreat.
+      assert.deepEqual(args.at, [9, 50, 0]);
+      return {};
+    }
     if (name === 'go_to') {
       assert.equal(interruptOnDamage, false);
       assert.ok(args.pos[0] < 9 && args.pos[1] === 50, 'retreat toward the last safe footing');
