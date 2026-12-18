@@ -1107,3 +1107,27 @@ class GateTests(unittest.TestCase):
             self.assertEqual(effective['mac'], existing)
             self.assertEqual(effective['windows']['base'], windows_base)
             self.assertEqual(effective['windows']['verdict'], 'PASS')
+
+
+class FilmReviewTests(unittest.TestCase):
+    def test_tags_describe_public_failures_without_altering_outcomes(self):
+        from gate import cohort_table
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            write_json(path/'postmortem.json', {'verified_tags': {'death:lava': {}, 'dark-no-light': {}}})
+            write_json(path/'visual-review.json', {'class':'lost-companion'})
+            (path/'game.log').write_text('[17:58:54] [Server thread/INFO] (Minecraft) Player0 tried to swim in lava\n')
+            (path/'actions.jsonl').write_text('{"at":"2026-12-01T00:00:00Z","action":"passage_light","block_light":0,"sky_light":0,"light_items":0}\n')
+            before, after = attempt(3), attempt(8)
+            before['segments']['S4-blaze']['runs'][-1]['report'] = folder
+            after['segments']['S4-blaze']['runs'][0]['report'] = folder
+            def compare():
+                return compare_gate(before,after,['S4-blaze'])
+            summary = compare()
+            self.assertEqual(summary['segments']['S4-blaze']['film_tags'],
+                             {'base': {'death:lava':1,'dark-no-light':1}, 'candidate':{}})
+            self.assertIn('death:lava',str(cohort_table(summary)))
+            (path/'game.log').unlink()
+            self.assertEqual(compare()['segments']['S4-blaze']['film_tags']['base'], {'dark-no-light':1})
+            (path/'.mushroom-private-benchmark').touch()
+            self.assertNotIn('film_tags', compare()['segments']['S4-blaze'])

@@ -396,27 +396,31 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // HYmEDA, erk4Pu: after a miss or obstruction, try the next shooter from this ledge.
     const line = target => String([target.id, ...here]);
     const [shooter, backup] = shooters.filter(t => !shotAt.has(line(t)) || t.health < shotAt.get(line(t)));
+    // 4yHA6o, cKWacY: block the opening arrow before committing to a bow draw.
+    if (canShoot && shooter && ARCHER.test(shooter.type) && !guarded.has(shooter.id)
+        && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)
+        && await action('look', { entityId: shooter.id, fastAim: true })) {
+      guarded.add(shooter.id);
+      await action('use_item', { ticks: 30 });
+      continue;
+    }
+    const canScreen = stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2);
+    // aEi3Zt: shield one direction, put solid cover between us and the other shooter.
+    const other = shooter && shooters.find(t => t.id !== shooter.id);
+    // CDEkGJ: we also need cover from a lone archer to put the shield down and eat.
+    const needMeal = meal && player.health < 16 && player.food < 18 && threats.every(t => t.distance > 6);
+    const screen = (canShoot && other) || (needMeal && shooters.find(t => ARCHER.test(t.type)));
+    if (canScreen && screen) {
+      const nearby = await action('get_entities', { type: screen.type, radius: 24 });
+      const flank = nearby?.entities.find(entity => entity.id === screen.id);
+      if (flank?.pos) {
+        const area = await action('get_blocks', { center: here, size: [7, 5, 7], format: 'json' });
+        const occupied = new Set([String(dog.pos.map(Math.floor))]);
+        if (area?.cells && !area.stats?.unloadedChunks
+            && await buildFireballCover(action, area.cells, [flank.pos], player, new Set(), occupied)) continue;
+      }
+    }
     if (canShoot && shooter) {
-      // 4yHA6o, cKWacY: block the opening arrow before committing to a bow draw.
-      if (ARCHER.test(shooter.type) && !guarded.has(shooter.id)
-          && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)
-          && await action('look', { entityId: shooter.id, fastAim: true })) {
-        guarded.add(shooter.id);
-        await action('use_item', { ticks: 30 });
-        continue;
-      }
-      const canScreen = stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2);
-      // aEi3Zt: shield one direction, put solid cover between us and the other shooter.
-      const other = shooters.find(t => t.id !== shooter.id);
-      if (other && canScreen) {
-        const nearby = await action('get_entities', { type: other.type, radius: 24 });
-        const flank = nearby?.entities.find(entity => entity.id === other.id);
-        if (flank?.pos) {
-          const area = await action('get_blocks', { center: here, size: [7, 5, 7], format: 'json' });
-          if (area?.cells && !area.stats?.unloadedChunks
-              && await buildFireballCover(action, area.cells, [flank.pos], player)) continue;
-        }
-      }
       if (!other && ARCHER.test(shooter.type)) {
         const nearby = await action('get_entities', { type: shooter.type, radius: 24 });
         const archer = nearby?.entities.find(entity => entity.id === shooter.id);

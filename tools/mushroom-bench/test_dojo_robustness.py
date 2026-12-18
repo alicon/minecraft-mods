@@ -41,3 +41,14 @@ class StressTest(unittest.TestCase):
                         handle.write(f'Dojo practice {axis} elapsed_ms={delay}\n')
                 self.assertEqual(measurements(report, axis)['options'], list(settings))
         self.assertNotIn('chunk-load', {draw(i, 'parkour') for i in range(100)})
+
+    def test_only_a_different_terrain_in_the_last_clean_run_gets_one_retry(self):
+        from dojo_robustness import retry_restore
+        def arm(fingerprint='a',rev='b'):
+            return dict(options=[60,5,12],rows=[dict(arena=1, fingerprint=fingerprint, level=1, session_seed=120,
+                drill='walk',source_revision=rev,platform='linux',bridge_sha256='c'*64,tick_rate=20)])
+        self.assertTrue(retry_restore(arm(),arm(),arm('other')))
+        self.assertFalse(retry_restore(arm(),arm('other'),arm()))
+        self.assertFalse(retry_restore(arm(),arm(),arm()))
+        self.assertFalse(retry_restore(arm(),arm(),arm('other','new')))
+        self.assertFalse(retry_restore(arm(),arm(),dict(arm('other'),options=[20,5,12])))
