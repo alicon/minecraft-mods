@@ -443,7 +443,10 @@ async function lightAtWaypoint() {
     recordPath('passage_light', { block_light: sample.block_light, sky_light: sample.sky_light,
       light_items: lights.length, position: player.position });
   }
-  if (!hasShelterLightingSupplies(stock)) return;
+  if (!hasShelterLightingSupplies(stock)) {
+    if (Math.max(sample.block_light, sample.sky_light) <= 7) return 'unlit';
+    return;
+  }
   try {
     const spot = quick ? await lightCoveredStep(playerAction, player, stock)
       : await lightPassage(playerAction, { anyDimension: true, reserve: 16, smelt: false });
