@@ -409,7 +409,7 @@ async function act(action, arena, state, player, params, memory) {
     case 'climb': return climb(action, arena, player, params);
     case 'pet-terrain':
       return state.dog_distance > params.waitDistance ? sleep(150) : climb(action, arena, player, params);
-    case 'pet-zoo': return tendPen(action, arena, state);
+    case 'pet-zoo': return tendPen(action, arena, state, memory);
     case 'shears': return shearSheep(action, arena, state);
     case 'horse': return rideHorse(action, arena, state, player, params);
     case 'swim': case 'row': case 'pet-water': return water(action, arena, state, player, params);

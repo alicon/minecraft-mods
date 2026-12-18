@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { hold } from './expedition-home.mjs';
 
-export async function tendPen(action, arena, state) {
+export async function tendPen(action, arena, state, memory = {}) {
   const [table, , , gate] = arena.work;
   const walk = pos => action('go_to', { pos, stopDistance: 0.5, maxTicks: 55 });
   async function click(i, item) {
@@ -34,13 +34,18 @@ export async function tendPen(action, arena, state) {
     if (index < 0) return action('interact_block', { pos: gate });
     const pos = arena.work[index + 1];
     const direction = Math.sign(arena.target[0] - gate[0]);
-    await walk([gate[0] + 3 * direction, gate[1], gate[2]]);
+    // ZDjKyD: both leads can put a sheep directly between us and the
+    // fence. Change the angle inside the pen without releasing either lead.
+    const tries = memory.entrance ??= [0, 0, 0];
+    const [depth, side] = [[3, 0], [2, -2], [2, 2], [1, 0]][tries[index] % 4];
+    await walk([gate[0] + depth * direction, gate[1], gate[2] + side]);
     // w9vMrY: the three-tick server snapshot can trail the hotbar.
     // Let the next observation confirm the placement before spending another item.
     const block = index === 2 ? 'minecraft:oak_fence_gate' : 'minecraft:oak_fence';
     if (!await hold(action, block, { allowConsumed: true })) return wait(200);
     await action('look', { at: pos });
-    await action('place_block', { pos });
+    const placed = await action('place_block', { pos });
+    if (placed?.blockAtPos !== block) tries[index]++;
     return wait(200);
   }
   const tied = state.led.indexOf(true);
