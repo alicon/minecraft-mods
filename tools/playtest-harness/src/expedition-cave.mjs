@@ -303,10 +303,10 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
           current = next;
           continue;
         }
-        // FAnVCM: a hit stopped us on the mark. Deal with the mob and survey again before ruling out the step.
+        // FAnVCM, Ha44xx: retry once after a hit even if the native reflex already killed the attacker.
         const stopped = await action('observe');
         if (stopped?.onGround && sameTile(feet(stopped), current) && !interruptedSteps.has(String(next))
-            && caveThreats(stopped).some(withinSwordReach)) {
+            && (stopped.health < player.health || caveThreats(stopped).some(withinSwordReach))) {
           interruptedSteps.add(String(next));
           continue;
         }
