@@ -1481,6 +1481,12 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
                     raise ValueError('The held-out roster changed during the evaluation')
     if ladder and sha256(ladder.root / ladder.manifest) != ladder.digest:
         raise ValueError('The public prepared roster changed during the evaluation')
+    if args.override is None and selected and not decision.get('invalid_segments'):
+        try:
+            from visual_review import index_winners
+            index_winners(qa_home / 'bench/runs', results, decision['segments'])
+        except (ImportError, OSError, KeyError, ValueError, TypeError, RuntimeError) as error:
+            print(f'Optional paired film index unavailable ({type(error).__name__})', file=sys.stderr)
     guards = regression_guards(definitions, args.host, args.tick_rate)
     for name, row in decision['segments'].items():
         if name in guards:
