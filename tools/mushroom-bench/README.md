@@ -621,3 +621,21 @@ The host receipt records frame validation, the native trial outcome and
 without a mineshaft notice between two observations of the same open chest
 leaves the interruption untested. The native objective checks the original
 dog, the camp and its reserves. This replay uses an exploration slot.
+
+### Recording checks for individual Survival scenarios
+
+Run selected public assisted starts with the installed walking profile and the bridge built for each host.
+
+```sh
+python3 tools/mushroom-bench/verify_launch_frames.py --revision HEAD --hosts linux \
+  --modes equipment-recording defense-recording evade-recording quarry-tools-recording \
+  scouted-trail-recording eye-route-recording ender-supplies-recording end-kit-recording quarry-iron-recording
+```
+
+Each mode starts a disposable world on seed 14721. Short scenarios request a
+frame every half second. Longer scenarios request one every two seconds.
+The recording check requires the source and walking witness, a live-view
+marker, at least two progress frames and successful decoding of every frame.
+Read `trial_outcome` separately to see whether gameplay succeeded. A recorded
+failure is useful evidence for the reviewer. The default launcher checks and
+the held-out gate do not include these assisted starts.
