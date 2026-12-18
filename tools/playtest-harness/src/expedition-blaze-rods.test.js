@@ -705,7 +705,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };
   const distant = { id: archer.id, type: 'minecraft:ghast', distance: 20.2, health: 10 };
-  for (const [threats, clear, expected, shield, blocks = 0, beyond, healthAfterShot = 20] of [
+  for (const [threats, clear, expected, shield, blocks = 0, beyond, healthAfterShot = 20, moved = false] of [
     // 7BPtry: fireballs reached the landing from beyond the nearby threat list.
     [[], true, 1, undefined, 0, distant],
     // C8zwQW: after our shot, the reply came from 58 blocks away before the next step.
@@ -716,6 +716,8 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     [[], false, 0, undefined, 0, distant],
     [[{ type: 'minecraft:hoglin', distance: 2 }], true, 0, undefined, 0, distant],
     [[archer], true, 1],
+    // HYmEDA: a miss on the slope should not rule out a shot from the next ledge.
+    [[archer], true, 2, undefined, 0, undefined, 20, true],
     // vbcdyL: the shield was in the hotbar as both skeletons fired back.
     [[archer], true, 1, 3, 1],
     [[archer], true, 1, 40, 1],
@@ -739,7 +741,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     const action = async (name, args) => {
       if (name === 'scan_blocks') return { matches: [] };
       if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, threats,
-        position: { x: 65.7, y: 34.875, z: -6.8 }, gameTime: 820 };
+        position: { x: moved && shots === 1 ? 67.7 : 65.7, y: 34.875, z: -6.8 }, gameTime: 820 };
       if (name === 'get_entities' && args.type === 'minecraft:ghast') {
         return { entities: beyond && beyond.distance <= args.radius ? [beyond] : [] };
       }
@@ -778,7 +780,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
         assert.equal(selectedSlot, 1);
         shots++;
         assert.ok(shots <= expected, 'do not empty the quiver when a shot misses');
-        if (shots === 1 && expected === 2) threats[0] = { ...threats[0], health: 5 };
+        if (shots === 1 && expected === 2 && !moved) threats[0] = { ...threats[0], health: 5 };
         return { completed: true, health: healthAfterShot };
       }
       if (name === 'get_blocks') throw walking;
