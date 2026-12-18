@@ -751,21 +751,23 @@ test('jB8M4e: never draw a bow into a fuse or walk blindly after losing the land
   }
 });
 
-test('pibFqF, 4LvEIL: keep a defending sword charged while the same creeper returns from knockback', async () => {
+test('er99XM, pibFqF, 4LvEIL: keep a defending sword charged while the same creeper returns from knockback', async () => {
   const { returnToCaveMark } = await import('./expedition-cave.mjs');
   let walks = 0;
   let observations = 0;
   const action = async name => {
     if (name === 'observe') {
-      const health = walks === 1 ? [19, 19, 12, 5, 0][observations++] : 0;
+      const health = walks === 1 ? [20, 19, 19, 12, 5, 0][observations++] : 0;
       return { inWorld: true, onGround: true, health: 17, mainHand: { id: 'minecraft:iron_sword' },
         position: { x: walks >= 2 ? -45.5 : -46.5, y: walks >= 2 ? 47 : 46, z: -41.5 },
-        threats: health ? [{id:654, type:'minecraft:creeper', health, distance:observations === 1 ? 8.6 : 4.9, lineOfSight:true}] : [] };
+        agent: { moveTicksLeft: observations === 1 ? 24 : 0 },
+        threats: health ? [{ id: 654, type: 'minecraft:creeper', health,
+          distance: [3.1, 8.6][observations - 1] ?? 4.9, lineOfSight: observations !== 2 }] : [] };
     }
     if (name === 'get_blocks') return { cells: [{x:-46,y:46,z:-42,b:'minecraft:stone'}] };
     if (name === 'go_to') {
       if (++walks === 1) return {arrived:false, reason:'backed away from a creeper'};
-      assert.ok(observations >= 4);
+      assert.ok(observations >= 6);
       return {arrived:true};
     }
     assert.fail(name);

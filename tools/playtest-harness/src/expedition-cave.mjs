@@ -34,13 +34,21 @@ async function clearPursuit(action) {
   for (let check = 0; check < 24; check++) {
     const player = await observeAfterLanding(action);
     if (!player?.inWorld || !player.onGround || player.dead || player.health < 12 || player.inWater || player.onFire) return;
-    const creeper = caveThreats(player).find(mob => mob.type === 'minecraft:creeper' && mob.distance <= 10);
-    if (!creeper) return player;
+    // er99XM: a grounded snapshot arrived with 24 retreat ticks still to run,
+    // before the server acknowledged the first hit. Never plan from mid-sprint.
+    const retreating = player.agent?.moveTicksLeft > 0;
+    const pursuing = defending && player.threats?.find(mob => mob.id === defending.id && mob.distance <= 10);
+    const creeper = pursuing ?? caveThreats(player).find(mob => mob.type === 'minecraft:creeper' && mob.distance <= 10);
+    if (!creeper && !retreating) return player;
+    if (!creeper) {
+      await setTimeout(200);
+      continue;
+    }
     // pibFqF: the melee reflex has already landed a hit. Swapping to a bow
     // resets the sword and loses the draw when the pursuer rushes back in.
     // 4LvEIL: knockback opened an eight-block gap for only one second.
     const sword = player.mainHand?.id;
-    if (!defending && sword?.endsWith('_sword') && creeper.health < 20) {
+    if (!defending && sword?.endsWith('_sword') && (creeper.health < 20 || retreating)) {
       defending = { id: creeper.id, health: creeper.health, check, sword };
     }
     if (defending && defending.id === creeper.id) {
@@ -50,7 +58,7 @@ async function clearPursuit(action) {
       await setTimeout(200);
       continue;
     }
-    if (!creeper.lineOfSight || creeper.hissing || creeper.distance < 4 || shots === 4) return;
+    if (retreating || !creeper.lineOfSight || creeper.hissing || creeper.distance < 4 || shots === 4) return;
     shots++;
     const stock = await action('get_inventory');
     if (!stockAmount(stock, 'bow') || !stockAmount(stock, 'arrow')) return;
