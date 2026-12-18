@@ -689,6 +689,14 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       continue;
     }
     blockedApproaches = 0;
+    // Ty7XzM: switching to a sword resets its charge. A weak first hit sends the animal running.
+    if (livestock && sword) {
+      for (let check = 0; aimed.attackStrength < 1 && check < 5; check++) {
+        aimed = await aimAtEntity(action, animal.id);
+        if (aimed?.crosshair?.id !== animal.id || aimed.dead || (canContinue && !await canContinue())) return false;
+      }
+      if (aimed.attackStrength < 1) return false;
+    }
     // QK4niz: a clear view of the sheep doesn't mean it's alone. A wolf can
     // catch up during the chase and get clipped even with the right aim.
     if (livestock) {
