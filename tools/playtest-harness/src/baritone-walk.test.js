@@ -330,3 +330,11 @@ test('a regroup that changes the stance gets one fresh survey and retains the or
   await ridgeRoute(ready,move,walk,async()=>({...next,onFire:true}),async()=>true);
   assert.equal(attempts.length,1);
 });
+
+test('after a ridge waypoint or regroup the old rock is no longer a dig target', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const recover = blockedWalkRecovery(async name => name === 'observe' ? ready : undefined,
+    async () => ({ state: 'failed', inputsHeld: false }), undefined,
+    { dig: () => assert.fail('stale obstruction from the previous stance') });
+  assert.equal(await recover(move, blocked, { x: -2, y: 60, z: 0 }), blocked);
+});

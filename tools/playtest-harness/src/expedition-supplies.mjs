@@ -356,36 +356,36 @@ async function ridgeTogether() {
 }
 
 function walkRidge(start, args, blocked) {
-  return ridgeRoute(start, args, (player, goal) => surveyRidge(player, goal, blocked),
+  return ridgeRoute(start, args, (player, goal) => surveyRidge(player, goal, blocked, start.position),
     () => playerAction('observe'), ridgeTogether);
 }
 
-async function surveyRidge(start, args, blocked) {
+async function surveyRidge(start, args, blocked, blockedAt) {
   const goal = args.pos.map(Math.floor);
   if (!start?.position || !start.onGround || start.dimension !== OVERWORLD || !goal.every(Number.isFinite)) return blocked;
   const from = ['x', 'y', 'z'].map(axis => Math.floor(start.position[axis]));
   const length = Math.hypot(goal[0] - from[0], goal[2] - from[2]);
   if (goal[1] !== from[1] || length < 8 || length > 30 || (goal[0] !== from[0] && goal[2] !== from[2])) {
-    return recoverBlockedWalk(args, blocked);
+    return recoverBlockedWalk(args, blocked, blockedAt);
   }
   const stock = await playerAction('get_inventory');
   if (!stock.slots.some(slot => /^minecraft:(iron|diamond|netherite)_pickaxe$/.test(slot.id))) {
-    return recoverBlockedWalk(args, blocked);
+    return recoverBlockedWalk(args, blocked, blockedAt);
   }
   const center = from.map((v, i) => Math.floor((v + goal[i]) / 2));
   center[1]++;
   const area = await playerAction('get_blocks', { center, size: [33, 7, 33], format: 'json' });
   const waypoint = ridgeWaypoint(from, goal, area);
   recordPath('ridge-choice', { from, waypoint, goal, loaded: area?.stats });
-  if (!waypoint) return recoverBlockedWalk(args, blocked);
+  if (!waypoint) return recoverBlockedWalk(args, blocked, blockedAt);
   const started = performance.now();
   const cut = await recoverBlockedWalk({ pos: waypoint, stopDistance: 0.35, maxTicks: Math.floor(args.maxTicks / 2) },
-    blocked);
+    blocked, blockedAt);
   if (!cut?.arrived) return cut;
   await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 8 });
   const maxTicks = args.maxTicks - Math.ceil((performance.now() - started) / 50);
   if (maxTicks < 1) return { arrived: false, reason: 'ridge time limit' };
-  return recoverBlockedWalk({ ...args, maxTicks }, blocked);
+  return recoverBlockedWalk({ ...args, maxTicks }, blocked, blockedAt);
 }
 
 async function needsRidgeLight(player) {

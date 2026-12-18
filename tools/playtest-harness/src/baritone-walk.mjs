@@ -43,7 +43,7 @@ function safe(player, dimension = 'minecraft:overworld') {
 /** Let Baritone try one blocked route, then return control to the ordinary mover. */
 export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig, needsLight, lightAndCheck, together, preparedRidge = false } = {}) {
   let lastObstruction;
-  return async (args, walked) => {
+  return async (args, walked, blockedAt) => {
     if ((!preparedRidge && (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)))
         || !Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
         || !Number.isInteger(args.maxTicks) || args.maxTicks < 1) return walked;
@@ -117,6 +117,7 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
       // When Baritone can't clear it in time, break that block and step again, as a player would (kQMCZc: 25
       // 4-second Baritone timeouts in a row, each followed by a sidestep, left the player tunnelling along a hillside
       // for ten minutes 20 blocks from the stronghold).
+      if (blockedAt && [blockedAt.x, blockedAt.y, blockedAt.z].some((v, i) => Math.floor(v) !== from[i])) return walked;
       const named = walked.reason.match(/ at (-?\d+),(-?\d+),(-?\d+) /)?.slice(1).map(Number);
       if (!dig || !named || !(await dig(named))?.broken) return walked;
       record('path-dug', { from, target: [x, y, z], block: named });
