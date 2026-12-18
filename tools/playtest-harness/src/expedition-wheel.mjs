@@ -9,6 +9,9 @@ export const grantName = 'watcher-wheel-granted.json';
 export const bridgeName = 'bridge.json';
 const HEARTBEAT_MS = 30_000;
 const MAX_WHEEL_MS = 45_000;
+// Leave one poll for timer drift, revoking the grant and stopping held input.
+const POLL_MS = 500;
+const RETURN_AFTER_MS = STALL_MS - POLL_MS;
 const controllerWheel = new AsyncLocalStorage();
 
 export const withControllerWheel = (reason, work) => controllerWheel.run(reason, work);
@@ -94,12 +97,12 @@ export function watcherWheel(report, {
       const live = await current(request, now);
       if (!live || (live.id ?? null) !== id) break;
       const elapsed = now() - started;
-      if (elapsed >= MAX_WHEEL_MS || (contract && now() - lastGain >= STALL_MS)) {
+      if (elapsed >= MAX_WHEEL_MS || (contract && now() - lastGain >= RETURN_AFTER_MS)) {
         reason = elapsed >= MAX_WHEEL_MS ? 'time_limit' : 'no_progress';
         break;
       }
-      const remaining = () => Math.min(MAX_WHEEL_MS - (now() - started), STALL_MS - (now() - lastGain));
-      await wait(contract ? Math.max(0, Math.min(500, remaining())) : 500);
+      const remaining = () => Math.min(MAX_WHEEL_MS - (now() - started), RETURN_AFTER_MS - (now() - lastGain));
+      await wait(contract ? Math.max(0, Math.min(POLL_MS, remaining())) : POLL_MS);
       if (contract && remaining() > 0) {
         const observed = await observe(Math.min(800, Math.max(1, Math.ceil(remaining()))));
         if (remaining() <= 0) continue;
