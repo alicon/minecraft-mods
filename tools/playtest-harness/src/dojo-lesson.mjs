@@ -219,6 +219,23 @@ async function climb(action, arena, player, params) {
   }
 }
 
+async function shearSheep(action, arena, state) {
+  if (!state.crafted) return craft(action, 'shears');
+  if (state.sheared) {
+    const drops = await action('get_entities', { type: 'item', radius: 12 });
+    const wool = drops?.entities?.find(drop => drop.item?.id === 'minecraft:pink_wool');
+    if (!wool) return sleep(150);
+    return action('go_to', { entityId: wool.id, stopDistance: 0.3, maxTicks: 30 });
+  }
+  const flock = await action('get_entities', { type: 'minecraft:sheep', radius: 32 });
+  const sheep = flock?.entities?.find(entity => entity.id === arena.sheep);
+  if (!sheep) return sleep(150);
+  if (sheep.distance > 3) return action('go_to', { entityId: sheep.id, stopDistance: 2, maxTicks: 36 });
+  await hold(action, state.dyed ? 'minecraft:shears' : 'minecraft:pink_dye');
+  await action('interact_entity', { entityId: sheep.id });
+  await sleep(200);
+}
+
 async function rideHorse(action, arena, state, player, params) {
   if (state.driving) {
     const target = center(arena.target);
@@ -391,6 +408,7 @@ async function act(action, arena, state, player, params, memory) {
     case 'climb': return climb(action, arena, player, params);
     case 'pet-terrain':
       return state.dog_distance > params.waitDistance ? sleep(150) : climb(action, arena, player, params);
+    case 'shears': return shearSheep(action, arena, state);
     case 'horse': return rideHorse(action, arena, state, player, params);
     case 'swim': case 'row': case 'pet-water': return water(action, arena, state, player, params);
     case 'one-block': return action('break_block', { pos: arena.target, maxTicks: params.mineTicks });
