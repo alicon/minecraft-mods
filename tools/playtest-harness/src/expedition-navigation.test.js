@@ -13815,10 +13815,10 @@ test('4tleO7: clear snow at our feet before detouring past nearby prey', async (
   assert.ok(struck);
 });
 
-test('xES9fS: aim at prey already in reach before walking it off the crosshair', async () => {
+for (const [trial, type, distance] of [['xES9fS', 'cow', 2.3], ['bdXdSj', 'chicken', 3.02]]) test(`${trial}: aim at prey already in reach before walking it off the crosshair`, async () => {
   const { hunt } = await import('./expedition-home.mjs');
   for (const clear of [true, false]) {
-    const prey = { id: 3559, type: 'minecraft:cow', pos: [2.8, 64, 0.5], distance: 2.3 };
+    const prey = { id: 3559, type: 'minecraft:' + type, pos: [0.5 + distance, 64, 0.5], distance };
     const moves = [];
     let struck = false;
     const action = async (name, args) => {

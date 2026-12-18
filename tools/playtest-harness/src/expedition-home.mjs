@@ -570,7 +570,8 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     // A nearby animal can be below a cliff with no direct descent.
     const directChase = !lowerGround && !useSurveyedRoute;
     // xES9fS: aim before closing the last step. Moving prey can get away during the walk.
-    const aimFirst = directChase && before && present.distance <= 3;
+    // bdXdSj: the near side can be in reach while the center is still half a block farther away.
+    const aimFirst = directChase && before && present.distance <= 3.5;
     let aimed = aimFirst ? await aimAtEntity(action, animal.id) : null;
     const movement = directChase && aimed?.crosshair?.id !== animal.id
       ? await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 }) : null;
