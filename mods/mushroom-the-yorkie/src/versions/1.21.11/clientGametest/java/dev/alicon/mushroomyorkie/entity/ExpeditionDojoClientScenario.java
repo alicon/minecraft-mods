@@ -133,7 +133,8 @@ final class ExpeditionDojoClientScenario {
 			int attempt = n;
 			int arenaKey = key;
 			int drillLevel = level;
-			var conditions = variedStart ? ExpeditionDojoStart.draw(seed, arenaKey, drillLevel) : null;
+			var conditions = variedStart && !List.of("one-block", "first-night", "clutch").contains(drill)
+					? ExpeditionDojoStart.draw(seed, arenaKey, drillLevel) : null;
 			if (!List.of("walk", "log", "survive").contains(drill)) {
 				runScored(context, server, ownerId, status, center, random, attempt, arenaKey, drillLevel, drill, conditions);
 				continue;

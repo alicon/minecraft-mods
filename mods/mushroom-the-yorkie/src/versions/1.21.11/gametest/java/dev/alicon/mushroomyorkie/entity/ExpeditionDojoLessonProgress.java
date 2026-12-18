@@ -116,6 +116,11 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("required", required);
 		row.addProperty("ticks", ticks);
 		row.addProperty("completed", completed);
+		if (drill.equals("first-night")) {
+			row.addProperty("clock_multiplier", 10);
+			row.addProperty("dawn", ticks >= 1_200);
+			row.addProperty("sheltered", near(target, 1.25) && ownerInShelter());
+		}
 		if (drill.equals("one-block")) row.addProperty("fell", fell);
 		if (drill.equals("clutch")) {
 			row.addProperty("landed", owner.isAlive() && owner.getY() < origin.getY() + 2
@@ -169,6 +174,7 @@ final class ExpeditionDojoLessonProgress {
 			case "stone-tools" -> count(Items.STONE_PICKAXE);
 			case "eat" -> yes(owner.getFoodData().getFoodLevel() >= baselineFood + 5 && count(Items.COOKED_BEEF) < 4);
 			case "light" -> (int) work.stream().filter(pos -> world.getBlockState(pos).is(Blocks.TORCH)).count();
+			case "first-night" -> yes(ticks >= 1_200 && near(target, 1.25) && ownerInShelter());
 			case "shelter" -> yes(near(target, 1.25) && ownerInShelter());
 			case "shield" -> yes(owner.getOffhandItem().is(Items.SHIELD) && owner.getOffhandItem().getDamageValue() > 0 && hp > 0);
 			case "creeper" -> yes(hp == startHealth && actors.getFirst().isAlive() && owner.distanceTo(actors.getFirst()) >= 8 + level);

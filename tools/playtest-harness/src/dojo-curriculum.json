@@ -115,6 +115,13 @@
       "failure": ["one-block"],
       "arena": "lesson"
     },
+    "first-night": {
+      "title": "First night (10× clock)",
+      "group": "survival",
+      "max_level": 5,
+      "failure": ["first night"],
+      "arena": "lesson"
+    },
     "clutch": {
       "title": "Water-bucket clutch",
       "group": "movement",

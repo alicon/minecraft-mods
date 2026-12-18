@@ -44,6 +44,7 @@ final class ExpeditionDojoLesson {
 	private int required = 1;
 	private final List<Block> sequence = new ArrayList<>();
 	private int nextBlock;
+	private long dusk = -1;
 	private long regenerated = -1;
 	private String variant;
 	private BlockPos bypass;
@@ -124,6 +125,11 @@ final class ExpeditionDojoLesson {
 				for (int x = 3; x <= 3 + level; x++) work.add(at(x, 0, 0));
 			}
 			case "eat" -> kit(Items.COOKED_BEEF, 4);
+			case "first-night" -> {
+				world.setDayTime(12_000);
+				target = at(4, 0, 0);
+				for (int y = 0; y < 4; y++) work.add(put(1, y, 0, Blocks.OAK_LOG));
+			}
 			case "shelter" -> {
 				kit(Items.OAK_PLANKS, 20);
 				target = at(4, 0, 0);
@@ -362,6 +368,7 @@ final class ExpeditionDojoLesson {
 
 	void start() {
 		progress.start();
+		if (drill.equals("first-night")) dusk = world.getGameTime();
 	}
 
 	JsonObject layout(int attempt, int key) {
@@ -375,6 +382,7 @@ final class ExpeditionDojoLesson {
 		row.addProperty("origin", "assisted");
 		row.addProperty("required", required);
 		row.addProperty("max_ticks", switch (drill) {
+			case "first-night" -> 1_350;
 			case "smelt" -> 1_250;
 			case "safe-descent" -> 2_000;
 			case "reach-log", "ledge", "hole", "creeper" -> 260;
@@ -399,6 +407,13 @@ final class ExpeditionDojoLesson {
 	}
 
 	JsonObject observe() {
+		if (dusk >= 0) {
+			long elapsed = world.getGameTime() - dusk;
+			world.setDayTime(12_000 + 10 * elapsed);
+			if (elapsed >= 500 && actors.isEmpty()) {
+				for (int i = 0; i < level; i++) spawn(EntityType.ZOMBIE, at(-6, 0, i - 2)).setTarget(owner);
+			}
+		}
 		if (!sequence.isEmpty() && world.getBlockState(target).isAir()) {
 			world.setBlockAndUpdate(target, sequence.get(nextBlock++ % required).defaultBlockState());
 			regenerated = world.getGameTime();

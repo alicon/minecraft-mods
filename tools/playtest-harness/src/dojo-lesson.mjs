@@ -368,6 +368,25 @@ async function act(action, arena, state, player, params, memory) {
       await action('interact_block', { pos: arena.work[0] });
       await smeltExpeditionIron(action, arena.required);
       return closeMenu(action);
+    case 'first-night': {
+      if (state.sheltered) return sleep(500);
+      if (memory.index < arena.work.length) {
+        const pos = arena.work[memory.index];
+        const cut = await action('break_block', {pos, maxTicks:90});
+        if (cut?.broken) {
+          if (!memory.index) await move(action, pos, 20, 0.4);
+          memory.index++;
+        }
+        return;
+      }
+      if (!memory.planks) {
+        const result = await craft(action, 'oak_planks', 16);
+        await closeMenu(action);
+        memory.planks = result?.crafted >= 12;
+        return;
+      }
+      return shelter(action, arena, memory);
+    }
     case 'shelter': return shelter(action, arena, memory);
     case 'zombie': case 'skeleton': case 'creeper': case 'night-group': case 'shield': case 'retreat':
       return combat(action, arena, player, params, memory);
