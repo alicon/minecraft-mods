@@ -1635,12 +1635,14 @@ export async function stepOut(action, player, visited, destination, preferredGro
       }
     }
   }
+  const backtracking = preferPasture && !destination && turnsBack && !scoutHazardPositions.length;
   // When the only walks lead back through searched ground, cut supported steps toward fresh terrain.
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
-    { survey: volume, allowHandRock: true, searched: visited })) return true;
+    { survey: volume, allowHandRock: true, searched: visited,
+      // KTj54l: follow the walk that gets us off the ledge before choosing another scouting direction.
+      followExit: backtracking && !avoid && !exactTargets && !stayNear })) return true;
   // bYGnM8: nothing to cut either? Then get our feet wet before pacing the same patch again.
   // KWWxP5: try a short crossing to fresh ground before scouting back along the approach.
-  const backtracking = preferPasture && !destination && turnsBack && !scoutHazardPositions.length;
   if ((repeated || backtracking) && rejectedClimbs && !avoid && !exactTargets && !stayNear && !volume.stats?.unloadedChunks) {
     const searched = backtracking || (!destination && pos && visited.some(([vx, , vz]) => vx === pos[0] && vz === pos[2]));
     const waded = await wadeOut(action, player, volume.cells, surveyedFeet, searched ? visited : []);

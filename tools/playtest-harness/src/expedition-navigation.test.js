@@ -20,6 +20,36 @@ test('64c0UR: leave room for knockback when backing toward a cliff under fire', 
   assert.deepEqual(walk([archer], [], [3, 46, -7]), [3, 50, 1]);
 });
 
+test('KTj54l: leave a repeated sand ledge by following the checked descent onto the ice', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-29, 69, 38];
+  const path = [start, [-29, 68, 39], [-29, 67, 40], [-30, 64, 40],
+    ...Array.from({ length: 6 }, (_, i) => [-30, 63, 41 + i])];
+  const cells = path.map(([x, y, z]) => cell(x, y - 1, z, y === 63 ? 'ice' : 'sand'));
+  let here = start;
+  const walks = [];
+  const observe = () => ({ inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 2000,
+    position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      here = args.pos;
+      return { arrived: true, position: here };
+    }
+    assert.fail(name);
+  };
+  const visited = [start, path[1], start, path[1], start];
+  await stepOut(action, observe(), visited, undefined, 'timber', new Set(), undefined, undefined, 90,
+    { preferPasture: true, checkDropExit: true, rejectedClimbs: new Set() });
+  assert.deepEqual(walks.slice(0, 4), path.slice(1, 5));
+  assert.ok(here[2] >= 44);
+});
+
 test('ORJ0LN: walk down the stone steps through glow lichen on the way back to shelter', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [58, 97, 47];
