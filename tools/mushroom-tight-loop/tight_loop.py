@@ -61,7 +61,12 @@ def public_bedrock_evidence(trial, qa=None):
     resolved = path.resolve()
     for root in bedrock_evidence_roots(qa):
         if root.is_dir() and resolved.is_relative_to(root.resolve()):
-            return not (resolved / '.mushroom-private-benchmark').exists()
+            if path.absolute() != root.absolute() / resolved.relative_to(root.resolve()):
+                return False
+            markers = ('.mushroom-private-benchmark', '.mushroom-text-only')
+            return not any((directory / flag).exists() for flag in markers
+                           for directory in (resolved, *resolved.parents)
+                           if directory.is_relative_to(root.resolve()))
     return False
 
 
@@ -70,6 +75,21 @@ def trial_allowed(job):
     if job.get('scope') == 'bedrock':
         return public_bedrock_evidence(trial)
     return public_trial(root_of(trial), trial)
+
+
+def bedrock_schema(images):
+    if not images:
+        return None
+    schema = json.loads(json.dumps(ANSWER_SCHEMA))
+    fields = schema['properties']['visual_review']['anyOf'][0]['properties']
+    fields['evidence_frames']['items'] = {'type': 'string', 'enum': [image.name for image in images]}
+    return schema
+
+
+def validate_bedrock(review, trial, schema):
+    fields = schema['properties']['visual_review']['anyOf'][0]['properties']
+    names = fields['evidence_frames']['items'].get('enum', [])
+    return validate(review, trial, native_frames=names)
 
 
 def bedrock_evidence_files(trial):
@@ -1328,6 +1348,10 @@ def worker(job, folder, lock_fd):
                 if frame_path.is_file() and frame_path.resolve() == frame_path:
                     args.extend(['-i', str(frame_path)])
                     attached_images.append(frame_path)
+            if attached_images and job.get('public_only') and not target:
+                schema_path = folder / 'answer-schema.json'
+                save(schema_path, bedrock_schema(attached_images))
+                args.extend(['--output-schema', str(schema_path)])
         elif pair:
             schema_path = folder / 'answer-schema.json'
             save(schema_path, ANSWER_SCHEMA)
@@ -1349,10 +1373,13 @@ def worker(job, folder, lock_fd):
                 args.extend(['-i', str(frame)])
                 attached_images.append(frame)
         if not target and (folder / 'answer-schema.json').is_file():
+            citations = ('Cite only the attached Bedrock frame names ' + ', '.join(f.name for f in attached_images)
+                         if job.get('scope') == 'bedrock'
+                         else 'Cite native frame basenames from progress-screenshots (95-deep-NNNN.png)')
             prompt += ("\nReturn the requested disposition in disposition. For visual_review answer: "
                        "What would a competent player have done differently? Name exactly one general rule, "
-                       "a short kebab-case behavior class, and the concrete player action. Cite native frame "
-                       "basenames from progress-screenshots (95-deep-NNNN.png). Inspect the cited frames. "
+                       "a short kebab-case behavior class, and the concrete player action. "
+                       f"{citations}. Inspect the cited frames. "
                        "Use the stage goal, postmortem findings and first error as context. Use null when "
                        "the frames do not establish a behavior worth changing. Keep all fields public. "
                        "Reuse a matching existing class or postmortem finding kind when the evidence fits. "
@@ -1454,7 +1481,11 @@ def worker(job, folder, lock_fd):
             raise ValueError('Missing public disposition')
         if response['visual_review'] is not None:
             try:
-                review = validate(response['visual_review'], trial)
+                if job.get('scope') == 'bedrock':
+                    schema = json.loads((folder / 'answer-schema.json').read_text())
+                    review = validate_bedrock(response['visual_review'], trial, schema)
+                else:
+                    review = validate(response['visual_review'], trial)
             except ValueError as error:
                 # Keep the paid response and its disposition. Never retry a model to repair evidence.
                 disposition += f'\n\nVisual evidence rejected: {error}.'
