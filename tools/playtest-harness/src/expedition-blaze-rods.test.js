@@ -670,6 +670,37 @@ test('Hqz7OZ: finish the fight before stopping to eat in sight of two archers', 
   }
 });
 
+test('4yHA6o: a wounded scout blocks the next archer before drawing and rechecks its range', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const slots = ['iron_sword', 'bow', 'arrow', 'shield']
+    .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: 1, maxDamage: 336 }));
+  for (const closes of [false, true]) {
+    let selectedSlot = 0;
+    const used = [];
+    const walked = new Error('resumed scouting');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 12.3, food: 17, gameTime: 693,
+        position: { x: 22.8, y: 45, z: -4.3 }, threats: [{ id: 135, type: 'minecraft:skeleton',
+          distance: closes && used.length ? 2 : 5.8, health: 20, lineOfSight: true }] };
+      if (name === 'get_entities') return { entities: [{ uuid: original, health: 10, distance: 2, pos: [23, 45, -3] }] };
+      if (name === 'get_inventory') return { slots, selectedSlot };
+      if (name === 'select_slot') return { mainHand: slots[selectedSlot = args.slot] };
+      if (name === 'look') return { entityId: args.entityId };
+      if (name === 'can_reach') return { ok: true, status: 'ok' };
+      if (name === 'use_item') {
+        used.push(slots[selectedSlot].id);
+        assert.ok(used.length <= 2);
+        return { completed: true, health: 12.3 };
+      }
+      if (name === 'get_blocks') throw walked;
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === walked);
+    assert.deepEqual(used, closes ? ['minecraft:shield'] : ['minecraft:shield', 'minecraft:bow']);
+  }
+});
+
 test('VQ94dt: shoot back from solid ground before walking into the archer on the slope', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };
