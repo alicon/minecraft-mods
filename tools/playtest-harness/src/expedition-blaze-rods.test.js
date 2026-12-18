@@ -670,17 +670,17 @@ test('Hqz7OZ: finish the fight before stopping to eat in sight of two archers', 
   }
 });
 
-test('4yHA6o: a wounded scout blocks the next archer before drawing and rechecks its range', async () => {
+test('4yHA6o and cKWacY: the scout blocks the next archer before drawing and rechecks its range', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const slots = ['iron_sword', 'bow', 'arrow', 'shield']
     .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: 1, maxDamage: 336 }));
-  for (const closes of [false, true]) {
+  for (const [health, closes] of [[12.3, true], [12.3, false], [15.3, false], [20, true]]) {
     let selectedSlot = 0;
     const used = [];
     const walked = new Error('resumed scouting');
     const action = async (name, args) => {
       if (name === 'scan_blocks') return { matches: [] };
-      if (name === 'observe') return { inWorld: true, onGround: true, health: 12.3, food: 17, gameTime: 693,
+      if (name === 'observe') return { inWorld: true, onGround: true, health, food: 17, gameTime: 693,
         position: { x: 22.8, y: 45, z: -4.3 }, threats: [{ id: 135, type: 'minecraft:skeleton',
           distance: closes && used.length ? 2 : 5.8, health: 20, lineOfSight: true }] };
       if (name === 'get_entities') return { entities: [{ uuid: original, health: 10, distance: 2, pos: [23, 45, -3] }] };
@@ -691,7 +691,7 @@ test('4yHA6o: a wounded scout blocks the next archer before drawing and rechecks
       if (name === 'use_item') {
         used.push(slots[selectedSlot].id);
         assert.ok(used.length <= 2);
-        return { completed: true, health: 12.3 };
+        return { completed: true, health };
       }
       if (name === 'get_blocks') throw walked;
       assert.fail(name);
@@ -732,6 +732,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     const slots = ['iron_sword', 'bow', 'arrow'].map((id, slot) => ({ id: 'minecraft:' + id, count: 1, slot }));
     if (shield !== undefined) slots.push({ id: 'minecraft:shield', slot: shield, count: 1, maxDamage: 336 });
     let guards = 0;
+    let openingBlock = false;
     let selectedSlot = 0;
     let shots = 0;
     const walking = new Error('resumed scouting');
@@ -750,14 +751,24 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
         selectedSlot = args.slot;
         return { mainHand: slots[selectedSlot] };
       }
+      if (name === 'look') {
+        assert.equal(args.entityId, archer.id);
+        return { entityId: archer.id };
+      }
       if (name === 'can_reach') {
         assert.equal(args.suggest, false);
         assert.equal(args.entityId, archer.id);
         return { ok: clear, status: clear ? 'ok' : 'blocked' };
       }
       if (name === 'use_item' && args.entityId === undefined) {
-        assert.equal(shots, 1);
         assert.equal(selectedSlot, shield === 40 ? 0 : shield);
+        if (!shots) {
+          assert.equal(openingBlock, false, 'take a shot after the first guard');
+          assert.equal(args.ticks, 30);
+          openingBlock = true;
+          return { completed: true };
+        }
+        assert.equal(shots, 1);
         assert.ok(healthAfterShot < 20 ? args.ticks >= 31 && args.ticks <= 40 : args.ticks > 5 && args.ticks <= 20);
         guards++;
         return { completed: true };
@@ -775,6 +786,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     };
     await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === walking);
     assert.equal(shots, expected);
+    assert.equal(openingBlock, shield !== undefined && threats[0]?.type === 'minecraft:skeleton');
     assert.equal(guards, blocks);
     assert.equal(selectedSlot, 0);
   }

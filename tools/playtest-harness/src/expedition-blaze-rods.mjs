@@ -326,8 +326,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
         && !threats.some(near => near.id === t.id));
     }
     if (canShoot && shooter && (!shotAt.has(shooter.id) || shooter.health < shotAt.get(shooter.id))) {
-      // 4yHA6o: when wounded, block the opening arrow before committing to a bow draw.
-      if (player.health <= 14 && ARCHER.test(shooter.type) && !guarded.has(shooter.id)
+      // 4yHA6o, cKWacY: block the opening arrow before committing to a bow draw.
+      if (ARCHER.test(shooter.type) && !guarded.has(shooter.id)
           && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)
           && await action('look', { entityId: shooter.id, fastAim: true })) {
         guarded.add(shooter.id);
