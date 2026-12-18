@@ -3163,7 +3163,9 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
       const wetFooting = player.inWater && player.onGround && cells
         ? cells.find(({ x, y, z, b }) => x === center[0] && z === center[2] && hasDrySupport(b)
           && y + (FRACTIONAL_ROUTE_SUPPORT.get(b) ?? 1) === player.position.y)?.y : undefined;
-      const plan = (cells, options) => waterExitWaypoint(cells, center, center[1] + 6,
+      // LUHbJ0: start the swim at the surface of the bank, even when our feet sink into mud.
+      const plan = (cells, options) => waterExitWaypoint(cells,
+        fromShore ? routeFeet(player, { cells }, center) : center, center[1] + 6,
         { ...options, skipEdge, hazards, wetFooting, seekAir: player.inWater && player.air < 270 });
       let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
@@ -3296,10 +3298,11 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
 }
 
 export async function leaveSearchedShore(action, player, acceptBank, toward, survey) {
-  const start = feet(player);
   // HXnLYp: look down the full hillside on land. A swimmer's view can miss the water entirely from a ridge.
-  const terrain = survey ?? await action('get_blocks', { center: start, size: [35, 39, 35], format: 'json' });
+  const terrain = survey ?? await action('get_blocks', { center: feet(player), size: [35, 39, 35], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
+  const footing = pose => routeFeet(pose, terrain);
+  const start = footing(player);
   const water = new Set(terrain.cells.filter(({ b }) => isWaterColumnBlock(b))
     .map(({ x, y, z }) => String([x, y, z])));
   const facesWater = ([x, y, z]) => [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
@@ -3337,7 +3340,7 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
   } else {
     for (const step of approach) {
       const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
-      if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, !moved?.arrived, 12)) return false;
+      if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, !moved?.arrived, 12, footing)) return false;
     }
   }
   const edge = approach.length ? await action('observe') : player;
