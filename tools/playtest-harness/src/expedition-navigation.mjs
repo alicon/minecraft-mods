@@ -112,11 +112,14 @@ export function gap(id) {
 
 // KlNBjC: Java expands the player box one block on each horizontal axis.
 // Include both half-widths and leave room to stop short of the tile center.
-export function pickupNeighbors([x, y, z], pos, stopDistance = 0.3) {
+export function withinPickupWidth([x, , z], pos, stopDistance = 0) {
   const reach = 1 + 0.3 + 0.125 - stopDistance;
+  return Math.abs(x - pos[0]) < reach && Math.abs(z - pos[2]) < reach;
+}
+
+export function pickupNeighbors([x, y, z], pos, stopDistance = 0.3) {
   return [x - 1, x, x + 1].flatMap(px => [z - 1, z, z + 1].map(pz => [px, y, pz]))
-    .filter(([px, , pz]) => (px !== x || pz !== z) && Math.abs(px + 0.5 - pos[0]) < reach
-      && Math.abs(pz + 0.5 - pos[2]) < reach);
+    .filter(([px, , pz]) => (px !== x || pz !== z) && withinPickupWidth([px + 0.5, y, pz + 0.5], pos, stopDistance));
 }
 
 export function hasDrySupport(id) {
