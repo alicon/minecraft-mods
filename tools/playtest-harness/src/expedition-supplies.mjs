@@ -1270,6 +1270,14 @@ try {
     });
     await withCompanion(action, OVERWORLD, companion);
   }
+  else if (stage === 'ridge-detour' && process.env.MUSHROOM_CROSSING_CHECK) {
+    const fixture = JSON.parse(await readFile(join(dirname(statusFile), 'crossing.json'), 'utf8'));
+    companion = fixture.dog;
+    const { traverseWater, readBoatView } = await import('./expedition-water.mjs');
+    const trip = await traverseWater(playerAction, start, fixture.goal, companion, [], readBoatView(dirname(statusFile)),
+      (event, detail) => recordPath('water_traversal', { event, ...detail }));
+    assert.ok(trip?.landed, 'Could not cross to the prepared bank');
+  }
   else if (ridgeFixture) {
     const fixture = JSON.parse(await readFile(join(dirname(statusFile), 'path-handoff-fixture.json'), 'utf8'));
     companion = fixture.dog;

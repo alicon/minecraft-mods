@@ -29,6 +29,10 @@ final class ExpeditionRidgeTraversalScenario {
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId,
 			AtomicReference<UUID> original, Path status, boolean tunnel) throws IOException {
+		if (!tunnel && System.getenv("MUSHROOM_CROSSING_CHECK") != null) {
+			ExpeditionCrossingCheck.run(context, server, ownerId, original, status);
+			return;
+		}
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		int width = tunnel ? HALF_WIDTH : 2;
 		BlockPos entrance = server.computeOnServer(minecraft -> {
