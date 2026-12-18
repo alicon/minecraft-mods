@@ -410,7 +410,7 @@ async function act(action, arena, state, player, params, memory) {
         const stock = await action('get_inventory');
         const planks = stock.slots.filter(slot => slot.id === 'minecraft:oak_planks')
           .reduce((total, slot) => total + slot.count, 0);
-        if (planks >= 12) memory.planks = true;
+        if (planks >= 16 || (planks >= 12 && !stock.slots.some(s => s.id === 'minecraft:oak_log'))) memory.planks = true;
         else {
           await craft(action, 'oak_planks', 4);
           await closeMenu(action);

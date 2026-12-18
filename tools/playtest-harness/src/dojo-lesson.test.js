@@ -167,3 +167,19 @@ test('oYvWKK builds from the entry side on mirrored arenas and scores depleted a
   assert.deepEqual(moves, [[-7,285,3]]);
   assert.equal(result.completed, false);
 });
+
+test('DIqCbk converts the spare log before building so the server cannot place a log in a plank wall', async () => {
+  const { lessonTry } = await import('./dojo-lesson.mjs');
+  const orders = [];
+  let polls = 0;
+  await lessonTry(async (name, args) => {
+    if (name === 'observe') return { position: { x: 0, y: 64, z: 0 } };
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:oak_log', count: 1, slot: 0 }, { id: 'minecraft:oak_planks', count: 12, slot: 1 },
+    ] };
+    if (name === 'craft') orders.push(args.item);
+    return { success: true };
+  }, { drill: 'first-night', work: [], max_ticks: 1350 }, {},
+  { say: async () => {}, readState: async () => ({ health: 20, required: 1, progress: 0, ticks: polls++ ? 1350 : 0 }) });
+  assert.deepEqual(orders, ['minecraft:oak_planks']);
+});
