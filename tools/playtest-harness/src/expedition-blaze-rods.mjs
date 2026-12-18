@@ -102,17 +102,20 @@ function coverColumn(cells, shooters, player, cover, blocked) {
   const blocks = new Set(cells.map(({ x, y, z }) => String([x, y, z])));
   const pose = [player.position.x, player.position.y, player.position.z];
   // mVUCUE: the nearest column can leave a flank exposed. Check every reachable floor face, closest first.
-  const faces = cells.filter(c => c.y === y - 1 && hasDrySupport(c.b))
-    .map(({ x, z }) => ({ x, z, reach: Math.hypot(x + 0.5 - pose[0], y - pose[1] - 1.62, z + 0.5 - pose[2]) }))
+  const faces = cells.filter(c => (c.y === y - 1 || c.y === y) && hasDrySupport(c.b))
+    .map(({ x, y: floor, z }) => ({ x, floor, z,
+      reach: Math.hypot(x + 0.5 - pose[0], floor + 1 - pose[1] - 1.62, z + 0.5 - pose[2]) }))
     .filter(c => c.reach <= 4.5 && !overlapsFootprint(player.position, c.x, c.z))
     .sort((a, b) => a.reach - b.reach);
-  for (const { x, z } of faces) {
+  for (const { x, floor, z } of faces) {
     const base = [x, y, z];
     const top = [x, y + 1, z];
-    if (blocked.has(String(base)) || blocks.has(String(base)) || blocks.has(String(top))) continue;
+    if (blocked.has(String(base)) || blocked.has(String(top)) || blocks.has(String(top))
+        || (floor < y && blocks.has(String(base)))) continue;
     const projectedCover = new Set([...cover, String(base), String(top)]);
     if (!shooters.every(shooter => blocksFireball(projectedCover, shooter, pose))) continue;
-    return [base, top];
+    // LbR5ei: an existing step can form the bottom half of the wall.
+    return floor === y ? [top] : [base, top];
   }
 }
 
@@ -121,7 +124,7 @@ async function buildFireballCover(action, cells, shooters, player,
   const column = coverColumn(cells, shooters, player, cover, blocked);
   if (!column) return false;
   const stock = await action('get_inventory');
-  if (!stock?.slots.some(stack => stack.id === COBBLESTONE && stack.count >= 2)) return false;
+  if (!stock?.slots.some(stack => stack.id === COBBLESTONE && stack.count >= column.length)) return false;
   await hold(action, COBBLESTONE);
   for (const pos of column) {
     if ((await action('place_block', { pos }))?.blockAtPos !== COBBLESTONE) {
@@ -416,8 +419,10 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // CDEkGJ: we also need cover from a lone archer to put the shield down and eat.
     const needMeal = meal && player.health < 16 && player.food < 18;
     // 8eXQ6T: if a closer threat prevents the draw, put the wall on that side first.
+    // No clear shot back from this ledge. Block the incoming one before moving.
+    const noShot = canShoot && !shooter;
     const screen = (canShoot && other) || (shooters.length && threats.every(t => t.distance > 6)
-      && (closing || (needMeal && shooters.find(t => ARCHER.test(t.type)))));
+      && (closing || ((needMeal || noShot) && shooters.find(t => ARCHER.test(t.type)))));
     if (canScreen && screen) {
       const nearby = await action('get_entities', { type: screen.type, radius: 24 });
       const flank = nearby?.entities.find(entity => entity.id === screen.id);
@@ -449,7 +454,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       }
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed || shot?.status === 'blocked') shotAt.set(line(shooter), shooter.health);
-      if (shot?.status === 'blocked' && backup) continue;
+      if (shot?.status === 'blocked' && (backup || (canScreen && ARCHER.test(shooter.type)))) continue;
       if (shot?.completed) {
         // fVl8ho: an archer can close or back away during the draw. Check the gap at release.
         const afterDraw = await action('observe');
