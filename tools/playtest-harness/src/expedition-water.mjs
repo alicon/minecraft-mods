@@ -192,14 +192,19 @@ async function voyage(action, start, route, material, companion, observe, report
   if (!await craftBoat(action, material)) return false;
   const prior = new Set((await action('get_entities', { type: material.boat, radius: 8 }))?.entities.map(e => e.uuid));
   await hold(action, material.boat);
+  // TxBbzh: aiming through the first water block clips the boat into the bank.
   const [x, y, z] = route.launch;
-  if (!await action('look', { at: [x, y, z] })) return false;
+  const yaw = route.yaw * Math.PI / 180;
+  const aim = [x + 0.5 - Math.sin(yaw), y + 0.88, z + 0.5 + Math.cos(yaw)];
+  const from = feet(await action('observe'));
+  const pitch = Math.atan2(from[1] + 1.62 - aim[1], range(from, aim)) * 180 / Math.PI;
+  if (!await action('look', { yaw: bearing(from, aim), pitch })) return false;
   if (!(await action('use_item'))?.success) return false;
   let boat;
   for (let retry = 0; retry < 6 && !boat; retry++) {
     await setTimeout(200);
     boat = (await action('get_entities', { type: material.boat, radius: 8 }))?.entities
-      .find(entity => !prior.has(entity.uuid) && range(entity.pos, route.launch) < 2);
+      .find(entity => !prior.has(entity.uuid) && range(entity.pos, aim) < 1.5);
   }
   if (!boat) return false;
   if (companion) {
