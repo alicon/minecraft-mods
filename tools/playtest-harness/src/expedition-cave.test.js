@@ -774,3 +774,31 @@ test('er99XM, pibFqF, 4LvEIL: keep a defending sword charged while the same cree
   };
   assert.ok(await returnToCaveMark(action, [-46,47,-42]));
 });
+
+test('RqlZas: after sustained melee retreat, recheck each length of the stair up to the mark', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  let x = -47;
+  let fleeing = false;
+  const scans = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: x + 0.5, y: x + 93, z: -41.5 }, threats: [] };
+    if (name === 'get_blocks') {
+      scans.push(args.center[1]);
+      return { cells: Array.from({ length: 5 }, (_, i) =>
+        ({ x: x + i + 1, y: x + i + 93, z: -42, b: 'minecraft:stone' })) };
+    }
+    if (name === 'go_to') {
+      if (!fleeing) {
+        fleeing = true;
+        x = -57;
+        return { arrived: false, reason: 'interrupted: fleeing a creeper' };
+      }
+      assert.equal(args.pos[0], ++x);
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await returnToCaveMark(action, [-46, 47, -42]));
+  assert.deepEqual(scans, [46, 36, 41, 46]);
+});

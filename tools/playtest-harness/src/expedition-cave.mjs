@@ -31,7 +31,9 @@ async function traverse(action, from, to, onRetreat) {
 async function clearPursuit(action) {
   let defending;
   let shots = 0;
-  for (let check = 0; check < 24; check++) {
+  // RqlZas: 24 checks left the creeper at one heart point. Allow four
+  // damage intervals, still stopping after 12 observations without progress.
+  for (let check = 0; check < 48; check++) {
     const player = await observeAfterLanding(action);
     if (!player?.inWorld || !player.onGround || player.dead || player.health < 12 || player.inWater || player.onFire) return;
     // er99XM: a grounded snapshot arrived with 24 retreat ticks still to run,
@@ -80,7 +82,17 @@ export async function returnToCaveMark(action, mark, player, retried = false) {
   let here = feet(player);
   if (sameTile(here, mark)) return false;
   const surveyed = await surveyAt(action, here);
-  const steps = surveyed?.returnSteps(here, mark);
+  // A long retreat can put the mark outside the survey. On a straight
+  // staircase, recheck footing in five-step sections from the actual landing.
+  const rise = mark[1] - here[1];
+  let target = mark;
+  if (retried && rise > 5) {
+    const [dx, dz] = headingFrom(here, mark);
+    if (rise > 20 || Math.abs(dx) + Math.abs(dz) !== 1 ||
+        !sameTile(offset(here, dx * rise, rise, dz * rise), mark)) return false;
+    target = offset(here, dx * 5, 5, dz * 5);
+  }
+  const steps = surveyed?.returnSteps(here, target);
   if (!steps) return false;
   for (const step of steps) {
     // GcuXjQ: an interrupted walk can still end on the marked step. Confirm it before moving on.
@@ -93,7 +105,9 @@ export async function returnToCaveMark(action, mark, player, retried = false) {
     if (!arrived && !await settleOnDryStep(action, step, setTimeout, true)) return false;
     here = step;
   }
-  return true;
+  if (sameTile(target, mark)) return true;
+  const landed = await observeAfterLanding(action);
+  return Boolean(landed?.inWorld && sameTile(feet(landed), target)) && returnToCaveMark(action, mark, landed, true);
 }
 
 async function placeRightTorch(action, here, cells, heading) {
