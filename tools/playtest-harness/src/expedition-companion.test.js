@@ -1034,23 +1034,26 @@ test('XitRvv: keep defending an injured dog while charged hits land and the same
   }
 });
 
-test('BPNjmW: take a clear bow shot instead of running into the next arrow to defend Mushroom', async () => {
+for (const [trial, type, pos] of [
+  ['BPNjmW', 'minecraft:skeleton', [4.8, 64, 0]],
+  ['Zz7NwE', 'minecraft:piglin', [6.2, 67, -1.9]],
+]) test(`${trial}: take a clear bow shot at a distant ${type} threatening Mushroom`, async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
-  const archer = { ...spider, id: 176, type: 'minecraft:skeleton', distance: 4.8, pos: [4.8, 64, 0] };
-  const owner = { ...player, health: 16, threats: [{ ...archer, lineOfSight: true }] };
-  const mushroom = { ...dog, pos: [2.5, 64, 1], health: 9.2, recentlyHurt: false };
+  const attacker = { ...spider, id: 176, type, distance: Math.hypot(pos[0], pos[1] - 64, pos[2]), pos };
+  const owner = { ...player, health: 16, threats: [{ ...attacker, lineOfSight: true }] };
+  const mushroom = { ...dog, pos: [1.49, 65, 0.58], health: 9.2, recentlyHurt: false };
   const bow = { id: 'minecraft:bow', slot: 5, count: 1 };
   for (const condition of ['clear', 'blocked', 'empty']) {
     const work = [];
     const action = async (name, args) => {
       switch (name) {
-        case 'get_entities': return { entities: [mushroom, archer] };
+        case 'get_entities': return { entities: [mushroom, attacker] };
         case 'stop': return {};
         case 'get_inventory': return { slots: condition === 'empty' ? [bow]
           : [bow, { id: 'minecraft:arrow', count: 62, slot: 6 }] };
         case 'select_slot': return { mainHand: bow };
         case 'can_reach':
-          assert.equal(args.entityId, archer.id);
+          assert.equal(args.entityId, attacker.id);
           assert.equal(args.operation, 'projectile');
           return condition === 'clear' ? { ok: true, status: 'ok', aim: { yaw: -90, pitch: 0 } }
             : { ok: false, status: 'blocked' };
@@ -1063,7 +1066,7 @@ test('BPNjmW: take a clear bow shot instead of running into the next arrow to de
       }
     };
     assert.equal(await defendCompanion(action, owner, dog.uuid), true);
-    assert.deepEqual(work, [[condition === 'clear' ? 'use_item' : 'go_to', archer.id]]);
+    assert.deepEqual(work, [[condition === 'clear' ? 'use_item' : 'go_to', attacker.id]]);
   }
 });
 
