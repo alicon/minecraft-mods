@@ -418,7 +418,9 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       if (shot?.completed || shot?.status === 'blocked') shotAt.set(line(shooter), shooter.health);
       if (shot?.status === 'blocked' && backup) continue;
       if (shot?.completed) {
-        if (threats.every(t => t.distance > 6)) {
+        // fVl8ho: an archer can close or back away during the draw. Check the gap at release.
+        const afterDraw = await action('observe');
+        if ((afterDraw?.threats ?? threats).every(t => t.distance > 6)) {
           // LlKZU3: even a shielded blast can light the landing. Build while a long shot is in flight.
           if (shooter.type === GHAST && shooter.pos && shot.health >= player.health
               && shot.reachability?.flightTicks >= 20) {

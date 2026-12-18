@@ -817,7 +817,7 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };
   const distant = { id: archer.id, type: 'minecraft:ghast', distance: 20.2, health: 10 };
-  for (const [threats, clear, expected, shield, blocks = 0, beyond, healthAfterShot = 20, moved = false] of [
+  for (const [threats, clear, expected, shield, blocks = 0, beyond, healthAfterShot = 20, moved = false, afterDraw] of [
     // 7BPtry: fireballs reached the landing from beyond the nearby threat list.
     [[], true, 1, undefined, 0, distant],
     // C8zwQW: after our shot, the reply came from 58 blocks away before the next step.
@@ -836,6 +836,9 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     // TYrlMl: the next arrow arrived thirty-one ticks after the first draw took damage.
     [[{ ...archer, distance: 14 }], true, 1, 3, 1, undefined, 16],
     [[{ ...archer, distance: 4 }], true, 1, 3],
+    // fVl8ho: decide whether there is room to guard when the arrow leaves the bow.
+    [[{ ...archer, distance: 5.4 }], true, 1, 3, 1, undefined, 20, false, 8.5],
+    [[archer], true, 1, 3, 0, undefined, 20, false, 4],
     [[archer], false, 0, 3],
     [[{ ...archer, type: 'minecraft:ghast' }], true, 2],
     [[archer], false, 0],
@@ -852,7 +855,8 @@ test('VQ94dt: shoot back from solid ground before walking into the archer on the
     const walking = new Error('resumed scouting');
     const action = async (name, args) => {
       if (name === 'scan_blocks') return { matches: [] };
-      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, threats,
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+        threats: afterDraw && shots ? [{ ...threats[0], distance: afterDraw }] : threats,
         position: { x: moved && shots === 1 ? 67.7 : 65.7, y: 34.875, z: -6.8 }, gameTime: 820 };
       if (name === 'get_entities' && args.type === 'minecraft:ghast') {
         return { entities: beyond && beyond.distance <= args.radius ? [beyond] : [] };
