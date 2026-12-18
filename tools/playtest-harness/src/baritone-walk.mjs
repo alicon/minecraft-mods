@@ -3,19 +3,32 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { canHopToward } from './expedition-unstuck.mjs';
 
 /** Connect to the disposable world's local path bridge. */
-export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT) {
+export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT, record = () => {}) {
   const number = Number(port);
   assert.ok(Number.isInteger(number) && number >= 1024 && number <= 65535,
     'Set MUSHROOM_EXPEDITION_BARITONE_PORT to the path bridge port');
   return async (path, body) => {
-    const response = await fetch(`http://127.0.0.1:${number}${path}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expectedSave: save, ...body }), redirect: 'error',
-      signal: AbortSignal.timeout(5000),
-    });
-    const result = await response.json();
-    assert.ok(response.ok && result.ok, `Baritone ${path} failed: ${result.error ?? response.status}`);
-    return result;
+    // 7xP36i: a stalled integrated server may lose a reply after movement
+    // succeeded. Only status is read-only. Never resubmit a movement command.
+    for (let attempt = 1; ; attempt++) {
+      const started = performance.now();
+      try {
+        const response = await fetch(`http://127.0.0.1:${number}${path}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expectedSave: save, ...body }), redirect: 'error',
+          signal: AbortSignal.timeout(5000),
+        });
+        const result = await response.json();
+        assert.ok(response.ok && result.ok, `Baritone ${path} failed: ${result.error ?? response.status}`);
+        return result;
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
+        record('path-timeout', { path, attempt, elapsedMs: Math.round(performance.now() - started) });
+        if (path !== '/path_status' || attempt > 1) {
+          throw new Error(`Native bridge path unavailable: ${path} timed out`, { cause: error });
+        }
+      }
+    }
   };
 }
 

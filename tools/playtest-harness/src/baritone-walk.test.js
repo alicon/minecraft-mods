@@ -224,3 +224,25 @@ test('dmrGvt retries from the new footing without digging the old grass step', a
     arrived: false, reason: 'blocked by minecraft:grass_block at -155,69,-193 (feet); break it or go around',
   }), { arrived: true, ticks: 0 });
 });
+
+test('7xP36i retries only a lost status reply and records the unanswered endpoint', async t => {
+  const { baritoneClient } = await import('./baritone-walk.mjs');
+  const requests = [];
+  const events = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push([new URL(url).pathname, JSON.parse(options.body).expectedSave]);
+    if (requests.length !== 2) throw new DOMException('deadline', 'TimeoutError');
+    return Response.json({ ok: true, state: 'idle', inputsHeld: false });
+  });
+  const bridge = baritoneClient('disposable', 12345, (name, data) => events.push([name, data.path]));
+  assert.equal((await bridge('/path_status', {})).state, 'idle');
+  await assert.rejects(bridge('/follow_entity', {}), /bridge .*unavailable.*follow_entity/);
+  await assert.rejects(bridge('/path_status', {}), /bridge .*unavailable.*path_status/);
+  assert.deepEqual(requests.map(([path]) => path),
+    ['/path_status', '/path_status', '/follow_entity', '/path_status', '/path_status']);
+  assert.ok(requests.every(([, save]) => save === 'disposable'));
+  assert.deepEqual(events.map(([name, path]) => [name, path]), [
+    ['path-timeout', '/path_status'], ['path-timeout', '/follow_entity'],
+    ['path-timeout', '/path_status'], ['path-timeout', '/path_status'],
+  ]);
+});
