@@ -304,10 +304,16 @@ async function voyage(action, start, route, material, companion, observe, report
     if (atShore.riding === boat.uuid) await action('move', { sneak: true, ticks: 4 });
   }
   let player = await action('observe');
-  // 4RMg3F: vanilla dismount can leave the player standing on the moving hull.
-  if (completed && player?.onGround && range(feet(player), completed.bank) > 1) {
-    await action('move', { yaw: bearing(feet(player), completed.bank), forward: true, ticks: 9 });
-    player = await action('observe');
+  // 4RMg3F and 46y2kO: dismount can leave the player standing on the hull,
+  // then briefly airborne as it drifts away. Walk to the center of the bank.
+  if (completed) {
+    const [bx, by, bz] = completed.bank;
+    const bank = [bx + 0.5, by, bz + 0.5];
+    for (let i = 0; i < 6 && safe(player); i++) {
+      if (player.onGround && !player.inWater && !await companionWaterAtFeet(action, feet(player))) break;
+      await action('move', { yaw: bearing(feet(player), bank), forward: true, jump: player.inWater, ticks: 6 });
+      player = await action('observe');
+    }
   }
   if (player?.inWater) await swimToDryGround(action, player, false, completed?.bank ?? route.bank ?? feet(start));
   player = await action('observe');
