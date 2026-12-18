@@ -2654,6 +2654,31 @@ test('j7PHVo: cut reachable oak while cooking when pickup takes one dry turn', a
   assert.equal(job?.broken, true);
 });
 
+test('wF5ZOC: collect a log within reach from the edge of the crafting table while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const cells = [
+    [-217, 68, 9, 'crafting_table'], [-217, 69, 7, 'furnace'], [-216, 68, 8, 'dirt'],
+    [-216, 69, 8, 'acacia_log'], [-216, 70, 8, 'acacia_log'], [-216, 71, 8, 'acacia_leaves'],
+  ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
+  for (const [x, reachable] of [[-216.07, true], [-216.99, false]]) {
+    const player = pose(5703, { timeOfDay: 5703, position: { x, y: 69, z: 9.5 } });
+    const cuts = [];
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'observe') return { ...player, crosshair: { pos: [-216, 69, 8] } };
+      if (name === 'look') return;
+      assert.equal(name, 'break_block');
+      cuts.push(args.pos);
+      return { broken: true };
+    };
+    await doIdleWork(action, player, { activity: 'cooking', anchor: [-216.5, 69, 7.5],
+      due: 6290, tried: new Set(['look', 'sapling']) });
+    assert.deepEqual(cuts, reachable ? [[-216, 69, 8]] : []);
+  }
+});
+
 test('POP27N: cut the adjacent jungle log from the furnace stance without walking', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(8274, { timeOfDay: 8274, position: { x: 342.7, y: 64, z: 390.318 } });
