@@ -28,3 +28,27 @@ test('the wool scout can finish a bed from common wildflowers in Java 1.21.11', 
     assert.deepEqual(crafted, [[dye, 1], [wool, 1]]);
   }
 });
+
+test('cdJLIG: take a full bed color within reach before finding sheep', async () => {
+  const { bedDyePatch, stepOut } = await import('./expedition-home.mjs');
+  const player = { position: { x: -219.704, y: 63, z: 591.535 } };
+  const stock = { slots: [] };
+  const cells = [[-219, 591], [-220, 593], [-222, 592], [-217, 594]].map(([x, z], i) =>
+    ({ x, y: 63, z, b: i === 3 ? 'minecraft:dandelion' : 'minecraft:poppy' }));
+  const tried = new Set();
+  const broken = [];
+  await stepOut(async (action, args) => {
+    if (action === 'break_block') broken.push(args.pos);
+    return {};
+  }, { ...player, onGround: true }, [], undefined, 'grass', new Set(), undefined, undefined, 90,
+  { volume: { cells }, bedDye: { stock, tried: new Set() } });
+  assert.deepEqual(broken, [[-219, 63, 591]]);
+  const pick = () => bedDyePatch(player, cells, stock, tried);
+  assert.deepEqual(pick()?.pos, [-219, 63, 591]);
+  tried.add('-219,63,591');
+  assert.equal(pick(), undefined);
+  stock.slots.push({ id: 'minecraft:poppy', count: 1 });
+  assert.deepEqual(pick()?.pos, [-220, 63, 593]);
+  stock.slots[0].count = 3;
+  assert.equal(pick(), undefined);
+});
