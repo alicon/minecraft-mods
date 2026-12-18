@@ -1107,3 +1107,22 @@ class GateTests(unittest.TestCase):
             self.assertEqual(effective['mac'], existing)
             self.assertEqual(effective['windows']['base'], windows_base)
             self.assertEqual(effective['windows']['verdict'], 'PASS')
+
+
+class FilmReviewTests(unittest.TestCase):
+    def test_tags_describe_public_failures_without_altering_outcomes(self):
+        from gate import cohort_table
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            write_json(path/'postmortem.json', {'verified_tags': {'death:lava': {}, 'dark-no-light': {}}})
+            before, after = attempt(3), attempt(8)
+            before['segments']['S4-blaze']['runs'][-1]['report'] = folder
+            after['segments']['S4-blaze']['runs'][0]['report'] = folder
+            def compare():
+                return compare_gate(before,after,['S4-blaze'])
+            summary = compare()
+            self.assertEqual(summary['segments']['S4-blaze']['film_tags'],
+                             {'base': {'death:lava':1,'dark-no-light':1}, 'candidate':{}})
+            self.assertIn('death:lava',str(cohort_table(summary)))
+            (path/'.mushroom-private-benchmark').touch()
+            self.assertNotIn('film_tags', compare()['segments']['S4-blaze'])
