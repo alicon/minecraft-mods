@@ -26969,3 +26969,38 @@ test('FUOoZO: cut toward the table before walking away down the quarry again', a
   await assert.rejects(stepOut(action, player, [here, back, here, back, here], [-130, 71, 43],
     false, new Set(), undefined, undefined, 90, { rejectedClimbs: new Set() }), /break_block -125,72,52/);
 });
+
+test('OmbL2l: pick up the last matching wool on the ground before hunting again', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const white = { id: 1202, type: 'minecraft:item', pos: [54.73, 71, -114.07], distance: 13.77,
+    item: { id: 'minecraft:white_wool', count: 1 } };
+  const gray = { ...white, id: 938, pos: [52.5, 72, -125.5], distance: 2,
+    item: { id: 'minecraft:light_gray_wool', count: 1 } };
+  const terrain = Array.from({ length: 15 }, (_, i) => [52, 53, 54].map(x =>
+    cell(x, i < 8 ? 71 : 70, -128 + i))).flat();
+  let here = [52, 72, -128];
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 3200,
+        position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+      case 'get_inventory': return { slots: [{ id: white.item.id, count: collected ? 3 : 2 }] };
+      case 'get_entities':
+        if (args.type === 'sheep') return { entities: [] };
+        const inRange = item => Math.hypot(item.pos[0] - here[0] - 0.5, item.pos[2] - here[2] - 0.5) <= args.radius;
+        return { entities: collected ? [] : [gray, white].filter(inRange) };
+      case 'get_blocks': return { cells: terrain, stats: { unloadedChunks: 0 } };
+      case 'look': return {};
+      case 'go_to':
+        assert.equal(args.pos[0], 54, 'line up with the matching wool instead of the nearer gray drop');
+        here = args.pos;
+        collected = here[2] === -115 && here[0] === 54;
+        return { arrived: true, position: here };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false, undefined, undefined, note => {
+    assert.doesNotMatch(note, /looking for open grassland/i);
+  }), 'white');
+  assert.equal(collected, true);
+});
