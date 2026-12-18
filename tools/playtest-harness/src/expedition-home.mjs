@@ -497,6 +497,15 @@ function pickupRidgeStep(volume, here, targets, rejected, remaining, onTree) {
   return { step, cuts };
 }
 
+async function clearPickupStep(action, player, cuts) {
+  for (const { x, y, z, b } of cuts) {
+    // Leave the neighboring block that still supports the edge of our feet.
+    if (y < Math.floor(player.position.y) && touchesFeet(player.position, x, z)) return false;
+    if (!(await breakVisible(action, [x, y, z], undefined, { expectedBlock: b }))?.broken) return false;
+  }
+  return true;
+}
+
 export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
     { safeToCollect = player => player.health >= 8, solo = false } = {}) {
   const visited = [];
@@ -541,10 +550,8 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
           item = drops?.entities.find(entity => entity.id === drop.id);
           continue;
         }
-        for (const { x: tx, y: ty, z: tz, b } of next?.cuts ?? []) {
-          // Don't dig out a neighboring block that's still supporting the edge of our feet.
-          if (ty < here[1] && touchesFeet(player.position, tx, tz)) return;
-          if (!(await breakVisible(action, [tx, ty, tz], undefined, { expectedBlock: b }))?.broken) return;
+        if (next?.cuts.length) {
+          if (!await clearPickupStep(action, player, next.cuts)) return;
           footing = undefined; // Survey the actual landing after the cut.
         }
         if (next) exactTargets = [next.step];
@@ -2346,6 +2353,37 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
   if (progressing && collectDrops) await withControllerWheel(reason, collectDrops);
   if (partialHarvest) return progressing ? 'partial' : false;
   return true;
+}
+
+export async function descendStarterTrunk(action, player, matches, visited, rejected) {
+  if (player.threats?.some(threat => threat.distance <= 12)) return false;
+  const { x, y, z } = player.position;
+  const here = [x, y, z].map(Math.floor);
+  const logs = matches.flatMap(match => match.positions);
+  const timber = new Set(logs.map(String));
+  const tops = logs.filter(([a, h, b]) => h < here[1] && h >= here[1] - 2
+    && !timber.has(String([a, h + 1, b])) && timber.has(String([a, h - 1, b]))
+    && Math.abs(a - here[0]) <= 6 && Math.abs(b - here[2]) <= 6);
+  if (!tops.length) return false;
+  if (tops.some(([a, , b]) => a === here[0] && b === here[2])) {
+    return descendExpeditionCanopy(action, player, { maxDrop: 1 });
+  }
+  const volume = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const crown = (a, b) => volume.cells.some(c => c.x === a && c.y === here[1] - 1 && c.z === b && canopyBlock(c.b));
+  if (!crown(here[0], here[2])) return false;
+  // Rx0kdU: step onto the trunk, including a stump one block down, before cutting its support.
+  const targets = tops.map(([a, h, b]) => [a, crown(a, b) ? here[1] : h + 1, b]);
+  const options = { volume, exactTargets: targets, avoidNearbyMobs: true, checkBranches: true };
+  if (safeCompanionWait(player) && !dryWaypoint(volume.cells, here, visited, targets[0], undefined, rejected,
+    undefined, targets, { survey: volume, checkBranches: true })) {
+    const next = pickupRidgeStep(volume, here, targets, rejected, 6, true);
+    if (!next) return false;
+    if (!await clearPickupStep(action, player, next.cuts)) return false;
+    options.volume = undefined;
+    options.exactTargets = [next.step];
+  }
+  return stepOut(action, player, visited, targets[0], undefined, rejected, undefined, undefined, 90, options);
 }
 
 export async function descendExpeditionCanopy(action, player, {

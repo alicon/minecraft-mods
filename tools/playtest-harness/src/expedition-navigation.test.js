@@ -16025,6 +16025,43 @@ test('a recovery forage keeps the chicken collected through ordinary play', asyn
   assert.ok(hunted && collected);
 });
 
+test('DKPB4d: take a cod or salmon from the bank without digging under either player or Mushroom', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const sword = { id: 'minecraft:wooden_sword', count: 1, slot: 3 };
+  for (const situation of ['open', 'ice', 'owner', 'dog', 'moved', 'stone']) {
+    const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 410,
+      position: { x: 277.5, y: 63, z: -449.44 } };
+    const fish = { id: 711, type: situation === 'open' ? 'minecraft:cod' : 'minecraft:salmon',
+      pos: [278.13, 61, -451.06], health: 3, distance: 2.36 };
+    const dog = { id: 702, type: 'mushroom_yorkie:mushroom_yorkie', uuid: 'original', health: 12,
+      pos: [277.5, 63, situation === 'dog' ? -450.5 : -446.25], distance: 3.73 };
+    const cap = [277, 62, situation === 'owner' ? -450 : -451];
+    const cuts = [];
+    let caught = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: caught ? [sword, { id: fish.type, count: 1 }] : [sword] };
+        case 'select_slot': return { mainHand: sword };
+        case 'get_entities': return { entities: args.type ? [dog] : [dog, fish] };
+        case 'look': return {};
+        case 'observe': return { ...player, crosshair: situation === 'open' || cuts.length
+          ? { type: 'entity', id: situation === 'moved' ? dog.id : fish.id }
+          : { type: 'block', pos: cap, block: situation === 'stone' ? 'minecraft:stone' : 'minecraft:ice' } };
+        case 'break_block': cuts.push(args.pos); return { broken: true };
+        case 'attack_entity':
+          assert.equal(args.entityId, fish.id);
+          caught = true;
+          return { targetAlive: false };
+        case 'get_blocks': return { cells: [] };
+        default: assert.fail(name);
+      }
+    };
+    const success = await forageExpeditionMeal(action, { companionUuid: dog.uuid, maxAttempts: 1 });
+    assert.equal(success, ['open', 'ice'].includes(situation), situation);
+    assert.deepEqual(cuts, ['ice', 'moved'].includes(situation) ? [cap] : [], situation);
+  }
+});
+
 test('foraging keeps the meal picked up on the final search attempt', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const drop = { id: 12, item: { id: 'minecraft:beef' }, distance: 2, pos: [2, 64, 0] };
@@ -26157,39 +26194,34 @@ test('wJ1Stk, zWgf9z: clear the short supported route through the canopy to a lo
   }
 });
 
-test('DKPB4d: take a cod or salmon from the bank without digging under either player or Mushroom', async () => {
-  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
-  const sword = { id: 'minecraft:wooden_sword', count: 1, slot: 3 };
-  for (const situation of ['open', 'ice', 'owner', 'dog', 'moved', 'stone']) {
-    const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 410,
-      position: { x: 277.5, y: 63, z: -449.44 } };
-    const fish = { id: 711, type: situation === 'open' ? 'minecraft:cod' : 'minecraft:salmon',
-      pos: [278.13, 61, -451.06], health: 3, distance: 2.36 };
-    const dog = { id: 702, type: 'mushroom_yorkie:mushroom_yorkie', uuid: 'original', health: 12,
-      pos: [277.5, 63, situation === 'dog' ? -450.5 : -446.25], distance: 3.73 };
-    const cap = [277, 62, situation === 'owner' ? -450 : -451];
-    const cuts = [];
-    let caught = false;
+test('Rx0kdU: clear headroom and step on the trunk before cutting down through its logs', async () => {
+  const { descendStarterTrunk } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -416.67, y: 81, z: -146.5 } };
+  for (const [top, cover] of [[80, 'oak_leaves'], [79, 'oak_leaves'], [80, 'stone']]) {
+    const logs = [[-416, top, -147], [-416, top - 1, -147]];
+    const cap = [-416, 82, -147];
+    let cells = [cell(-417, 80, -147, 'oak_leaves'), cell(-417, 79, -147, 'oak_log'),
+      ...logs.map(pos => cell(...pos, 'oak_log')), cell(...cap, cover)];
+    const events = [];
+    let aim;
     const action = async (name, args) => {
-      switch (name) {
-        case 'get_inventory': return { slots: caught ? [sword, { id: fish.type, count: 1 }] : [sword] };
-        case 'select_slot': return { mainHand: sword };
-        case 'get_entities': return { entities: args.type ? [dog] : [dog, fish] };
-        case 'look': return {};
-        case 'observe': return { ...player, crosshair: situation === 'open' || cuts.length
-          ? { type: 'entity', id: situation === 'moved' ? dog.id : fish.id }
-          : { type: 'block', pos: cap, block: situation === 'stone' ? 'minecraft:stone' : 'minecraft:ice' } };
-        case 'break_block': cuts.push(args.pos); return { broken: true };
-        case 'attack_entity':
-          assert.equal(args.entityId, fish.id);
-          caught = true;
-          return { targetAlive: false };
-        case 'get_blocks': return { cells: [] };
-        default: assert.fail(name);
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aim, block: 'minecraft:' + cover } };
+      if (name === 'look') { aim = args.at; return {}; }
+      if (name === 'break_block') {
+        assert.deepEqual(args.pos, cap);
+        events.push(args.pos);
+        cells = cells.filter(c => c.y !== 82);
+        return { broken: true };
       }
+      if (name === 'go_to') {
+        events.push(args.pos);
+        return { arrived: true, position: args.pos };
+      }
+      assert.fail(name);
     };
-    const success = await forageExpeditionMeal(action, { companionUuid: dog.uuid, maxAttempts: 1 });
-    assert.equal(success, ['open', 'ice'].includes(situation), situation);
-    assert.deepEqual(cuts, ['ice', 'moved'].includes(situation) ? [cap] : [], situation);
+    await descendStarterTrunk(action, player, [{ positions: logs }], [], new Set());
+    assert.deepEqual(events, cover === 'stone' ? [] : [cap, [-416, top + 1, -147]]);
   }
 });
