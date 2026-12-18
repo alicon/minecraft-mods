@@ -1116,6 +1116,32 @@ export function powderSnowExit(cells, start, { toward, survey } = {}) {
       }
     }
   }
+  // EgLFrJ: the drift can end against a dirt bank. Cut only a complete stair to open air.
+  if (!toward) {
+    const [x, y, z] = start;
+    const soft = pos => snow(pos) || /^minecraft:(?:dirt|grass_block|snow_block)$/.test(blocks.get(String(pos)));
+    const safe = ([x, y, z]) => {
+      const above = blocks.get(String([x, y + 1, z]));
+      if (isQuarryHazard(above) && above !== 'minecraft:powder_snow') return false;
+      return CARDINAL.every(([dx, dz]) => {
+        const beside = blocks.get(String([x + dx, y, z + dz]));
+        return !isWaterColumnBlock(beside) && beside !== 'minecraft:lava';
+      });
+    };
+    for (const [dx, dz] of CARDINAL) {
+      const stairs = [];
+      for (let rise = 1; rise <= limit; rise++) {
+        const tx = x + dx * rise, ty = y + rise, tz = z + dz * rise;
+        if (!hasDrySupport(blocks.get(String([tx, ty - 1, tz])))) break;
+        const landing = [tx, ty, tz];
+        const head = [tx, ty + 1, tz];
+        const clear = [[tx - dx, ty + 1, tz - dz], landing, head].filter(pos => !open(pos) || snow(pos));
+        if (!clear.every(pos => soft(pos) && safe(pos))) break;
+        stairs.push({ landing, clear });
+        if ((open(landing) || blocks.get(String(landing)) === 'minecraft:snow') && open(head)) return stairs;
+      }
+    }
+  }
   return [];
 }
 

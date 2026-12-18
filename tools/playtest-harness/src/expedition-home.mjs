@@ -2493,7 +2493,7 @@ export async function escapePowderSnow(action, player) {
   player = await action('observe');
   if (!player?.onGround || player.inWater) return true;
   const start = feet(player);
-  const survey = await action('get_blocks', { center: start, size: [11, 17, 11], format: 'json' });
+  const survey = await action('get_blocks', { center: start, size: [13, 17, 13], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return true;
   await followPowderSnowExit(action, start, powderSnowExit(survey.cells, start));
   return true;
