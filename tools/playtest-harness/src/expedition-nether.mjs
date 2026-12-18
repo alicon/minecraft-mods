@@ -1,6 +1,7 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
+import { blocksFireball } from './expedition-blaze-rods.mjs';
 import { portalScoutGoals } from './expedition-coach.mjs';
 import { createScoutingBearing, dryStepKey, dryWaypoint, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, canRecoverDaylightFood, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
@@ -55,7 +56,7 @@ function distance(pos, player) {
   return Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
 }
 
-export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearable = false } = {}) {
+export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearable = false, ghasts = [] } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(pos.join(','));
   const air = pos => at(pos) === undefined || AIR.test(at(pos));
@@ -110,9 +111,13 @@ export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearab
       }
     }
   }
+  // 2SSOV2: wait out the cooldown behind the frame when the nearest bank is in the open.
+  const cover = new Set(obsidian.map(({ x, y, z }) => String([x, y, z])));
+  const exposed = ([x, y, z]) => ghasts.some(pos => !blocksFireball(cover, pos, [x + 0.5, y, z + 0.5]));
   return found.sort((a, b) => Number(b.lit) - Number(a.lit)
     || (a.clear?.length ?? 0) - (b.clear?.length ?? 0)
     || a.missing.length - b.missing.length
+    || Number(exposed(a.landing)) - Number(exposed(b.landing))
     || distance(a.landing, player) - distance(b.landing, player))[0];
 }
 
@@ -123,7 +128,9 @@ async function waitForPortalLanding(action, dimension, failure) {
     if (player.dimension !== dimension || player.dead) return false;
     const area = await action('get_blocks', { center: feet(player), size: [19, 13, 19], format: 'json' });
     if (!area?.cells?.some(cell => cell.b === PORTAL)) return false;
-    landing = findPortalFrame(area.cells, player.position);
+    const sky = dimension === NETHER && await action('get_entities', { type: 'minecraft:ghast', radius: 64 });
+    const ghasts = sky?.entities?.filter(entity => entity.type === 'minecraft:ghast' && entity.pos).map(entity => entity.pos);
+    landing = findPortalFrame(area.cells, player.position, 0, { ghasts });
     return landing?.lit;
   }, failure);
   return landing;

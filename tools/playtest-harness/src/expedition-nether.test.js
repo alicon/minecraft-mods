@@ -1511,3 +1511,18 @@ test('qQ30ZI: a walk paused to regroup with Mushroom resumes instead of failing'
   assert.equal(calls, 2);
   await assert.rejects(walk(async () => ({ arrived: false, reason: 'lava ahead, stopped' }), [16, 78, 0]));
 });
+
+test('2SSOV2: wait for the portal behind obsidian when a ghast can shoot the nearest bank', async () => {
+  const { findPortalFrame } = await import('./expedition-nether.mjs');
+  const player = { x: 2.5, y: 73, z: 22.5 };
+  const cells = [
+    ...portalCells('x'),
+    ...[0, 1].flatMap(x => [0, 1, 2].map(y => ({ x, y, z: 0, b: 'minecraft:nether_portal' }))),
+    ...[1, 2, 3].map(z => ({ x: 1, y: -1, z, b: 'minecraft:netherrack' })),
+  ].map(c => ({ ...c, x: c.x + 2, y: c.y + 73, z: c.z + 22 }));
+  const ghasts = [[-11.2, 74, 4.49]];
+  assert.deepEqual(findPortalFrame(cells, player).landing, [2, 73, 19]);
+  assert.deepEqual(findPortalFrame(cells, player, 0, { ghasts }).landing, [3, 73, 25]);
+  const gap = cells.filter(c => c.x !== 3 || c.z !== 24);
+  assert.deepEqual(findPortalFrame(gap, player, 0, { ghasts }).landing, [2, 73, 19]);
+});
