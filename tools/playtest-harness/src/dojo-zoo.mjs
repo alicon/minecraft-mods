@@ -9,8 +9,8 @@ export async function tendPen(action, arena, state) {
     const sheep = flock.entities.find(e => e.id === arena.parents[i]);
     if (!sheep) return wait(150);
     if (sheep.distance > 3) return action('go_to', { entityId: sheep.id, stopDistance: 2, maxTicks: 30 });
-    if (item) await hold(action, item);
-    else await action('select_slot', { slot: 8 });
+    if (!item) await action('select_slot', { slot: 8 });
+    else if (!await hold(action, item, { allowConsumed: true })) return wait(200);
     await action('interact_entity', { entityId: sheep.id });
     await wait(200);
   }
@@ -35,7 +35,10 @@ export async function tendPen(action, arena, state) {
     const pos = arena.work[index + 1];
     const direction = Math.sign(arena.target[0] - gate[0]);
     await walk([gate[0] + 3 * direction, gate[1], gate[2]]);
-    await hold(action, index === 2 ? 'minecraft:oak_fence_gate' : 'minecraft:oak_fence');
+    // w9vMrY: the three-tick server snapshot can trail the hotbar.
+    // Let the next observation confirm the placement before spending another item.
+    const block = index === 2 ? 'minecraft:oak_fence_gate' : 'minecraft:oak_fence';
+    if (!await hold(action, block, { allowConsumed: true })) return wait(200);
     await action('look', { at: pos });
     await action('place_block', { pos });
     return wait(200);

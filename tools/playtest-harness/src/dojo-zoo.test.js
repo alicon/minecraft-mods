@@ -23,3 +23,13 @@ test('keep both sheep on leads until the pen is secured, then feed each parent o
   await tendPen(action, arena, state);
   assert.deepEqual(calls, []);
 });
+
+test('a delayed placement observation does not void a pen after the last fence is consumed', async () => {
+  const { tendPen } = await import('./dojo-zoo.mjs');
+  const arena = { work: [[0, 0, 0], [5, 0, 1], [5, 0, -1], [5, 0, 0]], target: [10, 0, 0] };
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [] };
+    assert.equal(name, 'go_to');
+  };
+  await tendPen(action, arena, { led: [true, true], inside: [true, true], placed: [true, false, false] });
+});
