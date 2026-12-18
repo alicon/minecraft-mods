@@ -2877,7 +2877,8 @@ export async function cutScoutingFoothold(action, player, detour) {
       undefined, undefined, { survey, avoidOverheadCover: true, searchSteps: 48, maxDrop: 3, checkDropExit: true,
         acceptEndpoint: tile => range(tile) <= range(here) - 4, plannedRoute: path => { route = path; } });
     if (route) return await walkScoutingRoute(action, here, route, detour.visited) !== here;
-    detour = { ...detour, allowHandRock: here[1] < ty };
+    // lEHITW: boxed in below the trees, a stair out is progress even if it faces away from them.
+    if (here[1] < ty) detour = { ...detour, allowHandRock: true, maxAnchorDistance: undefined };
   }
   const step = volume && !volume.stats?.unloadedChunks
     && uphillScoutingStep(volume.cells, here, detour.anchor, detour.rejectedClimbs, detour);
