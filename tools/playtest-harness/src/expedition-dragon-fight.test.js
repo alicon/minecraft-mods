@@ -239,6 +239,17 @@ test('a low dragon facing us after a long action is still a threat until we see 
   assert.equal(dodge(charge, frame(3981, [3, 64, -11], [-3, 65, -9])), null, 'measured motion away');
 });
 
+test('KFOxos: sidestep before the next observation costs the dodge window', async () => {
+  const { dragonSweepDodge } = await import('./expedition-dragon-fight.mjs');
+  const player = { onGround: true, position: { x: 15.016, y: 62, z: 31.771 } };
+  const frame = (tick, center) => ({ tick, dragon: { uuid: 'original', perched: false,
+    parts: [{ name: 'head', id: 17, center }] } });
+  const previous = frame(14688, [-6.61, 64.81, 16.3]);
+  const current = frame(14696, [-2.08, 64.77, 19.98]);
+  const dodge = dragonSweepDodge(player, previous, current, [0, 59, 0]);
+  assert.deepEqual(dodge?.target, [15, 62, 25]);
+});
+
 test('5aflzo: take the stronger sideways leg of a ground dodge first', async () => {
   const { dragonSweepDodge } = await import('./expedition-dragon-fight.mjs');
   const player = { onGround: true, position: { x: 3.556, y: 61, z: 20.5 } };
