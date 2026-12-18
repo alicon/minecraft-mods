@@ -1066,3 +1066,22 @@ test('BPNjmW: take a clear bow shot instead of running into the next arrow to de
     assert.deepEqual(work, [[condition === 'clear' ? 'use_item' : 'go_to', archer.id]]);
   }
 });
+
+test('JabcEy: wait for footing after knockback before chasing an attacker past sword reach', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, health: 7.2, position: { x: 11, y: 45.5, z: -23.7 }, onGround: false, inWater: false };
+  const mushroom = { ...dog, health: 9.2, recentlyHurt: false, pos: [9.43, 42.65, -26.37], distance: 4.4 };
+  const attacker = { ...spider, type: 'minecraft:hoglin', pos: [9.27, 43.16, -25.34], distance: 3.56, health: 16.7 };
+  const interrupt = new Error('intercepting');
+  const action = async name => {
+    if (name === 'get_entities') return { entities: [mushroom, attacker] };
+    if (name === 'stop') throw interrupt;
+    assert.fail(name);
+  };
+  assert.equal(await defendCompanion(action, owner, dog.uuid), false);
+  for (const change of [{ onGround: true }, { inWater: true }]) {
+    await assert.rejects(defendCompanion(action, { ...owner, ...change }, dog.uuid), interrupt);
+  }
+  attacker.distance = 2.5;
+  await assert.rejects(defendCompanion(action, owner, dog.uuid), interrupt);
+});

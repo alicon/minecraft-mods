@@ -10,6 +10,7 @@ const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
 const ARCHER = /^minecraft:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
+const MELEE_APPROACH_DISTANCE = 2.8;
 const CREEPER_APPROACH_RADIUS = 8;
 const CREEPER_DANGER = 4;
 const CREEPER_BLAST_RADIUS = 6;
@@ -72,6 +73,8 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   let attacker = threats.filter(entity => shouldIntercept(entity, dog))
     .sort((a, b) => distance(a.pos, dog.pos) - distance(b.pos, dog.pos))[0];
   if (!attacker) return false;
+  // JabcEy: let knockback finish before starting a chase. A swing already in reach can still protect Mushroom.
+  if (player.onGround === false && !player.inWater && attacker.distance > MELEE_APPROACH_DISTANCE) return false;
   // The owner's shield or retreat can keep the route to Mushroom open. Let it
   // finish if a closer archer can punish a chase and the dog can still move away.
   // Arrows take a player from 12 to dead in seconds (Eba6Rz: 12.8 to dead in 30 s guarding Mushroom in a cave), so the
@@ -131,7 +134,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     && entity.type !== 'minecraft:creeper');
   // A hostile at 3.1-4.25 blocks is inside the outer gate but outside 3-block melee reach, so aiming misses.
   // Close the gap once instead of freezing in place repeating stop + look (#501).
-  if (!target && !blocker && attacker.distance > 2.8) {
+  if (!target && !blocker && attacker.distance > MELEE_APPROACH_DISTANCE) {
     await approach(action, attacker, dog.pos);
     aimed = await aimAtAttacker(action, attacker.id);
     if (aimed?.crosshair?.type === 'block') {
