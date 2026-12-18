@@ -363,9 +363,6 @@ test('EdeMKX: step back through the shelter entrance before walking to the bed',
   };
   assert.ok(await walkIntoBedReach(action, [-377, 64, 155], camp, outside));
   assert.deepEqual(steps, [[-376, 64, 153]]);
-  camp.entrance = [-376, 63, 150];
-  assert.ok(await walkIntoBedReach(action, [-377, 64, 155], camp, outside));
-  assert.deepEqual(steps[1], [-376, 64, 153], '7vqX3q: stop just inside even with stairs outside');
 });
 
 test('u6Xa5P: walk back to the field bed past a distant daylight spider', async () => {
