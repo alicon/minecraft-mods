@@ -267,6 +267,7 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
   const statuses = join(root, 'statuses');
   const cancels = join(root, 'cancels');
   for (const dir of [requests, statuses, cancels]) await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(join(root, 'gate-v1'), '1', { mode: 0o600 });
   const lastChecked = new Map();
   let busy = false;
 

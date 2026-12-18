@@ -814,12 +814,15 @@ export function quarryStep(cells, [x, y, z], bed, walked,
   return null;
 }
 
-export function quarryLandingIsClear(cells, [x, y, z], masonry = false) {
-  const at = (by) => cells.find(cell => cell.x === x && cell.y === by && cell.z === z)?.b;
+export function quarryLandingIsClear(cells, [x, y, z], masonry = false, { walking = false } = {}) {
+  const at = (a, b, c) => cells.find(cell => cell.x === a && cell.y === b && cell.z === c)?.b;
+  // SdO7vp: without a cut, a gravel or sand bank stays put if we can see its solid base.
+  const stable = (a, b, c) => walking && supportedLooseBlock(at, a, b, c);
   // dNPPDw: a snow layer can cover a solid step. It cannot support the player.
-  const feet = at(y);
-  return quarryBlock(at(y - 1), masonry) && (gap(feet) || feet === 'minecraft:snow') && gap(at(y + 1))
-    && !cells.some(cell => cell.y >= y - 1 && isQuarryHazard(cell.b));
+  const feet = at(x, y, z);
+  return (quarryBlock(at(x, y - 1, z), masonry) || stable(x, y - 1, z))
+    && (gap(feet) || feet === 'minecraft:snow') && gap(at(x, y + 1, z))
+    && !cells.some(cell => cell.y >= y - 1 && isQuarryHazard(cell.b) && !stable(cell.x, cell.y, cell.z));
 }
 
 export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {

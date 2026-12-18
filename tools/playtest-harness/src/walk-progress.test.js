@@ -237,6 +237,14 @@ async function tryStrongholdFlank(detour) {
   if (detour) {
     cells.push({ x: -1, y: 24, z: 0, b: 'minecraft:water' });
     cells.push(...[22, 23].map(y => ({ x: 0, y, z: -1, b: bricks })));
+    if (detour === 'wide' || detour === 'sealed') {
+      for (const z of [-2, -3]) for (const x of [0, -1]) {
+        for (const y of [21, 22, 23]) cells.push({ x, y, z, b: bricks });
+      }
+      for (const z of [-1, -2, ...(detour === 'sealed' ? [-3] : [])]) {
+        cells.push({ x: -1, y: 24, z, b: 'minecraft:water' });
+      }
+    }
     if (detour === 'flooded') cells.push({ x: -1, y: 24, z: -1, b: 'minecraft:water' });
   }
   let position = { x: 0.5, y: 22, z: 0.5 };
@@ -269,7 +277,8 @@ async function tryStrongholdFlank(detour) {
     assert.fail(name);
   };
   const rejected = new Set([dryStepKey([0, 22, 0], [0, 22, -1])]);
-  const advanced = await recoverWalkRoute(action, [[-8, 22, 2]], [], rejected, 'stronghold');
+  const goal = detour === 'wide' || detour === 'sealed' ? [-10, 21, 0] : [-8, 22, 2];
+  const advanced = await recoverWalkRoute(action, [goal], [], rejected, 'stronghold');
   return { advanced, rejected, walks, cuts };
 }
 
@@ -289,6 +298,16 @@ test('8F8yO5: cut sideways around water only when the next dry column leads forw
   const blocked = await tryStrongholdFlank('flooded');
   assert.deepEqual(blocked.cuts, []);
   assert.deepEqual(blocked.walks, []);
+});
+
+test('fTvTT0: follow a dry wall as far as the surveyed turn, only with a safe way forward', async () => {
+  const { advanced, walks, cuts } = await tryStrongholdFlank('wide');
+  assert.equal(advanced, true);
+  assert.deepEqual(walks, [[0, 22, -1], [0, 22, -2], [0, 22, -3], [-1, 22, -3]]);
+  assert.deepEqual(cuts, walks.flatMap(([x, y, z]) => [[x, y + 1, z], [x, y, z]]));
+  const sealed = await tryStrongholdFlank('sealed');
+  assert.deepEqual(sealed.walks, []);
+  assert.deepEqual(sealed.cuts, []);
 });
 
 test('a surveyed stronghold opening stays verified on grounded half-block footing', async () => {

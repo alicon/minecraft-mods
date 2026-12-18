@@ -171,7 +171,8 @@ class SkillMailbox:
     def call(self, name, args, observed_at=None, source="fast"):
         if name == 'start_skill':
             pending = self.active_requests()
-            if source in pending or any(row['state'] == 'running' for row in pending.values()):
+            if (source in pending or any(row['state'] == 'running' for row in pending.values())
+                    or pending and not (self.root / 'gate-v1').is_file()):
                 return {'error': 'A skill is already active', **self.context()}
             if not isinstance(args.get('name'), str) or not isinstance(args.get('args'), dict):
                 return {'error': 'Supply a skill name and arguments'}

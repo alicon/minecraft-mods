@@ -228,6 +228,8 @@ final class ExpeditionDojoClientScenario {
 		java.util.function.Function<MinecraftServer, com.google.gson.JsonObject> observe = minecraft ->
 				parkour ? course.observe(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId)) : lesson.observe();
 		try {
+			// DIqCbk: the server reset to slot zero while the second arm still held the first arm's slot.
+			if (!parkour) context.runOnClient(client -> client.player.getInventory().setSelectedSlot(0));
 			context.waitTicks(10);
 			server.runOnServer(minecraft -> {
 				if (parkour) course.start(minecraft.overworld().getGameTime());

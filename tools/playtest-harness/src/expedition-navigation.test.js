@@ -13685,6 +13685,34 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('q4um43: follow the rim to a sheep one block lower across a ravine', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 17, type: 'minecraft:sheep', pos: [116.9, 60, 146.16], distance: 4.92 };
+  const position = { x: 113.714, y: 61, z: 142.546 };
+  const cells = [
+    cell(112, 60, 141), cell(113, 59, 141), cell(114, 57, 141), cell(112, 61, 142),
+    cell(113, 60, 142), cell(114, 58, 142), cell(113, 61, 143), cell(114, 60, 143),
+    cell(114, 61, 144), cell(115, 57, 144), cell(115, 61, 145), cell(116, 59, 146),
+  ];
+  let step;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [sheep] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+      case 'look': return {};
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        assert.equal(args.entityId, undefined, 'direct chase fell to Y37');
+        step = args.pos;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, sheep, () => false, () => !step);
+  assert.deepEqual(step, [113, 60, 141]);
+});
+
 test('RKUrMg: take the dry step down when the rim hides an animal already within reach', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 41, type: 'minecraft:rabbit', pos: [13.9, 65, -528.1], distance: 1.27 };
@@ -13725,7 +13753,7 @@ test('a timed-out hunt detours toward the latest sighting of the rabbit (dIrywr)
     cell(56, 76, 92), cell(56, 76, 91), cell(57, 75, 91),
     cell(57, 76, 90), cell(57, 76, 89),
   ];
-  let position = { x: 55.4816, y: 76, z: 99.896 };
+  let position = { x: 55.4816, y: 75, z: 99.896 };
   let chased = false;
   let detoured = false;
   const action = async (name, args) => {
@@ -18629,7 +18657,7 @@ test('a shared forage hunt breaks off when a short approach separates Mushroom v
     switch (name) {
       case 'get_inventory': return { slots: [] };
       case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 10_000,
-        position: { x: separated ? -15.26 : -18.26, y: separated ? 86 : 87, z: separated ? 9.7 : 7.46 },
+        position: { x: separated ? -15.26 : -18.26, y: 86, z: separated ? 9.7 : 7.46 },
         crosshair: { id: pig.id } };
       case 'get_entities':
         if (args.type !== 'mushroom_yorkie:mushroom_yorkie') return { entities: [pig] };
@@ -20705,6 +20733,35 @@ test('the scout finishes a surveyed one-block descent after the drop guard stops
     assert.equal(await stepOut(action, player, [start], sheep, 'elevation', rejected), floorStillPresent);
     assert.equal(nudged, floorStillPresent);
     assert.equal(rejected.size, floorStillPresent ? 0 : 1);
+  }
+});
+
+test('SdO7vp: recheck the base of a gravel bank before finishing a short step down', async () => {
+  const { reachQuarryLanding } = await import('./expedition-home.mjs');
+  const landing = [285, 64, 176];
+  const bank = [cell(...landing, 'snow'), ...[63, 62, 61].map(y => cell(285, y, 176, 'gravel')),
+    cell(285, 64, 175, 'gravel'), cell(285, 63, 175, 'stone')];
+  const base = cell(285, 60, 176, 'stone');
+  for (const [cells, safe] of [
+    [[...bank, base], true],
+    [bank, false],
+    [[...bank, base, cell(286, 64, 176, 'sand')], false],
+    [[...bank, base, cell(285, 65, 176, 'gravel')], false],
+    [[...bank, base, cell(285, 64, 177, 'water')], false],
+  ]) {
+    let moves = 0;
+    const action = async (name, args) => {
+      if (name === 'go_to') return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 285.51, y: moves ? 64 : 67, z: moves ? 176.5 : 176.27 } };
+      if (name === 'get_blocks') return { cells: cells.filter(c => Math.abs(c.y - args.center[1]) <= args.size[1] / 2) };
+      assert.equal(name, 'move');
+      assert.equal(args.ticks, 1);
+      moves++;
+      return {};
+    };
+    assert.equal(await reachQuarryLanding(action, landing, 3), safe);
+    assert.equal(moves, safe ? 1 : 0);
   }
 });
 
