@@ -1569,3 +1569,31 @@ test('FrNCuq: a new side passage cannot revive the hallway step that already led
   };
   await assert.rejects(findStrongholdPortalRoom(action, 'original'), error => error === next);
 });
+
+test('cPfklW: a support above a frame retires the old approach even when the ring center is unchanged', async t => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const previous = process.env.MUSHROOM_MOB_PATH;
+  t.after(() => {
+    if (previous === undefined) delete process.env.MUSHROOM_MOB_PATH;
+    else process.env.MUSHROOM_MOB_PATH = previous;
+  });
+  process.env.MUSHROOM_MOB_PATH = '1';
+  const targets = [];
+  const finished = new Error('two surveys');
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: player, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') return { cells: [...frame, ...dryFloor,
+      ...(targets.length ? [cell(0, 66, 2, 'cobblestone')] : [])] };
+    if (name === 'mob_path') {
+      targets.push(args.to);
+      if (targets.length === 2) throw finished;
+      return { reached: true, nodes: [{ pos: [0,64,4] }, { pos: [0,64,3] }] };
+    }
+    if (name === 'go_to') return { arrived: false, position: [0.5,64,4.5] };
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), finished);
+  assert.deepEqual(targets, [[0,64,3], [3,64,0]]);
+});

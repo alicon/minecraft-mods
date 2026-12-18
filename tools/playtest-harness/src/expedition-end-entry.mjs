@@ -448,7 +448,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         await report('portal_survey', { center: ring.center, from: here });
       }
     }
-    if (ring && String(ring.center) !== String(knownRing?.center)) knownRing = ring;
+    // A new support can obstruct a frame without changing the center. Keep the last
+    // complete survey only while the ring is out of view.
+    if (ring) knownRing = ring;
     // An opening may have been mined while another driver held the wheel.
     if (knownRing && previousRoom && !room.stats?.unloadedChunks) {
       const blocks = new Map(room.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
