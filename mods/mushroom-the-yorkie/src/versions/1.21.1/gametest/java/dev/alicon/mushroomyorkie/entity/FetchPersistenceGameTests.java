@@ -330,11 +330,6 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:arena_32", timeoutTicks = 200)
-	public void scentYieldsWhenOwnerTurnsBack(GameTestHelper helper) {
-		StructureScentDigCueScenarios.rejoinsOwnerWhoTurnsBack(helper);
-	}
-
-	@GameTest(template = "mushroom_yorkie_gametest:arena_32", timeoutTicks = 200)
 	public void scentYieldsToFollowWhenOwnerIsFar(GameTestHelper helper) {
 		StructureScentDigCueScenarios.rejoinsStationaryOwnerAfterLosingScentLead(helper);
 	}

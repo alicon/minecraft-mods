@@ -40,4 +40,10 @@ public final class FetchTerrainGameTests {
 	public void expeditionRejoinsOwnerInReach(GameTestHelper helper) {
 		ExpeditionCampScenarios.rejoinsOwnerInReach(helper);
 	}
+
+	/** Leading across open ground yields when the player turns back toward camp. */
+	@GameTest(template = "mushroom_yorkie_gametest:arena_32", timeoutTicks = 200)
+	public void scentYieldsWhenOwnerTurnsBack(GameTestHelper helper) {
+		StructureScentDigCueScenarios.rejoinsOwnerWhoTurnsBack(helper);
+	}
 }
