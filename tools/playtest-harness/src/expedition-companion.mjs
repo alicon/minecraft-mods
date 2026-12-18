@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { hold } from './expedition-home.mjs';
+import { hold, selectShieldUseSlot } from './expedition-home.mjs';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 
@@ -150,6 +150,13 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   // A hostile at 3.1-4.25 blocks is inside the outer gate but outside 3-block melee reach, so aiming misses.
   // Close the gap once instead of freezing in place repeating stop + look (#501).
   if (!target && !blocker && attacker.distance > MELEE_APPROACH_DISTANCE) {
+    // ZqUUme: let a second attacker close on the shield before chasing the first one.
+    const rush = aimed?.threats?.find(t => t.id !== attacker.id && t.lineOfSight
+      && t.distance <= MELEE_DEFENSE_DISTANCE && threats.some(entity => entity.id === t.id));
+    if (rush && await selectShieldUseSlot(action) && await action('look', { entityId: rush.id, fastAim: true })) {
+      await action('use_item', { ticks: 12 });
+      return true;
+    }
     await approach(action, attacker, dog.pos);
     aimed = await aimAtAttacker(action, attacker.id);
     if (aimed?.crosshair?.type === 'block') {
