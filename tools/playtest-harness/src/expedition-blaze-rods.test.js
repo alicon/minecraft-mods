@@ -1085,7 +1085,12 @@ test('WryeRo: offer the wounded dog in reach a meal before retreating from dista
   }
 });
 
-test('CDEkGJ: screen a lone archer before healing and keep the dog’s space clear', async () => {
+for (const [trial, food] of [['CDEkGJ', 17], ['ccj8Dw', 19]]) {
+  test(`${trial}: screen a lone archer at ${food} food before healing and keep the dog’s space clear`, () =>
+    healBehindCover(food));
+}
+
+async function healBehindCover(food) {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 170, type: 'minecraft:skeleton', health: 14, distance: 10.4, lineOfSight: true };
   const slots = ['iron_sword', 'shield', 'bow', 'arrow', 'cobblestone', 'cooked_beef']
@@ -1098,7 +1103,7 @@ test('CDEkGJ: screen a lone archer before healing and keep the dog’s space cle
   const action = async (name, args) => {
     switch (name) {
       case 'scan_blocks': return { matches: [] };
-      case 'observe': return { inWorld: true, onGround: true, health: 13.6, food: 17, gameTime: 2211,
+      case 'observe': return { inWorld: true, onGround: true, health: 13.6, food, gameTime: 2211,
         position: { x: 66.94, y: 43, z: 21.13 }, threats: [{ ...archer, lineOfSight: used.length < 3 }] };
       case 'get_entities': return { entities: args.type === archer.type
         ? [{ ...archer, pos: [61.55, 43, 29.98] }]
@@ -1117,9 +1122,15 @@ test('CDEkGJ: screen a lone archer before healing and keep the dog’s space cle
       default: assert.fail(name);
     }
   };
+  action.reportStationary = reason => {
+    assert.equal(reason, 'healing');
+    assert.equal(food, 19);
+    assert.deepEqual(used, ['minecraft:shield', [65, 43, 23], [65, 44, 23]]);
+    food = 17;
+  };
   await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), e => e === eating);
   assert.deepEqual(used, ['minecraft:shield', [65, 43, 23], [65, 44, 23], meal]);
-});
+}
 
 test('Xm0qCt: make room for a screen on the current block and check again before placing', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');

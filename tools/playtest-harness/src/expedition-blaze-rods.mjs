@@ -384,11 +384,13 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     }
     const meal = FOOD.find(item => hasItem(stock, item));
     // Hqz7OZ: keep defending until it is safe to put the shield away for a meal.
-    if (meal && player.health < 16 && hasHealingCover(player)) {
-      // YGukOG: stay behind cover while the last shot clears instead of stepping back into the volley.
-      if (player.lastRangedFire !== undefined) {
+    const regenerating = player.food >= 18;
+    const needHealing = player.health < 16 && (meal || regenerating);
+    if (needHealing && hasHealingCover(player)) {
+      // YGukOG, ccj8Dw: let the last shot clear and health recover before stepping back out.
+      if (regenerating || player.lastRangedFire !== undefined) {
         action.reportStationary?.('healing', player.gameTime);
-        await setTimeout(250);
+        await setTimeout(regenerating ? 500 : 250);
         continue;
       }
       if (await eatExpeditionMeal(action, player, meal)) continue;
@@ -420,13 +422,12 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     const canScreen = stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2);
     // aEi3Zt: shield one direction, put solid cover between us and the other shooter.
     const other = shooter && shooters.find(t => t.id !== shooter.id);
-    // CDEkGJ: we also need cover from a lone archer to put the shield down and eat.
-    const needMeal = meal && player.health < 16 && player.food < 18;
+    // CDEkGJ, ccj8Dw: get behind cover to heal even when we have enough food to regenerate.
     // 8eXQ6T: if a closer threat prevents the draw, put the wall on that side first.
     // No clear shot back from this ledge. Block the incoming one before moving.
     const noShot = canShoot && !shooter;
     const screen = (canShoot && other) || (shooters.length && threats.every(t => t.distance > 6)
-      && (closing || ((needMeal || noShot) && shooters.find(t => ARCHER.test(t.type)))));
+      && (closing || ((needHealing || noShot) && shooters.find(t => ARCHER.test(t.type)))));
     if (canScreen && screen) {
       const nearby = await action('get_entities', { type: screen.type, radius: 24 });
       const flank = nearby?.entities.find(entity => entity.id === screen.id);
