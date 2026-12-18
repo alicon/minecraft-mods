@@ -1401,7 +1401,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const width = preferredGround || chooseRoute || allowRetreatGap ? 23 : 17;
   // fkqggT: survey the supports through the valley, not just the first landing.
   // wAeqYM: back at the same ledge, check support through a full six-step descent.
-  const height = checkDropExit && maxDrop === 3 ? (repeatedAt(origin) ? 39 : 19)
+  // 5mXpB1: recheck the full descent when following a planned route, including the lower exits.
+  const height = checkDropExit && maxDrop === 3 ? (longDryRoute || repeatedAt(origin) ? 39 : 19)
     // Q2aNoq: survey the full climb and its headroom when repeated footing calls for stairs.
     : (rejectedClimbs && repeatedAt(origin))
       || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
@@ -2776,7 +2777,7 @@ async function walkScoutingRoute(action, expected, route, searched) {
     const drop = expected[1] - tile[1];
     if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)
         || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
-          { exactTargets: [tile], longDryRoute: true, maxDrop: Math.max(1, drop), checkDropExit: drop > 1 })) break;
+          { exactTargets: [tile], longDryRoute: true, maxDrop: drop > 1 ? 3 : 1, checkDropExit: drop > 1 })) break;
     // 51qdH2: remember the footing we walked off so scouting won't immediately retrace the climb.
     searched?.push(expected);
     expected = tile;

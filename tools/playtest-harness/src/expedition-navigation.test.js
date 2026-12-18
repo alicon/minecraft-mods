@@ -1699,6 +1699,37 @@ for (const [trial, rise] of [['KLJ7bi', 1], ['9Do4zT', -1], ['LJxxgh', 1]]) {
   });
 }
 
+test('5mXpB1: keep the lower stairs in view when following a surveyed exit down a hillside', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const path = [[-24, 89, -36], [-24, 90, -35], [-23, 87, -35], [-22, 84, -35], [-21, 82, -35],
+    [-20, 80, -35], [-20, 81, -34], [-20, 82, -33], [-20, 83, -32], [-20, 84, -31]];
+  const terrain = path.map(([x, y, z]) => cell(x, y - 1, z));
+  const walks = [];
+  let here = path[0];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        assert.ok(!walks.length || String(here) === String(path.at(-1)), 'abandoned the checked descent');
+        return { slots: walks.length ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 5450,
+        position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks':
+        return { cells: terrain.filter(c => Math.abs(c.y - args.center[1]) < args.size[1] / 2),
+          stats: { unloadedChunks: 0 } };
+      case 'look': return {};
+      case 'go_to':
+        walks.push(args.pos);
+        here = args.pos;
+        return { arrived: true, position: here };
+      default: assert.fail(name);
+    }
+  };
+  const history = [0, 1, 0, 1, 0, 1, 0, 1].map(i => path[i]);
+  assert.equal(await gatherWool(action, async () => false, undefined, undefined, undefined, history), 'white');
+  assert.deepEqual(walks, path.slice(1));
+});
+
 test('a ravine scout cuts a way out when the walkable route stays on searched ground (K1JYcG)', async () => {
   const { scoutingStairExit } = await import('./expedition-navigation.mjs');
   const start = [1, 58, -84];
