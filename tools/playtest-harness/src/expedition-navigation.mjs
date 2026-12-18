@@ -1259,8 +1259,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return bearing + 0.7 * open + 0.15 * Number(lit);
   };
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
-  // Ig1Ocs: with no tree in sight, favor an inland destination. The path there can still follow the shore.
-  const scoreShoreRisk = Boolean((preferInland || preferredGround === 'timber' && !destination) && !exactTargets);
+  const scoreShoreRisk = Boolean(preferInland && !exactTargets);
+  const seekingTimber = preferredGround === 'timber' && !destination && !exactTargets;
   const horizonWaters = new Map();
   if (scoreShoreRisk) {
     for (const [wx, wy, wz] of waterHorizon ?? []) {
@@ -1281,7 +1281,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return nearest < 24 ? (24 - nearest) * 0.25 + closing * 0.45 + descent * 0.6 : closing * 0.2;
   };
   const surfaceWater = new Map();
-  if (scoreShoreRisk || stayNear?.avoidWaterShortcut) {
+  if (scoreShoreRisk || seekingTimber || stayNear?.avoidWaterShortcut) {
     for (const { x, y, z, b } of cells) {
       if (!isWaterColumnBlock(b) || !gap(block(x, y + 1, z))) continue;
       const key = `${x},${z}`;
@@ -1514,7 +1514,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const visitsHere = visits.get(`${tx},${tz}`) ?? (preferPasture ? visits.get(`${tx},${tz},${dx ? 'x' : 'z'}`) : 0);
         const routeRepeatCost = repeatCost + Math.min(12, visitsHere ?? 0);
         const risk = scoreShoreRisk && surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
-        const routeShoreCost = preferInland ? shoreCost + risk : 0;
+        const routeShoreCost = shoreCost + risk;
         const routeZoneCost = Math.max(zoneCost, explorationState ? failedZonePenalty(step) + stallSpotPenalty(step) : 0);
         let cost;
         if (diversifyTargets) {
@@ -1580,7 +1580,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const outward = preferredGround === 'timber' ? (retracing ? 0 : Math.max(0, radialGain)) : radialGain;
         // 6omImc: a longer crossing of the ice doesn't expand the search for pasture.
         let progress = reach + outward;
-        if (preferredGround === 'grass' && ICE.test(support)) progress = Math.min(0, progress);
+        // Ig1Ocs, WuCdTw: a sandbar adds no timber range, but keep the full walk along the shore.
+        if ((preferredGround === 'grass' && ICE.test(support))
+            || (seekingTimber && surfaceWater.size && shoreRisk(tx, ty, tz))) progress = Math.min(0, progress);
         // dBRLLv: steps back along the approach don't earn distance toward new pasture.
         if (approach && progress > 0) {
           const overlap = route.filter(([x, , z]) => approach.has(`${x},${z}`)).length;

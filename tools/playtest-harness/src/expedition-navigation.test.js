@@ -4796,6 +4796,18 @@ test('lhl5ln: follow the valley toward the oak instead of climbing back onto the
   assert.deepEqual(step, [-19, 80, 4], 'turn north at the opening before the path up the old shelf');
 });
 
+test('WuCdTw: take a full walk along a narrow shore when the only path passes water', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const cells = [
+    ...Array.from({ length: 11 }, (_, x) => cell(x, 62, 0, 'sand')),
+    ...Array.from({ length: 9 }, (_, x) => cell(x + 2, 62, -1, 'water')),
+  ];
+  const trail = [10, 20, 10, 0].map(x => [x, 63, 0]);
+  const step = dryWaypoint(cells, trail.at(-1), trail, undefined, 'timber',
+    new Set(), undefined, undefined, { preferPasture: true });
+  assert.ok(step[0] >= 5, 'keep walking out of the end of the beach');
+});
+
 test('Ig1Ocs: search inland for timber unless the tree is already visible down the sandbar', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const cells = [
