@@ -9080,6 +9080,14 @@ export function earnStoneKit(action, craft, camp, policy) {
   return withScentTargets([], () => quarryStoneKit(action, craft, camp, policy));
 }
 
+// 5bbjUq: bring back enough timber for a table, wooden axe and four spare planks
+// before chopping the rest by hand. Leave a stocked camp's failed upgrade alone.
+export function logsUntilCampAxe(stock) {
+  if (!stock?.slots || carriedTool(stock, 'axe') || count(stock, 'minecraft:stick') < 2) return Infinity;
+  const missing = 4 + 3 + 4 - carriedWoodInPlanks(stock);
+  return missing > 0 ? Math.ceil(missing / 4) : Infinity;
+}
+
 function campAxe(stock, stone = count(stock, COBBLESTONE)) {
   // dXrucx: spend spare stone to upgrade a wooden axe, keeping any better axe.
   const axe = carriedTool(stock, 'axe');
