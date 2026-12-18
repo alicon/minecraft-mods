@@ -12,18 +12,27 @@ def track_record(home, rung):
         return {}
     try:
         with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.1)) as db:
-            rows = db.execute("""SELECT report, outcome FROM run WHERE segment=?
-                AND source IN ('bench','bench-linux') AND outcome IN ('pass','fail-bot','fail-mushroom','timeout')
-                AND report IS NOT NULL ORDER BY finished_at DESC LIMIT 32""", (rung,)).fetchall()
+            trials = """SELECT report, outcome, segment, finished_at FROM run
+                WHERE source IN ('bench','bench-linux') AND outcome IN ('pass','fail-bot','fail-mushroom','timeout')"""
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='run_postmortem'").fetchone():
+                trials += ' UNION ALL SELECT report, NULL, segment, finished_at FROM run_postmortem'
+            rows = db.execute(f"""SELECT report, max(outcome) FROM ({trials})
+                WHERE segment=? AND report IS NOT NULL GROUP BY report ORDER BY max(finished_at) DESC LIMIT 32""",
+                              (rung,)).fetchall()
     except sqlite3.Error:
         return {}
     wins, total = Counter(), Counter()
     for path, result in rows:
         try:
+            if result is None:
+                status = (Path(path) / 'status').read_text().strip()
+                if status not in ('finished', 'failed'):
+                    continue
+                result = 'pass' if status == 'finished' else 'fail-bot'
             summary = json.loads((Path(path) / 'postmortem.json').read_text())
         except (ValueError, OSError, TypeError):
             continue
-        counts = summary.get('skill_sources') if isinstance(summary, dict) else None
+        counts = summary.get('skill_sources', {}) if isinstance(summary, dict) else None
         if not isinstance(counts, dict):
             continue
         total['rules'] += 1

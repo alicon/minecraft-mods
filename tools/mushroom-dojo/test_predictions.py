@@ -35,3 +35,7 @@ class PredictionTest(unittest.TestCase):
             self.assertEqual(item['drill'], 'walk')
             self.assertEqual(item['skill_error_rates'], {'go_to': 0.5})
             self.assertFalse(curriculum.recommend(db, now, pins=('other',)))
+            db.execute('DELETE FROM run')
+            db.execute('CREATE TABLE run_postmortem (revision, segment, finished_at, report)')
+            db.execute("INSERT INTO run_postmortem VALUES ('pin', 'S1-stone', ?, ?)", (now.isoformat(), temp))
+            self.assertEqual(curriculum.recommend(db, now, pins=('pin',)), [item])

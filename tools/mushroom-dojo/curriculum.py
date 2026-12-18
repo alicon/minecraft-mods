@@ -139,11 +139,14 @@ def prediction_rates(db, since, until, pins, revisions):
     """Read bounded summaries, keeping skill learning separate from terminal failure votes."""
     if not any(column[1] == 'report' for column in db.execute('PRAGMA table_info(run)')):
         return {}
-    paths = db.execute("""SELECT DISTINCT report FROM run
-        WHERE source IN ('bench','bench-linux') AND segment GLOB 'S[0-8]-*'
-          AND outcome IN ('pass','fail-bot','fail-mushroom','timeout') AND report IS NOT NULL
+    trials = """SELECT report, revision, segment, finished_at FROM run
+        WHERE source IN ('bench','bench-linux') AND outcome IN ('pass','fail-bot','fail-mushroom','timeout')"""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='run_postmortem'").fetchone():
+        trials += ' UNION ALL SELECT report, revision, segment, finished_at FROM run_postmortem'
+    paths = db.execute(f"""SELECT report FROM ({trials})
+        WHERE segment GLOB 'S[0-8]-*' AND report IS NOT NULL
           AND julianday(finished_at) BETWEEN julianday(?) AND julianday(?) AND (? OR revision IN (?,?))
-        ORDER BY finished_at DESC LIMIT 64""", (since, until, not pins, *revisions))
+        GROUP BY report ORDER BY max(finished_at) DESC LIMIT 64""", (since, until, not pins, *revisions))
     misses, attempts = Counter(), Counter()
     for path, in paths:
         try:

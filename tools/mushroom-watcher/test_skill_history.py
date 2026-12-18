@@ -24,6 +24,12 @@ class SkillHistory(unittest.TestCase):
             prior = track_record(home, 'stone')
             self.assertGreater(prior['fast'], 0.5)
             self.assertNotIn('slow', prior)
+            with sqlite3.connect(home / 'knowledge/knowledge.sqlite3') as db:
+                db.execute('CREATE TABLE run_postmortem (segment, report, finished_at)')
+                db.execute('INSERT INTO run_postmortem SELECT segment, report, finished_at FROM run')
+                db.execute('DELETE FROM run')
+            (home / '0/status').write_text('finished')
+            self.assertEqual(track_record(home, 'stone'), prior)
 
     def test_each_brain_can_queue_once_and_the_winner_stays_visible(self):
         import wheel
