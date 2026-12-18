@@ -6646,7 +6646,7 @@ export async function collectCampFurnace(action, furnace, before) {
   const visited = [];
   const rejected = new Set();
   const triedLeaves = new Set();
-  let underCanopy = false;
+  let detouring = false;
   await setTimeout(350);
   for (let attempt = 0; attempt < 3; attempt++) {
     if (count(await action('get_inventory'), FURNACE) > before) return true;
@@ -6654,12 +6654,13 @@ export async function collectCampFurnace(action, furnace, before) {
     const drop = drops?.entities?.find(entity => entity.item?.id === FURNACE && entity.pos
       && Math.hypot(...entity.pos.map((coordinate, axis) => coordinate - furnace[axis] - 0.5)) <= 5);
     if (drop) {
-      // Stay on the way around instead of turning straight back into the trunk.
-      const pickup = !underCanopy && await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
+      // ykpvvo: stay on the dry route around a gap or trunk once the direct walk stops.
+      const pickup = !detouring && await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
       // A walk can end directly above the item or under its branch. Get onto its level to collect it.
       const rise = drop.pos[1] - pickup?.position?.[1];
       const stranded = pickup?.arrived && (rise < -0.5 || rise > 1.5);
-      if (underCanopy || stranded || (!pickup?.arrived && /(?:^|: )blocked by /.test(pickup?.reason ?? ''))) {
+      if (!pickup?.arrived && pickup?.reason?.includes('drop of more than 3 blocks')) detouring = true;
+      if (detouring || stranded || (!pickup?.arrived && /(?:^|: )blocked by /.test(pickup?.reason ?? ''))) {
         // 9QOXer: the walk can finish in midair directly over the drop.
         const player = await observeAfterLanding(action);
         if (count(await action('get_inventory'), FURNACE) > before) return true;
@@ -6689,7 +6690,7 @@ export async function collectCampFurnace(action, furnace, before) {
           if (leaf && !(await action('break_block', { pos: head, maxTicks: 30 }))?.broken) break;
           if (!await stepOut(action, player, visited, step, 'elevation', rejected, undefined, undefined, 45,
             { exactTargets: [step] })) break;
-          underCanopy = true;
+          detouring = true;
         }
       }
     }

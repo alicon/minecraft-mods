@@ -15683,6 +15683,41 @@ test('the player clears the spruce leaf block that hides the camp furnace', asyn
   assert.ok(pickedUp);
 });
 
+test('ykpvvo: walk around the gap when the direct pickup would drop us off the bank', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = [116, 101, 580];
+  const drop = { id: 1799, pos: [116.78, 101, 580.88], item: { id: 'minecraft:furnace', count: 1 } };
+  const cells = [cell(115, 100, 578, 'grass_block'), cell(115, 100, 579, 'grass_block'),
+    cell(115, 101, 580, 'grass_block'), cell(115, 100, 580, 'dirt'), cell(116, 100, 580, 'grass_block')];
+  let position = [115.76, 101, 578.89];
+  const walks = [];
+  let direct = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: String(position) === String(furnace) ? [drop.item] : [] };
+      case 'get_entities': return { entities: [drop] };
+      case 'observe': {
+        const [x, y, z] = position;
+        return { inWorld: true, onGround: true, health: 20, position: { x, y, z } };
+      }
+      case 'get_blocks': return { cells };
+      case 'look': return {};
+      case 'go_to':
+        if (args.entityId != null) {
+          direct++;
+          return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped', position };
+        }
+        walks.push(args.pos);
+        position = args.pos;
+        return { arrived: true, position };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, furnace, 0), true);
+  assert.equal(direct, 1);
+  assert.deepEqual(walks, [[115, 102, 580], furnace]);
+});
+
 test('RWFOUU: aim under the canopy to pack a furnace from the bank where we just used it', async () => {
   const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
   const furnace = [-88, 66, 59];
