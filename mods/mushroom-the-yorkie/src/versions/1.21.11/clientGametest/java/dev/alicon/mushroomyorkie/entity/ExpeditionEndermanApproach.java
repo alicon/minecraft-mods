@@ -74,6 +74,12 @@ final class ExpeditionEndermanApproach {
 				witness.slept = owner.isSleeping();
 				witness.close |= owner.distanceTo(mob) <= 3.5 && owner.hasLineOfSight(mob);
 				witness.provoked |= mob.isCreepy() || mob.getTarget() == owner || mob.getHealth() < mob.getMaxHealth();
+				// Monsters inside the sleep exclusion box block even a calm night.
+				// After the close pass, have the mob walk on past the quarry.
+				if (witness.close && !witness.provoked && !witness.slept && owner.blockPosition().closerThan(foot, 2)
+						&& mob.getZ() < site.getZ() + 3 && level.getGameTime() % 10 == 0) {
+					mob.getNavigation().moveTo(site.getX() + 3.5, site.getY(), site.getZ() + 4.5, 1.0);
+				}
 				var hit = mob.getLastDamageSource();
 				var hurt = owner.getLastDamageSource();
 				System.out.println("Enderman approach tick=" + level.getGameTime() + " pitch=" + owner.getXRot()
