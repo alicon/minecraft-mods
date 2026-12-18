@@ -115,6 +115,40 @@ test('N27aMI, 3eLOFr: defend and recheck interrupted gravel from the mark before
   }
 });
 
+test('27TbzG: give a waiting Mushroom a low open-front shelter without blocking the cave path', async () => {
+  const { shelterWaitingDog } = await import('./expedition-cave.mjs');
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const camp = [0, 151, 0];
+  const dog = { uuid: 'original', sitting: true, health: 12, pos: [0.5, 151, -0.5] };
+  const floor = [[-1, -1], [1, -1], [0, -2], [0, -1], [0, 0]]
+    .map(([x, z]) => ({ x, y: 150, z, b: 'minecraft:grass_block' }));
+  const stone = { slot: 4, count: 16, id: 'minecraft:cobblestone' };
+  const placed = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [stone], selectedSlot: 4 };
+    if (name === 'select_slot') return { mainHand: stone };
+    if (name === 'place_block') {
+      placed.push(args.pos);
+      return { blockAtPos: stone.id };
+    }
+    assert.fail(name);
+  };
+  const path = [[1, 151, 0], [2, 151, 0]];
+  const shelter = (pup = dog, route = path, cells = floor) =>
+    shelterWaitingDog(action, pup, camp, route, caveSurvey(cells));
+  await shelter({ ...dog, sitting: false });
+  await shelter({ ...dog, pos: [0.94, 151, -0.5] });
+  await shelter(dog, [[1, 151, -1]]);
+  await shelter(dog, path, floor.slice(1));
+  await shelter(dog, path, [...floor, { x: 1, y: 151, z: -1, b: 'minecraft:chest' }]);
+  stone.count = 4;
+  await shelter();
+  assert.deepEqual(placed, []);
+  stone.count = 16;
+  assert.ok(await shelter());
+  assert.deepEqual(placed, [[0, 151, -2], [0, 152, -2], [-1, 151, -1], [1, 151, -1], [0, 152, -1]]);
+});
+
 test('ravine expedition asks Mushroom to stay before surveying the approach', async () => {
   const { runCaveExpedition } = await import('./expedition-cave.mjs');
   const camp = [-592, 107, -144];
