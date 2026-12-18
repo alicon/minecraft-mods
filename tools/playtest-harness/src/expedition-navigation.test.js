@@ -3307,7 +3307,7 @@ for (const [type, start, landing, base = type, top = type] of [
   assert.equal(await cutScoutingFoothold(action, state(), { ...options, rejectedClimbs: new Set() }), false);
   assert.equal(cut.length, 2);
 
-  // XRsA72: gravel at our feet and dirt three blocks up cannot open a step in this wall.
+  // XRsA72: gravel off to one side and soil above the step cannot open a way up this wall.
   cells.pop();
   cells.push(cell(x, y - 2, z + 1, base), cell(x, y - 1, z + 1, 'gravel'), cell(x, y + 2, z + 1, 'dirt'));
   const scouting = { anchor: landing, allowCeiling: true, handCutBareRock: true };
