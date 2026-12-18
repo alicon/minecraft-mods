@@ -1202,12 +1202,16 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
         let from = center;
         for (const step of route) {
           rejected.add(`flank:${from}>${step.landing}`);
-          if (!(step.clear.length ? await traverseCut(step, from) : await walkOpening(step.landing, from))) return false;
+          const moved = step.clear.length ? await traverseCut(step, from) : await walkOpening(step.landing, from);
+          if (moved === false) return false;
+          if (!moved) break;
           from = step.landing;
         }
-        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
-          method: 'reposition', from: center, toward: from, traversed: true }));
-        return true;
+        if (from !== center) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+            method: 'reposition', from: center, toward: from, traversed: true }));
+          return true;
+        }
       }
     }
   }
