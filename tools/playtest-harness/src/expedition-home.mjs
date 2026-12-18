@@ -475,7 +475,7 @@ export function routeFeet(pose, volume, tile = feet(pose)) {
 }
 
 // Wt6S2F, 3AuWV7: only trim a ridge or a low branch when it opens a short walk to the drop.
-function pickupRidgeStep(volume, here, targets, rejected, remaining, onTree) {
+function pickupRidgeStep(volume, here, targets, rejected, remaining, onTree, trunkOpenings) {
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const wet = b => isWaterColumnBlock(b) || b === 'minecraft:lava';
   // wJ1Stk: on a branch, plan a passage at the drop's height and leave its floor intact.
@@ -484,7 +484,8 @@ function pickupRidgeStep(volume, here, targets, rejected, remaining, onTree) {
     if (x === here[0] && z === here[2]) return false;
     const above = blocks.get(String([x, y + 1, z]));
     if (onTree) {
-      if (!b.endsWith('_leaves') || y < level || y > Math.max(here[1], level) + 1 || wet(above)) return false;
+      const trunk = trunkOpenings?.has(String([x, y, z])) && b.endsWith('_log');
+      if ((!trunk && !b.endsWith('_leaves')) || y < level || y > Math.max(here[1], level) + 1 || wet(above)) return false;
     } else {
       const ridge = /^minecraft:(?:grass_block|dirt)$/.test(b) && y > targets[0][1];
       const branch = b.endsWith('_leaves') && y === here[1] + 1;
@@ -2417,9 +2418,17 @@ export async function descendStarterTrunk(action, player, matches, visited, reje
   const here = [x, y, z].map(Math.floor);
   const logs = matches.flatMap(match => match.positions);
   const timber = new Set(logs.map(String));
-  const tops = logs.filter(([a, h, b]) => h <= here[1] && h >= here[1] - 2
-    && !timber.has(String([a, h + 1, b])) && timber.has(String([a, h - 1, b]))
-    && Math.abs(a - here[0]) <= 6 && Math.abs(b - here[2]) <= 6);
+  // JO85Cu: the side of a tall trunk is a landing too. Leave two solid logs beneath the opening.
+  const trunkOpenings = new Set();
+  const tops = logs.filter(([a, h, b]) => {
+    if (h > here[1] || h < here[1] - 2 || !timber.has(String([a, h - 1, b]))
+        || Math.abs(a - here[0]) > 6 || Math.abs(b - here[2]) > 6) return false;
+    if (!timber.has(String([a, h + 1, b]))) return true;
+    if (h !== here[1] - 1 || !timber.has(String([a, h + 2, b]))) return false;
+    trunkOpenings.add(String([a, h + 1, b]));
+    trunkOpenings.add(String([a, h + 2, b]));
+    return true;
+  });
   if (!tops.length) return false;
   if (tops.some(([a, , b]) => a === here[0] && b === here[2])) {
     return descendExpeditionCanopy(action, player, { maxDrop: 1 });
@@ -2433,7 +2442,7 @@ export async function descendStarterTrunk(action, player, matches, visited, reje
   const options = { volume, exactTargets: targets, avoidNearbyMobs: true, checkBranches: true };
   if (safeCompanionWait(player) && !dryWaypoint(volume.cells, here, visited, targets[0], undefined, rejected,
     undefined, targets, { survey: volume, checkBranches: true })) {
-    const next = pickupRidgeStep(volume, here, targets, rejected, 6, true);
+    const next = pickupRidgeStep(volume, here, targets, rejected, 6, true, trunkOpenings);
     if (!next) return false;
     if (!await clearPickupStep(action, player, next.cuts)) return false;
     options.volume = undefined;
