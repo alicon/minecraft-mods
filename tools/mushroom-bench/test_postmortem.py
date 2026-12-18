@@ -375,3 +375,26 @@ class FilmEvidenceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class TraceCardTests(unittest.TestCase):
+    def test_card_uses_measured_distances_and_stock_changes_without_inventing_loss(self):
+        from postmortem import trace_card
+        rows = [
+            dict(action='observe', at=at(1), observation=dict(position=[0, 6, 0], health=20)),
+            dict(action='get_inventory', at=at(2), observation=dict(slots=[dict(id='minecraft:coal',count=2)])),
+            dict(action='go_to', at=at(3), args=dict(pos=[3, 5, 4]), observation=dict(position=[0, 5, 0])),
+            dict(action='companion_tether', at=at(4), gap=14),
+            dict(action='companion_tether', at=at(5), gap=3),
+            dict(action='passage_light', at=at(6), block_light=0, sky_light=1),
+            dict(action='observe', at=at(7), observation=dict(position=[2, 5, 0], health=12)),
+            dict(action='get_inventory', at=at(8), observation=dict(slots=[dict(id='minecraft:torch',count=8)])),
+        ]
+        card = trace_card(rows)
+        self.assertEqual(card['y_range'], [5, 6])
+        self.assertEqual(card['last_walk_gap'], [at(3), 5])
+        self.assertEqual(card['max_dog_gap'], [at(4), 14])
+        self.assertEqual(card['last_dog_gap'], [at(5), 3])
+        self.assertEqual(card['block_sky'], [at(6), 0, 1])
+        self.assertEqual(card['first_health_drop'], [at(7), 20, 12])
+        self.assertEqual(card['net_items'], {'coal':-2,'torch':8})
+        self.assertEqual(trace_card([dict(action='observe',at=at(1)),dict(action='companion_tether',at=at(1),gap=None)]), {})

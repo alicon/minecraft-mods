@@ -501,6 +501,54 @@ def legacy_darkness(directory, rows):
                     'rendered_luma_mean': round(sum(samples) / len(samples), 1)}
 
 
+def trace_card(rows):
+    """Small measured context for the film reviewer. Gaps alone do not prove loss."""
+    card = {}
+    health = initial = latest = None
+    for row in rows:
+        if not row.get('ok', True):
+            continue
+        action, stamp = row['action'], row['at']
+        if action in ('observe', 'go_to'):
+            pos = position_of(row)
+            if pos:
+                y = round(pos[1], 2)
+                lo, hi = card.get('y_range', (y, y))
+                card['y_range'] = [min(lo, y), max(hi, y)]
+                args = row.get('args')
+                goal = args.get('pos') if isinstance(args, dict) else None
+                if action == 'go_to' and isinstance(goal, list) and len(goal) == 3 and all(
+                        type(v) in (int, float) and math.isfinite(v) for v in goal):
+                    card['last_walk_gap'] = [stamp, round(math.dist(pos, goal), 2)]
+            hp = observation_of(row).get('health')
+            if type(hp) in (int, float) and math.isfinite(hp):
+                if health is not None and hp < health:
+                    card.setdefault('first_health_drop', [stamp, health, hp])
+                health = hp
+        elif action in ('companion_tether', 'ridge-check'):
+            gap = row.get('gap' if action == 'companion_tether' else 'distance')
+            if type(gap) in (int, float) and 0 <= gap < math.inf:
+                card['last_dog_gap'] = [stamp, round(gap, 2)]
+                if 'max_dog_gap' not in card or gap > card['max_dog_gap'][1]:
+                    card['max_dog_gap'] = card['last_dog_gap']
+        elif action == 'passage_light':
+            light = [row.get('block_light'), row.get('sky_light')]
+            if all(type(v) is int and 0 <= v <= 15 for v in light):
+                card['block_sky'] = [stamp, *light]
+        elif action == 'get_inventory':
+            stock = inventory_key(row)
+            if stock is not None:
+                latest = dict(stock)
+                if initial is None:
+                    initial = latest
+    if initial is not None:
+        changes = {k[10:]: latest.get(k, 0) - initial.get(k, 0)
+                   for k in sorted(initial.keys() | latest.keys())
+                   if re.fullmatch(r'minecraft:[a-z0-9_]{1,64}', k) and latest.get(k, 0) != initial.get(k, 0)}
+        card['net_items'] = dict(sorted(changes.items(), key=lambda pair: -abs(pair[1]))[:12])
+    return card
+
+
 def verified_tags(directory, rows):
     tags = {}
     log = directory / 'game.log'
@@ -547,6 +595,7 @@ def review(path):
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
+            'trace_card': trace_card(rows),
             'verified_tags': verified_tags(actions.parent, rows),
             **movement,
             'findings': dedupe(hits)}
