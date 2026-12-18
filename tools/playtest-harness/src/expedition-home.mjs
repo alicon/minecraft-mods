@@ -1358,7 +1358,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // gzfD9I: survey the full ten-block stride before fleeing down an open lane.
   const width = preferredGround || chooseRoute || allowRetreatGap ? 23 : 17;
   // fkqggT: survey the supports through the valley, not just the first landing.
-  const height = checkDropExit && maxDrop === 3 ? 19
+  // wAeqYM: back at the same ledge, check support through a full six-step descent.
+  const height = checkDropExit && maxDrop === 3 ? (repeatedAt(origin) ? 39 : 19)
     // Q2aNoq: survey the full climb and its headroom when repeated footing calls for stairs.
     : (rejectedClimbs && repeatedAt(origin))
       || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
