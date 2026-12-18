@@ -1145,3 +1145,28 @@ test('erk4Pu: guard and engage the open archer when the nearer shot hits the led
       ['guard', 151], ['check', 151], ['shot', 151]]);
   }
 });
+
+test('Dni1cK: turn away from a searched shelf when the fortress scout stops gaining ground', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const moves = [];
+  const done = new Error('tried another bearing');
+  // After retracing the shelf, east and west are equally open at the junction.
+  const shelf = Array.from({ length: 17 }, (_, i) => ({ x: i - 8, y: 40, z: 0, b: 'minecraft:soul_soil' }));
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      position: { x: 0.5, y: 41, z: 0.5 }, gameTime: 500 + moves.length * 90 };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:fireball' ? [] :
+      [{ uuid: original, health: 12, distance: 1, pos: [0.5, 41, 1.5] }] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells: shelf };
+    if (name === 'go_to') {
+      moves.push(args.pos);
+      if (moves.length === 15) throw done;
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(scoutNetherFortress(action, original, { landing: [0, 41, 0] }), e => e === done);
+  assert.ok(moves[0][0] * moves.at(-1)[0] < 0, JSON.stringify(moves));
+});
