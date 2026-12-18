@@ -167,6 +167,29 @@ Reply with JSON only:
  "line": "a first-person thought for the HUD, 8 words or fewer"}"""
 
 
+def play_style(report):
+    """Use only an allowlisted practice preference, never arbitrary text from a receipt."""
+    path = report / 'play-style.json'
+    if not path.is_file() or path.is_symlink() or any(
+            (folder / flag).exists() for folder in (report, *report.parents)
+            for flag in ('.mushroom-private-benchmark', '.mushroom-text-only')):
+        return ''
+    try:
+        name = json.loads(path.read_text()).get('name')
+    except (OSError, ValueError, AttributeError):
+        return ''
+    styles = {
+        'cautious': 'Pause at edges and check that Mushroom has caught up.',
+        'builder': 'Look for building sites and check materials on the way.',
+        'explorer': 'Look around and take a safe detour to investigate interesting terrain.',
+        'chaotic-kid': 'Wander, check the inventory, repeat playful gestures and splash in shallow water.',
+        'speedrunner': 'Take the shortest safe route to the next goal.',
+    }
+    if not isinstance(name, str) or name not in styles:
+        return ''
+    return f'Play as {name}. {styles[name]} Name the style in commentary. Keep the objective and protect Mushroom.'
+
+
 def objective(report):
     try:
         lines = (report / 'playtest.log').read_text(errors='ignore').splitlines()[-400:]
@@ -233,6 +256,8 @@ def think_deep(model, key, frames, report, why, memory='', older=(), skill_conte
     context = {'goal': goal, 'why_stuck': why, 'plans_that_did_not_work': tried,
                'lessons_from_earlier_games': sleep.recall(sleep.rung_of(report), f'{goal} {" ".join(why)}', 10),
                'what_you_remember': memory, 'recent_actions': recent_actions(report, 80)}
+    if style := play_style(report):
+        context['play_style'] = style
     skill_instructions = SKILL_PROMPT + json.dumps(skill_context) if skill_context is not None else ''
     content = [{'type': 'text', 'text': DEEP_PROMPT + '\n\n' + skill_instructions + '\n'
                 + json.dumps(context)[:14000]}]
@@ -253,8 +278,10 @@ def think_deep(model, key, frames, report, why, memory='', older=(), skill_conte
 
 
 def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', waits='',
-        skill_context=None, *, kind='look'):
+        skill_context=None, *, kind='look', style=''):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    if style:
+        context += "\n" + style
     if waits:
         context += (f'\nThe autopilot is deliberately waiting right now ({waits}). Waiting is not being stuck: '
                     "don't take the wheel to fix a wait unless it has clearly gone on far too long.")
@@ -437,7 +464,7 @@ def main():
                     args.model, key, list(frames), actions, recent_thoughts, (stress, why),
                     memory.recall(time.time(), lines=10),
                     sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'),
-                    waits=waits, skill_context=skills.context() if skills.available else None)
+                    waits=waits, style=play_style(report), skill_context=skills.context() if skills.available else None)
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')

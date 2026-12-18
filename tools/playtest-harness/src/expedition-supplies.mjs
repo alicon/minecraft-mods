@@ -61,6 +61,7 @@ import {
 import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   askCompanionToStay, prepareCompanionGear, prepareShelteredCampMat, recallNearbySeatedCompanion,
   useEmptyHandOnCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
+import { playStyle } from './expedition-persona.mjs';
 import { playLikeNoelle } from './expedition-noelle-play.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
@@ -1158,18 +1159,38 @@ try {
     companion = (await readFile(join(dirname(statusFile), 'noelle-companion'), 'utf8')).trim();
     assert.ok(/^[\da-f-]{36}$/i.test(companion));
     const home = [start.position.x, start.position.y, start.position.z];
-    await playLikeNoelle(action, companion, home, process.env.MUSHROOM_EXPEDITION_NOELLE_PROFILE || 'command-spam', {
-      pet: ({ inPlace = true, confirmSitChange = false } = {}) =>
-        useEmptyHandOnCompanion(action, companion, { inPlace, confirmSitChange }).catch(() => false),
-      stay: () => askCompanionToStay(action, companion),
-      regroup: async (position, { waitForBank = false } = {}) => regroupExpeditionCompanion(action, companion, position, [], {
-        waitForBank,
-        confirmWalkable: true,
-        reachRetreatedDog: Boolean(await recentCampRetreat()),
-      }),
-      feed: feedMushroom,
-      log: message => narrate('Decision', message),
-    });
+    const profile = process.env.MUSHROOM_EXPEDITION_NOELLE_PROFILE || 'command-spam';
+    const style = playStyle(process.env);
+    const playAction = style ? style.wrap(action, setTimeout) : action;
+    const receipt = join(dirname(statusFile), 'play-style.json');
+    if (style) {
+      await writeFile(receipt, JSON.stringify({profile, ...style}));
+      await appendFile(join(dirname(statusFile), 'watcher-narration.jsonl'),
+        JSON.stringify({at:new Date().toISOString(), source:'Avatar', line:style.line}) + '\n');
+      recordPath('play_style', {profile, persona:style.name, noise_seed:style.seed});
+      await narrate('Decision', style.line);
+    }
+    try {
+      await playLikeNoelle(playAction, companion, home, profile, {
+        ...(style ? {
+          rand: style.rand,
+          onGames: games => { style.games = games; },
+          onExit: (game, pos) => { (style.exits ??= []).push({ game, pos }); },
+        } : {}),
+        pet: ({ inPlace = true, confirmSitChange = false } = {}) =>
+          useEmptyHandOnCompanion(action, companion, { inPlace, confirmSitChange }).catch(() => false),
+        stay: () => askCompanionToStay(action, companion),
+        regroup: async (position, { waitForBank = false } = {}) => regroupExpeditionCompanion(action, companion, position, [], {
+          waitForBank,
+          confirmWalkable: true,
+          reachRetreatedDog: Boolean(await recentCampRetreat()),
+        }),
+        feed: feedMushroom,
+        log: message => narrate('Decision', message),
+      });
+    } finally {
+      if (style) await writeFile(receipt, JSON.stringify({profile, ...style}));
+    }
   }
   else if (stage === 'feeding') {
     companion = (await readFile(join(dirname(statusFile), 'feeding-companion'), 'utf8')).trim();
