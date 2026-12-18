@@ -31,6 +31,13 @@ class DedicatedFrames(unittest.TestCase):
             self.assertEqual(plan['care'], 'meal')
             self.assertEqual([leg['kind'] for leg in plan['route']], ['bridge', 'steps', 'turn'])
 
+    def test_field_sleep_replays_the_unrecorded_start(self):
+        segment, case, visible = probe.scenario(Path('.'), 'linux', 'sleep-recording', 'a' * 40)
+        self.assertTrue(visible)
+        self.assertEqual(case[1], -7512993306311704879)
+        self.assertEqual(segment['stage'], 'field-sleep')
+        self.assertEqual(segment['environment']['MUSHROOM_DEEP_DIVE_PERIOD'], '0.5')
+
     def test_linux_uses_bridge_from_prepared_runtime_not_the_mac_cache(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)

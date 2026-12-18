@@ -35,7 +35,7 @@ final class ExpeditionShelterClientScenario {
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 4000; tick += 5) {
-			String state = Files.readString(status);
+			String state = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if ("finished".equals(state)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -226,7 +226,7 @@ final class ExpeditionShelterClientScenario {
 		boolean sleptOnPlacedBed = false;
 		try {
 			for (int tick = 0; tick < 1_000; tick += 5) {
-				String result = Files.readString(status);
+				String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 				if (!advancedToDusk && "field-bed-crafted".equals(result)) {
 					server.runOnServer(minecraft -> {
 						var owner = minecraft.getPlayerList().getPlayer(ownerId);
