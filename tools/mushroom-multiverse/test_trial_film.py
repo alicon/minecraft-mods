@@ -38,6 +38,21 @@ class TrialFilmTest(unittest.TestCase):
         for name in ('../' + self.name, 'other.png', 'game.log'):
             self.assertIsNone(film.frame(self.qa, self.run, name))
 
+    def test_cause_matches_the_current_review_frame_and_run(self):
+        path = self.report / 'postmortem.json'
+        note = dict(first_frame=self.name, cause='The player dug in darkness.', tag='missed-lighting',
+                    seconds_from_first_frame=3.5, private_data='never export')
+        path.write_text(json.dumps(dict(run=self.run, film_review=note)))
+        view = film.manifest(self.qa, self.run)
+        self.assertEqual(view['cause'], {k: v for k, v in note.items() if k != 'private_data'})
+        self.assertEqual(view['notes'][self.name], 'Use the torch.')
+        for run, change in [('other', {}), (self.run, dict(tag='wrong-tool')),
+                            (self.run, dict(first_frame='95-deep-0010.png')), (self.run, dict(cause=[]))]:
+            path.write_text(json.dumps(dict(run=run, film_review={**note, **change})))
+            self.assertIsNone(film.manifest(self.qa, self.run).get('cause'))
+        path.write_text('{')
+        self.assertTrue(film.manifest(self.qa, self.run)['frames'])
+
     def test_bad_notes_do_not_hide_playable_mac_frames(self):
         mac = self.report.parents[1] / self.run
         self.report.rename(mac)

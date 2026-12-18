@@ -42,6 +42,29 @@ def available(path):
             and 0 < path.stat().st_size <= MAX_BYTES)
 
 
+def reviewed_cause(report, notes, tag):
+    path = report / 'postmortem.json'
+    try:
+        if not available(path):
+            return None
+        record = json.loads(path.read_bytes())
+        if not isinstance(record, dict) or record.get('run') != report.name:
+            return None
+        item = record.get('film_review')
+        if not isinstance(item, dict) or not isinstance(tag, str) or item.get('tag') != tag:
+            return None
+        name, cause = item.get('first_frame'), item.get('cause')
+        if not isinstance(name, str) or name not in notes or not isinstance(cause, str) or not cause.strip():
+            return None
+        result = dict(first_frame=name, cause=cause[:500], tag=tag[:100])
+        seconds = item.get('seconds_from_first_frame')
+        if type(seconds) in (int, float) and 0 <= seconds < 86400:
+            result['seconds_from_first_frame'] = seconds
+        return result
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 def manifest(home, run):
     report = public_report(home, run)
     if not report:
@@ -72,7 +95,10 @@ def manifest(home, run):
             if isinstance(data, dict) and isinstance(data.get('rule'), str) and isinstance(data.get('evidence_frames'), list):
                 notes = {name: data['rule'][:500] for name in data['evidence_frames'][:12]
                          if isinstance(name, str) and name in frames}
-        return {'frames': frames, 'notes': notes, 'elapsed': elapsed}
+        result = {'frames': frames, 'notes': notes, 'elapsed': elapsed}
+        if notes and (cause := reviewed_cause(report, notes, data.get('class'))):
+            result['cause'] = cause
+        return result
     except (OSError, ValueError):
         return None
 
