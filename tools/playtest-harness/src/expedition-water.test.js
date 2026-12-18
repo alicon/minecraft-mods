@@ -1,0 +1,32 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const water = import('./expedition-water.mjs');
+
+function channel(firstDry, bank = 'grass_block') {
+  const cells = [];
+  for (let x = -3; x <= 26; x++) {
+    for (let z = -2; z <= 2; z++) {
+      const kind = x <= 0 ? 'sand' : x < firstDry ? 'water' : bank;
+      cells.push({ x, y: 62, z, b: `minecraft:${kind}` });
+    }
+  }
+  return cells;
+}
+
+test('water scouting distinguishes a river crossing, mycelium bank and open ocean', async () => {
+  const { surveyVoyages } = await water;
+  const take = (cells, origin = [0.5, 63, 0.5]) =>
+    surveyVoyages(cells, origin, [28, 63, 0.5]).find(route => Math.abs(route.yaw + 90) < 1);
+  assert.deepEqual(take(channel(8))?.bank, [8, 63, 0]);
+  assert.deepEqual(take(channel(19, 'mycelium'))?.bank, [19, 63, 0]);
+  assert.deepEqual(take(channel(Infinity)), { yaw: -90, launch: [1, 62, 0], distance: 24 });
+  assert.deepEqual(take(channel(19), [2.5, 62.5, 0.5])?.bank, [19, 63, 0]);
+});
+
+test('water scouting drops a corridor with a column that blocks the surface', async () => {
+  const { surveyVoyages } = await water;
+  const cells = channel(8);
+  cells.push({ x: 4, y: 63, z: 0, b: 'minecraft:stone' });
+  const routes = surveyVoyages(cells, [0.5, 63, 0.5], [28, 63, 0.5]);
+  assert.ok(!routes.some(route => route.yaw === -90));
+});
