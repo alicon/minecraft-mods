@@ -26869,6 +26869,36 @@ test('Rx0kdU, uN8gT9: clear headroom and step on the trunk before cutting down t
   }
 });
 
+test('JO85Cu: walk onto a tall trunk by cutting an opening above two intact logs', async () => {
+  const { descendStarterTrunk } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -3.5, y: 81, z: 0.5 } };
+  for (const hazard of ['none', 'lava', 'gap']) {
+    const logs = [79, 80, 81, 82].map(y => [-5, y, 0]);
+    if (hazard === 'gap') logs.shift();
+    let cells = [cell(-4, 80, 0, 'jungle_leaves'), ...logs.map(pos => cell(...pos, 'jungle_log'))];
+    if (hazard === 'lava') cells.push(cell(-6, 81, 0, 'lava'));
+    const events = [];
+    let aim;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells };
+        case 'get_entities': return { entities: [] };
+        case 'get_inventory': return { slots: [] };
+        case 'observe': return { ...player, crosshair: { type: 'block', pos: aim, block: 'minecraft:jungle_log' } };
+        case 'look': aim = args.at; return {};
+        case 'break_block':
+          events.push(args.pos);
+          cells = cells.filter(c => c.y !== args.pos[1]);
+          return { broken: true };
+        case 'go_to': events.push(args.pos); return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    await descendStarterTrunk(action, player, [{ positions: logs }], [], new Set());
+    assert.deepEqual(events, hazard === 'none' ? [[-5, 82, 0], [-5, 81, 0], [-5, 81, 0]] : []);
+  }
+});
+
 test('PDLtAi: check the floor under the moving ore before stepping off the return stair', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:iron_pickaxe', slot: 8, count: 1, maxDamage: 250 };
