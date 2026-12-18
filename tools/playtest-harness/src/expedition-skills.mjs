@@ -1,3 +1,4 @@
+import { chooseSkill } from './skill-gate.mjs';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -280,11 +281,12 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
     return readFile(join(cancels, handle), 'utf8').then(() => true, () => false);
   }
 
-  return async function runAtBoundary(action, lastArrival = 0) {
+  return async function runAtBoundary(action, lastArrival = 0, situation = () => ({})) {
     // ptqbo4: keep the current driver through reserved work, including the check after aiming at a dugout floor.
     if (busy || controllerWheelReason()) return false;
     busy = true;
     try {
+      const pending = [];
       const files = (await readdir(requests)).filter(file => HANDLE.test(file) && !lastChecked.has(file));
       for (const handle of files.slice(0, MAX_QUEUED_PER_SCAN)) {
         const path = join(statuses, handle);
@@ -311,33 +313,49 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
           await status('failed', { error: 'Unknown skill or invalid arguments' });
           continue;
         }
-        const prediction = skills === expeditionSkills && predictions[request.name];
-        const started = Date.now();
-        const measure = (matched, reason) => {
-          if (prediction) record('prediction_error', { ...row, expected: prediction[0],
-            mismatch: typeof matched === 'boolean' ? !matched : null, elapsedMs: Date.now() - started, reason });
-        };
-        await status('running');
-        const call = async (...args) => {
-          if (await cancelled(handle)) throw new SkillCancelled();
-          return action(...args);
-        };
-        try {
-          const result = await skills[request.name](call, request.args, { cleanup: action });
-          const stopped = await cancelled(handle);
-          if (!stopped && prediction) measure(prediction[1](result));
-          await status(stopped ? 'cancelled' : 'succeeded', { result });
-        } catch (error) {
-          const stopped = error instanceof SkillCancelled || await cancelled(handle);
-          if (!stopped) measure(false, error.message);
-          await status(stopped ? 'cancelled' : 'failed', { error: error.message });
-        }
-        return true;
+        pending.push({ handle, request, row, status });
       }
+      if (!pending.length) return false;
+      const decision = chooseSkill(pending, situation());
+      record('skill_gate', decision);
+      for (const item of pending) {
+        if (item.handle !== decision.selected) {
+          await item.status('cancelled', { error: 'Yielded to ' + decision.winner });
+        }
+      }
+      const selected = pending.find(item => item.handle === decision.selected);
+      if (!selected) return false;
+      const { handle, request, row, status } = selected;
+      const prediction = skills === expeditionSkills && predictions[request.name];
+      const started = Date.now();
+      const measure = (matched, reason) => {
+        if (prediction) record('prediction_error', { ...row, source: decision.winner, expected: prediction[0],
+          mismatch: typeof matched === 'boolean' ? !matched : null, elapsedMs: Date.now() - started, reason });
+      };
+      await status('running');
+      const call = async (...args) => {
+        if (await cancelled(handle)) throw new SkillCancelled();
+        const live = situation();
+        if (live.danger) {
+          record('skill_gate', chooseSkill([selected], live));
+          throw new SkillCancelled('Reflex took over in danger');
+        }
+        return action(...args);
+      };
+      try {
+        const result = await skills[request.name](call, request.args, { cleanup: action });
+        const stopped = await cancelled(handle);
+        if (!stopped && prediction) measure(prediction[1](result));
+        await status(stopped ? 'cancelled' : 'succeeded', { result });
+      } catch (error) {
+        const stopped = error instanceof SkillCancelled || await cancelled(handle);
+        if (!stopped) measure(false, error.message);
+        await status(stopped ? 'cancelled' : 'failed', { error: error.message });
+      }
+      return true;
     } finally {
       busy = false;
     }
-    return false;
   };
 }
 
