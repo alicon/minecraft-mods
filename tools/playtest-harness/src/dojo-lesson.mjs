@@ -300,8 +300,16 @@ async function combat(action, arena, player, params, memory) {
     }
     return;
   }
-  const threat = player.threats?.[0];
+  const raid = arena.drill === 'raid-defense';
+  const threat = raid
+    ? (await action('get_entities', {type:'minecraft:pillager', radius:32})).entities
+      ?.filter(entity => entity.type === 'minecraft:pillager' && entity.health !== 0)
+      .sort((a, b) => a.distance - b.distance)[0]
+    : player.threats?.[0];
   if (!threat) return sleep(150);
+  if (raid && threat.distance > 2.6) {
+    return action('go_to', { entityId:threat.id, stopDistance:1.6, maxTicks:24 });
+  }
   if (params.strafeTicks > 0 && threat.distance < 10 && Array.isArray(threat.pos)) {
     const [x, y, z] = threat.pos;
     await action('move', { yaw: headingTo(player.position, { x, y, z }),

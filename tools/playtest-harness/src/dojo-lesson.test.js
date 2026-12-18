@@ -85,3 +85,20 @@ test('cjQwY4 never scores a stale one-heart sample after observed death', async 
   assert.equal(result.dead,true);
   assert.equal(result.health,0);
 });
+
+test('pWofiy closes with a retreating pillager by id outside the threat radius', async () => {
+  const { lessonTry, PRODUCTION_LESSON } = await import('./dojo-lesson.mjs');
+  let done = false;
+  const moves = [];
+  await lessonTry(async (name,args) => {
+    if (name === 'observe') { done = true; return { position:{x:0,y:0,z:0}, threats:[] }; }
+    if (name === 'get_inventory') return {slots:[{id:'minecraft:stone_sword',slot:0,count:1}]};
+    if (name === 'select_slot') return {mainHand:{id:'minecraft:stone_sword'}};
+    if (name === 'get_entities') return {entities:[{id:34,type:'minecraft:pillager',distance:11}]};
+    if (name === 'go_to') moves.push(args.entityId);
+    return {success:true};
+  }, {drill:'raid-defense',level:1,max_ticks:1000}, PRODUCTION_LESSON, {
+    say:async()=>{}, readState:async()=>({completed:done, enemies:done?0:1, villagers:3,health:20,ticks:4}),
+  });
+  assert.deepEqual(moves,[34]);
+});
