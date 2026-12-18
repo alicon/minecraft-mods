@@ -97,6 +97,16 @@
       ],
       "arena": "lesson"
     },
+    "horse": {
+      "title": "Tame a horse and ride with Mushroom",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "horse riding",
+        "tame a horse"
+      ],
+      "arena": "lesson"
+    },
     "row": {
       "title": "Row a boat",
       "group": "movement",
