@@ -137,7 +137,8 @@ def trim_cleared_passes(home, limit, stop):
     audit = bench / 'public-frame-retention.jsonl'
     if audit.is_symlink():
         return
-    cutoff = time() - 86400
+    # Match the six-hour judgment window. Keep every claimed trial regardless of age.
+    cutoff = time() - 6 * 3600
     released = {r['job'] for r in rows(bench / 'linux-collected.jsonl')
                 if r.get('released') is True and r.get('files', 0) > 0 and r.get('at', cutoff) < cutoff}
     done = {str(home / r['report']) for r in rows(audit)} if audit.exists() else set()

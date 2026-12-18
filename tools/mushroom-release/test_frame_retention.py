@@ -142,6 +142,15 @@ class PublicFramesTest(unittest.TestCase):
         self.assertEqual(record['sheet_sha256'], hashlib.sha256(self.png).hexdigest())
         self.assertEqual(record['report'], str(self.report.relative_to(self.home)))
 
+    def test_only_settled_quick_passes_leave_the_six_hour_review_window(self):
+        self.old = time.time() - 7 * 3600
+        settled = self.trial(2)
+        self.old = time.time() - 5 * 3600
+        recent = self.trial(3)
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(settled)), 4)
+        self.assertEqual(len(self.frames(recent)), 8)
+
     def test_no_pressure_pause_and_batch_limit(self):
         other = self.trial(2)
         self.room.return_value = True
