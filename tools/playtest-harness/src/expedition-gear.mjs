@@ -831,14 +831,19 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
       || !readyToStay(companion)) return false;
   const distance = ([x, y, z], [dx, dy, dz]) => Math.hypot(x + 0.5 - dx, y - dy, z + 0.5 - dz);
   const fromCompanion = tile => distance(tile, companion.pos);
-  if (fromCompanion(camp) > CAMP_STAY_RADIUS) {
-    // MfU089: show food from camp to draw Mushroom inside before giving Stay.
-    const { x, y, z } = player.position;
+  // MfU089, QO06E8: Mushroom can cross the camp boundary while we walk. Call him back
+  // from our current footing and check the original camp before asking him to stay.
+  const recall = async owner => {
+    if (!owner?.position || companion.sitting) return false;
+    const { x, y, z } = owner.position;
     const recallRange = CAMP_STAY_RADIUS - distance(camp, [x, y, z]);
-    if (companion.sitting || !await showCompanionRecallFood(action)
-        || !await waitForForagingCompanion(action, player, companion, recallRange, { stableArrival: true })) return false;
+    if (recallRange <= 0 || !await showCompanionRecallFood(action)
+        || !await waitForForagingCompanion(action, owner, companion, recallRange, { stableArrival: true })) return false;
     companion = await findDog();
-    if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
+    return readyToStay(companion) && fromCompanion(camp) <= CAMP_STAY_RADIUS;
+  };
+  if (fromCompanion(camp) > CAMP_STAY_RADIUS) {
+    if (!await recall(player)) return false;
     if (!companion.sitting && await askCompanionToStay(action, uuid, { seen: companion })) return true;
   }
   if (companion.sitting) return true;
@@ -852,12 +857,15 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
         && fromCompanion(tile) < fromCompanion(here) && !path.some(step => sameTile(step, tile))
         && survey.nextSteps(tile).some(back => sameTile(back, here)))
         .sort((a, b) => fromCompanion(a) - fromCompanion(b))[0];
+      if (!nearer) return false;
+      // 8sM8Iq: lead with food on the approach. Mushroom can follow a scent off the rim in a single step.
+      await showCompanionRecallFood(action);
       const owner = await action('observe');
-      if (!nearer || !safeInteractionFooting(owner, { singleStep: true }) || owner.onFire
-          || !await walkFlat(action, nearer)) return false;
+      if (!safeInteractionFooting(owner, { singleStep: true }) || owner.onFire || !await walkFlat(action, nearer)) return false;
       path.push(nearer);
       companion = await findDog();
-      if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
+      if (!readyToStay(companion)) return false;
+      if (fromCompanion(camp) > CAMP_STAY_RADIUS && !await recall(await action('observe'))) return false;
       if (companion.sitting || await askCompanionToStay(action, uuid, { seen: companion })) return true;
     }
     return false;

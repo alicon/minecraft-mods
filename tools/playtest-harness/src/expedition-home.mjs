@@ -406,14 +406,14 @@ export function withRecentRangedFire(player, previous) {
 }
 
 export function canPauseForHealingMeal(player) {
-  return hasHealingCover(player) && player.lastRangedFire === undefined;
+  return hasHealingCover(player) && player.food < 18 && player.lastRangedFire === undefined;
 }
 
 export function hasHealingCover(player) {
   // Qnvjhi and Ird359: finish the extended retreat before stopping to eat.
   return player?.inWorld && !player.dead && !player.screen
     // DS6o5F: take the safe chance to regenerate before getting hurt again.
-    && player.health < (player.maxHealth ?? 20) && player.food < 18 && player.onGround && !player.inWater
+    && player.health < (player.maxHealth ?? 20) && player.onGround && !player.inWater
     && !exposedToRangedFire(player)
     && !player.threats?.some(threat => threat.distance <= 6
       // XydjfY: a charging mob can cross the open gap during one meal.
@@ -4084,7 +4084,11 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     player = await action('observe');
   }
   const bed = item.endsWith('_bed');
-  const allowed = ({ pos }) => !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
+  // 7vqX3q: keep the step beside a door clear so we can walk out at floor level.
+  let doors = [];
+  const allowed = ({ pos }) => !doors.some(({ x, y, z }) =>
+    y === pos[1] && Math.abs(x - pos[0]) + Math.abs(z - pos[2]) === 1)
+    && !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
     && (!placementAllowed || placementAllowed(pos));
   const spotsAt = (cells, position, allowAdjacent = false) => {
     const spots = nearbyBuildingSpots(cells, position, bed, allowAdjacent).map(pos => ({ pos, clear: [] }));
@@ -4094,6 +4098,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   let view;
   const inspect = async () => {
     view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
+    if (table || item === FURNACE) doors = view.cells.filter(({ b }) => b.endsWith('_door'));
     // WtGZcT: a torch can go on the adjacent step when it clears the player.
     let spots = spotsAt(view.cells, player.position, item === 'minecraft:torch');
     if (table) {
@@ -7312,7 +7317,7 @@ export async function raiseQuarryStance(action, player, landing) {
   return true;
 }
 
-export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
+export async function climbQuarry(action, pos, chooseEscape, surfaceY, onRetreat) {
   const visited = [];
   const rejectedSteps = new Set();
   let returnedFromWater = false;
@@ -7377,6 +7382,10 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
       followingDryDetour = false;
     }
     const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
+    if (onRetreat && ['backed away from a creeper', 'interrupted: fleeing a creeper'].includes(result?.reason)) {
+      onRetreat();
+      return false;
+    }
     if (result?.arrived && await settleOnDryStep(action, pos, setTimeout, false, 8, strongholdFeet)) return true;
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < 8) return false;

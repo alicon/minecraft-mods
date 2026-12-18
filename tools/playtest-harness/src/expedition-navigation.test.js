@@ -9326,6 +9326,13 @@ test('aoBWoq: a slow night still leaves time for the dugout exit to clear at daw
   await waitForSafeDugoutExit([...beforeDawn, 24_018, 24_043, 24_075, 24_096, 24_121], () => 5.4);
 });
 
+test('Qv3zAM: count the guarded dawn toward the wait for a distant husk', async () => {
+  const distances = new Map([[23_964, 3.3], [24_014, 3.3], [24_366, 5.3], [24_617, 5], [24_668, 9.1]]);
+  const husk = tick => ({ id: 4625, type: 'minecraft:husk', hostile: true,
+    distance: distances.get(tick), lineOfSight: false, pos: [45.78, 71, 4.27] });
+  await verifyDugoutOpening([...distances.keys()], tick => [husk(tick)], tick => [husk(tick)]);
+});
+
 test('55IkYb waits safely when the last hidden mob is already moving away at the dawn deadline', async () => {
   await waitForSafeDugoutExit([23_956, 24_005, 24_347, 24_396, 24_443, 24_510],
     tick => tick >= 24_396 ? 4.7 : 3);
@@ -22952,6 +22959,11 @@ test('QfFAIt and 7USm8o: pack the table on stable ground with room to walk into 
   const leaves = cell(-3, 84, -3, 'oak_leaves');
   const trunk = cell(-6, 84, -4, 'oak_log');
   for (const [position, cells, expected] of [
+    // 7vqX3q: the nearest plank is the only step into the doorway.
+    [{ x: -144.6334, y: 71, z: 183.6247 }, [
+      cell(-146, 71, 182, 'oak_door'), cell(-146, 72, 182, 'oak_door'),
+      cell(-145, 70, 182, 'oak_planks'), cell(-143, 70, 182, 'oak_planks'),
+    ], [-143, 71, 182]],
     [shaft, [...beam, open], [131, 71, 15]],
     [shaft, beam, [130, 71, 16]],
     [canopy, [leaves, trunk], [-6, 85, -4]],
@@ -27210,9 +27222,16 @@ test('1ZTCSA: walk onto grass before cutting down to another layer of canopy', a
   assert.deepEqual(moves[0], [120, 84, 40]);
 });
 
-test('Qv3zAM: count the guarded dawn toward the wait for a distant husk', async () => {
-  const distances = new Map([[23_964, 3.3], [24_014, 3.3], [24_366, 5.3], [24_617, 5], [24_668, 9.1]]);
-  const husk = tick => ({ id: 4625, type: 'minecraft:husk', hostile: true,
-    distance: distances.get(tick), lineOfSight: false, pos: [45.78, 71, 4.27] });
-  await verifyDugoutOpening([...distances.keys()], tick => [husk(tick)], tick => [husk(tick)]);
+test('iB3Rv7: clear overhead stone before the next step even on a sand route', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const terrain = [];
+  for (let x = -926; x <= -922; x++) {
+    for (let z = 824; z <= 826; z++) {
+      for (let y = 59; y <= (x >= -923 ? 65 : 62); y++) terrain.push(cell(x, y, z, 'stone'));
+    }
+  }
+  const plan = planEmergencyDugout(terrain, [-925, 63, 825], undefined, { allowSand: true });
+  assert.deepEqual(plan.exit[2].clear, [
+    [-923, 64, 825], [-922, 63, 825], [-922, 64, 825], [-922, 65, 825],
+  ]);
 });
