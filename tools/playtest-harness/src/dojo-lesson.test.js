@@ -120,3 +120,32 @@ test('Pk9ay8 jumps to reach the top support and seals the entrance from inside',
   assert.ok(jumped);
   assert.ok(placed.some(([x,y,z]) => x===-1 && y===288 && z===-8));
 });
+
+test('first-night annealing changes the support jump and construction order without changing the room', async () => {
+  const { lessonTry, LESSON_SPACE, PRODUCTION_LESSON } = await import('./dojo-lesson.mjs');
+  assert.deepEqual(Object.keys(LESSON_SPACE['first-night']).sort(), ['backWallFirst', 'roofJumpTicks']);
+  const arena = { drill: 'first-night', work: [], target: [0, 288, -8], max_ticks: 1350 };
+  async function build(params) {
+    const walls = [];
+    let jump;
+    await lessonTry(async (name, args) => {
+      if (name === 'observe') return { position: { x: 0, y: 288, z: -8 } };
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_planks', count: 12, slot: 0 }] };
+      if (name === 'select_slot') return { mainHand: { id: 'minecraft:oak_planks' } };
+      if (name === 'move' && args.jump) jump = args.ticks;
+      if (name === 'place_block') {
+        walls.push(args.pos.join());
+        return { blockAtPos: 'minecraft:oak_planks' };
+      }
+      return { arrived: true };
+    }, arena, params, { say: async () => {}, readState: async () =>
+      ({ health: 20, required: 1, progress: 0, ticks: walls.length ? 1350 : 0 }) });
+    return { jump, walls };
+  }
+  const base = await build(PRODUCTION_LESSON);
+  const tuned = await build({ ...PRODUCTION_LESSON, backWallFirst: true, roofJumpTicks: 6 });
+  assert.equal(base.jump, 4);
+  assert.equal(tuned.jump, 6);
+  assert.notEqual(base.walls[0], tuned.walls[0]);
+  assert.deepEqual(tuned.walls.sort(), base.walls.sort());
+});

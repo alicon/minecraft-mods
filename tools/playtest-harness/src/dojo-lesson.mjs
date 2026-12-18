@@ -18,6 +18,7 @@ const closeMenu = action => action('stop', { closeScreen: true });
 const dx = arena => Math.sign(arena.target[0] - arena.start[0]);
 
 export const PRODUCTION_LESSON = {
+  backWallFirst: false, roofJumpTicks: 4,
   mineTicks: 76, travelTicks: AGILITY.cruiseTicks, gatherRange: 2.5, warningDistance: 7, eatAt: 16,
   ...REACH_LOG_DEFAULTS, climbStyle: 'auto', treeOrder: 'top',
   treePillar: false, attackTicks: 12, strafeTicks: 0, useShield: false,
@@ -31,6 +32,10 @@ const combatKnobs = {
 };
 const climbKnob = { climbStyle: { type: 'enum', values: ['auto', 'dig', 'pillar', 'reroute'] } };
 export const LESSON_SPACE = {
+  'first-night': {
+    backWallFirst: { type: 'bool' },
+    roofJumpTicks: { type: 'int', min: 3, max: 6 },
+  },
   'one-block': { mineTicks: { type: 'int', min: 60, max: 100 } },
   'reach-log': REACH_LOG_SPACE,
   tree: { treeOrder: { type: 'enum', values: ['top', 'bottom'] }, treePillar: { type: 'bool' } },
@@ -265,17 +270,19 @@ async function craftTools(action, arena, memory) {
   memory.finishedWork = result?.success === true;
 }
 
-async function shelter(action, arena, memory) {
+async function shelter(action, arena, memory, params) {
   await hold(action, 'minecraft:oak_planks');
   const night = arena.drill === 'first-night';
-  const walls = [[0, 0, 1], [0, 0, -1], [1, 0, 0]];
+  const sides = [[0, 0, 1], [0, 0, -1]];
+  const back = [1, 0, 0];
+  const walls = night && params.backWallFirst ? [back, ...sides] : [...sides, back];
   if (!memory.finishedWork) {
     await move(action, offset(arena.target, -1, 0, 0), 28, 0.5);
     for (const [x, , z] of walls) {
       for (const y of night ? [0, 1] : [0, 1, 2]) await action('place_block', { pos: offset(arena.target, x, y, z) });
     }
     if (night) {
-      await action('move', { jump:true, ticks:4 });
+      await action('move', { jump: true, ticks: params.roofJumpTicks ?? 4 });
       await action('place_block', { pos: offset(arena.target, 1, 2, 0) });
     }
     const roof = await action('place_block', { pos: offset(arena.target, 0, 2, 0) });
@@ -407,9 +414,9 @@ async function act(action, arena, state, player, params, memory) {
         }
         return;
       }
-      return shelter(action, arena, memory);
+      return shelter(action, arena, memory, params);
     }
-    case 'shelter': return shelter(action, arena, memory);
+    case 'shelter': return shelter(action, arena, memory, params);
     case 'raid-defense': case 'zombie': case 'skeleton': case 'creeper': case 'night-group': case 'shield': case 'retreat':
       return combat(action, arena, player, params, memory);
     case 'pet-fire': case 'regroup': return move(action, arena.target, 26, 0.6);
