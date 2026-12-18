@@ -9,6 +9,8 @@ import { createIdleController, pauseBetweenObjectives, waitForIdleReply } from '
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
 import { openWorkbench, recoverBlockedCraft } from './expedition-crafting.mjs';
+import { mobStep, queryMobPath } from './mob-path.mjs';
+import { useShelterDoor } from './expedition-shelter.mjs';
 import assert from 'node:assert/strict';
 import { baritoneClient, blockedWalkRecovery, followMovingEntity, ridgeWaypoint, ridgeRoute } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
@@ -494,6 +496,12 @@ let lastHealingMeal = -Infinity;
 
 async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar, retryOutOfRange = true,
   stayPut = false } = {}) {
+  if (name === 'mob_path') {
+    if (process.env.MUSHROOM_MOB_PATH !== '1') return null;
+    const result = await queryMobPath(dirname(statusFile), args);
+    recordPath('mob_path', { ...args, ...result });
+    return result;
+  }
   const rulesTravel = companion && !practicingCampRecall && !avatarSkillContext.getStore()
     && (name === 'go_to' || name === 'move');
   if (companion && await beforeCompanionWork(name, lastPlayer)) return null;
@@ -1539,6 +1547,23 @@ try {
   } else if (stage === 'quarry-tools') {
     const targets = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-tool-targets'), 'utf8'));
     assert.ok(targets.length === 2 && targets.every(blockPosition));
+    if (process.env.MUSHROOM_MOB_PATH_CHECK === '1') {
+      const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
+      const [x, y, z] = feet(start);
+      for (const to of [[x, y, z + 4], [x, y, z]]) {
+        for (let i = 0; i < 8; i++) {
+          const here = feet(await action('observe'));
+          if (String(here) === String(to)) break;
+          const path = await action('mob_path', { to });
+          const step = mobStep(path, here);
+          assert.ok(path?.reached && step, JSON.stringify(path));
+          if (step.open) assert.ok(await useShelterDoor(action, step.open));
+          else assert.ok((await action('go_to', { pos: step.pos, stopDistance: 0.3, maxTicks: 35 },
+            { nativeWalkOnly: true }))?.arrived);
+        }
+        assert.deepEqual(feet(await action('observe')), to);
+      }
+    }
     if (process.env.MUSHROOM_QUARRY_BUMP_CHECK === '1') {
       const { x, y, z } = start.position;
       for (let i = 0; i < 3; i++) {
