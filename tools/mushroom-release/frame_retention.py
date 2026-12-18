@@ -35,30 +35,69 @@ def cold(path, cutoff):
     return stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff and info.st_nlink == 1
 
 
+def mac_score(report, revision, root, cutoff):
+    """Require the exact, single-trial receipt written by the standing Mac worker."""
+    run = report.parent
+    creative = root.name == 'creative'
+    receipt = (run / 'creative-result.json' if creative else
+               root.parent / 'results' / revision / f'{run.name}.json')
+    if receipt.resolve() != receipt or not cold(receipt, cutoff):
+        return None
+    record = json.loads(receipt.read_bytes())
+    if (not isinstance(record, dict) or record.get('revision') != revision or record.get('run_id') != run.name
+            or not isinstance(record.get('segments'), dict) or len(record['segments']) != 1):
+        return None
+    completed = datetime.fromisoformat(record['finished_at'])
+    segment, summary = next(iter(record['segments'].items()))
+    if (completed.utcoffset() is None or completed.timestamp() >= cutoff
+            or (record.get('scenario') if creative else segment) != run.parents[1].name
+            or not isinstance(summary, dict) or summary.get('k') != 1 or summary.get('pass') != 1
+            or summary.get('invalid') is not False or not isinstance(summary.get('runs'), list)
+            or len(summary['runs']) != 1):
+        return None
+    score = summary['runs'][0]
+    if isinstance(score, dict) and score.get('host') == 'mac' and score.get('report') == str(report):
+        return score
+
+
 def cleared(home, report, revision, released, cutoff):
-    run = report.parent.parent
+    linux = report.parent.name == 'reports'
+    run = report.parent.parent if linux else report.parent
     root = run.parents[3]
-    if (root not in (home / 'bench/creative', home / 'bench/runs') or report.parent.name != 'reports'
-            or not run.name.endswith('-standing-linux') or run.parents[2].name != revision
-            or not re.fullmatch('[0-9a-f]{40}', revision) or root.resolve() != root
-            or re.search('private|held-out|sealed', str(run.relative_to(root)), re.I)
+    if (root not in (home / 'bench/creative', home / 'bench/runs')
+            or not run.name.endswith('-standing-linux' if linux else '-standing-mac')
+            or run.parents[2].name != revision or not re.fullmatch('[0-9a-f]{40}', revision)
+            or root.resolve() != root or re.search('private|held-out|sealed', str(run.relative_to(root)), re.I)
             or not public_trial(root, report)):
         return False
-    key = hashlib.sha256(os.fsencode(report)).hexdigest()[:24]
+    digest = hashlib.sha256(os.fsencode(report)).hexdigest()
+    key = digest[:24]
     if (home / 'tight-loop/claims' / (key + '.json')).exists() or any(
             (report / name).exists() for name in ('visual-review.json', 'mushroom-violations.jsonl',
             'mushroom-violation.json', 'saved-world', 'saved-world.restore.json', 'preserve', 'KEEP')):
         return False
-    result = run / 'scored.json'
-    if not cold(result, cutoff) or not all(cold(report / name, cutoff) for name in (
+    if linux:
+        result = run / 'scored.json'
+        if not cold(result, cutoff):
+            return False
+        score = json.loads(result.read_bytes())
+        if (not isinstance(score, dict) or score.get('host') != 'linux' or score.get('job') not in released
+                or score.get('revision') != revision or score.get('report') != 'reports/' + report.name
+                or score.get('segment') != run.parents[1].name):
+            return False
+    else:
+        # Mac also sends quick passes to the chief for review. Leave every frame until read.
+        ack = home / 'chief-of-staff/standing-reviews' / digest
+        if ack.resolve() != ack or not ack.is_file():
+            return False
+        score = mac_score(report, revision, root, cutoff)
+        if not score:
+            return False
+    if not all(cold(report / name, cutoff) for name in (
             'contact-sheet.png', 'status', 'postmortem.json', 'actions.jsonl', 'playtest.log')):
         return False
-    score = json.loads(result.read_bytes())
     post = json.loads((report / 'postmortem.json').read_bytes())
-    return (isinstance(score, dict) and isinstance(post, dict)
-            and score.get('host') == 'linux' and score.get('job') in released
-            and score.get('revision') == revision and score.get('report') == 'reports/' + report.name
-            and score.get('segment') == run.parents[1].name and f"seed-{score.get('seed')}" == run.parent.name
+    return (isinstance(post, dict) and f"seed-{score.get('seed')}" == run.parent.name
             and score.get('outcome') == 'pass' and score.get('returncode') == 0 and score.get('timed_out') is False
             and post.get('run') == report.name and post.get('findings') == []
             and post.get('contact_sheet') == 'contact-sheet.png' and intact(report / 'contact-sheet.png')
