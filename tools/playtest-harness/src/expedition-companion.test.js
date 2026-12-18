@@ -433,6 +433,32 @@ test('defense intercepts the zombie pursuing a three-health Mushroom before the 
   }, owner, original.uuid), false);
 });
 
+test('d6H4x1: step into a fight beside Mushroom before he takes the first hit', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const healthy = { ...dog, health: 12, recentlyHurt: false, pos: [24.08, 44, -15.38], distance: 5.1 };
+  const mob = { id: 231, type: 'minecraft:piglin', distance: 5.05, pos: [26.21, 44.83, -15.73],
+    health: 15.18, recentlyHurt: true, hostile: true };
+  for (const [threat, intervene] of [
+    [mob, true],
+    [{ ...mob, recentlyHurt: false }, false],
+    [{ ...mob, type: 'minecraft:zombified_piglin' }, false],
+    [{ ...mob, pos: [30, 44, -15.73] }, false],
+  ]) {
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [healthy, threat] };
+      if (name === 'stop') return {};
+      if (name === 'go_to') {
+        moves.push(args.entityId);
+        return { arrived: false, position: [26, 44, -11] };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await defendCompanion(action, { ...player, position: { x: 26, y: 44, z: -11 } }, dog.uuid), intervene);
+    assert.deepEqual(moves, intervene ? [mob.id] : []);
+  }
+});
+
 test('a zombie within striking distance of healthy Mushroom interrupts the quarry return', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const healthyDog = { ...dog, health: 12, recentlyHurt: false, pos: [1.14, 71.97, 86.22], distance: 8.17 };
