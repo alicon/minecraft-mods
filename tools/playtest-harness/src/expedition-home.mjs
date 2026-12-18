@@ -8965,10 +8965,13 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
     }
     if (!pillar && clear.length) await cutTunnel(action, clear, placed);
     let moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 40 });
+    const stoppedAtDrop = !moved?.arrived && moved?.reason?.includes('drop of more than 3 blocks');
     // The cut opened onto a room or shaft too deep to drop into (zY1Nuv refused 39 such drops in 14 minutes with a
     // stack of cobblestone): a player bridges a block under the step and walks on. Mushroom can follow a bridge.
-    if (!moved?.arrived && moved?.reason?.includes('drop of more than 3 blocks')
-        && await holdBuildingBlock(action)) {
+    if (stoppedAtDrop && await stoppedOnLanding(action, moved, next)) {
+      // ca4PgC: a drop ahead doesn't undo a confirmed stop on the requested stair.
+      moved = { ...moved, arrived: true };
+    } else if (stoppedAtDrop && await holdBuildingBlock(action)) {
       const bridgePos = [next[0], next[1] - 1, next[2]];
       const bridged = await placeBridgeFloor(action, bridgePos).catch(() => null);
       if (!bridged || bridged.error || bridged.ok === false || bridged.placed === false) return null;
