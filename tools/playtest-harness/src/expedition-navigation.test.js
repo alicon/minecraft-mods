@@ -7494,6 +7494,18 @@ test('a wool scout notices repeated footing across a small island before another
   assert.equal(scoutingDetour(freshGround), null);
 });
 
+test('i2nKWr: coming back to the foot of the same hill is a loop even after climbing it', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const lap = [
+    [-9, 91, 7], [-11, 93, 7], [-16, 96, 7], [-16, 95, 8], [-16, 94, 10], [-12, 92, 10], [-13, 92, 10], [-13, 91, 11],
+    [-13, 92, 10], [-13, 93, 9], [-13, 95, 3], [-12, 95, 3], [-11, 94, 3], [-7, 91, 3], [-7, 89, 7], [-7, 90, 6],
+  ];
+  assert.deepEqual(scoutingDetour(lap)?.origin, lap.at(-1));
+  const climb = lap.map(([x, , z], i) => [x, 91 + Math.floor(i / 3), z]);
+  assert.equal(scoutingDetour(climb), null);
+  assert.equal(scoutingDetour([...lap.slice(0, -1), [-3, 90, 7]]), null);
+});
+
 test('DmmSq1: the wool scout leaves a small patch after walking several lengths of it', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const trail = [
@@ -25273,6 +25285,28 @@ test('TWN9uz: step down to the furnace when the walk ends on the lip above it', 
   assert.deepEqual(steps, [[-12, 120, -33]]);
 });
 
+test('ykpvvo: route around a steep drop to pick up the furnace', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const drop = { id: 1799, item: { id: 'minecraft:furnace', count: 1 }, pos: [116.78, 101, 580.88] };
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: steps.length === 2 ? [drop.item] : [] };
+      case 'get_entities': return { entities: [drop] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 115.76, y: 101, z: 578.89 } };
+      case 'get_blocks': return { cells: [cell(115, 100, 578), cell(115, 100, 579),
+        cell(115, 100, 580, 'dirt'), cell(115, 101, 580), cell(116, 100, 580)] };
+      case 'go_to':
+        if (!steps.length && args.entityId === drop.id) return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+        steps.push(args.pos ?? args.entityId);
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [116, 101, 580], 0), true);
+  assert.deepEqual(steps, [[115, 102, 580], drop.id]);
+});
+
 test('9QOXer: finish landing on the furnace before planning another pickup', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
   const drop = { id: 3082, item: { id: 'minecraft:furnace', count: 1 }, pos: [200.19, 76, -79.12] };
@@ -26571,24 +26605,26 @@ test('J76ROy: step to supported sand at dusk if the shaft underfoot has an open 
   }), error => error === moved);
 });
 
-test('ykpvvo: route around a steep drop to pick up the furnace', async () => {
-  const { collectCampFurnace } = await import('./expedition-home.mjs');
-  const drop = { id: 1799, item: { id: 'minecraft:furnace', count: 1 }, pos: [116.78, 101, 580.88] };
-  const steps = [];
-  const action = async (name, args) => {
-    switch (name) {
-      case 'get_inventory': return { slots: steps.length === 2 ? [drop.item] : [] };
-      case 'get_entities': return { entities: [drop] };
-      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 115.76, y: 101, z: 578.89 } };
-      case 'get_blocks': return { cells: [cell(115, 100, 578), cell(115, 100, 579),
-        cell(115, 100, 580, 'dirt'), cell(115, 101, 580), cell(116, 100, 580)] };
-      case 'go_to':
-        if (!steps.length && args.entityId === drop.id) return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
-        steps.push(args.pos ?? args.entityId);
-        return { arrived: true, position: args.pos };
-      default: assert.fail(name);
+test('jmTr40: after the dawn wait use a clear sand stair away from the husk rider', async () => {
+  const { saferDawnExit } = await import('./expedition-home.mjs');
+  const terrain = [];
+  for (let x = -69; x <= -59; x++) for (let z = 362; z <= 372; z++) {
+    for (let y = 72; y < 76; y++) {
+      if (x === -64 && z === 367 && y > 72) continue;
+      terrain.push(cell(x, y, z, y <= 72 ? 'sandstone' : 'sand'));
     }
-  };
-  assert.equal(await collectCampFurnace(action, [116, 101, 580], 0), true);
-  assert.deepEqual(steps, [[115, 102, 580], drop.id]);
+  }
+  terrain.push(cell(-64, 75, 367, 'oak_planks'));
+  const plan = { floor: [-64, 73, 367], cap: [-64, 75, 367],
+    exit: [{ landing: [-61, 76, 367], clear: [] }] };
+  const rider = { hostile: true, type: 'minecraft:husk', pos: [-44.85, 77.3, 363.85] };
+  const choose = (entities, unloadedChunks = 0) => saferDawnExit(async name => {
+    assert.equal(name, 'get_blocks');
+    return { cells: terrain, stats: { unloadedChunks } };
+  }, plan, entities);
+  assert.ok((await choose([rider])).exit.at(-1).landing[0] <= -64);
+  assert.equal(await choose([rider], 1), plan);
+  assert.equal(await choose([{ ...rider, pos: undefined }]), plan);
+  assert.equal(await choose([{ ...rider, pos: [-80, 76, 368] }]), plan);
+  assert.equal(await choose([rider, { hostile: true, pos: [-64, 76, 367] }]), plan);
 });

@@ -42,6 +42,9 @@ function shouldIntercept(entity, dog, player, engaging = false) {
       && player.threats?.some(t => t.id === entity.id && t.lineOfSight)) return true;
   // Intercept a close hostile after even a glancing hit (ihg5gM: 12 to 10.6 with a spider two blocks away).
   if (gap <= 4.5 && (engaging || dog.recentlyHurt || dog.health < DOG_FULL_HEALTH)) return true;
+  // weD1cQ: a hit on an archer behind cover is no reason to charge out while Mushroom is unhurt.
+  if (ARCHER.test(entity.type) && player.threats?.some(t => t.id === entity.id && t.lineOfSight === false)
+      && !dog.recentlyHurt && dog.health === DOG_FULL_HEALTH) return false;
   // d6H4x1: step in when a hostile beside Mushroom takes a hit, even if he is still unhurt.
   if (entity.recentlyHurt && gap <= 3 && dog.distance <= 12) return true;
   const heightGap = Math.abs(entity.pos[1] - dog.pos[1]);

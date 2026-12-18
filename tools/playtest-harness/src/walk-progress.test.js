@@ -140,6 +140,21 @@ test('a verified scent lead resets the stall clock without inventing distance to
   assert.equal(after.goalProgress.best, previous.goalProgress.best);
 });
 
+test('AuwrWy: following Mushroom back to the same bricks cannot erase a failed retreat', async () => {
+  const { creditScentTravel, observeWalk } = await import('./walk-progress.mjs');
+  const route = new Set();
+  const wall = [1738.53, 32, 123.5];
+  const aisle = [1728.5, 32, 123.5];
+  const goals = [[1747, 35, 123]];
+  observeWalk(route, wall, { position: wall }, goals, 1000);
+  observeWalk(route, wall, { position: aisle }, goals, 3000);
+  creditScentTravel(route, 5000, [1738.34, 32, 123.5]);
+  const repeat = observeWalk(route, wall, { position: aisle }, goals, 7000);
+  assert.equal(repeat.trapped, true);
+  assert.equal(repeat.goalProgress.withoutProgressMs, 6000);
+  assert.equal(creditScentTravel(route, 8000, [1739, 32, 123]), true);
+});
+
 test('trapped share charges only measured walks in a stalled best-distance stretch', async () => {
   const { movementShare } = await import('./walk-progress.mjs');
   const walk = [

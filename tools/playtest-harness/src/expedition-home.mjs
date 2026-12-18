@@ -2656,7 +2656,11 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   if (!retraced && !repeatedWalk && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
     // A longer loop can still revisit the same small patch while each short walk looks different.
     const loop = trail.slice(-16);
-    if (loop.length < 16 || loop.some(([, y]) => Math.abs(y - origin[1]) > 2)) return null;
+    if (loop.length < 16) return null;
+    // i2nKWr: a lap returning to the foot of the hill is still a lap. Allow a switchback to gain height.
+    const returned = Math.hypot(loop[0][0] - origin[0], loop[0][2] - origin[2]) <= SCOUT_GROUND_RANGE
+      && Math.abs(loop[0][1] - origin[1]) <= 2;
+    if (!returned && loop.some(([, y]) => Math.abs(y - origin[1]) > 2)) return null;
     const repeatsFooting = new Set(loop.map(String)).size <= 10
       && loop.every(([x, , z]) => Math.hypot(x - origin[0], z - origin[2]) <= 8);
     if (!repeatsFooting) {
@@ -8134,6 +8138,27 @@ export async function sunproofHostilesNear(action, radius = 24) {
     && entity.distance <= radius);
 }
 
+// jmTr40: a mounted husk can cross the last 20 blocks while the player opens the stairs.
+export async function saferDawnExit(action, plan, entities) {
+  const hazards = entities.filter(e => e.hostile).map(e => e.pos);
+  if (plan.passage || !hazards.length || hazards.some(pos => !Array.isArray(pos)
+      || pos.length !== 3 || !pos.every(Number.isFinite))) return plan;
+  const [x, y, z] = plan.floor;
+  const distance = ([px, , pz], pos) => Math.hypot(px + 0.5 - pos[0], pz + 0.5 - pos[2]);
+  const closing = hazards.filter(pos => distance(plan.exit.at(-1).landing, pos) < distance(plan.floor, pos) - 1);
+  if (!closing.length) return plan;
+  const center = [x, y + 3, z];
+  const area = await action('get_blocks', { center, size: [11, 11, 11], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks) return plan;
+  const hard = new Set(area.cells.filter(c => requiresPickaxe(c.b)).map(c => String([c.x, c.y, c.z])));
+  // Only change direction for a hand-diggable stair with the original clearance on every landing.
+  return planEmergencyDugout(area.cells, center, exit =>
+    exit.every(({ landing, clear }) => hazards.every(pos => distance(landing, pos) > 7)
+      && clear.every(block => !hard.has(String(block))))
+    && closing.every(pos => distance(exit.at(-1).landing, pos) >= distance(plan.floor, pos) - 1),
+  { allowSand: true, sealed: true }) ?? plan;
+}
+
 async function waitForDugoutClearance(action, plan, { report, waitThroughNight, tendShelter, wait }) {
   let coveredHealth;
   let healingChecks = 0;
@@ -8200,7 +8225,14 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     // mobs, so look a little farther before opening the roof. The wait is bounded and never fails the run.
     if (daylight && !nearby.length) {
       farWaitUntil ??= hidden.gameTime + clearanceTicks;
-      const far = hidden.gameTime < farWaitUntil ? await sunproofHostilesNear(action) : [];
+      if (!Number.isFinite(hidden.gameTime)) return { health: coveredHealth, plan };
+      if (hidden.gameTime >= farWaitUntil) {
+        const view = await action('get_entities', { radius: 24, max: 96 });
+        const next = await saferDawnExit(action, plan, view?.entities ?? []);
+        if (next !== plan) await report?.('Taking a different stair away from the mobs at dawn.');
+        return { health: coveredHealth, plan: next };
+      }
+      const far = await sunproofHostilesNear(action);
       if (!far.length) return { health: coveredHealth, plan };
       await report?.(`Waiting for a ${far[0].type.replace('minecraft:', '')} to move off before leaving the dugout.`);
       await wait(2_500);

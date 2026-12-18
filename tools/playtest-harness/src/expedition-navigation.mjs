@@ -592,7 +592,7 @@ function supportedWall(block, x, y, z) {
   return /^minecraft:(?:sand|red_sand|gravel)$/.test(block([x, y, z])) && isShelterBlock(block([x, y - 1, z]));
 }
 
-export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = false } = {}) {
+export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = false, sealed = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
   // ahncgQ: follow sand down to a solid base. Unknown ground, gaps and liquids stop the column.
@@ -604,7 +604,10 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
   const canClear = id => dugoutBlock(id) || id === 'minecraft:snow_block' || id === 'minecraft:snow' || sand(id);
   const wallStaysSolid = (wx, wy, wz) => supported([wx, wy, wz]) || supportedWall(block, wx, wy, wz);
   const dig = [1, 2, 3].map(depth => [x, y - depth, z]);
-  if (!dig.every(pos => canClear(block(pos)))
+  const shaft = sealed
+    ? (isShelterBlock(block(dig[0])) || block(dig[0])?.endsWith('_planks')) && dig.slice(1).every(pos => gap(block(pos)))
+    : dig.every(pos => canClear(block(pos)));
+  if (!shaft
       || !supported([x, y - 4, z])
       || !CARDINAL.every(([dx, dz]) => dig.every(([, height]) => wallStaysSolid(x + dx, height, z + dz)))) return null;
 
@@ -628,7 +631,7 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
       // k7v0Rh: leave room to jump from the last stair onto the surrounding ground.
       if (step === 3) footprint.push([lx, ly + 2, lz]);
       if (!supported(footprint[0])
-          || footprint.slice(1).some(pos => !gap(block(pos)) && !canClear(block(pos)))) break;
+          || footprint.slice(1).some(pos => !opened.has(String(pos)) && !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));
       // Remove upper sand before its support. Never leave a falling block above an opened step.
       if (allowSand) clear.sort((a, b) => b[1] - a[1]);

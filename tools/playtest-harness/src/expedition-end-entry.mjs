@@ -287,6 +287,20 @@ export function strongholdPassage(cells, here, targets, rejectedSteps, rejectedW
     if (String(first) === String(wall)) return { wall, far: targets[0],
       clear: column.filter(h => !free(block(x, h, z))).map(h => [x, h, z]) };
   }
+  // oItQfp: lower the last brick underfoot to enter a low passage without opening the ceiling into water.
+  if (descent && !opened) {
+    const [x, y, z] = here;
+    const wall = [x, y - 1, z];
+    if (!rejectedWalls.has(String(wall)) && STRONGHOLD_MASONRY.test(block(...wall)) && supported(...wall)
+        && !SIDES.some(([dx, dz]) => isQuarryHazard(block(x + dx, y - 1, z + dz)))) {
+      for (const [dx, dz] of SIDES) {
+        const far = [x + dx, y - 2, z + dz];
+        if (!dry(...far) || !free(block(x + dx, y, z + dz)) || free(block(x + dx, y + 1, z + dz))
+            || !dry(x + dx * 2, y - 2, z + dz * 2)) continue;
+        if (targets.some(([tx, , tz]) => (tx - x) * dx + (tz - z) * dz > 1)) return { wall, far, clear: [wall], lower: true };
+      }
+    }
+  }
   return null;
 }
 
@@ -500,8 +514,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     const scentProgress = action.scentProgress?.() ?? 0;
     if (scentProgress >= creditedScent + 0.5) {
       creditedScent = scentProgress;
-      creditScentTravel(rejected, clock);
-      spent = 0;
+      if (creditScentTravel(rejected, clock, here)) spent = 0;
     }
     const measured = goals && observeWalk(rejected, player.position, { position: player.position }, goals, clock);
     if (measured?.goalProgress?.gained) {
@@ -580,13 +593,17 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       let opened = true;
       for (const pos of passage.clear) {
         const live = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
-        if (!live || (!free(live.cells[0]?.b) && !(await breakVisible(action, pos))?.broken)) {
+        if (!live || (passage.lower && !STRONGHOLD_MASONRY.test(live.cells[0]?.b))
+            || (!free(live.cells[0]?.b) && !(await breakVisible(action, pos))?.broken)) {
           opened = false;
           break;
         }
       }
       if (opened) {
-        const traversed = await takeWalkOpening(action, passage.wall, 'stronghold');
+        const traversed = passage.lower
+          ? await settleOnDryStep(action, passage.wall, setTimeout, true, 8, strongholdFeet)
+            && await takeWalkOpening(action, passage.far, 'stronghold')
+          : await takeWalkOpening(action, passage.wall, 'stronghold');
         resetWalkProgress(rejected, { terrainChanged: traversed });
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
           method: 'tunnel', from: here, toward: passage.far, traversed }));

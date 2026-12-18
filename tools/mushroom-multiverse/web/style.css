@@ -606,3 +606,8 @@ dialog::backdrop { background:#060806c9; }
   .issue-search { margin:.55rem 0; }
   .issue-search input { min-height:44px; }
 }
+
+.trial-film { margin-block: 1rem; }
+.trial-film .main-image { display: block; width: 100%; max-height: 52vh; object-fit: contain; background: #101418; }
+.trial-film input[type=range] { flex: 1; min-width: 6rem; cursor: pointer; }
+.trial-film .actions:empty { display: none; }
