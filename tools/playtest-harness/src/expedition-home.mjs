@@ -1770,9 +1770,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     if (stoppedAtFence && await clearOverlappingFence(action, center, fence.b)) return true;
   }
   const stoppedAtDrop = !result?.arrived && result?.reason?.includes('drop of more than 3 blocks');
-  // dsaQnz: a warning about the next drop can arrive after we reach the requested tile.
-  if (stoppedAtDrop && result.player?.onGround
-      && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis])) {
+  if (stoppedAtDrop && overDryLanding(result, pos, y - pos[1])) {
     const settled = await settleOnDryStep(action, pos, setTimeout, true, 8, surveyedFeet,
       { allowNudge: false, onLanding: onDryArrival });
     if (!settled) rejectedSteps.add(dryStepKey(center, pos));
@@ -1782,10 +1780,6 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (stoppedAtDrop && result.player?.onGround && pos[1] === y - 1
       && result.position?.every((coordinate, axis) => axis === 1 || Math.floor(coordinate) === pos[axis])
       && await nudgeOntoDryQuarryTile(action, await action('observe'), pos, 1, false, onDryArrival)) return true;
-  // GnFOst: downhill momentum can finish a surveyed descent after the guard reports a stop.
-  if (stoppedAtDrop && result.player?.onGround && pos[1] < y - 1
-      && result.position?.every((coordinate, axis) => Math.floor(coordinate) === pos[axis] + (axis === 1 ? 1 : 0))
-      && await settleOnDryStep(action, pos, setTimeout, true, 8, surveyedFeet, { allowNudge: false, onLanding: onDryArrival })) return true;
   if (stoppedAtDrop && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
     const current = await action('observe');
     if (current?.inWorld && current.onGround && !current.inWater && !current.onFire && !current.dead
@@ -7062,10 +7056,22 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
   return false;
 }
 
+// dsaQnz, GnFOst, or6X2q: lookahead can warn about the next drop while momentum
+// is still carrying us down the surveyed stair. Verify the stop without another step.
+function overDryLanding(result, [x, y, z], drop) {
+  if (!result?.player?.onGround || !result.position) return false;
+  const [px, py, pz] = result.position.map(Math.floor);
+  return px === x && pz === z && (py === y || (drop > 1 && py > y && py <= y + drop));
+}
+
 export async function reachQuarryLanding(action, landing, drop = 1, masonry = false, onLanding) {
   const outcome = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 45 });
-  if (outcome?.arrived) return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet, { onLanding });
-  if (!outcome?.reason?.includes('drop of more than 3 blocks')) return false;
+  const warned = outcome?.reason?.includes('drop of more than 3 blocks');
+  if (outcome?.arrived || (warned && overDryLanding(outcome, landing, drop) && outcome.position[1] < landing[1] + drop)) {
+    return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet,
+      { allowNudge: Boolean(outcome.arrived), onLanding });
+  }
+  if (!warned) return false;
 
   const player = await action('observe');
   return nudgeOntoDryQuarryTile(action, player, landing, drop, masonry, onLanding);

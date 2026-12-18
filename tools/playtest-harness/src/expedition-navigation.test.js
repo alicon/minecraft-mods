@@ -20662,6 +20662,30 @@ test('the scout finishes a surveyed one-block descent after the drop guard stops
   }
 });
 
+for (const y of [91, 92.92]) test(`or6X2q: let the surveyed descent from ${y} settle after a drop warning`, async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const landing = [-202, 89, -114];
+  const owner = { inWorld: true, health: 20, onGround: y === 91, position: { x: -201.5, y, z: -112.4 } };
+  const cells = [cell(-202, 90, -113), cell(-202, 88, -114), cell(-202, 89, -114, 'snow'),
+    cell(-202, 86, -115), cell(-202, 85, -116)];
+  const reports = [[91, -113.3], [90.5, -113.4], [89.4, -113.5], [89, -113.55], [89, -113.56]];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landing);
+      return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+        position: [-201.5, 91, -113.19], player: { onGround: true } };
+    }
+    assert.equal(name, 'observe');
+    const [y, z] = reports.shift();
+    return { ...owner, onGround: Number.isInteger(y), position: { x: -201.5, y, z } };
+  };
+  let arrived;
+  assert.equal(await stepOut(action, owner, [], undefined, 'surface', new Set(), undefined, undefined, 90,
+    { maxDrop: 3, exactTargets: [landing], onDryArrival: pos => { arrived = pos; } }), true);
+  assert.deepEqual(arrived, [-201.5, 89, -113.56]);
+});
+
 test('a wool scout keeps a descent that settles after a drop stop (GnFOst)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [-76, 93, -17];
