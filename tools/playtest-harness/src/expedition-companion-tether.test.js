@@ -20,7 +20,7 @@ async function rig(afterBackStep, cells = [], knownGoals, { dogAt, observedPlaye
   const { beforeTravel, pausePath } = createCompanionTether(async (name, args) => {
     if (name === 'get_entities') {
       const observed = dogAt?.(time, pet) ?? pet;
-      return { entities: observed ? [observed] : [] };
+      return { entities: observed && observed.distance <= args.radius ? [observed] : [] };
     }
     if (name === 'observe') return observedPlayer?.(player) ?? player;
     if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
@@ -257,4 +257,55 @@ test('with mobs close, a step away from a far Mushroom turns into going back to 
   const toward = await rig();
   await toward.sample(owner(200, 0.5, 64, 18.5, mobs), dog(18, [0.5, 64, 0.5]), [0, 64, 12]);
   assert.deepEqual(toward.calls, []);
+});
+
+test('GFHB1M: keep sight of the original dog beyond the local terrain scan', async () => {
+  const pet = dog(36.99, [-70.54, 64, -209.59]);
+  const outward = [-105, 65, -187];
+  for (const distance of [8.4, 2.4]) {
+    const player = owner(32980, -99.37, 66, -186.5, { threats: [{ distance, type: 'minecraft:spider' }] });
+    const away = await rig();
+    await away.sample(player, pet, outward);
+    assert.deepEqual(away.calls.map(c => c.name), ['stop', 'regroup']);
+    assert.equal(away.calls[1].time, 0);
+    assert.deepEqual(away.calls[1].at, pet.pos);
+    const back = await rig();
+    await back.sample(player, pet, [-92, 66, -190]);
+    assert.deepEqual(back.calls, []);
+  }
+});
+
+test('a distant reunion takes real route steps and cancels the stale outbound waypoint', async () => {
+  const { createCompanionTether } = await import('./expedition-companion-tether.mjs');
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  let x = 37.5;
+  const start = () => owner(32980, x, 64, 0.5, { timeOfDay: 18000, food: 20, threats: [] });
+  const walk = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return start();
+    if (name === 'stop') return;
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') {
+      const pet = dog(x - .5, [.5, 64, .5]);
+      return { entities: args.type === 'mushroom_yorkie:mushroom_yorkie' && args.radius >= pet.distance ? [pet] : [] };
+    }
+    if (name === 'get_blocks') {
+      const cells = Array.from({ length: 39 }, (_, x) => ({ x, y: 63, z: 0, b: 'minecraft:stone' }))
+        .filter(cell => Math.abs(cell.x - args.center[0]) <= Math.floor(args.size[0] / 2));
+      return { cells, stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] + .5 < x);
+      x = args.pos[0] + .5;
+      walk.push(x);
+      return { arrived: true, position: [x, 64, .5] };
+    }
+    assert.fail(name);
+  };
+  const tether = createCompanionTether(action,
+    (uuid, at, trail) => regroupExpeditionCompanion(action, uuid, at, trail, { confirmWalkable: true }),
+    () => {});
+  const result = await tether.beforeTravel(start(), 'mushroom', [44, 64, 0]);
+  assert.ok(walk.length > 1 && x - .5 <= 6);
+  assert.equal(result.reason, 'interrupted: regrouped with Mushroom');
 });
