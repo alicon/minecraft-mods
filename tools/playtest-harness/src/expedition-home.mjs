@@ -2432,21 +2432,20 @@ export async function descendExpeditionCanopy(action, player, {
   const openStep = !volume?.cells?.some(cell => cell.x === x && cell.z === z && cell.y === y - 1);
   const check = cells => canopyLanding(cells, start, player.health, { starterRecovery: allowLongDrop, openStep });
   let landing = !volume?.stats?.unloadedChunks && check(volume?.cells ?? []);
-  // IX8PBf: open a way out at head height before chopping down through a ring of leaves.
-  const onTrunk = cells => [y - 1, y - 2].every(height => cells.some(c =>
-    c.x === x && c.y === height && c.z === z && /_log$/.test(c.b)));
-  if (!landing && maxDrop >= 1 && volume?.cells && !volume.stats?.unloadedChunks && onTrunk(volume.cells)
+  // IX8PBf, xpa1Ga: clear a way out before dropping one block onto a trunk, even under snow.
+  const aboveTrunk = cells => cells.some(c => c.x === x && c.y === y - 2 && c.z === z && /_log$/.test(c.b));
+  if (!landing && maxDrop >= 1 && volume?.cells && !volume.stats?.unloadedChunks && aboveTrunk(volume.cells)
       && !player.threats?.some(threat => threat.distance <= 12)) {
-    const leaf = volume.cells.find(c => c.y === y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1
-      && /_leaves$/.test(c.b));
-    if (leaf && check(volume.cells.filter(c => c !== leaf))) {
-      const cleared = await action('break_block', { pos: [leaf.x, y, leaf.z], maxTicks: 30 });
+    const cover = volume.cells.find(c => c.y === y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1
+      && (/_leaves$/.test(c.b) || c.b === 'minecraft:snow'));
+    if (cover && check(volume.cells.filter(c => c !== cover))) {
+      const cleared = await action('break_block', { pos: [cover.x, y, cover.z], maxTicks: 30 });
       if (!cleared?.broken) return null;
       player = await action('observe');
       if (!safe(player) || !player.onGround || String(feet(player)) !== String(start)
           || player.threats?.some(threat => threat.distance <= 12)) return null;
       volume = await survey();
-      if (!volume?.cells || volume.stats?.unloadedChunks || !onTrunk(volume.cells)) return null;
+      if (!volume?.cells || volume.stats?.unloadedChunks || !aboveTrunk(volume.cells)) return null;
       landing = check(volume.cells);
     }
   }

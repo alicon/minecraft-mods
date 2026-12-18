@@ -26487,3 +26487,25 @@ test('0gGfcJ: use the straight exit away from both attackers even with another m
   assert.equal(goal[0], 31);
   assert.ok(goal[2] <= -16 && goal[2] > -19, `Run north and stop before the fire, got ${goal}`);
 });
+
+test('xpa1Ga: clear one snowy exit before cutting the leaf directly above a spruce trunk', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const leaf = cell(5, 79, -5, 'spruce_leaves');
+  const snow = cell(5, 80, -5, 'snow');
+  const exit = [5, 80, -6];
+  let cells = [cell(5, 78, -5, 'spruce_log'), leaf, snow, cell(...exit, 'snow'),
+    cell(4, 80, -5, 'snow'), cell(6, 80, -5, 'snow'), cell(5, 80, -4, 'snow')];
+  const pose = () => ({ inWorld: true, onGround: true, health: 20,
+    position: { x: 5.5, y: cells.includes(leaf) ? 80 : 79, z: -4.56 } });
+  const cuts = [];
+  const step = await descendExpeditionCanopy(async (name, args) => {
+    if (name === 'observe') return pose();
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+    return { broken: true };
+  }, pose(), { maxDrop: 1 });
+  assert.deepEqual(cuts, [exit, [5, 80, -5], [5, 79, -5]]);
+  assert.equal(step?.position.y, 79);
+});
