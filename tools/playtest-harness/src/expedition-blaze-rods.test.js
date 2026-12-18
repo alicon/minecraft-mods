@@ -786,3 +786,48 @@ test('WryeRo: offer the wounded dog in reach a meal before retreating from dista
     assert.equal(fed, expected);
   }
 });
+
+test('LlKZU3: screen a distant ghast on solid ground and still face it with the shield', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const ghast = { type: 'minecraft:ghast', id: 170, health: 10, distance: 60.7, pos: [66.2, 47.84, 10.21] };
+  const slots = ['iron_sword', 'bow', 'arrow', 'shield', 'cobblestone']
+    .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: item === 'cobblestone' ? 64 : 1, maxDamage: 336 }));
+  for (const [flightTicks, floor, build] of [[25.89, true, true], [25.89, false, false], [8, true, false]]) {
+    let selectedSlot = 0;
+    const placed = [];
+    let facing;
+    const guarded = new Error('shield up');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 175,
+        position: { x: 6.5, y: 50, z: -0.5 }, threats: [] };
+      if (name === 'get_entities') return { entities: args.type === ghast.type ? [ghast] :
+        [{ uuid: original, health: 12, distance: 2, pos: [6.58, 50.1, -2.67] }] };
+      if (name === 'get_inventory') return { slots, selectedSlot };
+      if (name === 'select_slot') return { mainHand: slots[selectedSlot = args.slot] };
+      if (name === 'can_reach') return { ok: true, status: 'ok' };
+      if (name === 'use_item' && selectedSlot === 1) {
+        facing = args.entityId;
+        return { completed: true, health: 20, reachability: { flightTicks } };
+      }
+      if (name === 'get_blocks') {
+        assert.ok(flightTicks > 20);
+        return { cells: floor ? [{ x: 7, y: 49, z: -1, b: 'minecraft:cobblestone' }] : [] };
+      }
+      if (name === 'place_block') {
+        if (!placed.length) assert.equal(facing, ghast.id);
+        facing = undefined;
+        placed.push(args.pos);
+        return { blockAtPos: slots[selectedSlot].id };
+      }
+      if (name === 'look') return { entityId: facing = args.entityId };
+      if (name === 'use_item' && selectedSlot === 3) {
+        assert.equal(facing, ghast.id);
+        throw guarded;
+      }
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: [6, 50, -1] }), e => e === guarded);
+    assert.deepEqual(placed, build ? [[7, 50, -1], [7, 51, -1]] : []);
+  }
+});

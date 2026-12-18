@@ -97,7 +97,8 @@ function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
   }));
 }
 
-async function buildBlazeCover(action, cells, cover, shooters, player, blocked, placed) {
+async function buildFireballCover(action, cells, shooters, player,
+  cover = new Set(), blocked = new Set(), placed = new Set()) {
   const [x, y, z] = feet(player);
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const pose = [player.position.x, player.position.y, player.position.z];
@@ -200,7 +201,7 @@ export async function restAtShelter(action, landing) {
             if (!moved?.arrived && !moved?.reason?.startsWith('interrupted:')) rejected.add(dryStepKey(here, step));
           } else if (!await stepOut(action, player, visited, landing, undefined, rejected, undefined, shooters,
             40, { volume: area })
-              && !await buildBlazeCover(action, area.cells, cover, shooters, player, rejectedCover, temporaryCover)) {
+              && !await buildFireballCover(action, area.cells, shooters, player, cover, rejectedCover, temporaryCover)) {
             await setTimeout(125);
           }
           continue;
@@ -326,11 +327,22 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed) {
         shotAt.set(shooter.id, shooter.health);
-        // vbcdyL, C8zwQW: face the shooter and block the reply while our arrow is in flight.
-        if (threats.every(t => t.distance > 6)
-            && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)) {
-          // TYrlMl: hit during the draw? Keep the shield up through the next volley.
-          await action('use_item', { ticks: shot.health < player.health ? 40 : 20 });
+        if (threats.every(t => t.distance > 6)) {
+          // LlKZU3: even a shielded blast can light the landing. Build while a long shot is in flight.
+          if (shooter.type === GHAST && shooter.pos && shot.health >= player.health
+              && shot.reachability?.flightTicks >= 20
+              && stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2)) {
+            const area = await action('get_blocks', { center: here, size: [3, 5, 3], format: 'json' });
+            if (area?.cells && !area.stats?.unloadedChunks) {
+              await buildFireballCover(action, area.cells, [shooter.pos], player);
+              await action('look', { entityId: shooter.id, fastAim: true });
+            }
+          }
+          // vbcdyL, C8zwQW: face the shooter and block the reply while our arrow is in flight.
+          if (hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)) {
+            // TYrlMl: hit during the draw? Keep the shield up through the next volley.
+            await action('use_item', { ticks: shot.health < player.health ? 40 : 20 });
+          }
         }
         continue;
       }
