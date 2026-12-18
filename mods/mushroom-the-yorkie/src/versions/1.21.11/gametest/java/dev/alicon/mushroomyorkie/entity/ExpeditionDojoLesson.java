@@ -125,6 +125,7 @@ final class ExpeditionDojoLesson {
 				for (int x = 3; x <= 3 + level; x++) work.add(at(x, 0, 0));
 			}
 			case "eat" -> kit(Items.COOKED_BEEF, 4);
+			case "raid-defense" -> buildVillage();
 			case "first-night" -> {
 				world.setDayTime(12_000);
 				target = at(4, 0, 0);
@@ -336,6 +337,36 @@ final class ExpeditionDojoLesson {
 		}
 	}
 
+	private void buildVillage() {
+		kit(Items.STONE_SWORD, 1);
+		owner.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+		target = at(10, 0, 0);
+		// Two roofed huts face the plaza. Rails keep fleeing villagers on the floating arena.
+		for (int x = -8; x <= 17; x++) for (int z : new int[]{-6, 6}) put(x, 0, z, Blocks.OAK_FENCE);
+		for (int z = -5; z <= 5; z++) for (int x : new int[]{-8, 17}) put(x, 0, z, Blocks.OAK_FENCE);
+		for (int lane : new int[]{-3, 3}) {
+			for (int y = 0; y < 3; y++) {
+				for (int x = -6; x <= -2; x++) {
+					put(x, y, lane - 2, Blocks.OAK_PLANKS);
+					put(x, y, lane + 2, Blocks.OAK_PLANKS);
+				}
+				for (int z = lane - 1; z <= lane + 1; z++) {
+					put(-6, y, z, Blocks.COBBLESTONE);
+					if (z != lane || y == 2) put(-2, y, z, Blocks.OAK_PLANKS);
+				}
+			}
+			floor(-6, -2, lane - 2, lane + 2, 3, Blocks.OAK_PLANKS);
+			put(-5, 0, lane, Blocks.COMPOSTER);
+		}
+		put(-4, 0, 0, Blocks.BELL);
+		for (int z : new int[]{-3, 0, 3}) spawn(EntityType.VILLAGER, at(-1, 0, z));
+		for (int i = 0; i < level; i++) {
+			var raider = spawn(EntityType.PILLAGER, at(10, 0, 2 * i - level + 1));
+			raider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
+			raider.setTarget(owner);
+		}
+	}
+
 	private void buildCombat(Random random, int mobAdjustment) {
 		kit(Items.STONE_SWORD, 1);
 		if (List.of("zombie", "skeleton").contains(drill)) {
@@ -387,7 +418,7 @@ final class ExpeditionDojoLesson {
 			case "safe-descent" -> 2_000;
 			case "reach-log", "ledge", "hole", "creeper" -> 260;
 			case "zombie", "skeleton", "tree", "pet-terrain" -> 360;
-			case "shelter", "night-group", "strip-branch" -> 1_000;
+			case "raid-defense", "shelter", "night-group", "strip-branch" -> 1_000;
 			default -> 650;
 		});
 		row.add("start", coords(start));

@@ -64,3 +64,15 @@ test('first night collects logs from an empty start and reserves a full night fo
   })});
   assert.deepEqual(mined, arena.work);
 });
+
+test('raid defense requires defeating the wave, with points for living villagers and health', async () => {
+  const { lessonTry } = await import('./dojo-lesson.mjs');
+  const arena = { drill:'raid-defense', level:2, max_ticks:1000, origin:'assisted' };
+  for (const [villagers, health, enemies, score] of [[3,20,0,100],[2,10,0,62.5],[3,20,1,0],[3,0,0,0]]) {
+    const result = await lessonTry(async () => {}, arena, {}, {
+      say: async () => {}, readState: async () => ({villagers, health, enemies,
+        completed:!enemies && villagers === 3, dead:health===0, ticks:1000, progress:0, required:1}),
+    });
+    assert.equal(result.score, score);
+  }
+});

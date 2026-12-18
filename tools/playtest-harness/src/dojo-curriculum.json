@@ -122,6 +122,13 @@
       "failure": ["first night"],
       "arena": "lesson"
     },
+    "raid-defense": {
+      "title": "Village raid defense",
+      "group": "combat",
+      "max_level": 5,
+      "failure": ["raid defense"],
+      "arena": "lesson"
+    },
     "clutch": {
       "title": "Water-bucket clutch",
       "group": "movement",

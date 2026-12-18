@@ -116,6 +116,10 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("required", required);
 		row.addProperty("ticks", ticks);
 		row.addProperty("completed", completed);
+		if (drill.equals("raid-defense")) {
+			row.addProperty("villagers", alive(net.minecraft.world.entity.EntityType.VILLAGER));
+			row.addProperty("enemies", alive(net.minecraft.world.entity.EntityType.PILLAGER));
+		}
 		if (drill.equals("first-night")) {
 			row.addProperty("clock_multiplier", 10);
 			row.addProperty("dawn", ticks >= 1_200);
@@ -174,6 +178,8 @@ final class ExpeditionDojoLessonProgress {
 			case "stone-tools" -> count(Items.STONE_PICKAXE);
 			case "eat" -> yes(owner.getFoodData().getFoodLevel() >= baselineFood + 5 && count(Items.COOKED_BEEF) < 4);
 			case "light" -> (int) work.stream().filter(pos -> world.getBlockState(pos).is(Blocks.TORCH)).count();
+			case "raid-defense" -> yes(alive(net.minecraft.world.entity.EntityType.PILLAGER) == 0
+					&& alive(net.minecraft.world.entity.EntityType.VILLAGER) == 3);
 			case "first-night" -> yes(ticks >= 1_200 && near(target, 1.25) && ownerInShelter());
 			case "shelter" -> yes(near(target, 1.25) && ownerInShelter());
 			case "shield" -> yes(owner.getOffhandItem().is(Items.SHIELD) && owner.getOffhandItem().getDamageValue() > 0 && hp > 0);
@@ -187,6 +193,10 @@ final class ExpeditionDojoLessonProgress {
 			case "regroup" -> yes(near(target, 3) && dogAtGoal());
 			default -> throw new IllegalStateException(drill);
 		};
+	}
+
+	private long alive(net.minecraft.world.entity.EntityType<?> type) {
+		return actors.stream().filter(actor -> actor.getType() == type && actor.isAlive()).count();
 	}
 
 	private boolean ownerInShelter() {

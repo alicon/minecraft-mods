@@ -39,6 +39,7 @@ export const LESSON_SPACE = {
   ledge: climbKnob,
   hole: { holeStyle: { type: 'enum', values: ['stairs', 'pillar'] } },
   'safe-descent': { descentRoute: { type: 'enum', values: ['stairs', 'alternating'] } },
+  'raid-defense': combatKnobs,
   zombie: combatKnobs,
   skeleton: combatKnobs,
   creeper: {
@@ -388,7 +389,7 @@ async function act(action, arena, state, player, params, memory) {
       return shelter(action, arena, memory);
     }
     case 'shelter': return shelter(action, arena, memory);
-    case 'zombie': case 'skeleton': case 'creeper': case 'night-group': case 'shield': case 'retreat':
+    case 'raid-defense': case 'zombie': case 'skeleton': case 'creeper': case 'night-group': case 'shield': case 'retreat':
       return combat(action, arena, player, params, memory);
     case 'pet-fire': case 'regroup': return move(action, arena.target, 26, 0.6);
     default: throw new Error(`Unknown lesson ${arena.drill}`);
@@ -401,7 +402,8 @@ export async function lessonTry(action, arena, params, { readState, say }) {
   let state = await readState();
   let displayed = '';
   try {
-    while (!state.completed && !state.dead && !state.fell && !(arena.drill === 'clutch' && state.landed) && state.ticks < arena.max_ticks) {
+    while (!state.completed && !state.dead && !state.fell &&
+        !(arena.drill === 'raid-defense' && state.enemies === 0) && !(arena.drill === 'clutch' && state.landed) && state.ticks < arena.max_ticks) {
       const display = `${arena.drill.replaceAll('-', ' ')} · level ${arena.level} · ${state.progress}/${state.required} · ${Math.floor(state.ticks / 20)}s`;
       if (display !== displayed) {
         await say(display);
@@ -423,6 +425,10 @@ export async function lessonTry(action, arena, params, { readState, say }) {
       if (!player?.position) throw new Error('The lesson lost the live player pose');
       await act(action, arena, state, player, params, memory);
       state = await readState();
+    }
+    if (arena.drill === 'raid-defense') {
+      const score = state.dead || state.enemies ? 0 : 25 * state.villagers + 1.25 * state.health;
+      return { ...state, origin: arena.origin, score };
     }
     if (arena.drill === 'one-block') {
       const score = state.dead || state.fell ? 0 : Math.round(1000 * state.progress / state.required) / 10;
