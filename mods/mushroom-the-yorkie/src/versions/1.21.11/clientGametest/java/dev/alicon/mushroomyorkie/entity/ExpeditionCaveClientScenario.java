@@ -32,6 +32,7 @@ import net.minecraft.world.phys.Vec3;
 final class ExpeditionCaveClientScenario {
 	static final int MAX_TICKS = 24_000;
 	private static final int COURSE_BOTTOM = -54;
+	private static final int OPEN_RAVINE_STEPS = 15;
 
 	private ExpeditionCaveClientScenario() {}
 
@@ -100,7 +101,9 @@ final class ExpeditionCaveClientScenario {
 		var shell = new LinkedHashSet<BlockPos>();
 		for (int i = 4; i < route.size(); i++) {
 			var point = route.get(i);
-			for (var pos : BlockPos.betweenClosed(point.offset(-2, -2, -2), point.offset(2, 3, 2))) {
+			// LNbFKo: line the open cut up to ground level so a pond cannot drain down the stair.
+			int wallHeight = ravine && i < OPEN_RAVINE_STEPS ? Math.max(3, surface - 1 - point.getY()) : 3;
+			for (var pos : BlockPos.betweenClosed(point.offset(-2, -2, -2), point.offset(2, wallHeight, 2))) {
 				shell.add(pos.immutable());
 			}
 		}
@@ -117,7 +120,7 @@ final class ExpeditionCaveClientScenario {
 			var point = route.get(i);
 			var floor = point.below();
 			if (i >= 4) level.setBlockAndUpdate(floor, (point.getY() < 0 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState());
-			int headroom = ravine && i < 15 ? Math.max(3, surface + 2 - point.getY()) : 3;
+			int headroom = ravine && i < OPEN_RAVINE_STEPS ? Math.max(3, surface + 2 - point.getY()) : 3;
 			for (int dy = 0; dy < headroom; dy++) level.setBlockAndUpdate(point.above(dy), Blocks.CAVE_AIR.defaultBlockState());
 		}
 		int coal = indexBelow(route, 20);
