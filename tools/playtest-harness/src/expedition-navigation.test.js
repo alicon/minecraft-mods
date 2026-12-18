@@ -18614,7 +18614,7 @@ test('a shared forage hunt breaks off when a short approach separates Mushroom v
     switch (name) {
       case 'get_inventory': return { slots: [] };
       case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 10_000,
-        position: { x: separated ? -15.26 : -18.26, y: separated ? 86 : 87, z: separated ? 9.7 : 7.46 },
+        position: { x: separated ? -15.26 : -18.26, y: 86, z: separated ? 9.7 : 7.46 },
         crosshair: { id: pig.id } };
       case 'get_entities':
         if (args.type !== 'mushroom_yorkie:mushroom_yorkie') return { entities: [pig] };
