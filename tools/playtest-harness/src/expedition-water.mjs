@@ -266,6 +266,11 @@ async function voyage(action, start, route, material, companion, observe, report
     if (atShore.riding === boat.uuid) await action('move', { sneak: true, ticks: 4 });
   }
   let player = await action('observe');
+  // 4RMg3F: vanilla dismount can leave the player standing on the moving hull.
+  if (completed && player?.onGround && range(feet(player), completed.bank) > 1) {
+    await action('move', { yaw: bearing(feet(player), completed.bank), forward: true, ticks: 9 });
+    player = await action('observe');
+  }
   if (player?.inWater) await swimToDryGround(action, player, false, completed?.bank ?? route.bank ?? feet(start));
   player = await action('observe');
   if (!player?.onGround || player.inWater) throw new Error('Water route could not reach dry footing after dismounting');
@@ -275,8 +280,10 @@ async function voyage(action, start, route, material, companion, observe, report
       await action('look', { entityId: dog.id });
       await action('interact_entity', { entityId: dog.id });
     }
+    await setTimeout(350);
+    player = await action('observe');
     if (!await waitForForagingCompanion(action, player, await findOriginalDog(action, companion), 6,
-      { waitForBank: true, stableBank: true })) throw new Error('The original Mushroom did not reach dry ground after sailing');
+      { waitForBank: true, stableArrival: true })) throw new Error('The original Mushroom did not reach dry ground after sailing');
   }
   const boatOnLanding = (await action('get_entities', { type: material.boat, radius: 8 }))?.entities
     .find(entity => entity.uuid === boat.uuid);
@@ -333,7 +340,7 @@ export async function traverseWater(action, player, target, companion, attempted
   if (companion) {
     const dog = await findOriginalDog(action, companion);
     if (!dog || await companionWaterAtFeet(action, dog.pos) === undefined
-        || !await waitForForagingCompanion(action, owner, dog, 6, { waitForBank: true, stableBank: true })) {
+        || !await waitForForagingCompanion(action, owner, dog, 6, { waitForBank: true, stableArrival: true })) {
       throw new Error('The original Mushroom did not reach dry ground after swimming');
     }
   }

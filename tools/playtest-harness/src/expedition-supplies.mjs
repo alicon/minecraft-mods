@@ -1267,7 +1267,7 @@ try {
     companion = fixture.dog;
     const { traverseWater, readBoatView } = await import('./expedition-water.mjs');
     const trip = await traverseWater(playerAction, start, fixture.goal, companion, [], readBoatView(dirname(statusFile)),
-      (event, detail) => console.log(JSON.stringify({ action: 'water_traversal', event, ...detail })));
+      (event, detail) => recordPath('water_traversal', { event, ...detail }));
     assert.ok(trip?.landed, 'Could not cross to the prepared bank');
   }
   else if (ridgeFixture) {
