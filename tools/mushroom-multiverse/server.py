@@ -22,6 +22,7 @@ from incident_queue import incident_queue
 from live_views import LINUX_RUN as LINUX_LIVE_RUN
 from live_views import LiveCapture, LiveViewIndex, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, fleet_health, fleet_hosts, list_views
 import dojo
+import trial_film
 import pokes
 from poke_delivery import run_delivery
 from quests import ladder_progress
@@ -344,6 +345,16 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         fields = {key:values[0] for key,values in query.items()}
         with connect() as db:
+            if route == "api/qa/trial-frame":
+                run = db.execute("SELECT run_id FROM records WHERE id=? AND kind='run'",
+                                 (fields.get('key', ''),)).fetchone()
+                pixels = trial_film.frame(QA_HOME, run[0], fields.get('frame', '')) if run else None
+                if pixels is None:
+                    self.json({"error": "Trial frame unavailable."}, 404)
+                else:
+                    self.response(200, "image/png", len(pixels))
+                    self.wfile.write(pixels)
+                return
             if route == "api/approvals":
                 if not self.is_owner():
                     self.json({"error":"Sign in as the Multiverse owner."}, 403)
@@ -383,6 +394,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 if result is None:
                     self.json({"error":"Record unavailable"},404)
                     return
+                if result["kind"] == "run":
+                    result["film"] = trial_film.manifest(QA_HOME, result.get("run_id"))
                 result["can_manage"] = self.is_owner()
                 result["read_only"] = self.is_readonly()
             elif route == "api/feedback":

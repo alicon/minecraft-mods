@@ -1,0 +1,93 @@
+"""On-demand public trial playback, using the same original PNGs as the reviewer."""
+from contextlib import closing
+import json
+from pathlib import Path
+import re
+import sqlite3
+
+PROGRESS = re.compile(r'(?:95-deep-\d{4,8}|90-timeline-gameplay-\d{10})\.png')
+FAILURE = re.compile(r'\d{4}_expedition-survival-failure\.png')
+MAX_BYTES = 8 * 1024 * 1024
+
+
+def public_report(home, run):
+    if not isinstance(run, str) or not re.fullmatch(r'expedition-survival\.[a-zA-Z0-9_-]{1,80}', run):
+        return None
+    root = home.resolve() / 'bench/runs'
+    database = home / 'knowledge/knowledge.sqlite3'
+    try:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
+            rows = db.execute("SELECT report FROM run_postmortem WHERE report GLOB ? LIMIT 2",
+                              ('*/' + run,)).fetchall()
+        if len(rows) != 1 or root.is_symlink():
+            return None
+        report = Path(rows[0][0])
+        relative = report.relative_to(root)
+        parts = relative.parts
+        linux = len(parts) == 6 and parts[3].endswith('-standing-linux') and parts[4] == 'reports'
+        if (len(parts) != 5 and not linux) or 'held-out' in parts or '..' in parts:
+            return None
+        if report.resolve(strict=True) != root.resolve() / relative:
+            return None
+        for directory in [report, *list(report.parents)[:len(parts)]]:
+            if any((directory / flag).exists() for flag in ('.mushroom-private-benchmark', '.mushroom-text-only')):
+                return None
+        return report
+    except (sqlite3.Error, OSError, ValueError, RuntimeError, TypeError):
+        return None
+
+
+def available(path):
+    return (not path.parent.is_symlink() and not path.is_symlink() and path.is_file()
+            and 0 < path.stat().st_size <= MAX_BYTES)
+
+
+def manifest(home, run):
+    report = public_report(home, run)
+    if not report:
+        return None
+    try:
+        folder = report / 'progress-screenshots'
+        if folder.is_symlink() or not folder.is_dir():
+            return None
+        names = [p.name for p in folder.iterdir() if PROGRESS.fullmatch(p.name) and available(p)]
+        frames = sorted((n for n in names if n.startswith('95-')), key=lambda n: int(n[8:-4])) or sorted(names)
+        if not frames:
+            return None
+        shots = report / 'screenshots'
+        if shots.is_dir() and not shots.is_symlink():
+            frames.extend(sorted(p.name for p in shots.iterdir() if FAILURE.fullmatch(p.name) and available(p)))
+        stamps = [(folder if PROGRESS.fullmatch(name) else shots).joinpath(name).stat().st_mtime
+                  for name in frames]
+        # File times are approximate, and some collected archives reset all of them.
+        elapsed = [round(t - stamps[0]) for t in stamps] if (stamps == sorted(stamps)
+                   and 0 < stamps[-1] - stamps[0] < 86400) else []
+        notes = {}
+        review = report / 'visual-review.json'
+        if available(review) and review.stat().st_size < 16384:
+            try:
+                data = json.loads(review.read_bytes())
+            except (ValueError, OSError):
+                data = None
+            if isinstance(data, dict) and isinstance(data.get('rule'), str) and isinstance(data.get('evidence_frames'), list):
+                notes = {name: data['rule'][:500] for name in data['evidence_frames'][:12]
+                         if isinstance(name, str) and name in frames}
+        return {'frames': frames, 'notes': notes, 'elapsed': elapsed}
+    except (OSError, ValueError):
+        return None
+
+
+def frame(home, run, name):
+    folder = 'progress-screenshots' if PROGRESS.fullmatch(name) else 'screenshots' if FAILURE.fullmatch(name) else None
+    if not folder or not (report := public_report(home, run)):
+        return None
+    path = report / folder / name
+    try:
+        if available(path):
+            with path.open('rb') as handle:
+                pixels = handle.read(MAX_BYTES + 1)
+            if len(pixels) <= MAX_BYTES and pixels.startswith(b'\x89PNG\r\n\x1a\n'):
+                return pixels
+    except OSError:
+        pass
+    return None
