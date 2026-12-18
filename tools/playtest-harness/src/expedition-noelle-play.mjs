@@ -293,6 +293,12 @@ async function sidestepForPlay(action, player, destination) {
 // Survey a change of level before moving. A free play destination can use a reachable alternative.
 async function reachPlayDestination(action, uuid, destination, wait, { exact = false, watching = false } = {}) {
   let player = await action('observe');
+  // bOHZbS: give a player still landing time to find footing before skipping the target.
+  for (let attempt = 0; attempt < 5 && player?.inWorld && !player.dead && !player.onGround
+      && !player.inWater && !player.onFire; attempt++) {
+    await wait(100);
+    player = await action('observe');
+  }
   if (!onDryPlayGround(player)) return false;
   // 3mKdyW: for a free play spot, follow the retreat to safety instead of turning back into the patrol.
   const origin = player.position;
