@@ -3275,8 +3275,27 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
   const edge = approach.length ? await action('observe') : player;
   if (!edge?.onGround || edge.inWater || edge.air < 270 || edge.health < 12) return false;
   // A9tnqS: the nearest water can be a dead end. Use the wider chart once to find a connected shore.
-  const tryOtherShore = survey ? undefined : (here, cells) =>
-    leaveSearchedShore(action, here, acceptBank, toward, { cells });
+  const tryOtherShore = survey ? undefined : async (here, cells) => {
+    // jOf2Rx: the wider chart can reveal a dry walk to fresh pasture across the ice.
+    if (!toward && acceptBank) {
+      const pasture = cells.filter(c => c.b === 'minecraft:grass_block')
+        .map(c => [c.x, c.y + 1, c.z]).filter(tile => acceptBank(tile));
+      if (pasture.length) {
+        // The player may have slid a block while surveying.
+        here = await action('observe');
+        if (!safeCompanionWait(here)) return false;
+        const origin = feet(here);
+        let route;
+        dryWaypoint(cells, origin, [], undefined, 'surface', undefined, undefined, pasture,
+          { longDryRoute: true, plannedRoute: steps => { route = steps; } });
+        if (route) {
+          const reached = await walkScoutingRoute(action, origin, route);
+          return reached !== origin && acceptBank(reached);
+        }
+      }
+    }
+    return leaveSearchedShore(action, here, acceptBank, toward, { cells });
+  };
   return swimToDryGround(action, edge, true, toward, { acceptBank, tryOtherShore });
 }
 
