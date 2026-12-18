@@ -1326,6 +1326,43 @@ test('LlKZU3 and pEmM2X: screen or sidestep a long shot, then face the ghast wit
   }
 });
 
+test('LbR5ei: when the ledge stops our shot, finish a wall on it before crossing the rim', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const archer = { id: 114, type: 'minecraft:skeleton', health: 20, distance: 9.4, lineOfSight: true };
+  const slots = ['iron_sword', 'shield', 'bow', 'arrow', 'cobblestone'].map((name, slot) =>
+    ({ id: 'minecraft:' + name, slot, count: name === 'cobblestone' ? 64 : 1 }));
+  slots[1].maxDamage = 336;
+  const terrain = [[7, 43, -5], [7, 42, -4], [6, 42, -5], [8, 44, -6]];
+  const cells = terrain.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:soul_soil' }));
+  let selectedSlot = 0;
+  const events = [];
+  const covered = new Error('sheltered from the arrow');
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      position: { x: 7.58, y: 44, z: -4.5 }, threats: [archer] };
+    if (name === 'get_entities') return { entities: args.type === archer.type
+      ? [{ ...archer, pos: [13.7, 45, -11.53] }] : [{ uuid: original, health: 12, distance: 0.78, pos: [6.8, 44, -4.48] }] };
+    if (name === 'get_inventory') return { slots, selectedSlot, mainHand: slots[selectedSlot] };
+    if (name === 'select_slot') return { mainHand: slots[selectedSlot = args.slot] };
+    if (name === 'look') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'use_item') { events.push(slots[selectedSlot].id); return { completed: true }; }
+    if (name === 'can_reach') {
+      events.push('blocked');
+      return { ok: false, status: 'blocked', blockedAt: [13, 45, -11] };
+    }
+    if (name === 'place_block') {
+      assert.equal(slots[selectedSlot].id, 'minecraft:cobblestone');
+      events.push(args.pos);
+      throw covered;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === covered);
+  assert.deepEqual(events, ['minecraft:shield', 'blocked', [8, 45, -6]]);
+});
+
 test('erk4Pu: guard and engage the open archer when the nearer shot hits the ledge or misses', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const threats = [[152, 6.6, 3], [151, 7.6, 20]].map(([id, distance, health]) =>
