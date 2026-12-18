@@ -14,6 +14,7 @@ import sys
 
 from bench_mix import mix, partition
 from dojo_order import FOUNDATIONS, wave
+from information_value import information_yield
 from dojo_transfer import PRODUCTION_CONTROLS, uses_production_control
 
 from file_violations import filing_lock
@@ -358,7 +359,8 @@ def queue_practice(qa, pins, busy, db, as_of, *, transfer_lanes=()):
         allocation = mix(config, lane)
         if not installed(revision) or lane in busy and not allocation:
             continue
-        ratings = board(qa / 'dojo', {lane: revision})
+        recent = {}
+        ratings = board(qa / 'dojo', {lane: revision}, practice_history=recent)
         known = {row['drill']: row for row in ratings}
         hour = int(as_of.timestamp() // 3600)
         focus = [item['drill'] for item in recommend(db, as_of, ratings=ratings, pins=(revision,))]
@@ -368,7 +370,12 @@ def queue_practice(qa, pins, busy, db, as_of, *, transfer_lanes=()):
             focus = list(dict.fromkeys([*drills, *focus]))
         slots = partition(config['bench_slots'][lane], allocation).count('dojo') if allocation else 1
         count = 4
-        sessions = wave(DRILLS, known, focus, slots, MINIMUM, count, hour)
+        gains = {} if transfer else {
+            name: information_yield([(r['fingerprint'], 'pass' if success(r) else 'fail',
+                                      str(r.get('category') or r.get('reason') or 'miss')) for r in rows], None)
+            for name, rows in recent.items()
+        }
+        sessions = wave(DRILLS, known, focus, slots, MINIMUM, count, hour, gains=gains)
         # Alternate the broad practice wave with one full knob comparison per foundation.
         # Older production pins can still run their existing curriculum.
         supports_tuning = (
@@ -395,6 +402,7 @@ def queue_practice(qa, pins, busy, db, as_of, *, transfer_lanes=()):
             profiles = practice_profiles(qa, sessions, seed, lane, revision) if weighted else profiles_for(sessions, seed)
             write_json(scheduled, {'revision': revision, 'lane': lane, 'count': count,
                                    'profiles': profiles, 'failure_weighted': weighted, 'preview': False,
+                                   **({'expected_novelty': gains} if weighted else {}),
                                    'hour': hour, 'seed': seed, 'seats': slots,
                                    'wave_limit': 1 if tuning or not allocation else 4,
                                    **({'tune_pairs': 6, 'parallel': True,

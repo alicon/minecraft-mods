@@ -19,7 +19,7 @@ def stages(drills):
     return (FOUNDATIONS, FIRST_DRILLS, movement, *groups)
 
 
-def wave(drills, known, focus, seats, minimum, tries, hour):
+def wave(drills, known, focus, seats, minimum, tries, hour, *, gains=None):
     """Start every drill in a phase before repeating one. Keep later phases out until baseline coverage."""
     phases = stages(drills)
     for phase in phases:
@@ -33,7 +33,7 @@ def wave(drills, known, focus, seats, minimum, tries, hour):
     candidates = [name for name in dict.fromkeys([*focus, *(name for group in phases for name in group)])
                   if known[name]['mastered'] < drills[name]['max_level']
                   and not (known[name]['n'] >= minimum and known[name]['rate'] in (0, 1))]
-    candidates.sort(key=lambda name: learning_weight(known[name]['rate']), reverse=True)
+    candidates.sort(key=lambda name: learning_weight(known[name]['rate']) * (gains or {}).get(name, 1), reverse=True)
     if not candidates and hour % 4 == 0:
         # One heartbeat for an otherwise settled lane.
         candidates = focus[:1]

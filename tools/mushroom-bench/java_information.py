@@ -8,6 +8,7 @@ import re
 import subprocess
 
 from fixtures import read_json
+from information_value import expected_novelty, recent_outcomes
 from information_value import end_entry_spot_check_ready, fingerprint, finish, heartbeat_ready, history, reserve, samples
 from java_priority import LANES as JAVA_LANES, NATIVE_RUNNER_PATHS
 from regression_guards import END_ENTRY
@@ -142,6 +143,7 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, exp
     spot_check = None
     novel = None
     due = heartbeat_ready(db, JAVA_LANES[host], at)
+    groups = recent_outcomes(db, JAVA_LANES[host], at) if explore or evidence is not None else {}
     recent = set()
     for trial, position, inputs in candidates:
         key = fingerprint(inputs)
@@ -151,15 +153,18 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, exp
         if needs_rig_review(db, key):
             continue
         score = history(db, key)
+        gain = expected_novelty(db, inputs, at, groups=groups)
         if evidence is not None:
             value = evidence.fixture(trial.revision, inputs)
             heartbeat_only = getattr(trial, 'heartbeat_only', False) or inputs['scenario'] == END_ENTRY
             if (not value.faded and not score['settled'] and (not heartbeat_only or value.churn)
                     and (not new_inputs_only or not score['n'])):
                 in_preferred_lane = prefer_creative is None or bool(trial.creative) == prefer_creative
-                rank = in_preferred_lane, value.weight, -score['n'] if explore else 0
+                if not gain and not value.churn:
+                    continue
+                rank = in_preferred_lane, value.weight * (1 if value.churn else gain), -score['n'] if explore else 0
                 if novel is None or rank > novel[0]:
-                    novel = rank, (trial, position, inputs, 'routine')
+                    novel = rank, (trial, position, inputs, 'routine'), gain
             if not due or score['known_failure'] or value.consistent == 'fail':
                 continue
             if inputs['scenario'] == END_ENTRY:
@@ -176,16 +181,18 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, exp
                 and not score['settled'] and (not new_inputs_only or not score['n'])):
             if not explore:
                 return trial, position, inputs, 'routine'
-            if novel is None or score['n'] < novel[0]:
-                novel = score['n'], (trial, position, inputs, 'routine')
-                if score['n'] == 0:
-                    return novel[1]
+            rank = gain, -score['n']
+            if gain and (novel is None or rank > novel[0]):
+                novel = rank, (trial, position, inputs, 'routine'), gain
         if due and score['settled'] and not score['known_failure']:
             last = db.execute('SELECT max(started) FROM qa_sample WHERE fingerprint=?', (key,)).fetchone()[0]
             if heartbeat is None or last < heartbeat[0]:
                 heartbeat = last, (trial, position, inputs, 'heartbeat')
     if novel is not None:
-        return novel[1]
+        trial, position, inputs, intent = novel[1]
+        if isinstance(position, dict):
+            position = dict(position, expected_novelty=novel[2])
+        return trial, position, inputs, intent
     if spot_check and end_entry_spot_check_ready(db, JAVA_LANES[host], at):
         return spot_check
     return heartbeat[1] if heartbeat is not None else None

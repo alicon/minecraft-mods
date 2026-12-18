@@ -153,3 +153,35 @@ def finish(db, run, outcome, finished, report, *, reason=None, kind=None):
                    (run, inputs['mod_build'], inputs['scenario'], inputs['fixture'],
                     {'mushroom': 'fail-mushroom', 'bot': 'fail-bot'}.get(kind, 'fail-harness'),
                     category, str(report), finished))
+
+
+def recent_outcomes(db, lane, at):
+    """Steward's six-hour window, restricted to public routine work in this lane."""
+    groups = {}
+    for raw, outcome, category in db.execute("""
+            SELECT inputs,outcome,category FROM qa_sample WHERE lane=? AND intent='routine'
+              AND started BETWEEN ? AND ? AND outcome IN ('pass','fail') ORDER BY started""",
+            (lane, at - 6 * 3600, at)):
+        inputs = json.loads(raw)
+        key = tuple(inputs[k] for k in ('mod_build','harness','minecraft','scenario'))
+        groups.setdefault(key, []).append((inputs['fixture'], outcome, category))
+    return groups
+
+
+def information_yield(history, fixture):
+    """Estimate a new pass or failure signature. Preserve uncertainty on mixed fixtures."""
+    same = [(outcome, reason) for world, outcome, reason in history if world == fixture]
+    if len(same) >= 3 and len(set(same)) == 1:
+        return 0.0
+    # An unseen world can add a pass. Failure categories count once across worlds.
+    seen_pass = any(outcome == 'pass' for outcome, _ in same)
+    passes = sum(outcome == 'pass' for _, outcome, _ in history)
+    reasons = {reason for _, outcome, reason in history if outcome == 'fail'}
+    return (1 + (0 if seen_pass else passes) + len(reasons)) / (1 + len(history))
+
+
+def expected_novelty(db, inputs, at, *, groups=None):
+    if groups is None:
+        groups = recent_outcomes(db, inputs['lane'], at)
+    key = tuple(inputs[k] for k in ('mod_build','harness','minecraft','scenario'))
+    return information_yield(groups.get(key, []), inputs['fixture'])
