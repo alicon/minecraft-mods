@@ -90,8 +90,7 @@ async function craftBoat(action, plan) {
   try {
     const opened = await action('interact_block', { pos: table });
     if (opened?.screenOpened !== 'CraftingScreen') return false;
-    const recipe = await action('craft', { item: plan.boat, count: 1 });
-    return recipe?.success || (recipe?.error?.includes('no unlocked crafting recipe') && await boatGrid(action, plan));
+    return boatGrid(action, plan);
   } finally {
     await action('stop', { closeScreen: true });
     await recoverWorkbench(action, table);
