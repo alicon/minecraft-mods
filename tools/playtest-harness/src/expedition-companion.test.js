@@ -1112,3 +1112,32 @@ test('JabcEy: wait for footing after knockback before chasing an attacker past s
   attacker.distance = 2.5;
   await assert.rejects(defendCompanion(action, owner, dog.uuid), interrupt);
 });
+
+test('SAVt7z: face the visible threat within reach of both of us before it lands a hit', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const healthy = { ...dog, pos: [10.57, 50, -4.44], distance: 0.96, health: 12, recentlyHurt: false };
+  const piglin = { id: 201, type: 'minecraft:piglin', pos: [11.81, 47.02, -5.3],
+    distance: 3.72, health: 16, hostile: true, recentlyHurt: false };
+  for (const [mob, companion, visible, intervene] of [
+    [piglin, healthy, true, true],
+    [{ ...piglin, type: 'minecraft:wither_skeleton' }, healthy, true, true],
+    [piglin, healthy, false, false],
+    [piglin, { ...healthy, pos: [6, 50, -4.44], distance: 4.6 }, true, false],
+    [{ ...piglin, type: 'minecraft:zombified_piglin' }, healthy, true, false],
+    [{ ...piglin, type: 'minecraft:enderman' }, healthy, true, false],
+  ]) {
+    const owner = { ...player, position: { x: 10.5, y: 50, z: -3.5 },
+      threats: [{ id: mob.id, type: mob.type, distance: mob.distance, lineOfSight: visible }] };
+    const hits = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [companion, mob] };
+      if (name === 'stop' || name === 'look') return {};
+      if (name === 'get_inventory') return { selectedSlot: 3, slots: [{ id: 'minecraft:iron_sword', slot: 3 }] };
+      if (name === 'observe') return { ...owner, crosshair: { id: mob.id } };
+      if (name === 'attack_entity') return hits.push(args.entityId);
+      assert.fail(name);
+    };
+    assert.equal(await defendCompanion(action, owner, dog.uuid), intervene);
+    assert.deepEqual(hits, intervene ? [201] : []);
+  }
+});

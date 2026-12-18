@@ -11,6 +11,7 @@ const ARCHER = /^minecraft:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
 const MELEE_APPROACH_DISTANCE = 2.8;
+const MELEE_DEFENSE_DISTANCE = 4.25;
 const CREEPER_APPROACH_RADIUS = 8;
 const CREEPER_DANGER = 4;
 const CREEPER_BLAST_RADIUS = 6;
@@ -33,9 +34,12 @@ export function createCompanionWorkCheck(observe, check) {
   };
 }
 
-function shouldIntercept(entity, dog, engaging = false) {
+function shouldIntercept(entity, dog, player, engaging = false) {
   if (entity.type === 'minecraft:creeper') return false;
   const gap = distance(entity.pos, dog.pos);
+  // SAVt7z: don't turn our backs on a visible hostile already close enough to threaten both of us.
+  if (gap <= MELEE_DEFENSE_DISTANCE && entity.distance <= MELEE_DEFENSE_DISTANCE
+      && player.threats?.some(t => t.id === entity.id && t.lineOfSight)) return true;
   // Intercept a close hostile after even a glancing hit (ihg5gM: 12 to 10.6 with a spider two blocks away).
   if (gap <= 4.5 && (engaging || dog.recentlyHurt || dog.health < DOG_FULL_HEALTH)) return true;
   // d6H4x1: step in when a hostile beside Mushroom takes a hit, even if he is still unhurt.
@@ -70,7 +74,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     return avoidCreeper(action, player, creeper, record);
   }
   creeperRetreats.delete(action);
-  let attacker = threats.filter(entity => shouldIntercept(entity, dog))
+  let attacker = threats.filter(entity => shouldIntercept(entity, dog, player))
     .sort((a, b) => distance(a.pos, dog.pos) - distance(b.pos, dog.pos))[0];
   if (!attacker) return false;
   // JabcEy: let knockback finish before starting a chase. A swing already in reach can still protect Mushroom.
@@ -93,7 +97,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     return true;
   }
 
-  if (attacker.distance > 4.25) {
+  if (attacker.distance > MELEE_DEFENSE_DISTANCE) {
     // BPNjmW, Zz7NwE: take a clear shot from here before crossing open ground to protect Mushroom.
     if (player.threats?.some(t => t.id === attacker.id && t.lineOfSight)) {
       const inventory = await action('get_inventory');
@@ -112,7 +116,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     dog = nearbyDog;
     threats = view.entities.filter(threatensDog);
     attacker = threats.find(entity => entity.id === attacker.id
-      && entity.distance <= 4.25 && (clearSwing || shouldIntercept(entity, nearbyDog, true)));
+      && entity.distance <= MELEE_DEFENSE_DISTANCE && (clearSwing || shouldIntercept(entity, nearbyDog, player, true)));
     if (!attacker) return true;
   }
   await equipSword(action);
