@@ -94,8 +94,12 @@ test('eykIeY: gather timber after bouncing onto the bed with no planks', async (
     if (name === 'get_inventory') return { slots };
     if (name === 'get_entities') return { entities: [] };
     if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:oak_log', positions: [oak] }] };
+    if (name === 'get_blocks') return { cells: [
+      ...[-16, -15, -14].map(x => ({ x, y: 70, z: -78, b: 'minecraft:grass_block' })),
+      { x: oak[0], y: oak[1], z: oak[2], b: 'minecraft:oak_log' },
+    ] };
     if (name === 'go_to') {
-      assert.deepEqual(args.pos, oak);
+      assert.deepEqual(args.pos, [-14, 71, -78]);
       throw approached;
     }
     assert.fail(`Skipped the timber trip for ${name}`);
