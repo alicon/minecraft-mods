@@ -8215,7 +8215,9 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     let removed = await breakVisible(action, block);
     // sRHafN: while the floor is intact an interrupted scout can still retreat.
     if (footing === here && !removed?.broken && removed?.reason?.startsWith('interrupted:')) return false;
-    if (!removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) {
+    // xUfN8t: a projectile can interrupt the second cut without a combat
+    // target. Recheck the current landing before the same single retry.
+    if (!removed?.broken && /^interrupted: (?:defending against |took damage from )/.test(removed?.reason)) {
       if (await settleOnDryStep(action, footing, wait, false, 0, dugoutFeet, { allowNudge: false })
           && await quietDugoutFooting(action, footing, wait, 0)) removed = await breakVisible(action, block);
     }
