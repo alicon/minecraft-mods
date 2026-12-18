@@ -13710,7 +13710,7 @@ test('a timed-out hunt detours toward the latest sighting of the rabbit (dIrywr)
     cell(56, 76, 92), cell(56, 76, 91), cell(57, 75, 91),
     cell(57, 76, 90), cell(57, 76, 89),
   ];
-  let position = { x: 55.4816, y: 76, z: 99.896 };
+  let position = { x: 55.4816, y: 75, z: 99.896 };
   let chased = false;
   let detoured = false;
   const action = async (name, args) => {
