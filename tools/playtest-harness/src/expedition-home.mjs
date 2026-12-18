@@ -6006,11 +6006,11 @@ export async function adoptAtNight(action, camp, craft,
       return pup.uuid;
     }
     if (attemptsRemaining === 0) break;
-    // 4FPWlV: retreat before waiting when a visible creeper makes field work unsafe.
-    if (!door && (!bedtime || player.health <= 14) && player.threats?.some(threat =>
-      threat.lineOfSight === true && ((isRangedThreat(threat) && threat.distance <= EXTENDED_RETREAT_DISTANCE)
-        || (threat.type === 'minecraft:creeper' && threat.distance <= IDLE_WORK_THREAT_RANGE)))
-      && await retreatFromNearbyMob(action, player, bedApproach, rejectedBedSteps)) {
+    // 4FPWlV, nh6HbW: use the same threat check at an exposed bed as on the walk to it.
+    const exposed = !door && player.threats?.some(t =>
+      isImmediateShelterThreat(t) && !isDistantDaylightSpider(player, t));
+    if (exposed && (!bedtime || player.health <= 14)
+        && await retreatFromNearbyMob(action, player, bedApproach, rejectedBedSteps, 7, IDLE_WORK_THREAT_RANGE)) {
       attemptsRemaining--;
       continue;
     }
@@ -6191,7 +6191,7 @@ export async function adoptAtNight(action, camp, craft,
     }
     if (job) continue;
     // The next observation still owns sleeping or reacting to Mushroom.
-    await setTimeout(player.timeOfDay >= 23_460 || !dogs ? 500 : 4500);
+    await setTimeout(exposed || player.timeOfDay >= 23_460 || !dogs ? 500 : 4500);
   }
   throw new Error('No native night sleep and adoption within the test window');
 }
