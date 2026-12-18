@@ -62,7 +62,7 @@ final class ExpeditionQuarryToolsClientScenario {
 				}
 				returned = crossed && feet.equals(origin);
 			}
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if ("finished".equals(result)) {
 				if (PATH_CHECK && !returned) throw new AssertionError("Missing round trip through iron bars");
 				server.runOnServer(minecraft -> {

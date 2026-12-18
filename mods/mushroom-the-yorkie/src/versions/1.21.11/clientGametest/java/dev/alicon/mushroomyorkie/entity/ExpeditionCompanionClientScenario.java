@@ -135,7 +135,7 @@ final class ExpeditionCompanionClientScenario {
 						+ scenarioDetails);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 400; tick += 2) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if ("finished".equals(result)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);

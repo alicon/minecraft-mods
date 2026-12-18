@@ -64,7 +64,7 @@ final class ExpeditionFeedingClientScenario {
 		Files.writeString(status.resolveSibling("feeding-companion"), fixture.dogId().toString());
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 750; tick += 5) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if ("finished".equals(result)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);

@@ -63,7 +63,7 @@ final class ExpeditionPearlClientScenario {
 		int spawned = 1;
 		boolean sawStay = false;
 		for (int tick = 0; tick < 4_400; tick += 10) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if ("failed".equals(result)) break;
 			var observed = server.computeOnServer(minecraft -> {
 				var level = minecraft.overworld();

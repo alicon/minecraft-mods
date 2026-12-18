@@ -187,7 +187,7 @@ final class ExpeditionReflexCoverClientScenario {
 
 	private static void await(ClientGameTestContext context, Path status, String expected) throws IOException {
 		for (int elapsed = 0; elapsed < 1_200; elapsed += 2) {
-			String state = Files.readString(status);
+			String state = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if (expected.equals(state)) return;
 			if ("failed".equals(state)) throw new AssertionError("The controller failed the visibility fixture");
 			context.waitTicks(2);

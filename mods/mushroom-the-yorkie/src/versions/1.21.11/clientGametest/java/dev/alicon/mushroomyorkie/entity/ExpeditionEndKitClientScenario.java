@@ -79,7 +79,7 @@ final class ExpeditionEndKitClientScenario {
 		Files.writeString(status.resolveSibling("end-kit-companion"), fixture.dogId().toString());
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 3_600; tick += 5) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if ("failed".equals(result)) break;
 			if ("finished".equals(result)) {
 				server.runOnServer(minecraft -> {
