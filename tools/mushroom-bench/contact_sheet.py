@@ -23,25 +23,52 @@ def _paeth(a, b, c):
     return a if pa <= pb and pa <= pc else b if pb <= pc else c
 
 
-def read_png(path):
-    """Return (width, height, rows of RGB bytes) for an 8-bit, non-interlaced RGB or RGBA PNG."""
+def frame_data(path):
+    """Validate the native PNG and inflate its scanlines without reconstructing every pixel."""
     data = Path(path).read_bytes()
     if data[:8] != b'\x89PNG\r\n\x1a\n':
         raise ValueError('not a PNG')
     position, chunks, header = 8, [], None
-    while position < len(data):
-        length, kind = struct.unpack('>I4s', data[position:position + 8])
-        body = data[position + 8:position + 8 + length]
+    while True:
+        if position + 12 > len(data):
+            raise ValueError('incomplete PNG chunk')
+        length, kind = struct.unpack_from('>I4s', data, position)
+        end = position + 8 + length
+        if end + 4 > len(data) or zlib.crc32(data[position + 4:end]) != struct.unpack_from('>I', data, end)[0]:
+            raise ValueError('damaged PNG chunk')
+        body = data[position + 8:end]
         if kind == b'IHDR':
+            if position != 8 or length != 13:
+                raise ValueError('invalid PNG header')
             header = struct.unpack('>IIBBBBB', body)
         elif kind == b'IDAT':
             chunks.append(body)
-        position += 12 + length
-    width, height, depth, color, _, _, interlace = header
-    if depth != 8 or color not in (2, 6) or interlace:
+        elif kind == b'IEND':
+            if length or end + 4 != len(data) or not header or not chunks:
+                raise ValueError('invalid PNG ending')
+            break
+        position = end + 4
+    width, height, depth, color, compression, filters, interlace = header
+    if not width or not height or depth != 8 or color not in (2, 6) or compression or filters or interlace:
         raise ValueError('unsupported PNG layout')
     channels = 4 if color == 6 else 3
-    raw = zlib.decompress(b''.join(chunks))
+    stride = width * channels
+    size = height * (stride + 1)
+    if size > 128 * 1024 * 1024:
+        raise ValueError('oversized gameplay frame')
+    decoder = zlib.decompressobj()
+    try:
+        raw = decoder.decompress(b''.join(chunks), size + 1)
+    except zlib.error as error:
+        raise ValueError('damaged PNG data') from error
+    if len(raw) != size or not decoder.eof or decoder.unused_data or max(raw[::stride + 1]) > 4:
+        raise ValueError('invalid PNG scanlines')
+    return width, height, channels, raw
+
+
+def read_png(path):
+    """Return (width, height, rows of RGB bytes) for an 8-bit, non-interlaced RGB or RGBA PNG."""
+    width, height, channels, raw = frame_data(path)
     stride = width * channels
     rows, previous = [], bytearray(stride)
     for y in range(height):

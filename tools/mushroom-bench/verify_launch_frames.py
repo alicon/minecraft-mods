@@ -10,6 +10,7 @@ from threading import Event
 
 from bench import DEFAULT_QA_HOME, git, installed_walk_profile, native_bridge, production_pin
 from bench_mix import request_work
+from contact_sheet import frame_data
 from fixtures import read_json, sha256, write_json
 from gate_runtime import prepare_linux_revisions
 from linux_worker import launch_linux_trial
@@ -91,10 +92,13 @@ def check_recording(report):
     frames = sorted((report / 'progress-screenshots').glob('95-deep-*.png'))
     if len(frames) < 2:
         raise ValueError('The fixture did not answer successive frame requests')
-    for path in (frames[0], frames[-1]):
-        frame = path.read_bytes()
-        if not frame.startswith(PNG) or not frame.endswith(PNG_END):
-            raise ValueError('Incomplete gameplay recording frame')
+    for path in frames:
+        if path.is_symlink():
+            raise ValueError('Unexpected frame link')
+        try:
+            frame_data(path)
+        except ValueError as error:
+            raise ValueError(f'Invalid gameplay recording frame {path.name}: {error}') from error
 
 
 def check_frame(report, mode, revision, walking_digest):
