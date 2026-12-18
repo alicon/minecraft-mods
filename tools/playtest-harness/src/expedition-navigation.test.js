@@ -12674,7 +12674,13 @@ test('R0y3cw: two cobble pickups down a staircase keep both steps for the climb 
         airborne = false;
         return player;
       }
-      case 'get_blocks': return { cells: [cell(...stone, 'stone')] };
+      case 'get_blocks':
+        // The two landings have the solid supports asserted below after each pickup.
+        if (args.size[0] === 3 && args.size[1] === 5) {
+          assert.deepEqual(args.center, stone);
+          return { cells: [cell(stone[0], stone[1] - 1, stone[2], 'stone')] };
+        }
+        return { cells: [cell(...stone, 'stone')] };
       case 'get_inventory': return { mainHand: pick, slots: [pick, { id: 'minecraft:cobblestone', count: cobble }] };
       case 'look': return {};
       case 'break_block': assert.deepEqual(args.pos, stone); return { broken: true };
