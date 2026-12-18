@@ -6,7 +6,7 @@ import { ARCHER, breakVisible, canPauseForHealingMeal, dogMealCount, eatExpediti
   overlapsFootprint, routeFeet, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
-import { createScoutingBearing, dryStepKey, dryWaypoint, hasDrySupport, nearestCover } from './expedition-navigation.mjs';
+import { createScoutingBearing, dryStepKey, dryWaypoint, hasDrySupport, MAX_WALK_SEGMENT, nearestCover } from './expedition-navigation.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 const ROD = 'minecraft:blaze_rod';
@@ -442,7 +442,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // Dni1cK: when scouting stops gaining ground, change direction like a surface search.
     if (!fortress && !scentLead) bearing.observe(here);
     // c7gDPx, euMmJh, RCFJ0M: move at escort pace while a mob can hit us, even from across a ledge.
-    const underThreat = threats.some(t => t.lineOfSight && (t.distance <= 8 || rangedThreat(t)));
+    // rbgRQN: a full stride can put us within melee reach before we look again.
+    const underThreat = threats.some(t => t.lineOfSight && (t.distance <= MAX_WALK_SEGMENT + 3 || rangedThreat(t)));
     if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
       undefined, rejected, undefined, undefined, underThreat || escortNextWalk ? ESCORT_TICKS : 90,
       { avoidNearbyMobs: underThreat, explorationSector: bearing.sector || undefined })) {
