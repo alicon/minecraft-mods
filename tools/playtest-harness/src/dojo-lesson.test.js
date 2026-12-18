@@ -102,3 +102,20 @@ test('pWofiy closes with a retreating pillager by id outside the threat radius',
   });
   assert.deepEqual(moves,[34]);
 });
+
+test('Pk9ay8 jumps to reach the top support and seals the entrance from inside', async () => {
+  const { lessonTry } = await import('./dojo-lesson.mjs');
+  const placed = [];
+  let jumped = false;
+  const arena = {drill:'first-night', work:[], target:[0,288,-8], max_ticks:1350};
+  await lessonTry(async (name,args) => {
+    if (name==='observe') return {position:{x:0,y:288,z:-8}};
+    if (name==='get_inventory') return {slots:[{id:'minecraft:oak_planks',count:12,slot:0}]};
+    if (name==='select_slot') return {mainHand:{id:'minecraft:oak_planks'}};
+    if (name==='move') jumped ||= args.jump;
+    if (name==='place_block') { placed.push(args.pos); return {success:true,blockAtPos:'minecraft:oak_planks'}; }
+    return {arrived:true};
+  }, arena, {}, {say:async()=>{},readState:async()=>({health:20,required:1,progress:0,ticks:placed.length?1350:0})});
+  assert.ok(jumped);
+  assert.ok(placed.some(([x,y,z]) => x===-1 && y===288 && z===-8));
+});

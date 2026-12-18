@@ -206,7 +206,7 @@ final class ExpeditionDojoLessonProgress {
 			var wall = target.relative(direction);
 			if (world.getBlockState(wall).is(Blocks.OAK_PLANKS) && world.getBlockState(wall.above()).is(Blocks.OAK_PLANKS)) walls++;
 		}
-		return walls >= 3;
+		return walls >= (drill.equals("first-night") ? 4 : 3);
 	}
 
 	private boolean dogAtGoal() {

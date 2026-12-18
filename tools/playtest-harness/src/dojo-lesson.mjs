@@ -267,16 +267,24 @@ async function craftTools(action, arena, memory) {
 
 async function shelter(action, arena, memory) {
   await hold(action, 'minecraft:oak_planks');
+  const night = arena.drill === 'first-night';
   const walls = [[0, 0, 1], [0, 0, -1], [1, 0, 0]];
   if (!memory.finishedWork) {
     await move(action, offset(arena.target, -1, 0, 0), 28, 0.5);
     for (const [x, , z] of walls) {
-      for (const y of [0, 1, 2]) await action('place_block', { pos: offset(arena.target, x, y, z) });
+      for (const y of night ? [0, 1] : [0, 1, 2]) await action('place_block', { pos: offset(arena.target, x, y, z) });
+    }
+    if (night) {
+      await action('move', { jump:true, ticks:4 });
+      await action('place_block', { pos: offset(arena.target, 1, 2, 0) });
     }
     const roof = await action('place_block', { pos: offset(arena.target, 0, 2, 0) });
     memory.finishedWork = roof?.blockAtPos === 'minecraft:oak_planks';
   }
-  await move(action, arena.target, 20, 0.35);
+  const entry = await move(action, arena.target, 20, night ? 0.16 : 0.35);
+  if (night && entry?.arrived && memory.finishedWork) {
+    for (const y of [0, 1]) await action('place_block', { pos: offset(arena.target, -1, y, 0) });
+  }
 }
 
 async function combat(action, arena, player, params, memory) {
