@@ -2,6 +2,7 @@ from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 from threading import Event, Thread
 import time
@@ -15,6 +16,37 @@ import server
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_real_bet_schema_and_partial_roster(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            knowledge = home / 'knowledge'
+            knowledge.mkdir()
+            (knowledge / 'convergence-config.json').write_text(json.dumps(
+                dict(autonomous_selection=True, candidate_lanes=['linux'])))
+            with sqlite3.connect(knowledge / 'knowledge.sqlite3') as db:
+                db.executescript("""
+                    CREATE TABLE run(id);
+                    INSERT INTO run VALUES(1);
+                    CREATE TABLE candidate_job(issue, segment, category, lineage, reason);
+                    CREATE TABLE candidate_bet(issue, lane, state, updated_at);
+                    INSERT INTO candidate_bet VALUES (2755, NULL, 'queued', '2026-12-18T12:43:39Z');
+                    CREATE TABLE improvement_cycle(hour, snapshot);
+                    INSERT INTO improvement_cycle VALUES (1, '{"temperature": 0.4}');
+                """)
+            summary = architecture._read_knowledge_summary(home)
+            self.assertEqual((summary['runs'], summary['bets_queued']), (1, 1))
+            self.assertEqual(summary['thermostat']['temperature'], 0.4)
+            self.assertEqual(summary['recent_bets'][0]['issue'], 2755)
+            ladder = home / 'bench/ladders/linux/v3'
+            ladder.mkdir(parents=True)
+            (ladder / 'roster-0123456789abcdef.json').touch()
+            def worker():
+                return next(n for n in architecture.snapshot(home)['nodes'] if n['id'] == 'cd-bet-factory')
+            self.assertEqual(worker()['queue_depth'], 1)
+            self.assertIn('Linux v3', worker()['stall_reason'])
+            (ladder / 'roster.json').touch()
+            self.assertIsNone(worker()['stall_reason'])
+
     def test_empty_home_degrades_gracefully_with_all_loops_and_modalities(self):
         with tempfile.TemporaryDirectory() as tmp:
             qa = Path(tmp)
