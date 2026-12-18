@@ -22212,6 +22212,40 @@ test('starter crafting leaves the water after retrieving a dropped log', async (
   assert.deepEqual(await placeBeside(action, table), spot);
 });
 
+test('BvMSXb: carry a required workbench off a lone stump and set up on the bank', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const stump = cell(-1, 62, 29, 'oak_log');
+  const water = Array.from({ length: 5 }, (_, x) => cell(x, 62, 29, 'water'));
+  const bank = [5, 6, 7].map(x => cell(x, 62, 29));
+  let player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300,
+    position: { x: -0.55, y: 63, z: 29.48 } };
+  let swims = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: table, slot: 2, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: table } };
+      case 'observe': return player;
+      case 'get_blocks':
+        if (args.size[0] === 1 && args.center[1] === 63) return { cells: [cell(...args.center, 'crafting_table')] };
+        return { cells: [stump, ...water, ...bank].filter(b => Math.abs(b.x - args.center[0]) <= args.size[0] / 2) };
+      case 'move':
+        assert.ok(args.forward && args.yaw < 0);
+        swims++;
+        player = { ...player, position: { x: 5.5, y: 63, z: 29.5 } };
+        return {};
+      case 'place_block':
+        assert.deepEqual(args.pos, [7, 63, 29]);
+        return { placed: true, blockAtPos: table };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await placeBeside(action, table, { required: false }), undefined);
+  assert.equal(swims, 0);
+  assert.deepEqual(await placeBeside(action, table), [7, 63, 29]);
+  assert.equal(swims, 1);
+});
+
 test('a predicted quarry workbench must still exist before its location is accepted', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const table = 'minecraft:crafting_table';

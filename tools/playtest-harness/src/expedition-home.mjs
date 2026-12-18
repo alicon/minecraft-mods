@@ -3929,6 +3929,13 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     return true;
   };
   if (!spots.length && bed && required && safeCompanionWait(player)) await relocate(3, 4, false);
+  // BvMSXb: an isolated stump can support the player but leave no room for camp.
+  if (!spots.length && required && (table || bed) && safeCompanionWait(player)
+      && view.cells.some(cell => isWaterColumnBlock(cell.b)) && await swimToDryGround(action, player, true)) {
+    if (!await equipForPlacement()) return;
+    player = await action('observe');
+    spots = await inspect();
+  }
   const dug = new Set();
   const click = async (name, args, options) => {
     let result = await action(name, args, options);
