@@ -58,3 +58,21 @@ class PredictionTest(unittest.TestCase):
             self.assertEqual(item['drill'], 'tunnel')
             self.assertEqual(item['skill_chunks'][0]['starts'], 2)
             self.assertFalse(curriculum.recommend(db, now, pins=('other',)))
+
+    def test_weekly_recommendation_does_not_pool_one_start_from_each_build(self):
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as root, sqlite3.connect(':memory:') as db:
+            db.execute('CREATE TABLE run (id, revision, source, outcome, category, finished_at, segment, report)')
+            for seed, pin in enumerate(('linux-pin', 'mac-pin', 'linux-pin')):
+                path = Path(root) / f'seed-{seed}' / 'trial'
+                path.mkdir(parents=True)
+                chunk = dict(sequence=['mine_block', 'go_to'], situation='watcher', objective='approach', gain=2)
+                (path / 'postmortem.json').write_text(json.dumps({'skill_chunks': [chunk]}))
+                db.execute("INSERT INTO run VALUES (?,?,'bench','pass',NULL,?,'S1-stone',?)",
+                           (seed, pin, now.isoformat(), str(path)))
+                ranking = curriculum.recommend(db, now, pins=('linux-pin', 'mac-pin'))
+                if seed < 2:
+                    self.assertEqual(ranking, [])
+            item, = ranking
+            chunk, = item['skill_chunks']
+            self.assertEqual((chunk['revision'], chunk['starts']), ('linux-pin', 2))

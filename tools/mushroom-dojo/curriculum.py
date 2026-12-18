@@ -121,13 +121,13 @@ def recommend(db, as_of, *, ratings=(), pins=(), limit=6):
         # At most one additional vote per drill, even for repeated failures.
         if max(observed.values()):
             points[drill] += max(observed.values())
-    for (stage, situation, objective, sequence), starts in sorted(repeats.items()):
+    for (revision, stage, situation, objective, sequence), starts in sorted(repeats.items()):
         if len(starts) < 2:
             continue
         drill = PRACTICE[sequence]
         if not chunks[drill]:
             points[drill] += 0.5
-        chunks[drill].append(dict(stage=stage, situation=situation, objective=objective,
+        chunks[drill].append(dict(revision=revision, stage=stage, situation=situation, objective=objective,
                                   sequence=list(sequence), starts=len(starts)))
     ranking = sorted(points, key=lambda drill: (-points[drill], drill))
     return [{'drill': key, 'level': items.get(key, {}).get('level', 1),
@@ -162,12 +162,12 @@ def prediction_rates(db, since, until, pins, revisions, repeats):
         WHERE source IN ('bench','bench-linux') AND outcome IN ('pass','fail-bot','fail-mushroom','timeout')"""
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='run_postmortem'").fetchone():
         trials += ' UNION ALL SELECT report, revision, segment, finished_at FROM run_postmortem'
-    paths = db.execute(f"""SELECT report, segment FROM ({trials})
+    paths = db.execute(f"""SELECT report, segment, revision FROM ({trials})
         WHERE segment GLOB 'S[0-8]-*' AND report IS NOT NULL
           AND julianday(finished_at) BETWEEN julianday(?) AND julianday(?) AND (? OR revision IN (?,?))
         GROUP BY report ORDER BY max(finished_at) DESC LIMIT 64""", (since, until, not pins, *revisions))
     misses, attempts = Counter(), Counter()
-    for path, stage in paths:
+    for path, stage, revision in paths:
         try:
             summary = json.loads((Path(path) / 'postmortem.json').read_text())
         except (OSError, ValueError, TypeError):
@@ -175,7 +175,7 @@ def prediction_rates(db, since, until, pins, revisions, repeats):
         if not isinstance(summary, dict):
             continue
         seed = next((m[1] for part in Path(path).parts if (m := re.fullmatch(r'seed-(-?[0-9]+)(?:-.*)?', part))), None)
-        if seed and isinstance(summary.get('skill_chunks'), list):
+        if seed and isinstance(revision, str) and revision and isinstance(summary.get('skill_chunks'), list):
             for entry in summary['skill_chunks']:
                 if not isinstance(entry, dict) or entry.get('situation') not in ('watcher', 'skills'):
                     continue
@@ -183,7 +183,7 @@ def prediction_rates(db, since, until, pins, revisions, repeats):
                 if (isinstance(seq, list) and all(isinstance(name, str) for name in seq) and tuple(seq) in PRACTICE
                         and isinstance(entry.get('objective'), str) and type(entry.get('gain')) in (int, float)
                         and entry['gain'] > 0):
-                    repeats[stage, entry['situation'], entry['objective'], tuple(seq)].add(seed)
+                    repeats[revision, stage, entry['situation'], entry['objective'], tuple(seq)].add(seed)
         values = summary.get('skill_predictions')
         if not isinstance(values, dict):
             continue
