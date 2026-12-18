@@ -54,13 +54,14 @@ test('level, descending, horizontal-only and dry approaches keep their height co
 
 test('1xA4Ed: check the original dog at the pier even when the bridge omits the owner flag', async () => {
   const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
-  const dry = { onGround: true, inWater: false };
+  const dry = { position: { x: 0.5, y: 64, z: 0.5 }, onGround: true, inWater: false };
   const original = { uuid: 'diver', health: 12, distance: 3.29 };
   const other = { uuid: 'other', health: 12, distance: 1, tameable: { ownedByPlayer: true } };
   const check = (...entities) => regroupOnPier(async name => {
+    if (name === 'observe') return dry;
     assert.equal(name, 'get_entities');
     return { entities };
-  }, dry, original.uuid, async () => {});
+  }, dry, original.uuid, [0, 64, 0], async () => {});
   assert.equal(await check(original), true);
   assert.equal(await check(other), false);
   assert.equal(await check(other, { ...original, health: 0 }), false);
@@ -69,11 +70,12 @@ test('1xA4Ed: check the original dog at the pier even when the bridge omits the 
 
 test('sw2aAK: watch Mushroom stay close at the pier instead of ending on a passing stroke', async () => {
   const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
-  const dry = { onGround: true, inWater: false };
+  const dry = { position: { x: 0.5, y: 64, z: 0.5 }, onGround: true, inWater: false };
   const gaps = [3.75, 3.9, 4.3, 3.8, 2.1];
   const watched = [];
   const action = (name, args) => {
     if (name === 'look') return watched.push(args.entityId);
+    if (name === 'observe') return dry;
     assert.equal(name, 'get_entities');
     return { entities: [
       { uuid: 'other', id: 8, health: 12, distance: 1 },
@@ -81,7 +83,7 @@ test('sw2aAK: watch Mushroom stay close at the pier instead of ending on a passi
     ] };
   };
   const pauses = [];
-  assert.ok(await regroupOnPier(action, dry, 'dog', async ms => pauses.push(ms)));
+  assert.ok(await regroupOnPier(action, dry, 'dog', [0, 64, 0], async ms => pauses.push(ms)));
   assert.deepEqual(gaps, []);
   assert.deepEqual(watched, [9, 9, 9, 9]);
   assert.deepEqual(pauses, [1000, 1000, 1000]);
@@ -89,7 +91,7 @@ test('sw2aAK: watch Mushroom stay close at the pier instead of ending on a passi
 
 test('3BU0js recalls Mushroom from seven blocks away before finishing on dry planks', async () => {
   const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
-  const dry = { inWorld: true, onGround: true, inWater: false, health: 20 };
+  const dry = { position: { x: 0.5, y: 64, z: 0.5 }, inWorld: true, onGround: true, inWater: false, health: 20 };
   const cod = { id: 'minecraft:cooked_cod', slot: 7, count: 16 };
   const gaps = [7, 5, 4, 3];
   const selected = [];
@@ -105,7 +107,7 @@ test('3BU0js recalls Mushroom from seven blocks away before finishing on dry pla
     ] };
     assert.fail(name);
   };
-  assert.equal(await regroupOnPier(action, dry, 'dog', async () => {}), true);
+  assert.equal(await regroupOnPier(action, dry, 'dog', [0, 64, 0], async () => {}), true);
   assert.deepEqual(selected, [7]);
   assert.deepEqual(gaps, []);
 });
@@ -256,5 +258,31 @@ test('99D0g7: re-aim after the swimmer settles on the floor without mining the w
     const observe = () => ({ health: 20, onGround: true, waterBreathing: true, threats: [{ distance: 7.9 }] });
     assert.equal(await mineUnderwater(action, observe, pos, 'minecraft:prismarine'), block === 'minecraft:prismarine');
     assert.equal(aims, 2);
+  }
+});
+
+test('ZU1le6: return to the pier after evading a creeper instead of waiting across the pool', async () => {
+  const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
+  const deck = [-6, 64, 0];
+  const dry = { inWorld: true, health: 20, onGround: true, position: { x: -5.2, y: 64, z: 1.4 } };
+  for (const outcome of ['returned', 'blocked', 'danger']) {
+    let player = dry;
+    let moves = 0;
+    let samples = 0;
+    const action = (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_entities') {
+        if (++samples === 2) player = { ...dry, position: { ...dry.position, z: -6.2 },
+          threats: outcome === 'danger' ? [{ type: 'minecraft:creeper', distance: 3, lineOfSight: true }] : [] };
+        return { entities: [{ uuid: 'dog', health: 12, distance: player === dry ? 3 : 13.69 }] };
+      }
+      assert.equal(name, 'go_to');
+      assert.deepEqual(args.pos, deck);
+      assert.equal(++moves, 1);
+      if (outcome === 'returned') player = dry;
+      return { arrived: true };
+    };
+    assert.equal(await regroupOnPier(action, dry, 'dog', deck, async () => {}), outcome === 'returned');
+    assert.equal(moves, outcome === 'danger' ? 0 : 1);
   }
 });

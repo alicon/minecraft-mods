@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, hold, swimToDryGround } from './expedition-home.mjs';
+import { breakVisible, hold, isCloseCreeper, swimToDryGround } from './expedition-home.mjs';
 import { showCompanionRecallFood } from './expedition-gear.mjs';
 import { cameAlong, findMushroom } from './expedition-noelle-play.mjs';
 
@@ -73,7 +73,7 @@ export async function breatheAtDoor(action, observe, target, approach, wait = se
   return (await observe()).doorPocket === true;
 }
 
-export async function regroupOnPier(action, dry, uuid, wait = setTimeout) {
+export async function regroupOnPier(action, dry, uuid, deck, wait = setTimeout) {
   if (!dry.onGround || dry.inWater || !uuid) return false;
   // 1xA4Ed: the player bridge can omit the owner flag. Follow the dog that started the dive.
   const dog = await findMushroom(action, uuid);
@@ -81,8 +81,23 @@ export async function regroupOnPier(action, dry, uuid, wait = setTimeout) {
   // 3BU0js: finish a swim together, even when the player reaches the pier first.
   const near = 4;
   if (dog.distance > near) await showCompanionRecallFood(action);
+  const onPier = player => {
+    if (!player?.onGround || player.inWater || player.dead) return false;
+    const { dx, dy, dz } = towards(deck, player);
+    return Math.hypot(dx, dy, dz) <= 4.5;
+  };
+  // ZU1le6: a creeper can drive the player off the pier while they watch Mushroom.
+  const onStall = async () => {
+    const player = await action('observe');
+    if (onPier(player)) return true;
+    if (!player?.inWorld || player.dead || player.threats?.some(isCloseCreeper)) return false;
+    if (player.inWater) await swimToDryGround(action, player, false, deck);
+    else await action('go_to', { pos: deck, stopDistance: 1, maxTicks: 80 });
+    return onPier(await action('observe'));
+  };
   // sw2aAK: a single stroke past the pier can put a swimmer briefly within reach.
-  return cameAlong(action, dog.uuid, { near, confirmations: 2, wait });
+  return await cameAlong(action, dog.uuid, { near, confirmations: 2, wait, onStall })
+    && onPier(await action('observe'));
 }
 
 export async function runDeepDive(action, report, narrate, mark) {
@@ -166,7 +181,7 @@ export async function runDeepDive(action, report, narrate, mark) {
     if (player.inWater && !player.waterBreathing && player.air <= 100) await breathe();
     if (!await swimToDryGround(action, player, false, deck)) return false;
     const dry = await observe();
-    return regroupOnPier(action, dry, config.dog_uuid);
+    return regroupOnPier(action, dry, config.dog_uuid, deck);
   }
 
   const work = [chest[0] + 1, floor + 1, chest[2]];
