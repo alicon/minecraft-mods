@@ -156,6 +156,21 @@ class ReviewThreadTest(unittest.TestCase):
 
 
 class ReviewTest(unittest.TestCase):
+    def test_fix_capable_worker_requests_paired_frames_without_an_optional_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            job = dict(why='failed', claim='test', id='abc', trial=directory, revision='b' * 40,
+                       public_only=False, rung='stone', review_line=FAILED_LINE)
+            with patch.object(tl, 'trial_allowed', return_value=True), patch.object(tl, 'gh'), \
+                    patch.object(tl, 'existing_review', return_value=None), patch.object(tl, 'worker_checkout', return_value=folder), \
+                    patch.object(tl, 'worker_prompt', return_value=''), patch.object(tl, 'worker_harness', return_value='codex'), \
+                    patch('visual_review.paired_frames', side_effect=InterruptedError('pair requested')), \
+                    patch.object(tl.subprocess, 'run', side_effect=RuntimeError('pair skipped')), \
+                    patch.object(tl.budget, 'reserve_review') as reserve:
+                with self.assertRaisesRegex(InterruptedError, 'pair requested'):
+                    tl.worker(job, folder, 0)
+                reserve.assert_not_called()
+
     def test_repeat_failure_keeps_rules_receipt_without_another_model_or_post(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
