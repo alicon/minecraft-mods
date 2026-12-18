@@ -49,6 +49,23 @@ test('an injured Mushroom beside a zombified piglin does not trigger an attack',
   assert.equal(await defendCompanion(action, player, dog.uuid), false);
 });
 
+test('ZmiysZ: do not draw an untouched Enderman into the fight beside Mushroom', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const companion = { ...dog, pos: [19.81, 47.21, -6.53], distance: 1.54, health: 9.9, recentlyHurt: true };
+  const enderman = { id: 172, type: 'minecraft:enderman', pos: [21.7, 47, -7.34], distance: 0.67,
+    health: 40, recentlyHurt: false, hostile: true };
+  const piglin = { id: 158, type: 'minecraft:piglin', pos: [16.64, 48, -7.87], distance: 4.9,
+    health: 16, recentlyHurt: false, hostile: true };
+  const approach = new Error('approached the piglin');
+  await assert.rejects(defendCompanion(async (name, args) => {
+    if (name === 'get_entities') return { entities: [enderman, companion, piglin] };
+    if (name === 'stop') return {};
+    assert.equal(name, 'go_to');
+    assert.equal(args.entityId, piglin.id);
+    throw approach;
+  }, player, companion.uuid), error => error === approach);
+});
+
 test('the first hit on Mushroom in the stronghold jungle interrupts travel', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const owner = { ...player, position: { x: 1951.52, y: 82, z: 327.5 } };
@@ -442,6 +459,7 @@ test('d6H4x1: step into a fight beside Mushroom before he takes the first hit', 
     [mob, true],
     [{ ...mob, recentlyHurt: false }, false],
     [{ ...mob, type: 'minecraft:zombified_piglin' }, false],
+    [{ ...mob, type: 'minecraft:enderman' }, true],
     [{ ...mob, pos: [30, 44, -15.73] }, false],
   ]) {
     const moves = [];
