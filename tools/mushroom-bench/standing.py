@@ -159,6 +159,7 @@ class Backlog:
         self.information_value = plan.get('information_value', False)
         if type(self.information_value) is not bool:
             raise ValueError('information_value must be true or false')
+        self.confirm_public_failures = plan.get('confirm_public_failures') is True
         self.new_inputs_only = plan.get('new_inputs_only', False)
         if type(self.new_inputs_only) is not bool or (self.new_inputs_only and not self.information_value):
             raise ValueError('new_inputs_only requires information-value scheduling')
@@ -418,6 +419,47 @@ class Backlog:
                     return TRIAL_MIX_SHARES.get(settings['trial_mix'], fallback)
         return fallback
 
+    def confirmation_trial(self, db, trials, state, host, active, at, evidence):
+        """Spend at most one in five routine starts confirming a fresh public failure."""
+        from java_information import JAVA_LANES
+        lane = JAVA_LANES[host]
+        recent = db.execute("""SELECT purpose FROM qa_sample WHERE lane=? AND intent='routine'
+                               ORDER BY started DESC LIMIT 4""", (lane,))
+        if any(purpose and purpose.startswith('confirm:') for purpose, in recent):
+            return None
+        rows = db.execute("""
+            SELECT run_id, fingerprint, identity FROM qa_sample JOIN qa_sample_world USING (run_id)
+            WHERE lane=? AND intent='routine' AND purpose IS NULL AND outcome='fail'
+              AND started >= ? AND run_id LIKE ? ORDER BY started DESC LIMIT 32
+        """, (lane, at - 86400, '%-standing-' + host))
+        for run, key, identity in rows:
+            if key in active or not identity.startswith('{'):
+                continue
+            world = json.loads(identity)
+            seed = world.get('seed')
+            if type(seed) is not int or world.get('fixture') != f'seed-{seed}':
+                continue
+            if db.execute('SELECT 1 FROM qa_sample WHERE fingerprint=? AND run_id!=? LIMIT 1',
+                          (key, run)).fetchone() or needs_rig_review(db, key):
+                continue
+            for index in range(state['next'], state['next'] + len(trials)):
+                template = trials[index % len(trials)]
+                if (template.name != world.get('scenario') or template.name not in ('S0-adopt', 'S1-stone')
+                        or self.native_revisions[template.revision] != world.get('revision')):
+                    continue
+                trial = replace(template, label='world-exploration', case=seed_case(seed),
+                                heartbeat_only=False, exploration=True)
+                definition = self.definition(trial, host)
+                env = definition.get('environment', {})
+                if (definition['start']['origin'] != 'natural' or env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1'
+                        or env.get('MUSHROOM_EXPEDITION_POLICY', 'rules') != 'rules'):
+                    continue
+                inputs = java_inputs(trial, definition, host, self.bridge_digest,
+                                     observer_handoff=host == 'mac' and self.observer_thread is not None)
+                if fingerprint(inputs) == key and not evidence.fixture(trial.revision, inputs).faded:
+                    return trial, dict(index=index, seed=seed, confirmation_of=run), inputs, 'routine'
+        return None
+
     def information_trial(self, host, state, trials, selected, run_id, inputs_cache, *, share=None):
         if host in getattr(self, 'ladders', {}):
             return self.rung_trial(host, state, trials, run_id, inputs_cache)
@@ -472,14 +514,20 @@ class Backlog:
             if variety:
                 seen, biomes, scenarios = recent_worlds(db, at)
             evidence = JavaEvidence(db, host, at, runtimes=self.native_revisions)
-            target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only,
-                                  explore=heat_requests_variety(db, at), evidence=evidence,
-                                  prefer_creative=prefer_creative)
+            target = None
+            if (variety and getattr(self, 'confirm_public_failures', False)
+                    and not prefer_creative and host in ('mac', 'linux')):
+                target = self.confirmation_trial(db, trials, state, host, active, at, evidence)
+            if target is None:
+                target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only,
+                                      explore=heat_requests_variety(db, at), evidence=evidence,
+                                      prefer_creative=prefer_creative)
             if target is None:
                 return None
             trial, entry, inputs, intent = target
             weight = evidence.fixture(trial.revision, inputs)
-            if not reserve(db, run_id, inputs, intent, at,
+            purpose = 'confirm:' + entry['confirmation_of'] if 'confirmation_of' in entry else None
+            if not reserve(db, run_id, inputs, intent, at, purpose=purpose,
                            world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial),
                                                 home=self.qa, revision=self.native_revisions[trial.revision],
                                                 tick_rate=trial.rate),

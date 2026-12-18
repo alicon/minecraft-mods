@@ -47,6 +47,7 @@ def plan_for(revision, hosts=('mac', 'linux'), seed=20261209):
              'segments': SEGMENTS, 'heartbeat_only': True}
     return {'mac': [group] if 'mac' in hosts else [], 'linux': [group] if 'linux' in hosts else [],
             'windows': [], 'information_value': True, 'new_inputs_only': True,
+            'confirm_public_failures': True,
             'reduce_regression_guards': True, 'mac_creative': {'revision': revision, 'seed': seed},
             'creative_hosts': list(hosts)}
 
