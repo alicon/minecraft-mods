@@ -47,3 +47,18 @@ test('keeps a daily failure replay independently of the best score', async () =>
   assert.equal(fall.caption, caption);
   assert.deepEqual(await readdir(directory), []);
 });
+
+test('reel labels require witnessed saves, companion arrivals or a recovered tumble', async () => {
+  const { reelMoment } = await import('./dojo-clip.mjs');
+  const save = { drill: 'clutch', drop: 60, landed: true, health: 20, dead: false };
+  assert.equal(reelMoment(save)?.kind, 'great-save');
+  assert.equal(reelMoment({ ...save, dead: true }), null);
+  assert.equal(reelMoment({ ...save, landed: false }), null);
+  const landing = { together: true, teleported: false, arrived: 245, wait: 20 };
+  const dog = { drill: 'parkour', dog_alive: true, landings: [landing], ticks: 290 };
+  assert.equal(reelMoment(dog)?.kind, 'mushroom-cute');
+  assert.equal(reelMoment({ ...dog, ticks: 900 }), null);
+  assert.equal(reelMoment({ ...dog, landings: [{ ...landing, teleported: true }] }), null);
+  assert.equal(reelMoment({ drill: 'parkour', completed: true, falls: 3 })?.kind, 'funny');
+  assert.equal(reelMoment({ drill: 'parkour', completed: false, falls: 3 }), null);
+});

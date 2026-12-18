@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 DRILL = re.compile(r'[a-z][a-z0-9_-]{0,31}')
 DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 FRAME = re.compile(r'frame-[0-9]{3}\.png')
-KINDS = frozenset(('best', 'fall', 'creeper', 'lava'))
+MOMENTS = frozenset(('great-save', 'mushroom-cute', 'funny'))
+KINDS = MOMENTS | frozenset(('best', 'fall', 'creeper', 'lava'))
 MAX_FRAME = 4 * 1024 * 1024
 
 
@@ -103,8 +104,8 @@ def prune_old_clips(folder, today, days=14):
 
 
 def highlight(root, key):
-    match = re.fullmatch(r'dojo-([a-z][a-z0-9_-]{0,31})-(\d{4}-\d{2}-\d{2})-(best|fall|creeper|lava)', key or '')
-    if not match:
+    match = re.fullmatch(r'dojo-([a-z][a-z0-9_-]{0,31})-(\d{4}-\d{2}-\d{2})-([a-z-]+)', key or '')
+    if not match or match[3] not in KINDS:
         return None
     drill, day, kind = match.groups()
     folder = root / drill / 'highlights' / day / kind
@@ -128,8 +129,10 @@ def reel(root, today, limit=3):
                 if clip := read_clip(day / kind):
                     entries.append({**clip, 'drill': drill.name, 'day': day.name, 'kind': kind})
     wins = sorted((row for row in entries if row['kind'] == 'best'), key=lambda row: (grade(row, 'best'), row['day']), reverse=True)
-    spills = sorted((row for row in entries if row['kind'] != 'best'), key=lambda row: (grade(row, row['kind']), row['day']), reverse=True)
-    ordered = wins[:1] + spills[:2] + wins[1:] + spills[2:]
+    moments = sorted((row for row in entries if row['kind'] in MOMENTS),
+                     key=lambda row: (row['day'], row.get('at', ''), row['kind']), reverse=True)
+    spills = sorted((row for row in entries if row['kind'] != 'best' and row['kind'] not in MOMENTS), key=lambda row: (grade(row, row['kind']), row['day']), reverse=True)
+    ordered = moments[:1] + wins[:1] + spills[:1] + moments[1:] + wins[1:] + spills[1:]
     unique = {}
     for row in ordered:
         unique.setdefault((row['drill'], row.get('at') or row['day']), row)
