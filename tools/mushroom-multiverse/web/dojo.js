@@ -170,6 +170,10 @@ export function createDojo({ el, api }) {
         + (confirm.ci95 ? `, 95% ${confirm.ci95.map(v => v.toFixed(1)).join("…")}` : "")
         + (confirm.p != null ? `, p=${Number(confirm.p).toExponential(1)}` : "")
         + `, ${confirm.n}/${confirm.minPairs ?? 20} pairs)`) : "",
+      ...(drill.robustness ?? []).map(row => el("details", { class: "dojo-confirm" },
+        el("summary", {}, row.axis+" · Clean "+row.clean+" · Stress "+row.perturbed+" · Restored "+row.restored),
+        el("p", {}, [row.lane, "Level "+row.level, row.pairs+" matched arenas", "Seed "+row.seed,
+          row.revision.slice(0,8), row.at].join(" · ")))),
       clip,
       ...(drill.portfolios ?? []).map(portfolioCard),
       chains.length ? el("ol", { class: "dojo-chains", "aria-label": "Annealing chain leaderboard" }, ...chains) : "",

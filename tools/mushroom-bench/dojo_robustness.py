@@ -16,8 +16,9 @@ IDENTITY = ('drill', 'level', 'session_seed', 'arena', 'fingerprint', 'platform'
             'bridge_sha256', 'tick_rate')
 
 
-def draw(seed):
-    return Random(f'dojo-stress:{seed}').choice(AXES)
+def draw(seed, drill='walk'):
+    axes = AXES if drill in ('walk', 'log', 'survive') else AXES[:-1]
+    return Random(f'dojo-stress:{seed}').choice(axes)
 
 
 def compare(base, stressed, restored, axis):
@@ -64,9 +65,11 @@ def measurements(report, axis):
 def practice(qa, lane, revision, drill, level, seed, count, axis):
     if not re.fullmatch('[a-f0-9]{40}', revision) or not 1 <= level <= DRILLS[drill]['max_level']:
         raise ValueError('Supply an exact revision and supported level')
-    axis = axis or draw(seed)
+    axis = axis or draw(seed, drill)
     if axis == 'chunk-load' and drill not in ('walk', 'log', 'survive'):
         raise ValueError('Chunk loading needs a natural terrain drill')
+    if not 0 <= seed <= 2**53 - count - 1:
+        raise ValueError('Use a nonnegative, exactly representable practice seed')
     arms = []
     for which, condition in [('before', 'clean'), ('stress', axis), ('after', 'clean')]:
         name = f'dojo-{drill}-{which}'
@@ -76,7 +79,12 @@ def practice(qa, lane, revision, drill, level, seed, count, axis):
         rows = native_rows(result, item, drill, level, count)
         arms.append(dict(rows=rows, **measurements(Path(item['report']), condition)))
     before, trial, after = [arm['options'] for arm in arms]
-    if before != after or (axis in ('low-fps', 'distance') and trial == before):
+    expected = list(before)
+    if axis == 'low-fps':
+        expected[0] = 20
+    elif axis == 'distance':
+        expected[1:] = [4, 5]
+    if before != after or trial != expected or (axis in ('low-fps', 'distance') and trial == before):
         raise ValueError('Client settings did not change and recover')
     score = compare(*(arm['rows'] for arm in arms), axis)
     receipt = dict(**score, at=datetime.now(timezone.utc).isoformat(), drill=drill, level=level,

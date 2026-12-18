@@ -23,3 +23,21 @@ class StressTest(unittest.TestCase):
                 compare([base],[{**stress,**bad}],[restored],'input-jitter')
         with self.assertRaises(ValueError):
             compare([base],[stress],[stress],'input-jitter')
+
+    def test_measured_native_settings_and_stalls(self):
+        from dojo_robustness import measurements
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as folder:
+            report = Path(folder)
+            game = report / 'game.log'
+            for axis, settings, delay in [('distance', (60,4,5), 0), ('low-fps', (20,12,8), 0),
+                                          ('chunk-load', (60,12,8), 100), ('tick-spike', (60,12,8), 160)]:
+                game.write_text('Dojo practice axis=%s fps=%d render=%d simulation=%d\n' % (axis,*settings))
+                if delay:
+                    with self.assertRaises(ValueError):
+                        measurements(report, axis)
+                    with game.open('a') as handle:
+                        handle.write(f'Dojo practice {axis} elapsed_ms={delay}\n')
+                self.assertEqual(measurements(report, axis)['options'], list(settings))
+        self.assertNotIn('chunk-load', {draw(i, 'parkour') for i in range(100)})
