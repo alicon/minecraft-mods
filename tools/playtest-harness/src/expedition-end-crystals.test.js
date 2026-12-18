@@ -17,6 +17,22 @@ test('a cage approach uses a dry column outside the spike and a clear adjacent d
   assert.deepEqual(plan.bars.filter(([, , z]) => z === 0), [[2, 84, 0], [2, 85, 0], [2, 86, 0]]);
 });
 
+test('ZFlySz: start the climb beside a flooded line and keep a dry descent', async () => {
+  const { cageApproach } = await import('./expedition-end-cage.mjs');
+  const crystal = { pos: [33.5, 83, -24.5] };
+  const player = { position: { x: 34.41, y: 58, z: -39.5 } };
+  const cells = [32, 33, 34].map(x => ({ x, y: 83, z: -23, b: 'minecraft:iron_bars' }));
+  for (const x of [33, 34]) {
+    for (const z of [-21, -20]) cells.push({ x, y: 58, z, b: 'minecraft:end_stone' });
+  }
+  cells.push({ x: 33, y: 59, z: -21, b: 'minecraft:water' });
+  const plan = cageApproach(cells, crystal, player);
+  assert.deepEqual(plan?.base, [34, 59, -21]);
+  assert.deepEqual([plan.dx, plan.dz], [0, 1]);
+  cells.push({ x: 34, y: 70, z: -20, b: 'minecraft:cobblestone' });
+  assert.equal(cageApproach(cells, crystal, player), undefined);
+});
+
 test('an already open firing window needs no climb kit', async () => {
   const { openCrystalCage } = await import('./expedition-end-cage.mjs');
   const player = { position: { x: 30.5, y: 60, z: 0.5 } };
