@@ -67,7 +67,7 @@ async function fixtureModule(world, system = {}, api = {}) {
   const messages = [];
   const context = createContext({ console: { warn: line => messages.push(line) } });
   const code = await readFile(new URL("../../../scripts/fixtures/mushroom-bedrock-expedition-vest.js", import.meta.url), "utf8");
-  const fixture = new SourceTextModule(code + "\nexport { use };", { context });
+  const fixture = new SourceTextModule(code + "\nexport { use, offerTogether };", { context });
   await fixture.link(name => {
     const exports = name === "@minecraft/server-gametest" ? ["spawnSimulatedPlayer"]
       : ["BlockVolume", "EntityDamageCause", "GameMode", "ItemStack", "system", "world"];
@@ -76,7 +76,7 @@ async function fixtureModule(world, system = {}, api = {}) {
     }, { context });
   });
   await fixture.evaluate();
-  return { messages, use: fixture.namespace.use };
+  return { messages, use: fixture.namespace.use, offerTogether: fixture.namespace.offerTogether };
 }
 
 test("a guest passing in front of both old approaches cannot receive the owner's repair", async () => {
@@ -251,4 +251,41 @@ test("let both players settle before trusting a clear vest sightline after telep
   await use(actor, dog, returned);
   assert.equal(uses, 1);
   assert.notEqual(actor.location.x, dog.location.x);
+});
+
+test("the owner and guest must both see the same moving Yorkie before either vest input", async () => {
+  const dog = { id: "dog", location: { x: 8, y: 231, z: 9 } };
+  const inputs = [];
+  const system = {
+    currentTick: 0,
+    waitTicks(n) { this.currentTick += n; dog.location.x += n * 0.1; },
+  };
+  function actor(name) {
+    let held;
+    let aimed;
+    return {
+      name, stopInteracting() {},
+      getComponent: () => ({ container: { setItem(slot, item) { assert.equal(held, undefined); held = item; } } }),
+      teleport(location) { this.location = location; },
+      lookAtLocation() { aimed = system.currentTick; },
+      getEntitiesFromViewDirection() {
+        // A new view takes a tick to register. The guest is in the owner's first line of sight.
+        if (aimed !== system.currentTick - 1 || (name === "VestOwner" && this.location.z < 9)) return [];
+        return [{ entity: dog }];
+      },
+      interact() {
+        assert.equal(held.typeId, "mushroom_yorkie:padded_vest");
+        assert.equal(this.getEntitiesFromViewDirection()[0]?.entity.id, dog.id);
+        inputs.push([name, system.currentTick]);
+        return true;
+      },
+    };
+  }
+  const { offerTogether } = await fixtureModule({ afterEvents: { worldLoad: { subscribe() {} } } },
+    system, { ItemStack: class { constructor(typeId) { this.typeId = typeId; } } });
+  const owner = actor("VestOwner");
+  const guest = actor("VestGuest");
+  const { tick } = await offerTogether(owner, guest, dog);
+  assert.deepEqual(inputs, [["VestGuest", tick], ["VestOwner", tick]]);
+  assert.ok(tick <= 11);
 });
