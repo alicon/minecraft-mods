@@ -186,7 +186,7 @@ async function row(action, boat, observe, route, companion, origin) {
 async function voyage(action, start, route, material, companion, observe, report) {
   if (companion) {
     const dog = await findOriginalDog(action, companion);
-    if (!dog || dog.sitting || dog.health < 9 || dog.distance > 4) return false;
+    if (!dog || dog.sitting || dog.health < 9 || dog.distance > 6 || dog.recentlyHurt) return false;
   }
   if (!await craftBoat(action, material)) return false;
   const prior = new Set((await action('get_entities', { type: material.boat, radius: 8 }))?.entities.map(e => e.uuid));
