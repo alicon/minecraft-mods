@@ -371,7 +371,7 @@ function feet(player) {
 }
 
 // qLNhxH: Keep the whole 0.6-block-wide stance supported while harvesting.
-function overlapsFootprint({ x, z }, blockX, blockZ) {
+export function overlapsFootprint({ x, z }, blockX, blockZ) {
   return Math.abs(blockX + 0.5 - x) < 0.8 && Math.abs(blockZ + 0.5 - z) < 0.8;
 }
 

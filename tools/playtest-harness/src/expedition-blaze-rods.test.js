@@ -958,29 +958,39 @@ test('WryeRo: offer the wounded dog in reach a meal before retreating from dista
   }
 });
 
-test('aEi3Zt: screen the second archer before drawing a bow in crossfire', async () => {
+test('aEi3Zt, mVUCUE: screen the second archer before drawing a bow in crossfire', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 186, type: 'minecraft:skeleton', health: 20, lineOfSight: true, distance: 7 };
-  const second = { ...archer, id: 164, distance: 13, pos: [39.34, 39.88, -4.99] };
   const slots = ['iron_sword', 'shield', 'bow', 'arrow', 'cobblestone']
     .map((name, slot) => ({ id: 'minecraft:' + name, slot, count: name === 'cobblestone' ? 64 : 1 }));
   slots[1].maxDamage = 336;
-  const protectedSpot = { x: 47, y: 43, z: -13, b: 'minecraft:soul_soil' };
-  for (const support of [true, false]) {
+  const floor = (x, z) => ({ x, y: 43, z, b: 'minecraft:soul_soil' });
+  const originalPose = { x: 48.66, y: 44, z: -13.85 };
+  const originalFlank = [39.34, 39.88, -4.99];
+  const flat = (x, z) => Array.from({ length: 49 }, (_, i) => floor(x + i % 7 - 3, z + Math.floor(i / 7) - 3));
+  for (const [position, flank, cells, expected] of [
+    [originalPose, originalFlank, [floor(47, -13)], [47, -13]],
+    [originalPose, originalFlank, [], null],
+    // mVUCUE: both nearby corners leave part of the owner exposed to the second skeleton.
+    [{ x: 13.762, y: 44, z: -15.228 }, [22.92, 44, -13.16], flat(13, -16), [15, -15]],
+    [{ x: 12.034, y: 44, z: -15.576 }, [19.8, 44, -17.1], flat(12, -16), [15, -17]],
+    [{ x: 12.034, y: 44, z: -15.576 }, [21.5, 44, -23.5], [floor(15, -19)], null],
+  ]) {
+    const second = { ...archer, id: 164, distance: 10, pos: flank };
     const used = [];
     let selectedSlot = 0;
     const fired = new Error('bow released');
     const action = async (name, args) => {
       if (name === 'scan_blocks') return { matches: [] };
       if (name === 'observe') return { inWorld: true, onGround: true, health: 13.5, food: 20, gameTime: 1215,
-        position: { x: 48.66, y: 44, z: -13.85 },
+        position,
         threats: used.length === 3 ? [archer] : [archer, { ...second, pos: undefined }] };
       if (name === 'get_entities' && args.type === 'minecraft:fireball') return { entities: [] };
       if (name === 'get_entities' && args.type === archer.type) return { entities: [archer, second] };
       if (name === 'get_entities') return { entities: [{ uuid: original, health: 12, distance: 2, pos: [48, 44, -15] }] };
       if (name === 'get_inventory') return { slots, selectedSlot };
       if (name === 'select_slot') return { mainHand: slots[selectedSlot = args.slot] };
-      if (name === 'get_blocks') return { cells: support ? [protectedSpot] : [] };
+      if (name === 'get_blocks') return { cells };
       if (name === 'place_block') {
         assert.equal(slots[selectedSlot].id, 'minecraft:cobblestone');
         used.push(args.pos);
@@ -996,7 +1006,7 @@ test('aEi3Zt: screen the second archer before drawing a bow in crossfire', async
       assert.fail(name);
     };
     await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === fired);
-    assert.deepEqual(used, ['minecraft:shield', ...(support ? [[47, 44, -13], [47, 45, -13]] : []), 'minecraft:bow']);
+    assert.deepEqual(used, ['minecraft:shield', ...(expected ? [44, 45].map(y => [expected[0], y, expected[1]]) : []), 'minecraft:bow']);
   }
 });
 
