@@ -5728,9 +5728,9 @@ export async function companionWaterAtFeet(action, position) {
 }
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
-    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableArrival = false, onStall } = {}) {
+    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableArrival = false, onStall,
+      canWait = owner => safeCompanionWait(owner, { inPlace: true }) } = {}) {
   // GpRGXe: while we stand still, cover still counts. Check it again on every poll.
-  const canWait = owner => safeCompanionWait(owner, { inPlace: true });
   if (!dog || dog.health < 9 || dog.distance > 18 || !canWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const { x, y, z } = player.position;

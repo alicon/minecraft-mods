@@ -148,6 +148,17 @@ test('GpRGXe: keep showing food at the entrance when a distant mob is behind roc
     { pos: [-18.64, -43.8, -44.43], distance: 4.4 }, [{ pos: [-17.5, -44, -46.5], distance: 2.24 }],
     [{ type: 'minecraft:skeleton', distance: 11.9, lineOfSight: false }]));
 
+test('V1tXpm: stay behind cover and draw Mushroom into reach before asking him to sit', async () => {
+  const camp = [-32, -44, 0];
+  const position = { x: -31.426, y: -44, z: 0.564 };
+  const start = { pos: [-34.1, -44, 3.21], distance: 3.76 };
+  const hidden = { type: 'minecraft:creeper', distance: 6.4, lineOfSight: false };
+  await checkRecall(camp, position, start, [start, { pos: [-33.1, -44, 1.4], distance: 1.87 }], [hidden]);
+  for (const danger of [{ ...hidden, distance: 4 }, { ...hidden, lineOfSight: true }]) {
+    await checkRecall(camp, position, start, [start], [danger], { blocked: true });
+  }
+});
+
 test('D5499F: keep showing food through a brief crossing of the camp boundary', () => {
   const outside = { pos: [0.56, 70, -18.98], distance: 4.01 };
   return checkRecall([0, 72, -16], { x: 0.5, y: 72, z: -15.5 }, outside, [
@@ -155,7 +166,7 @@ test('D5499F: keep showing food through a brief crossing of the camp boundary', 
   ]);
 });
 
-async function checkRecall(camp, position, start, samples, threats = []) {
+async function checkRecall(camp, position, start, samples, threats = [], { blocked = false } = {}) {
   const { runStripMining } = await import('./expedition-strip-mining.mjs');
   const original = { id: 190, uuid: 'original', health: 12, ...start,
     sleeping: false, recentlyHurt: false, sitting: false };
@@ -193,6 +204,6 @@ async function checkRecall(camp, position, start, samples, threats = []) {
     }
   };
   await assert.rejects(runStripMining(action, { camp, dog: original.uuid, targetY: -48, profile: 'iron-rung' },
-    async () => {}, async () => {}), error => error === readyToMine);
-  assert.equal(dog.sitting, true);
+    async () => {}, async () => {}), blocked ? /Mushroom did not stay/ : error => error === readyToMine);
+  assert.equal(dog.sitting, !blocked);
 }

@@ -828,21 +828,24 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
   const readyToStay = dog => dog?.pos && !dog.sleeping && !dog.recentlyHurt && dog.health >= 9;
   const player = await action('observe');
   let companion = await findDog();
-  if (!safeInteractionFooting(player) || player.onFire || !sameTile(feet(player), camp)
-      || !readyToStay(companion)) return false;
+  const canStay = owner => safeInteractionFooting(owner, { inPlace: true }) && !owner.onFire && sameTile(feet(owner), camp);
+  if (!canStay(player) || !readyToStay(companion)) return false;
+  const canApproach = safeInteractionFooting(player);
   const distance = ([x, y, z], [dx, dy, dz]) => Math.hypot(x + 0.5 - dx, y - dy, z + 0.5 - dz);
   const fromCompanion = tile => distance(tile, companion.pos);
-  if (fromCompanion(camp) > CAMP_STAY_RADIUS) {
-    // MfU089: show food from camp to draw Mushroom inside before giving Stay.
+  if (companion.sitting) return fromCompanion(camp) <= CAMP_STAY_RADIUS;
+  if (!canApproach || fromCompanion(camp) > CAMP_STAY_RADIUS) {
+    // V1tXpm: when we cannot leave cover, bring Mushroom all the way into reach.
     const { x, y, z } = player.position;
-    const recallRange = CAMP_STAY_RADIUS - distance(camp, [x, y, z]);
-    if (companion.sitting || !await showCompanionRecallFood(action)
-        || !await waitForForagingCompanion(action, player, companion, recallRange, { stableArrival: true })) return false;
+    const recallRange = canApproach ? CAMP_STAY_RADIUS - distance(camp, [x, y, z]) : 2.5;
+    if (!await showCompanionRecallFood(action)
+        || !await waitForForagingCompanion(action, player, companion, recallRange,
+          { stableArrival: true, canWait: canApproach ? undefined : canStay })) return false;
     companion = await findDog();
     if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
-    if (!companion.sitting && await askCompanionToStay(action, uuid, { seen: companion })) return true;
+    if (companion.sitting || await askCompanionToStay(action, uuid, { seen: companion })) return true;
+    if (!canApproach || !safeInteractionFooting(await action('observe'))) return false;
   }
-  if (companion.sitting) return true;
   // nQu3RQ: a single step can leave the rim between us and Mushroom.
   // Approach on reversible level ground, then follow those same steps back.
   const path = [camp];
