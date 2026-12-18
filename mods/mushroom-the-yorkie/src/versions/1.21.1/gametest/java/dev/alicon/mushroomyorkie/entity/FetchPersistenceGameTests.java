@@ -230,6 +230,11 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 120)
+	public void expeditionStaysWithinReachOfOwner(GameTestHelper helper) {
+		ExpeditionFootingScenarios.staysWithinReachOfOwner(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 120)
 	public void expeditionInjuredDogAvoidsLowerSideShelf(GameTestHelper helper) {
 		ExpeditionFootingScenarios.injuredDogAvoidsLowerSideShelf(helper);
 	}
