@@ -71,12 +71,17 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     .sort((a, b) => a.distance - b.distance);
   for (const creeper of nearbyCreepers) {
     if (!injured && await quarryRockBlocksApproach(action, player, dog, creeper)) continue;
-    return avoidCreeper(action, player, creeper, record);
+    const retreated = await avoidCreeper(action, player, creeper, record);
+    await guardEmptyHand(action, player);
+    return retreated;
   }
   creeperRetreats.delete(action);
   let attacker = threats.filter(entity => shouldIntercept(entity, dog, player))
     .sort((a, b) => distance(a.pos, dog.pos) - distance(b.pos, dog.pos))[0];
-  if (!attacker) return false;
+  if (!attacker) {
+    await guardEmptyHand(action, player);
+    return false;
+  }
   // JabcEy: let knockback finish before starting a chase. A swing already in reach can still protect Mushroom.
   if (player.onGround === false && !player.inWater && attacker.distance > MELEE_APPROACH_DISTANCE) return false;
   // The owner's shield or retreat can keep the route to Mushroom open. Let it
@@ -253,6 +258,18 @@ async function equipSword(action) {
   const packedSword = SWORDS.find(id => inventory?.slots.some(stack => stack.id === id));
   if (packedSword) return hold(action, packedSword);
   // GFHB1M: when the last sword breaks mid-fight, use a tool already within reach.
+  await drawBackup(action, inventory);
+}
+
+// SYxk3F: the reflex can restore an empty food slot while another threat is still in sight.
+async function guardEmptyHand(action, player) {
+  if (player.mainHand || player.screen || !Number.isInteger(player.selectedSlot)
+      || !player.threats?.some(threat => threat.lineOfSight && threat.distance <= 8)) return;
+  const inventory = await action('get_inventory');
+  if (inventory?.selectedSlot === player.selectedSlot && !inventory.mainHand) await drawBackup(action, inventory);
+}
+
+async function drawBackup(action, inventory) {
   const hotbar = inventory?.slots.filter(stack => stack.slot >= 0 && stack.slot < 9) ?? [];
   const backup = ['_sword', '_axe', '_pickaxe'].map(suffix => hotbar.find(stack => stack.id.endsWith(suffix))).find(Boolean);
   if (backup && backup.slot !== inventory.selectedSlot) await action('select_slot', { slot: backup.slot });
