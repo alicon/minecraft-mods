@@ -2514,6 +2514,36 @@ test('A9tnqS: walk past a landlocked pool to the shore that reaches fresh ground
   assert.equal(x, 26);
 });
 
+test('LUHbJ0: step down onto mud and swim from the surface of the bank', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const cells = [cell(143, 65, 10), cell(143, 64, 11, 'muddy_mangrove_roots'),
+    cell(143, 63, 12, 'mud'), cell(143, 63, 13, 'mud'), cell(143, 62, 14, 'mud'),
+    ...[15, 16, 17].map(z => cell(143, 62, z, 'water')), cell(143, 62, 18), cell(143, 62, 19)];
+  const bank = [143, 63, 18];
+  const path = [];
+  for (const fromEdge of [false, true]) {
+    let position = fromEdge ? { x: 143.5, y: 62.875, z: 14.5 } : { x: 143.5, y: 66, z: 10.5 };
+    const player = () => ({ position, inWorld: true, onGround: true, health: 20, air: 300 });
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return player();
+      if (name === 'go_to') {
+        const [x, y, z] = args.pos;
+        path.push(z);
+        position = { x: x + 0.5, y: z >= 12 ? y - 0.125 : y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      assert.equal(name, 'move');
+      assert.equal(position.z, 14.5);
+      assert.equal(Math.abs(args.yaw), 0);
+      position = { x: 143.5, y: 63, z: 18.5 };
+      return {};
+    };
+    assert.ok(await leaveSearchedShore(action, player(), tile => String(tile) === String(bank), [143, 72, 75]));
+  }
+  assert.deepEqual(path, [11, 12, 13, 14]);
+});
+
 test('a known tree guides the dry approach to a crossing (MEvXM6)', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const start = [14, 64, -77];
