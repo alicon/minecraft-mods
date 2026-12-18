@@ -41,7 +41,7 @@ async function visit(dimension, previous) {
   world.beforeEvents.playerInteractWithEntity.subscribe(({ player, target, itemStack }) => {
     if (target.id !== family.dog || itemStack || !player.isSneaking || !seated(target)) return;
     if (player.id === family.guest) guestTried = true;
-    if (player.id === family.owner && (previous || guestTried)) ownerTried = true;
+    if (player.id === family.owner && guestTried) ownerTried = true;
   });
 
   let ticks = 0, walked = 0, lowered = false;
@@ -58,7 +58,7 @@ async function visit(dimension, previous) {
     } else if (ticks) {
       check(previous, "Dog dropped before disconnect");
       if (seated(dog) && dog.isOnGround && Math.abs(at.y - pet.y) < 0.1) lowered = true;
-      if (lowered && !seated(dog)) return { ...family, ticks, followed: true };
+      if (lowered && !seated(dog)) return { ...family, ticks, guestTried, followed: true };
     }
     await system.waitTicks(1);
   }

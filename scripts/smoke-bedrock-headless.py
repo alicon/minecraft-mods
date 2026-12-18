@@ -160,7 +160,8 @@ def verify_carry(server_dir, settings, artifacts):
             (artifacts / "carry-rejoin.json").write_text(json.dumps(visits, indent=2) + "\n")
     before, after = [visit["server"] for visit in visits]
     if (any(before[key] != after[key] for key in ("dog", "owner", "guest", "health"))
-            or not before["guestTried"] or before["walked"] < 2 or not after["followed"]):
+            or any(row.get("guestTried") is not True for row in (before, after))
+            or before["walked"] < 2 or not after["followed"]):
         raise RuntimeError("Carry, restart or release did not preserve the original family")
     return visits
 
