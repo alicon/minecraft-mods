@@ -61,8 +61,10 @@ final class ExpeditionCaveClientScenario {
 		long began = System.nanoTime();
 		long startTick = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
 		System.out.printf("Expedition cave fixture ready: profile=%s kit=%s origin=assisted%n", profile, fixture.kit());
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < MAX_TICKS; tick += 10) {
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			var result = Files.readString(status);
 			deepest = Math.min(deepest, server.computeOnServer(minecraft ->
 					minecraft.getPlayerList().getPlayer(ownerId).blockPosition().getY()));

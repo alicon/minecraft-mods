@@ -60,8 +60,10 @@ final class ExpeditionStripMiningClientScenario {
 		String lastScreenshot = "";
 		long began = System.nanoTime();
 		long startTick = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < MAX_TICKS; tick += 5) {
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			String result = Files.readString(status);
 			minY = Math.min(minY, server.computeOnServer(minecraft ->
 					minecraft.getPlayerList().getPlayer(ownerId).blockPosition().getY()));

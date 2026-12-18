@@ -34,7 +34,26 @@ def prepared_case(home, host, rung):
     raise ValueError(f'The native frame regression needs a public {host} fixture for {rung}')
 
 
-def scenario(home, host, mode):
+# Opt in separately from launcher smoke. These run real assisted gameplay until termination.
+RECORDINGS = {
+    'portal-recording': ('creative-portal-round-trip', 5234523512475297202, None),
+    'fire-recording': ('creative-forest-fire-creep', -8452510662035336543, 0),
+    'mine-recording': ('strip-mining-deep-ores', 2049094004319605882, 1),
+    'cave-recording': ('creative-ravine-expedition', -6668152143709553859, 7),
+}
+
+
+def scenario(home, host, mode, revision=None):
+    if mode in RECORDINGS:
+        from creative_rotation import CreativeRotation
+        name, seed, cycle = RECORDINGS[mode]
+        rotation = CreativeRotation(home, dict(revision=revision, seed=seed))
+        segment = rotation.definition(rotation.stage(name), name, kit_cycle=cycle)
+        segment['work_type'] = 'exploration'
+        segment['environment'].update(MUSHROOM_DEEP_DIVE='1', MUSHROOM_DEEP_DIVE_PERIOD='2',
+                                      MUSHROOM_EXPEDITION_POLICY='rules', MUSHROOM_EXPEDITION_WATCHER='0')
+        return segment, (f'seed-{seed}', seed, None), True
+
     visible = mode != 'gate'
     environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if visible else '0',
                    'MUSHROOM_EXPEDITION_LIVE_VIEW_SMOKE': '1',
@@ -64,11 +83,24 @@ def scenario(home, host, mode):
     }, case, visible
 
 
+def check_recording(report):
+    frames = sorted((report / 'progress-screenshots').glob('95-deep-*.png'))
+    if len(frames) < 2:
+        raise ValueError('The fixture did not answer successive frame requests')
+    for path in (frames[0], frames[-1]):
+        frame = path.read_bytes()
+        if not frame.startswith(PNG) or not frame.endswith(PNG_END):
+            raise ValueError('Incomplete gameplay recording frame')
+
+
 def check_frame(report, mode, revision, walking_digest):
     if not clean_source_build(report, revision, walking_digest):
         raise ValueError('The frame report lacks the exact native source witness')
     if not (report / 'live-view-enabled').is_file():
         raise ValueError('The launcher did not write the native live view marker')
+    if mode in RECORDINGS:
+        check_recording(report)
+        return
     frame = (report / 'progress-screenshots' / '00-launcher-frame-smoke.png').read_bytes()
     if not frame.startswith(PNG) or not frame.endswith(PNG_END):
         raise ValueError('The native frame request did not produce a complete PNG')
@@ -103,7 +135,7 @@ def run_lane(home, output, host, revision, modes):
     for mode in modes:
         root = output / f'{host}-{mode}'
         try:
-            segment, case, visible = scenario(home, host, mode)
+            segment, case, visible = scenario(home, host, mode, revision)
             stop = Event()
             role = segment['work_type']
             demand = (queue_gate_trials(pool, host, 1200, stop) if role == 'exam'
@@ -140,7 +172,7 @@ def main():
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--hosts', nargs='+', choices=('mac', 'linux'), default=['mac', 'linux'])
-    parser.add_argument('--modes', nargs='+', choices=MODES, default=list(MODES))
+    parser.add_argument('--modes', nargs='+', choices=(*MODES, *RECORDINGS), default=list(MODES))
     args = parser.parse_args()
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
     clock = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
