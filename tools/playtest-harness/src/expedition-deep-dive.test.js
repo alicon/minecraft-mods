@@ -211,3 +211,50 @@ test('a full air bar in the doorway still needs a real breathable pocket', async
   player.doorPocket = true;
   assert.equal(await success(), true);
 });
+
+test('Jrwi8G: finish an interrupted dive block once while healthy and breathing safely', async () => {
+  const { mineUnderwater } = await import('./expedition-deep-dive.mjs');
+  const pos = [-3, 29, 1];
+  const block = 'minecraft:prismarine';
+  for (const [change, attempts, mined] of [
+    [{}, 2, true], [{ twice: true }, 2, false], [{ waterBreathing: false }, 1, false],
+    [{ health: 12 }, 1, false], [{ onGround: false }, 1, false],
+    [{ threats: [{ distance: 3 }] }, 1, false], [{ changed: true }, 1, false],
+    [{ reason: 'out of reach' }, 1, false],
+  ]) {
+    let swings = 0;
+    const action = async (name, args) => {
+      if (name === 'look') return assert.deepEqual(args.at, pos);
+      if (name === 'observe') return { crosshair: { pos, block: swings && change.changed ? 'minecraft:stone' : block } };
+      assert.equal(name, 'break_block');
+      assert.deepEqual(args.pos, pos);
+      if (++swings === 1 || change.twice) return { broken: false, block,
+        reason: change.reason ?? 'interrupted: took damage from unknown (fall, projectile or effect) (health 19.1)' };
+      return { broken: true, block };
+    };
+    const observe = () => ({ waterBreathing: true, onGround: true, health: 19.06, threats: [{ distance: 8.1 }], ...change });
+    assert.equal(await mineUnderwater(action, observe, pos, block), mined);
+    assert.equal(swings, attempts);
+  }
+});
+
+test('99D0g7: re-aim after the swimmer settles on the floor without mining the wrong block', async () => {
+  const { mineUnderwater } = await import('./expedition-deep-dive.mjs');
+  const pos = [-3, 29, 1];
+  for (const block of ['minecraft:prismarine', 'minecraft:sand']) {
+    let aims = 0;
+    const action = async (name, args) => {
+      if (name === 'look') {
+        assert.deepEqual(args.at, pos);
+        return { pitch: ++aims === 1 ? -4.73 : 45 };
+      }
+      if (name === 'observe') return { crosshair: aims === 1 ? { type: 'miss' } : { pos, block } };
+      assert.equal(name, 'break_block');
+      assert.equal(block, 'minecraft:prismarine');
+      return { broken: true };
+    };
+    const observe = () => ({ health: 20, onGround: true, waterBreathing: true, threats: [{ distance: 7.9 }] });
+    assert.equal(await mineUnderwater(action, observe, pos, 'minecraft:prismarine'), block === 'minecraft:prismarine');
+    assert.equal(aims, 2);
+  }
+});

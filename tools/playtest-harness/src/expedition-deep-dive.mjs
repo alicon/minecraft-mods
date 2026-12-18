@@ -29,6 +29,18 @@ export function atSwimTarget(target, player, { horizontalOnly = false, enter = f
   return horizontal <= 0.8 && (horizontalOnly || Math.abs(dy) <= 1.15 || (descending && player.inWater && dy > 0));
 }
 
+// 99D0g7, Jrwi8G: re-aim once after settling out of a swim or taking a glancing hit.
+export async function mineUnderwater(action, observe, pos, expectedBlock) {
+  const swing = () => breakVisible(action, pos, { at: pos }, { expectedBlock });
+  const first = await swing();
+  if (first?.broken) return true;
+  if (first && !first.reason?.startsWith('interrupted: took damage')) return false;
+  const diver = await observe();
+  if (!diver.waterBreathing || !diver.onGround || diver.health < 16
+      || diver.threats?.some(threat => threat.distance <= 6)) return false;
+  return (await swing())?.broken === true;
+}
+
 export async function swimPulse(action, target, player, horizontalOnly = false) {
   const { dx, dy, dz, yaw } = towards(target, player);
   const horizontal = Math.hypot(dx, dz);
@@ -195,7 +207,7 @@ export async function runDeepDive(action, report, narrate, mark) {
       assert.ok(await reach(workNearOre, { pulses: 18 }), 'Could not approach prismarine on the safe side of the ruins');
       await action('move', { sneak: true, ticks: 8 });
       await hold(action, 'minecraft:iron_pickaxe');
-      assert.ok((await breakVisible(action, prismarine))?.broken, 'Could not mine the submerged prismarine');
+      assert.ok(await mineUnderwater(action, observe, prismarine, 'minecraft:prismarine'), 'Could not mine the submerged prismarine');
       await reach(prismarine, { pulses: 12 });
       await setTimeout(400);
       if (!(await action('get_inventory'))?.slots.some(stack => stack.id === 'minecraft:prismarine')) {
