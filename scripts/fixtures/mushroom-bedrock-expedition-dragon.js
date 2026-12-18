@@ -17,6 +17,10 @@ function observeDog(dog, owner) {
   world.afterEvents.entityHurt.subscribe(({ hurtEntity, damage, damageSource }) => {
     if (hurtEntity.id !== originalId) return;
     evidence.damage = { cause: damageSource.cause, amount: damage, by: damageSource.damagingEntity?.typeId };
+    const attacker = damageSource.damagingEntity;
+    if (attacker?.isValid && attacker.typeId === DRAGON) {
+      evidence.damage.dragon = { body: attacker.location, head: attacker.getHeadLocation() };
+    }
     trace("hurt");
   });
   world.afterEvents.entityDie.subscribe(({ deadEntity, damageSource }) => {
@@ -108,12 +112,32 @@ world.afterEvents.worldLoad.subscribe(async () => {
         });
         end.fillBlocks(new BlockVolume({ x: x - 8, y: y - 1, z: z - 8 }, { x: x + 8, y: y - 1, z: z + 8 }), "minecraft:end_stone");
         end.fillBlocks(new BlockVolume({ x: x - 8, y, z: z - 8 }, { x: x + 8, y: y + 2, z: z + 8 }), "minecraft:air");
-        owner.teleport({ x: cloud.x - 6.5, y, z: cloud.z });
+        // #2335: a fixed east entry can put the dog inside a passing Dragon
+        // one tick before the first hit. Keep the original breath exposure
+        // and owner separation, rotating the pair away from contact.
+        const dragons = end.getEntities({ type: DRAGON }).map(dragon => ({
+          body: dragon.location, head: dragon.getHeadLocation(),
+        }));
+        const parts = dragons.flatMap(({ body, head }) => [body, head]);
+        let clearanceAtEntry = -1;
+        let entry;
+        let observer;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const at = distance => ({ x: cloud.x + dx * distance, y, z: cloud.z + dz * distance });
+          const point = at(2.25);
+          const distance = Math.min(...parts.map(part => Math.hypot(point.x - part.x, y - part.y, point.z - part.z)));
+          if (distance > clearanceAtEntry) {
+            clearanceAtEntry = distance;
+            entry = point;
+            observer = at(-6.5);
+          }
+        }
+        owner.teleport(observer);
         living("staging breath");
-        dog.teleport({ x: cloud.x + 2.25, y, z: cloud.z });
+        dog.teleport(entry);
         const originalId = dog.id;
         console.warn("MUSHROOM_NATIVE_DRAGON_DOG_START " + JSON.stringify({
-          originalId, ownerId: owner.id, cloud, ...living("at breath entry"),
+          originalId, ownerId: owner.id, cloud, dragons, ...living("at breath entry"),
         }));
         // #1640: the original dog died two damage intervals after the old
         // success line. Require two full seconds clear of every observed cloud.

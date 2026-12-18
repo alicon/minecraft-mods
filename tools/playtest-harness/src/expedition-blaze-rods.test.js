@@ -1172,3 +1172,33 @@ test('Dni1cK: turn away from a searched shelf when the fortress scout stops gain
   await assert.rejects(scoutNetherFortress(action, original, { landing: [0, 41, 0] }), e => e === done);
   assert.ok(moves[0][0] * moves.at(-1)[0] < 0, JSON.stringify(moves));
 });
+
+test('L2a1vv: take the last step off burning ground before waiting to heal', async () => {
+  const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
+  const landing = [4, 50, -1];
+  const cells = [];
+  for (let x = 1; x <= 9; x++) for (let z = -5; z <= 3; z++) {
+    cells.push({ x, y: 49, z, b: 'minecraft:netherrack' });
+  }
+  cells.push({ x: 5, y: 50, z: 0, b: 'minecraft:fire' });
+  let position = { x: 5.16, y: 50, z: -0.15 };
+  let walked = false;
+  let reads = 0;
+  await restAtShelter(async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'observe') {
+      assert.ok(++reads < 6, 'Still touching the fire when the next shot arrives');
+      return { inWorld: true, dimension: 'minecraft:the_nether', onGround: true,
+        position, onFire: !walked, health: 18, food: 20 };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, landing);
+    position = { x: 4.5, y: 50, z: -0.5 };
+    walked = true;
+    return { arrived: true, position: Object.values(position) };
+  }, landing);
+  assert.ok(walked);
+});

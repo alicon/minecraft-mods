@@ -221,9 +221,13 @@ export async function restAtShelter(action, landing) {
           }
           continue;
         }
-      } else if (distance(here, landing) > 1) {
-        await returnToShelter(action, landing);
-        continue;
+      } else {
+        // L2a1vv: even one block short of the safe landing, our feet can still be in the fire.
+        const tolerance = player.onFire ? 0 : 1;
+        if (distance(here, landing) > tolerance) {
+          await returnToShelter(action, landing, tolerance);
+          continue;
+        }
       }
       if (player.food < 20) {
         const stock = await action('get_inventory');

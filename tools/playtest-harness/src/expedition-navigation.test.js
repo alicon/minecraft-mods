@@ -26458,6 +26458,28 @@ test('n22eZk: bake the carried hay before closing the daylight kit workbench', a
     ['minecraft:wheat', 9], ['minecraft:bread', 3]]);
 });
 
+test('xpa1Ga: clear one snowy exit before cutting the leaf directly above a spruce trunk', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const leaf = cell(5, 79, -5, 'spruce_leaves');
+  const snow = cell(5, 80, -5, 'snow');
+  const exit = [5, 80, -6];
+  let cells = [cell(5, 78, -5, 'spruce_log'), leaf, snow, cell(...exit, 'snow'),
+    cell(4, 80, -5, 'snow'), cell(6, 80, -5, 'snow'), cell(5, 80, -4, 'snow')];
+  const pose = () => ({ inWorld: true, onGround: true, health: 20,
+    position: { x: 5.5, y: cells.includes(leaf) ? 80 : 79, z: -4.56 } });
+  const cuts = [];
+  const step = await descendExpeditionCanopy(async (name, args) => {
+    if (name === 'observe') return pose();
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
+    return { broken: true };
+  }, pose(), { maxDrop: 1 });
+  assert.deepEqual(cuts, [exit, [5, 80, -5], [5, 79, -5]]);
+  assert.equal(step?.position.y, 79);
+});
+
 test('0gGfcJ: use the straight exit away from both attackers even with another mob behind the ridge', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const entities = [
@@ -26488,24 +26510,24 @@ test('0gGfcJ: use the straight exit away from both attackers even with another m
   assert.ok(goal[2] <= -16 && goal[2] > -19, `Run north and stop before the fire, got ${goal}`);
 });
 
-test('xpa1Ga: clear one snowy exit before cutting the leaf directly above a spruce trunk', async () => {
-  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
-  const leaf = cell(5, 79, -5, 'spruce_leaves');
-  const snow = cell(5, 80, -5, 'snow');
-  const exit = [5, 80, -6];
-  let cells = [cell(5, 78, -5, 'spruce_log'), leaf, snow, cell(...exit, 'snow'),
-    cell(4, 80, -5, 'snow'), cell(6, 80, -5, 'snow'), cell(5, 80, -4, 'snow')];
-  const pose = () => ({ inWorld: true, onGround: true, health: 20,
-    position: { x: 5.5, y: cells.includes(leaf) ? 80 : 79, z: -4.56 } });
-  const cuts = [];
-  const step = await descendExpeditionCanopy(async (name, args) => {
-    if (name === 'observe') return pose();
+test('J76ROy: step to supported sand at dusk if the shaft underfoot has an open wall', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const cells = [];
+  for (let x = -1; x <= 1; x++) {
+    for (let z = -4; z <= 0; z++) {
+      cells.push(cell(x, 72, z, 'sandstone'));
+      for (let y = 73; y <= 75; y++) cells.push(cell(x, y, z, 'sand'));
+    }
+  }
+  const player = { onGround: true, position: { x: 0.5, y: 76, z: 0.5 }, threats: [], health: 20, food: 6 };
+  const moved = new Error('Moved before digging');
+  const action = async (name, args) => {
     if (name === 'get_blocks') return { cells };
-    assert.equal(name, 'break_block');
-    cuts.push(args.pos);
-    cells = cells.filter(c => String([c.x, c.y, c.z]) !== String(args.pos));
-    return { broken: true };
-  }, pose(), { maxDrop: 1 });
-  assert.deepEqual(cuts, [exit, [5, 80, -5], [5, 79, -5]]);
-  assert.equal(step?.position.y, 79);
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [0, 76, -1]);
+    throw moved;
+  };
+  await assert.rejects(shelterUnderRangedFire(action, player, {
+    waitThroughNight: true, allowNearbySite: true,
+  }), error => error === moved);
 });
