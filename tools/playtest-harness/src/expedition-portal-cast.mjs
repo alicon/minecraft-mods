@@ -7,7 +7,7 @@ import { breakVisible, hold, settleOnDryStep, usablePortalPickaxe } from './expe
 import { recallNearbySeatedCompanion, showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { NETHER, withCompanion } from './expedition-nether.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
-import { CASTING_GROUND_COVER, castingPark, portalSiteBlock } from './expedition-portal-site.mjs';
+import { CASTING_GROUND_COVER, castingPark, findPortalCastingSite, portalSiteBlock } from './expedition-portal-site.mjs';
 
 const WATER_BUCKET = 'minecraft:water_bucket';
 const LAVA_BUCKET = 'minecraft:lava_bucket';
@@ -81,8 +81,8 @@ export async function verifyCastingCampStay(action, uuid, [x, y, z]) {
   if (!(dog.health >= 9)) {
     throw await companionPrerequisiteError(uuid, 'The original Mushroom needs care before casting can continue', ['M6-care']);
   }
-  const floor = [Math.floor(dog.pos[0]), Math.round(dog.pos[1]) - 1, Math.floor(dog.pos[2])];
-  if (!hasDrySupport(await observeBlock(action, floor))) {
+  // nDjnb2: solid ground under the dog does not rule out runoff through his body.
+  if (!await dryCastingFootprint(action, dog.pos)) {
     throw await companionPrerequisiteError(uuid, 'Mushroom lost dry footing beside the casting bank', ['M5-stuck']);
   }
   return dog;
@@ -382,11 +382,16 @@ export async function waitForCastingPark(action, uuid, [x, y, z], {
 }
 
 export async function safeNearbyCastingPark(action, site, parking, pos) {
-  const [x, y, z] = [Math.floor(pos[0]), Math.round(pos[1]), Math.floor(pos[2])];
+  const [x, , z] = pos.map(Math.floor);
   const [dx, dz] = site.front;
   // Keep Mushroom at least as far forward of the mold as the planned stay.
   if (Math.abs(pos[1] - parking[1]) > 0.25 || (x - parking[0]) * dx + (z - parking[2]) * dz < 0) return false;
   const intakeTiles = new Set((site.sources ?? []).flatMap(source => (source.path ?? []).map(String)));
+  return dryCastingFootprint(action, pos, intakeTiles);
+}
+
+async function dryCastingFootprint(action, pos, intakeTiles = new Set()) {
+  const [x, y, z] = [Math.floor(pos[0]), Math.round(pos[1]), Math.floor(pos[2])];
   const terrain = await action('get_blocks', { center: [x, y, z], size: [9, 7, 9], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
   const blocks = new Map(terrain.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
@@ -409,6 +414,45 @@ export async function safeNearbyCastingPark(action, site, parking, pos) {
   }
   return !terrain.cells.some(cell => cell.b === 'minecraft:lava'
     && Math.hypot(cell.x + 0.5 - px, cell.z + 0.5 - pz) < 4);
+}
+
+// The prepared bank measures casting. A nearby ruin cannot stand in for the mold.
+export function verifyCastAtBank(view, site) {
+  assert.ok(view?.cells && !view.stats?.unloadedChunks, 'The cast frame survey was incomplete');
+  const cells = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const at = (column, layer) => portalSiteBlock(site, column, layer, 0);
+  for (const [layer, columns] of FRAME_ROWS.entries()) {
+    for (const column of columns) {
+      const pos = at(column, layer);
+      assert.equal(cells.get(String(pos)), OBSIDIAN, `Missing cast obsidian at ${pos}`);
+    }
+  }
+  for (const column of [0, 1]) {
+    for (const layer of [1, 2, 3]) {
+      const pos = at(column, layer);
+      const block = cells.get(String(pos));
+      assert.ok(!block || AIR.test(block), `The unlit frame opening is obstructed at ${pos}`);
+    }
+  }
+  return { position: at(0, 1), axis: site.front[0] ? 'z' : 'x' };
+}
+
+export async function castPreparedBank(action, companionUuid) {
+  assert.ok(companionUuid, 'Missing the original casting companion');
+  const player = await safeCastingPlayer(action);
+  assert.ok(hasPortalCastingSupplies(await action('get_inventory')), 'Missing supplies for the prepared mold');
+  const dogs = await action('get_entities', { type: DOG, radius: 32 });
+  const dog = dogs.entities.find(entity => entity.uuid === companionUuid);
+  const [x, y, z] = feet(player);
+  const terrain = await action('get_blocks', { center: [x, y + 2, z], size: [29, 13, 29], format: 'json' });
+  const site = findPortalCastingSite(terrain, player, dog?.health >= 9 && !dog.sitting ? dog.pos : undefined);
+  assert.ok(site, 'No safe casting site at the prepared lava bank');
+  const report = (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, evidence }));
+  report('portal_pool_site', { origin: site.origin, front: site.front, sources: site.sources.length });
+  const opening = await castPortalOnDryBank(action, site, { companionUuid, report });
+  assert.ok(opening, `Could not park Mushroom at the selected casting bank ${site.origin}`);
+  const view = await action('get_blocks', { center: opening, size: [9, 9, 9], format: 'json' });
+  return verifyCastAtBank(view, site);
 }
 
 export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {}, resume, onPrepared } = {}) {
@@ -559,7 +603,11 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
         if (!sameCell(feet(player), stance) || !player.onGround) await route([departure, ...climb(layer), stance]);
       } else {
         await walk(stance);
+        // nDjnb2: Mushroom moved between the two cuts. Retain a fresh
+        // footprint survey before each cut, including the first one.
+        await verifyCampStay();
         await clear(well);
+        await verifyCampStay();
         await clear(target);
       }
       if (onPrepared) {
