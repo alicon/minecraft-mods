@@ -52,6 +52,37 @@ class TrialWakeTest(unittest.TestCase):
                 score.write_text(json.dumps({**receipt, 'outcome': 'pass', 'category': None}))
                 self.assertEqual(wake.review_trial(report), raw)
 
+    def test_public_delivery_survives_restart_until_opened(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            with patch.multiple(wake, QA=root, HERE=root, PUBLIC=root, STATE=root / "state", Queue=None), patch.dict(
+                wake.os.environ, CODEX_THREAD_ID="01234567-89ab-cdef-0123-456789abcdef"
+            ), patch.object(wake.subprocess, "run") as run, patch.object(wake, "review_trial", return_value="sheet"):
+                (root / "active-profile.json").write_text('{"Harness":"Codex"}')
+                wake.register()
+                for name in ("one", "two"):
+                    report = root / "bench/runs" / name
+                    report.mkdir(parents=True)
+                    (root / (name + ".complete.json")).write_text(json.dumps({"report": str(report)}))
+                wake.tick()
+                state = json.loads(wake.STATE.read_text())
+                self.assertEqual(state["pending_public"], 2)
+                self.assertIn("acknowledge-public", run.call_args.args[0][-2])
+                with self.assertRaises(ValueError):
+                    wake.acknowledge_public(["../one.complete.json"])
+                wake.acknowledge_public(["one.complete.json"])
+                wake.register()
+                wake.tick()
+                self.assertEqual(run.call_count, 1)
+                with patch.object(wake.time, "time", return_value=state["last_wake"] + wake.FALLBACK_SECONDS + 1):
+                    wake.tick()
+                prompt = run.call_args.args[0][-2]
+                self.assertIn("two.complete.json", prompt)
+                self.assertNotIn("one.complete.json", prompt)
+                wake.acknowledge_public(["two.complete.json"])
+                wake.tick()
+                self.assertEqual(json.loads(wake.STATE.read_text())["pending_public"], 0)
+
     def test_queue_failure_retries_same_review_then_stays_quiet(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
