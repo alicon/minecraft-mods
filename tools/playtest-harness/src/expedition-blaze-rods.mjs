@@ -280,6 +280,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   let nextMeal = 0;
   let blocked = 0;
   let regroupChecks = 0;
+  let escortNextWalk = false;
   let lastDogPosition;
   const guarded = new Set();
   const shotAt = new Map();
@@ -316,6 +317,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     const threats = player.threats ?? [];
     const visible = threats.filter(t => t.lineOfSight && Number.isInteger(t.id));
     if (!dog || dog.distance > 6 && !scentLead) {
+      // 0ryKum: after waiting or walking back for Mushroom, don't leave him behind on the first stride.
+      escortNextWalk = true;
       if (++regroupChecks >= 18) {
         throw await companionPrerequisiteError(uuid, 'The original Mushroom could not regroup on the fortress approach',
           ['M1-exists', 'M3-follow', 'M5-stuck']);
@@ -428,9 +431,11 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // c7gDPx, euMmJh, RCFJ0M: move at escort pace while a mob can hit us, even from across a ledge.
     const underThreat = threats.some(t => t.lineOfSight && (t.distance <= 8 || rangedThreat(t)));
     if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
-      undefined, rejected, undefined, undefined, underThreat ? ESCORT_TICKS : 90,
-      { avoidNearbyMobs: underThreat })) blocked = 0;
-    else if (++blocked >= 4) break;
+      undefined, rejected, undefined, undefined, underThreat || escortNextWalk ? ESCORT_TICKS : 90,
+      { avoidNearbyMobs: underThreat })) {
+      blocked = 0;
+      escortNextWalk = false;
+    } else if (++blocked >= 4) break;
   }
   throw new Error('No dry route reached a covered camp near observed fortress blocks');
 }
