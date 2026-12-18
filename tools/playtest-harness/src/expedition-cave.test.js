@@ -507,11 +507,13 @@ test('QO06E8: call Mushroom back if he leaves camp during the approach for Stay'
       case 'go_to':
         here = args.pos;
         walked.push(here);
-        if (here[0] === rim[0]) Object.assign(dog, { pos: [-482.96, 69.1, 353.98], distance: 3.39 });
+        if (here[0] === rim[0]) {
+          assert.equal(selectedSlot, food.slot, '8sM8Iq: show food before the dog can run down the ledge');
+          Object.assign(dog, { pos: [-482.96, 69.1, 353.98], distance: 3.39 });
+        }
         return { arrived: true };
       case 'get_entities':
-        if (selectedSlot === food.slot) {
-          foodChecks++;
+        if (selectedSlot === food.slot && here[0] === rim[0] && ++foodChecks >= 2) {
           Object.assign(dog, { pos: [-481.5, 71, 352.5], distance: 1 });
         }
         return { entities: [{ ...dog }] };
@@ -519,7 +521,7 @@ test('QO06E8: call Mushroom back if he leaves camp during the approach for Stay'
       case 'select_slot': selectedSlot = args.slot; return hand();
       case 'look': return {};
       case 'interact_entity':
-        assert.ok(foodChecks >= 3);
+        assert.ok(foodChecks >= 4);
         assert.equal(selectedSlot, 0);
         assert.equal(args.entityId, dog.id);
         dog.sitting = true;

@@ -857,9 +857,11 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
         && fromCompanion(tile) < fromCompanion(here) && !path.some(step => sameTile(step, tile))
         && survey.nextSteps(tile).some(back => sameTile(back, here)))
         .sort((a, b) => fromCompanion(a) - fromCompanion(b))[0];
+      if (!nearer) return false;
+      // 8sM8Iq: lead with food on the approach. Mushroom can follow a scent off the rim in a single step.
+      await showCompanionRecallFood(action);
       const owner = await action('observe');
-      if (!nearer || !safeInteractionFooting(owner, { singleStep: true }) || owner.onFire
-          || !await walkFlat(action, nearer)) return false;
+      if (!safeInteractionFooting(owner, { singleStep: true }) || owner.onFire || !await walkFlat(action, nearer)) return false;
       path.push(nearer);
       companion = await findDog();
       if (!readyToStay(companion)) return false;
