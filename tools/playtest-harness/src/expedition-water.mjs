@@ -215,7 +215,8 @@ async function voyage(action, start, route, material, companion, observe, report
       await action('move', { yaw: bearing(from, route.bank), forward: true, jump: player.inWater, ticks: 6 });
     }
   }
-  for (let attempt = 0; attempt < 4; attempt++) {
+  let boat;
+  for (let attempt = 0; attempt < 4 && !boat; attempt++) {
     if (companion) {
       const dog = await findOriginalDog(action, companion);
       const owner = await action('observe');
@@ -234,14 +235,20 @@ async function voyage(action, start, route, material, companion, observe, report
     const pitch = Math.atan2(from[1] + 1.62 - aim[1], range(from, aim)) * 180 / Math.PI;
     if (!await action('look', { yaw: bearing(from, aim), pitch, fastAim: true })) return false;
     const use = await action('use_item');
-    if (use?.success) break;
-    if (!companion || use?.result !== 'Fail' || use.mainHand?.id !== material.boat) return false;
-  }
-  let boat;
-  for (let retry = 0; retry < 6 && !boat; retry++) {
-    await setTimeout(200);
-    boat = (await action('get_entities', { type: material.boat, radius: 8 }))?.entities
-      .find(entity => !prior.has(entity.uuid) && range(entity.pos, aim) < 1.5);
+    if (!use?.success && use?.result !== 'Fail') return false;
+    // o2lYQD: a predicted use can be rejected by the server. Only retry
+    // when there is no new hull and this same boat is still in hand.
+    for (let retry = 0; retry < (use.success ? 4 : 1); retry++) {
+      await setTimeout(150);
+      const vessels = await action('get_entities', { type: material.boat, radius: 8 });
+      if (!vessels?.entities) return false;
+      boat = vessels.entities.find(entity => !prior.has(entity.uuid));
+      if (boat) {
+        if (range(boat.pos, aim) > 1.5) return false;
+        break;
+      }
+    }
+    if (!boat && (!companion || (await action('get_inventory'))?.mainHand?.id !== material.boat)) return false;
   }
   if (!boat) return false;
   if (companion) {
