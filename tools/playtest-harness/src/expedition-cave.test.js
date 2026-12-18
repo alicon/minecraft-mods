@@ -486,6 +486,54 @@ test('nQu3RQ: walk to the safe rim for Stay, then retrace the same dry steps', a
   }
 });
 
+test('QO06E8: call Mushroom back if he leaves camp during the approach for Stay', async () => {
+  const { retryCompanionStay } = await import('./expedition-gear.mjs');
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const camp = [-480, 71, 352];
+  const rim = [-481, 71, 352];
+  const cells = [camp, rim].map(([x, y, z]) => ({ x, y: y - 1, z, b: 'minecraft:grass_block' }));
+  const food = { id: 'minecraft:cooked_beef', slot: 1, count: 2 };
+  const dog = { uuid: 'original', id: 187, health: 12, sleeping: false, recentlyHurt: false, sitting: false,
+    pos: [-482.96, 69.85, 353.98], distance: 3.93 };
+  let selectedSlot = 0;
+  let here = camp;
+  const walked = [];
+  let foodChecks = 0;
+  const hand = () => ({ selectedSlot, slots: [food], mainHand: selectedSlot === food.slot ? food : undefined });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+        position: { x: here[0] + 0.5, y: 71, z: 352.5 }, crosshair: { type: 'entity', id: dog.id } };
+      case 'go_to':
+        here = args.pos;
+        walked.push(here);
+        if (here[0] === rim[0]) {
+          assert.equal(selectedSlot, food.slot, '8sM8Iq: show food before the dog can run down the ledge');
+          Object.assign(dog, { pos: [-482.96, 69.1, 353.98], distance: 3.39 });
+        }
+        return { arrived: true };
+      case 'get_entities':
+        if (selectedSlot === food.slot && here[0] === rim[0] && ++foodChecks >= 2) {
+          Object.assign(dog, { pos: [-481.5, 71, 352.5], distance: 1 });
+        }
+        return { entities: [{ ...dog }] };
+      case 'get_inventory': return hand();
+      case 'select_slot': selectedSlot = args.slot; return hand();
+      case 'look': return {};
+      case 'interact_entity':
+        assert.ok(foodChecks >= 4);
+        assert.equal(selectedSlot, 0);
+        assert.equal(args.entityId, dog.id);
+        dog.sitting = true;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await retryCompanionStay(action, camp, caveSurvey(cells), dog.uuid), true);
+  assert.ok(dog.sitting);
+  assert.deepEqual(walked, [rim, camp]);
+});
+
 test('5fylEL: reopen only the temporary plug on the step after the water drains', async () => {
   const { drainSpring } = await import('./expedition-cave.mjs');
   const here = [4, -12, 19];
