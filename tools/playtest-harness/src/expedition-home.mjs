@@ -5663,8 +5663,9 @@ async function forageBesideShelter(action, craft, camp) {
   const canForage = player => safeCompanionWait(player) && player.timeOfDay < 10_500
     && nearShelter(feet(player), entrance);
   let mayPlaceWorkbench = true;
-  // Scale the trip budget with its range so the last pickup still leaves time to craft.
-  for (let step = 0; step < SHELTER_PROVISION_RADIUS / 2; step++) {
+  // jMMxCy: the search limit ends scouting, but we can still bake the last pickup.
+  const searchLimit = SHELTER_PROVISION_RADIUS / 2;
+  for (let step = 0; step <= searchLimit; step++) {
     const stock = await action('get_inventory');
     if (dogMealCount(stock) >= 2) return;
     const player = await observeAfterLanding(action);
@@ -5688,6 +5689,7 @@ async function forageBesideShelter(action, craft, camp) {
       }
       mayPlaceWorkbench = false;
     }
+    if (step === searchLimit) return;
     const found = await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
       { stayNearby: async () => canForage(await action('observe')), shelterEntrance: entrance,
         hayForFood: Boolean(camp.table || mayPlaceWorkbench && packedWorkbench) });
