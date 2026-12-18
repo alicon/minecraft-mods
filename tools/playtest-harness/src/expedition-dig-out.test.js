@@ -109,3 +109,19 @@ test('NbJZyL: the wool scout clears powder at its feet and walks onto solid snow
   assert.deepEqual(cuts, [[0, 84, 0], [1, 84, 0], [1, 85, -1]]);
   assert.deepEqual(pos, [1, 85, -1]);
 });
+
+test('EgLFrJ: after clearing the drift, cut a supported stair through dirt to open air', async () => {
+  const { powderSnowExit } = await import('./expedition-navigation.mjs');
+  const cell = (x, y, z, b) => ({ x, y, z, b: 'minecraft:' + b });
+  const bank = [cell(0, 73, 0, 'stone'), cell(0, 76, 0, 'powder_snow'), cell(5, 79, 0, 'snow')];
+  for (let x = 1; x <= 5; x++) {
+    for (let y = 74; y <= 78; y++) bank.push(cell(x, y, 0, y === 78 ? 'snow_block' : 'dirt'));
+  }
+  const plan = cells => powderSnowExit(cells, [0, 74, 0]);
+  const steps = plan(bank);
+  assert.deepEqual(steps.map(step => step.landing), [[1, 75, 0], [2, 76, 0], [3, 77, 0], [4, 78, 0], [5, 79, 0]]);
+  assert.deepEqual(steps[0].clear, [[0, 76, 0], [1, 75, 0], [1, 76, 0]]);
+  assert.deepEqual(plan([...bank, cell(2, 77, 1, 'lava')]), []);
+  assert.deepEqual(plan([...bank, cell(3, 79, 0, 'gravel')]), []);
+  assert.deepEqual(plan(bank.filter(b => b.x !== 3 || b.y !== 76)), []);
+});
