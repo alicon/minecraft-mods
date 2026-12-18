@@ -3301,6 +3301,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let otherFlock;
   let shelterSteps = 0;
   let stalls = 0;
+  let previousThreats = [];
   let walksWithoutTarget = 0;
   let recoveredFromWater = false;
   let escapedThreat;
@@ -3910,7 +3911,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         maxAnchorDistance: target ? target.distance : Math.hypot(...tile.map((value, axis) => value - climbGoal[axis])),
       });
     if (climbedToward && target) lastClimb = { round, id: target.id, y: tile[1] };
-    if (moved || climbedToward || await leaveCanopy(here)) {
+    // 5pwYD6: landing hits in melee is progress even when the scout cannot move.
+    const meleeProgress = here.threats?.some(threat => threat.distance <= 3 && threat.id != null
+      && previousThreats.some(before => before.id === threat.id && before.health > threat.health));
+    previousThreats = here.threats ?? [];
+    if (moved || climbedToward || meleeProgress || await leaveCanopy(here)) {
       stalls = 0;
     } else {
       stalls++;
