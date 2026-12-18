@@ -1077,7 +1077,7 @@ test('bOHZbS: landing at spawn preserves the start of both laps', async () => {
   assert.deepEqual(state.walks.slice(0, 17), circlePoints(home));
 });
 
-test('pwiM9x: Noelle watches the original Mushroom catch up at the end of each lap', async () => {
+test('WGZK6d, pwiM9x: watch the original Mushroom at each turn and wait together at both lap finishes', async () => {
   const { circlePoints, playLikeNoelle } = await load();
   const { action, state, helpers } = world();
   const home = [0, 64, 0];
@@ -1098,7 +1098,10 @@ test('pwiM9x: Noelle watches the original Mushroom catch up at the end of each l
   };
   assert.equal(await playLikeNoelle(play, UUID, home, 'circle-run', helpers), true);
   assert.deepEqual(state.walks.slice(0, laps.length), laps);
-  assert.deepEqual(looks.filter(steps => steps <= laps.length), [9, 9, 17, 17]);
+  assert.deepEqual(looks.filter(steps => steps <= laps.length), [
+    ...laps.slice(0, 9).map((_, turn) => turn), 9, 9,
+    ...laps.slice(9).map((_, turn) => turn + 9), 17, 17,
+  ]);
 });
 
 test('circle run records only waypoints reached on its planned laps', async () => {

@@ -183,6 +183,8 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
     return { surface, waypoint: [x, z], bank };
   }
   let escape;
+  // 45hoC7: compare every landing with one dry walk from this shore.
+  const crossings = [];
   const directedBanks = [];
   let isolatedBank;
   let upstream;
@@ -223,23 +225,8 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           }
         } else if (acceptBank) {
           if (!acceptBank(landing)) continue;
-          // utLUeg: scouting by swim should reach beyond a short dry walk from this shore.
-          // 1R6tIr: also skip longer swims when walking to the landing takes no more steps.
-          if (fromShore
-              && dryWaypoint(cells, [x, y, z], [], undefined, 'surface', undefined, undefined, undefined, {
-                searchSteps: Math.max(MAX_WALK_SEGMENT, next.length),
-                acceptEndpoint: ([ax, ay, az]) => ax === tx && ay === surface + 1 && az === tz,
-              })) continue;
-          // Wi7ss9: before leaving shore to explore, check for a walk inland. A tiny island can still rescue a swimmer.
-          if (dryWaypoint(cells, landing, [], undefined, 'surface', undefined, undefined, undefined,
-            {
-              // A9tnqS: explore banks with a walk into the open. A swimmer can still take cover.
-              avoidOverheadCover: fromShore,
-              minimumRange: fromShore ? 3 : 0,
-              acceptEndpoint: fromShore ? tile => inland(at, tile) : undefined,
-            })) {
-            return { surface, waypoint, bank: landing };
-          }
+          if (fromShore) crossings.push({ landing, waypoint, length: next.length });
+          else if (dryWaypoint(cells, landing, [], undefined, 'surface')) return { surface, waypoint, bank: landing };
         } else {
           if (dryWaypoint(cells, landing, [], undefined, 'surface')) return { surface, waypoint };
           isolatedBank ??= waypoint;
@@ -261,6 +248,24 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           escape = [tx, tz];
         }
       }
+    }
+  }
+  if (crossings.length) {
+    // utLUeg, 1R6tIr: skip a swim if the same bank is a short walk or no farther on foot.
+    const walks = new Map();
+    dryWaypoint(cells, [x, y, z], [], undefined, 'surface', undefined, undefined, undefined, {
+      searchSteps: Math.max(MAX_WALK_SEGMENT, crossings.at(-1).length),
+      acceptEndpoint: (tile, path) => {
+        walks.set(String(tile), path.length);
+        return false;
+      },
+    });
+    for (const { landing, waypoint, length } of crossings) {
+      if (walks.get(String(landing)) <= Math.max(MAX_WALK_SEGMENT, length)) continue;
+      // Wi7ss9, A9tnqS: before leaving shore, check for a walk inland into the open.
+      if (dryWaypoint(cells, landing, [], undefined, 'surface', undefined, undefined, undefined, {
+        avoidOverheadCover: true, minimumRange: 3, acceptEndpoint: tile => inland(at, tile),
+      })) return { surface, waypoint, bank: landing };
     }
   }
   if (escape) return { surface, waypoint: escape };

@@ -2441,6 +2441,17 @@ test('a trapped swimmer follows rising water out of a hollow (7avQtN)', async ()
   assert.deepEqual(plan([...hollow, cell(-241, 66, 143, 'stone')]), [-241, 143]);
 });
 
+test('45hoC7: compare a whole sandbar with one walk along the bank', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const beach = Array.from({ length: 40 }, (_, x) => [cell(x, 62, 0, 'sand'), cell(x, 62, 1, 'water')]).flat();
+  // Count reads of a buried block so this checks survey work independently of machine speed.
+  let reads = 0;
+  beach.push({ x: 0, y: 55, z: 0, get b() { reads++; return 'minecraft:stone'; } });
+  const plan = waterExitWaypoint(beach, [0, 63, 0], 69, { fromShore: true, acceptBank: () => true });
+  assert.equal(plan.waypoint, null);
+  assert.ok(reads < 8, `repeated full surveys for the same beach (${reads} reads)`);
+});
+
 test('exploration skips a swim around a walkable sandbar (1R6tIr)', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const entry = [-329, 63, 228];
@@ -24648,9 +24659,9 @@ test('hwGAzO takes a quiet nighttime opening to shelter before scouting for timb
 
 test('an empty-handed scout recovers dirt from the first shallow cut before digging a shelter', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
-  for (const scenario of ['pickup', 'lost', 'stone', 'crossfire', 'too close', 'lone']) {
-    const daylight = ['crossfire', 'too close', 'lone'].includes(scenario);
-    const success = scenario === 'pickup' || scenario === 'crossfire';
+  for (const scenario of ['pickup', 'lost', 'stone', 'crossfire', 'too close', 'lone', 'sXfclj', 'full health', 'pair']) {
+    const daylight = ['crossfire', 'too close', 'lone', 'sXfclj', 'full health', 'pair'].includes(scenario);
+    const success = ['pickup', 'crossfire', 'sXfclj'].includes(scenario);
     const terrain = new Map();
     for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) for (let y = 60; y < 64; y++) {
       terrain.set(String([x, y, z]), cell(x, y, z, y === 63 ? 'grass_block'
@@ -24661,8 +24672,9 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     if (daylight) {
       // COjzLh at line 170 was hit twice and had no building blocks.
       player.timeOfDay = player.gameTime = 700;
-      player.health = 14;
-      const ranges = scenario === 'lone' ? [8.7] : [scenario === 'too close' ? 5 : 8.7, 13.5];
+      player.health = scenario === 'full health' ? 20 : ['sXfclj', 'pair'].includes(scenario) ? 19 : 14;
+      const ranges = ['sXfclj', 'full health'].includes(scenario) ? [9.3, 12.5, 13.2]
+        : scenario === 'lone' ? [8.7] : [scenario === 'too close' ? 5 : 8.7, 13.5];
       player.threats = ranges.map((distance, id) => ({ id, type: 'minecraft:pillager', distance, lineOfSight: true }));
     }
     const stock = { slots: [] };

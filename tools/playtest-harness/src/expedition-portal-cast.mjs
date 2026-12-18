@@ -560,8 +560,20 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     await route(parking);
     const park = castingPark(site);
     const [x, y, z] = park;
-    const dog = await waitForCastingPark(action, companionUuid, park,
+    const waitForDog = () => waitForCastingPark(action, companionUuid, park,
       { canPark: pos => safeNearbyCastingPark(action, site, park, pos) });
+    let dog = await waitForDog();
+    if (!dog && sameCell(feet(await safePlayer()), parking.at(-1))) {
+      // twMIlm: following can stop one tile shy of the safe stay. Draw
+      // Mushroom forward once without relaxing his clearance or losing our route.
+      const step = at(-7, 0, 5);
+      const center = [step[0] + 0.5, step[1], step[2] + 0.5];
+      if (await safeNearbyCastingPark(action, site, park, center)) {
+        await walk(step);
+        parking.push(step);
+        dog = await waitForDog();
+      }
+    }
     if (!dog || typeof dog.sitting !== 'boolean' || dog.sleeping) {
       return null;
     }
@@ -596,7 +608,9 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     // The previous level supports the new layer. Fill the far wall before
     // the sockets and leave the front clear until their floors are in place.
     if (!resumedLayer) {
-      for (let column = -2; column <= 3; column++) {
+      // Both ends share a stance with their neighbor. Build each outer column
+      // first so the inner wall cannot hide thin snow on the far corner.
+      for (const column of [-2, -1, 0, 1, 3, 2]) {
         const stance = at(Math.max(-1, Math.min(2, column)), layer, 1);
         await walk(stance);
         for (const row of [-2, -1, 0]) await place(at(column, layer, row), stance);

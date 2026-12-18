@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
 import { ARCHER, ARCHER_WARNING_DISTANCE, breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hasHealingCover, hold, hunt, readySword,
-  overlapsFootprint, routeFeet, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
+  overlapsFootprint, routeFeet, scoutingDetour, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { createScoutingBearing, dryStepKey, dryWaypoint, gap, hasDrySupport, MAX_WALK_SEGMENT, nearestCover } from './expedition-navigation.mjs';
@@ -323,6 +323,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   const rejected = new Set();
   const trail = [exit.landing];
   const bearing = createScoutingBearing();
+  let backtrack;
   let nextMeal = 0;
   let blocked = 0;
   let regroupChecks = 0;
@@ -514,8 +515,17 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     // c7gDPx, euMmJh, RCFJ0M: move at escort pace while a mob can hit us, even from across a ledge.
     // rbgRQN: a full stride can put us within melee reach before we look again.
     const underThreat = threats.some(t => t.lineOfSight && (t.distance <= MAX_WALK_SEGMENT + 3 || rangedThreat(t)));
-    if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
-      undefined, rejected, undefined, undefined, underThreat || escortNextWalk ? ESCORT_TICKS : 90,
+    // h8ix71: when circling a lower shelf, retrace the dry slope before exploring again.
+    if (fortress || scentLead || underThreat) backtrack = undefined;
+    else if (backtrack) {
+      if (distance(here, backtrack.anchor) <= 2 || scoutingDetour(backtrack.walked)) backtrack = undefined;
+    } else {
+      const detour = scoutingDetour(visited, { minRise: 2 });
+      if (detour?.anchor) backtrack = detour;
+    }
+    backtrack?.walked.push(here);
+    if (await stepOut(action, player, backtrack?.walked ?? visited, fortress ?? (scentLead ? lastDogPosition : backtrack?.anchor),
+      backtrack ? 'uphill' : undefined, rejected, undefined, undefined, underThreat || escortNextWalk ? ESCORT_TICKS : 90,
       { avoidNearbyMobs: underThreat, explorationSector: bearing.sector || undefined })) {
       blocked = 0;
       escortNextWalk = false;

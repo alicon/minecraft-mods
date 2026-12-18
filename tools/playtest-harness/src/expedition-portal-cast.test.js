@@ -703,7 +703,8 @@ test('casting abandons the parking attempt after Mushroom stops approaching', as
   assert.equal(samples, 13);
 });
 
-test('the caster recalls a scenting dog and parks him one dry step behind the player', async () => {
+for (const short of [false, true]) {
+test(`the caster recalls a scenting dog who stops ${short ? 'one tile short' : 'at the stay'}`, async () => {
   const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
   const beef = { id: 'minecraft:cooked_beef', count: 1, slot: 6 };
   const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
@@ -729,16 +730,16 @@ test('the caster recalls a scenting dog and parks him one dry step behind the pl
         if (selectedSlot === beef.slot) recalled = true;
         return inventory();
       case 'get_entities': {
-        const pos = recalled ? parking : [-14.5, 64, 7.5];
+        const pos = recalled ? (short && player.position.z < 5 ? [-6.5, 64, 2.5] : parking) : [-14.5, 64, 7.5];
         const { x, y, z } = player.position;
         return { entities: [{ ...original, pos, distance: Math.hypot(pos[0] - x, pos[1] - y, pos[2] - z) }] };
       }
-      case 'get_blocks': return { cells: [{ x: -7, y: 63, z: 3, b: 'minecraft:stone' }] };
+      case 'get_blocks': return { cells: [3, 4, 5].map(z => ({ x: -7, y: 63, z, b: 'minecraft:stone' })) };
       case 'look': player.crosshair = { id: original.id }; return {};
       case 'interact_entity':
         assert.equal(args.entityId, original.id);
         assert.equal(inventory().mainHand, undefined);
-        assert.equal(player.position.z, 4.5);
+        assert.equal(player.position.z, short ? 5.5 : 4.5);
         original.sitting = true;
         return { success: true };
       default: assert.fail(name);
@@ -747,6 +748,7 @@ test('the caster recalls a scenting dog and parks him one dry step behind the pl
   await assert.rejects(castPortalOnDryBank(action, { origin: [0, 64, 0], front: [0, 1], path: [] },
     { companionUuid: original.uuid }), error => error === confirmedCamp);
 });
+}
 
 test('casting can park Mushroom on supported ground he actually reaches, clear of the mold', async () => {
   const { safeNearbyCastingPark, waitForCastingPark } = await import('./expedition-portal-cast.mjs');
@@ -895,4 +897,46 @@ test('OvAuyU keeps the bank when a seated paw touches only spare intake routes',
   assert.equal(site.sources.length, 28);
   assert.equal(clearCastingIntakes({ sources: sources.slice(0, 12) }, dog), null);
   assert.equal(clearCastingIntakes(site, [-152.51, 99, -259.56]), site);
+});
+
+test('the outer corner snow stays visible until cleared from the last shared stance', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const player = { position: { x: -150.5, y: 99, z: -253.5 }, health: 20,
+    onGround: true, dimension: 'minecraft:overworld', inWorld: true };
+  const stone = { id: 'minecraft:cobblestone', count: 32 };
+  const corner = [-148, 99, -250];
+  const near = [-150, 99, -251];
+  const blocks = new Map([[String(corner), 'minecraft:snow']]);
+  const done = new Error('both columns built');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [stone], mainHand: stone };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'get_blocks': {
+        const b = blocks.get(String(args.center));
+        return { cells: b ? [{ b }] : [] };
+      }
+      case 'look': {
+        const pos = blocks.has(String(near)) ? near : corner;
+        player.crosshair = { pos, block: blocks.get(String(pos)) };
+        return {};
+      }
+      case 'break_block':
+        assert.deepEqual(args.pos, corner);
+        blocks.delete(String(corner));
+        return { broken: true };
+      case 'place_block':
+        blocks.set(String(args.pos), stone.id);
+        if (blocks.size === 18 && blocks.get(String(corner)) === stone.id) throw done;
+        return { blockAtPos: stone.id };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(castPortalOnDryBank(action, { origin: [-150, 99, -253], front: [-1, 0], path: [] }),
+    error => error === done);
 });
