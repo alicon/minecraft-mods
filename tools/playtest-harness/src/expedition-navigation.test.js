@@ -16129,6 +16129,29 @@ test('MEZG73: use a safe loose meal from the wider daylight scan before wanderin
   }
 });
 
+test('EHQxSY: follow the ridge toward distant sheep before dropping into a hollow', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const footing = [cell(0, 78, 0), cell(-1, 77, 0), cell(-1, 76, -1), cell(-1, 75, -2),
+    cell(1, 79, 0), cell(1, 80, -1), ...Array.from({ length: 9 }, (_, i) => cell(1, 81, -2 - i))];
+  for (const far of [true, false]) {
+    const sheep = { id: 79, type: 'minecraft:sheep', pos: [0, 73, far ? -36 : -7], distance: far ? 37 : 10 };
+    const walk = [];
+    await forageExpeditionMeal(async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 17, timeOfDay: 1200,
+          position: { x: 0.5, y: 79, z: 0.5 }, threats: [] };
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: args.radius >= sheep.distance ? [sheep] : [] };
+        case 'get_blocks': return { cells: footing };
+        case 'go_to': walk.push(args.pos); return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    }, { maxAttempts: 1 });
+    assert.equal(walk.length, 1);
+    assert.equal(walk[0][0], far ? 1 : -1, far ? 'Cross along the ridge' : 'Follow the flock downhill');
+  }
+});
+
 test('a brief long-range sheep sighting takes priority over an empty route toward camp', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sheep = { id: 21, type: 'minecraft:sheep', distance: 55, pos: [55, 112, 0] };

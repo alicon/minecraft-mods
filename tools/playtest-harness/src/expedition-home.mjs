@@ -4965,7 +4965,12 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       return remembered;
     }
     let ground = destination ? 'surface' : player.position.y >= 96 ? 'downhill' : 'grass';
-    if (destination && Math.abs(destination[1] - player.position.y) > 2) ground = 'elevation';
+    // EHQxSY: as with wool, follow the surface until height matters on the approach.
+    if (destination) {
+      const { x, y, z } = player.position;
+      const rise = Math.abs(destination[1] - y);
+      if (rise > 2 && rise * 3 >= Math.hypot(destination[0] - x, rise, destination[2] - z)) ground = 'elevation';
+    }
     // Check the dog again before a long bank walk takes the player up several levels.
     if (await stepOut(action, player, visited, destination, ground, rejectedSteps,
       undefined, undefined, keepCompanion ? 22 : 90, { preferPasture: ground === 'grass' })) {
