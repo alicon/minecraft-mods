@@ -24648,9 +24648,9 @@ test('hwGAzO takes a quiet nighttime opening to shelter before scouting for timb
 
 test('an empty-handed scout recovers dirt from the first shallow cut before digging a shelter', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
-  for (const scenario of ['pickup', 'lost', 'stone', 'crossfire', 'too close', 'lone']) {
-    const daylight = ['crossfire', 'too close', 'lone'].includes(scenario);
-    const success = scenario === 'pickup' || scenario === 'crossfire';
+  for (const scenario of ['pickup', 'lost', 'stone', 'crossfire', 'too close', 'lone', 'sXfclj', 'full health', 'pair']) {
+    const daylight = ['crossfire', 'too close', 'lone', 'sXfclj', 'full health', 'pair'].includes(scenario);
+    const success = ['pickup', 'crossfire', 'sXfclj'].includes(scenario);
     const terrain = new Map();
     for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) for (let y = 60; y < 64; y++) {
       terrain.set(String([x, y, z]), cell(x, y, z, y === 63 ? 'grass_block'
@@ -24661,8 +24661,9 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     if (daylight) {
       // COjzLh at line 170 was hit twice and had no building blocks.
       player.timeOfDay = player.gameTime = 700;
-      player.health = 14;
-      const ranges = scenario === 'lone' ? [8.7] : [scenario === 'too close' ? 5 : 8.7, 13.5];
+      player.health = scenario === 'full health' ? 20 : ['sXfclj', 'pair'].includes(scenario) ? 19 : 14;
+      const ranges = ['sXfclj', 'full health'].includes(scenario) ? [9.3, 12.5, 13.2]
+        : scenario === 'lone' ? [8.7] : [scenario === 'too close' ? 5 : 8.7, 13.5];
       player.threats = ranges.map((distance, id) => ({ id, type: 'minecraft:pillager', distance, lineOfSight: true }));
     }
     const stock = { slots: [] };
