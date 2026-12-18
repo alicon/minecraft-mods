@@ -1533,3 +1533,36 @@ test('tOYABM: stop walking back to the old coordinates once Mushroom catches up'
   await assert.rejects(scoutNetherFortress(action, original, { landing: [6, 41, -27] }), e => e === resumed);
   assert.deepEqual(walks, [18]);
 });
+
+test('h8ix71: leave a repeated low shelf by the dry slope and keep climbing', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const moves = [];
+  const done = new Error('climbing out');
+  const height = x => 32 + Math.max(0, Math.ceil((65 - x) / 3));
+  const shelf = Array.from({ length: 16 }, (_, i) => ({
+    x: 50 + i, y: height(50 + i) - 1, z: 0, b: 'minecraft:soul_soil',
+  }));
+  for (const x of [64, 59]) {
+    for (let z = 1; z <= 8; z++) shelf.push({ x, y: height(x) - 1, z, b: 'minecraft:soul_soil' });
+  }
+  shelf.push({ x: 66, y: 31, z: 0, b: 'minecraft:lava' });
+  const walk = [53, 65, 64, 65, 64, 65, 64, 65, 64, 59];
+  const action = async (name, args) => {
+    const x = walk[moves.length];
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      position: { x: x + 0.5, y: height(x), z: 0.5 }, gameTime: 500 + moves.length * 90 };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:fireball' ? [] :
+      [{ uuid: original, health: 12, distance: 1, pos: [x + 0.5, height(x), 1.5] }] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells: shelf };
+    if (name === 'go_to') {
+      moves.push(args.pos);
+      if (moves.length === walk.length) throw done;
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(scoutNetherFortress(action, original, { landing: [53, height(53), 0] }), e => e === done);
+  assert.ok(moves.at(-2)[0] < 64 && moves.at(-1)[0] < 59, JSON.stringify(moves));
+});
