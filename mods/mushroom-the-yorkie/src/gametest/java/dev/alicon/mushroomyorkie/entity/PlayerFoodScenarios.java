@@ -17,34 +17,6 @@ final class PlayerFoodScenarios {
 	private PlayerFoodScenarios() {
 	}
 
-	static void regroupsAfterHealingMeal(GameTestHelper helper) {
-		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
-		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 2, 1, 2);
-		dog.setNoAi(true);
-		dog.claimFor(owner);
-		var goal = dog.structureScentGoal;
-		var trail = new StructureScent(StructureScentTarget.TRAIL_RUINS, dog.blockPosition().east(100));
-		owner.setPos(dog.position().add(1, 0, 0));
-		dog.setHealth(7);
-		owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COOKED_MUTTON));
-		owner.interactOn(dog, InteractionHand.MAIN_HAND);
-		helper.assertTrue(dog.getHealth() == 10 && owner.getMainHandItem().isEmpty(), "Expected the meal to heal Mushroom");
-		// The player heads back to camp before Mushroom can catch up.
-		owner.setPos(dog.position().add(4, 0, 0));
-		goal.trackForTest(trail);
-		helper.assertTrue(!goal.canUse(), "Mushroom ran off after a scent as soon as he was fed");
-		owner.setPos(dog.position().add(1, 0, 0));
-		goal.trackForTest(trail);
-		helper.assertTrue(!goal.canUse(), "Mushroom left as soon as he reached his owner");
-		helper.startSequence().thenExecuteAfter(20, () -> {
-			goal.trackForTest(trail);
-			helper.assertTrue(goal.canUse(), "Mushroom lost the ability to follow scents after regrouping");
-			dog.discard();
-			helper.getLevel().getServer().getPlayerList().remove(owner);
-			helper.succeed();
-		});
-	}
-
 	static void feed(GameTestHelper helper, boolean leashed) {
 		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
 		var guest = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);

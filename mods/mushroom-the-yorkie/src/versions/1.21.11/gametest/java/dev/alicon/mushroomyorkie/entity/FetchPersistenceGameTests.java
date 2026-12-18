@@ -470,6 +470,11 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:arena_32", maxTicks = 200)
+	public void scentYieldsWhenOwnerTurnsBack(GameTestHelper helper) {
+		StructureScentDigCueScenarios.rejoinsOwnerWhoTurnsBack(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:arena_32", maxTicks = 200)
 	public void scentYieldsToFollowWhenOwnerIsFar(GameTestHelper helper) {
 		StructureScentDigCueScenarios.rejoinsStationaryOwnerAfterLosingScentLead(helper);
 	}
