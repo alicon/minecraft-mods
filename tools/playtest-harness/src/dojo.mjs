@@ -197,6 +197,10 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     if (lag) await lag.before(name);
     const result = await smoothAction(name, args);
     if (name === 'observe') idle.see(result);
+    if (['first-night', 'one-block', 'raid-defense', 'clutch'].includes(drill)
+        && ['break_block','place_block','go_to','craft','attack_entity'].includes(name)) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation: result }));
+    }
     return result;
   };
   const recording = watch ? recordTry(report, attempt) : null;
@@ -205,7 +209,8 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     outcome = await runDrill(watched, arena, params, { say, voicePlan: line => queueVoice('food', line),
       readState: async () => JSON.parse(await readFile(join(report, `dojo-${arenaType}-${attempt}.json`), 'utf8')),
     });
-    const penalty = ['survive', 'pet-terrain', 'eat', 'shield'].includes(drill) ? 0 : idle.penalty();
+    const penalty = ['survive', 'pet-terrain', 'eat', 'shield', 'one-block', 'clutch', 'first-night',
+      'raid-defense'].includes(drill) ? 0 : idle.penalty();
     outcome = { ...outcome, rawScore: outcome.score, idleSeconds: Math.round(idle.idleSeconds * 10) / 10,
       longestStillSeconds: Math.round(idle.longestStillSeconds * 10) / 10, idlePenalty: Math.round(penalty * 10) / 10,
       score: Math.max(0, Math.round((outcome.score - penalty) * 10) / 10) };

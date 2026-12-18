@@ -375,15 +375,20 @@ async function act(action, arena, state, player, params, memory) {
         const pos = arena.work[memory.index];
         const cut = await action('break_block', {pos, maxTicks:90});
         if (cut?.broken) {
-          if (!memory.index) await move(action, pos, 20, 0.4);
+          if (memory.index === 1) await move(action, arena.work[0], 20, 0.4);
           memory.index++;
         }
         return;
       }
       if (!memory.planks) {
-        const result = await craft(action, 'oak_planks', 16);
-        await closeMenu(action);
-        memory.planks = result?.crafted >= 12;
+        const stock = await action('get_inventory');
+        const planks = stock.slots.filter(slot => slot.id === 'minecraft:oak_planks')
+          .reduce((total, slot) => total + slot.count, 0);
+        if (planks >= 12) memory.planks = true;
+        else {
+          await craft(action, 'oak_planks', 4);
+          await closeMenu(action);
+        }
         return;
       }
       return shelter(action, arena, memory);
@@ -419,7 +424,7 @@ export async function lessonTry(action, arena, params, { readState, say }) {
       }
       if (state.dead || state.completed) break;
       if (player?.dead) {
-        state = await readState();
+        state = { ...await readState(), dead: true, completed: false, health: 0 };
         break;
       }
       if (!player?.position) throw new Error('The lesson lost the live player pose');

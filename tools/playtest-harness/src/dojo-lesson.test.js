@@ -76,3 +76,12 @@ test('raid defense requires defeating the wave, with points for living villagers
     assert.equal(result.score, score);
   }
 });
+
+test('cjQwY4 never scores a stale one-heart sample after observed death', async () => {
+  const { lessonTry } = await import('./dojo-lesson.mjs');
+  const result = await lessonTry(async name => name === 'observe' ? {dead:true} : {},
+    {drill:'first-night', max_ticks:1350}, {}, {say:async()=>{},
+      readState:async()=>({health:1,dead:false,ticks:830,required:1,progress:0})});
+  assert.equal(result.dead,true);
+  assert.equal(result.health,0);
+});
