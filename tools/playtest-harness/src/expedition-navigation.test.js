@@ -27363,3 +27363,51 @@ test('iB3Rv7: clear overhead stone before the next step even on a sand route', a
     [-923, 64, 825], [-922, 63, 825], [-922, 64, 825], [-922, 65, 825],
   ]);
 });
+
+test('sCVsZA seals the cut stair and roof before waiting for the pillagers to leave', async () => {
+  const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
+  const floor = [-23, 90, 18], cap = [-23, 92, 18], first = [-23, 91, 17], last = [-23, 92, 16];
+  const plan = { floor, cap, exit: [{ landing: first, clear: [first] }, { landing: last, clear: [last] }] };
+  const solid = new Set([cap, first, last].map(String));
+  const placed = [];
+  let at = floor, aim, invaded = false, retreated = false, cleared = false;
+  const dirt = { id: 'minecraft:dirt', count: 26, slot: 0 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
+      case 'get_inventory': return { slots: [dirt], mainHand: dirt, selectedSlot: 0 };
+      case 'select_slot': return { mainHand: dirt };
+      case 'get_entities': return { entities: [] };
+      case 'look': aim = args.at; return {};
+      case 'get_blocks': return { cells: solid.has(String(args.center)) ? [cell(...args.center, 'dirt')] : [] };
+      case 'observe': return { inWorld: true, health: 13.8, onGround: true, timeOfDay: 2300, gameTime: 2300,
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+        threats: invaded && !cleared ? [{ type: 'minecraft:pillager', distance: 4.8, lineOfSight: !retreated }] : [],
+        crosshair: solid.has(String(aim)) ? { type: 'block', pos: aim, block: dirt.id } : { type: 'miss' } };
+      case 'break_block':
+        if (!cleared && String(args.pos) === String(last)) {
+          invaded = true;
+          return { broken: false, reason: 'interrupted: defending against minecraft:pillager' };
+        }
+        return { broken: solid.delete(String(args.pos)) };
+      case 'go_to':
+        at = args.pos;
+        if (at === floor) retreated = true;
+        return { arrived: true };
+      case 'place_block':
+        assert.deepEqual(at, floor);
+        placed.push(args.pos);
+        solid.add(String(args.pos));
+        return { blockAtPos: dirt.id };
+      default: assert.fail(name);
+    }
+  };
+  const wait = async ms => {
+    if (!retreated || ms !== 2500) return;
+    assert.deepEqual(placed, [first, cap]);
+    cleared = true;
+  };
+  assert.ok(await leaveEmergencyDugout(action, plan, { wait }));
+  assert.ok(cleared);
+  assert.deepEqual(at, last);
+});
