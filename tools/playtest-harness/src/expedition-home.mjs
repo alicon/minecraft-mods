@@ -2361,7 +2361,7 @@ export async function descendStarterTrunk(action, player, matches, visited, reje
   const here = [x, y, z].map(Math.floor);
   const logs = matches.flatMap(match => match.positions);
   const timber = new Set(logs.map(String));
-  const tops = logs.filter(([a, h, b]) => h < here[1] && h >= here[1] - 2
+  const tops = logs.filter(([a, h, b]) => h <= here[1] && h >= here[1] - 2
     && !timber.has(String([a, h + 1, b])) && timber.has(String([a, h - 1, b]))
     && Math.abs(a - here[0]) <= 6 && Math.abs(b - here[2]) <= 6);
   if (!tops.length) return false;
@@ -2372,8 +2372,8 @@ export async function descendStarterTrunk(action, player, matches, visited, reje
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const crown = (a, b) => volume.cells.some(c => c.x === a && c.y === here[1] - 1 && c.z === b && canopyBlock(c.b));
   if (!crown(here[0], here[2])) return false;
-  // Rx0kdU: step onto the trunk, including a stump one block down, before cutting its support.
-  const targets = tops.map(([a, h, b]) => [a, crown(a, b) ? here[1] : h + 1, b]);
+  // Rx0kdU, uN8gT9: step onto the trunk within one step up or down before cutting its support.
+  const targets = tops.map(([a, h, b]) => [a, h < here[1] && crown(a, b) ? here[1] : h + 1, b]);
   const options = { volume, exactTargets: targets, avoidNearbyMobs: true, checkBranches: true };
   if (safeCompanionWait(player) && !dryWaypoint(volume.cells, here, visited, targets[0], undefined, rejected,
     undefined, targets, { survey: volume, checkBranches: true })) {

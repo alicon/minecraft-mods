@@ -3507,7 +3507,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       watchingArchers = Boolean(archers?.length);
       if (watchingArchers) lastRetreat = [...(lastRetreat ?? []), ...archers];
     }
-    if (!ascent && !lastRetreat && !trunk?.logs.some(([, h]) => h >= Math.floor(y))
+    if (!ascent && !lastRetreat && !trunk?.logs.some(([, h]) => h > Math.floor(y))
         && await descendStarterTrunk(action, positionAtStart, trees, visited, rejected)) {
       positionAtStart = await action('observe');
       continue;
