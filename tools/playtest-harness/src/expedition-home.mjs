@@ -403,11 +403,15 @@ export function withRecentRangedFire(player, previous) {
 }
 
 export function canPauseForHealingMeal(player) {
+  return hasHealingCover(player) && player.lastRangedFire === undefined;
+}
+
+export function hasHealingCover(player) {
   // Qnvjhi and Ird359: finish the extended retreat before stopping to eat.
   return player?.inWorld && !player.dead && !player.screen
     // DS6o5F: take the safe chance to regenerate before getting hurt again.
     && player.health < (player.maxHealth ?? 20) && player.food < 18 && player.onGround && !player.inWater
-    && !exposedToRangedFire(player) && player.lastRangedFire === undefined
+    && !exposedToRangedFire(player)
     && !player.threats?.some(threat => threat.distance <= 6
       // XydjfY: a charging mob can cross the open gap during one meal.
       || (threat.distance <= 12 && threat.lineOfSight !== false && HOSTILE_MOUNT.test(threat.type))

@@ -769,6 +769,34 @@ test('Hqz7OZ: finish the fight before stopping to eat in sight of two archers', 
   }
 });
 
+test('YGukOG: stay in cover until it is safe to eat after an archer loses sight', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const { withRecentRangedFire } = await import('./expedition-home.mjs');
+  const archer = { id: 185, distance: 8.2, type: 'minecraft:skeleton' };
+  const slots = ['iron_sword', 'cooked_beef'].map((item, slot) => ({ id: 'minecraft:' + item, slot, count: 1 }));
+  const eating = new Error('took out the meal');
+  let previous = { gameTime: 704, threats: [{ ...archer, lineOfSight: true }] };
+  const action = async (name, args) => {
+    if (name === 'scan_blocks' && previous.gameTime === 704) return { matches: [] };
+    if (name === 'observe') {
+      previous = withRecentRangedFire({ inWorld: true, onGround: true, position: { x: 12.4, y: 47, z: -0.4 },
+        health: 11.3, food: 17, gameTime: previous.gameTime === 704 ? 739 : 742,
+        threats: [{ ...archer, lineOfSight: false }] }, previous);
+      return previous;
+    }
+    if (name === 'get_entities') return { entities: [{ uuid: original, health: 9.9, distance: 2, pos: [12, 47, -2] }] };
+    if (name === 'get_inventory') return { slots, selectedSlot: 0 };
+    if (name === 'look') return {};
+    if (name === 'select_slot') {
+      assert.equal(previous.gameTime, 742);
+      assert.equal(args.slot, 1);
+      throw eating;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === eating);
+});
+
 test('4yHA6o and cKWacY: the scout blocks the next archer before drawing and rechecks its range', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const slots = ['iron_sword', 'bow', 'arrow', 'shield']
