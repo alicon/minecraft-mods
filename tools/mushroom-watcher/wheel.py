@@ -345,6 +345,12 @@ def crossed_columns(x, z, dx, dz):
     yield math.floor(x + dx), math.floor(z + dz)
 
 
+def swept_columns(here, dx, dz):
+    # The player is 0.6 blocks wide, even during a short nudge.
+    return {column for ox in (-0.3, 0.3) for oz in (-0.3, 0.3)
+            for column in crossed_columns(here[0] + ox, here[2] + oz, dx, dz)}
+
+
 def drop_refusal(args, here, yaw, cells):
     """Look before you step: refuse a nudge toward lava or off a ledge of three blocks or more (4K2rAw)."""
     if not isinstance(args, dict):
@@ -366,6 +372,9 @@ def drop_refusal(args, here, yaw, cells):
     blocks = {(c.get('x'), c.get('y'), c.get('z')): str(c.get('b', '')) for c in cells if isinstance(c, dict)}
     feet = math.floor(here[1] + 0.01)
     current = math.floor(here[0]), math.floor(here[2])
+    entering = swept_columns(here, 2 * dx, 2 * dz) - swept_columns(here, 0, 0)
+    if any('lava' in blocks.get((x, y, z), '') for x, z in entering for y in (feet, feet - 1)):
+        return 'Refused: the edge of that step clips lava. Step another way, or hand_back.'
     for x, z in crossed_columns(here[0], here[2], 2 * dx, 2 * dz):
         if (x, z) == current:
             continue
@@ -393,6 +402,7 @@ def walk_destination_refusal(bridge, args):
     target = [math.floor(v) for v in pos]
     center = [(a + b) // 2 for a, b in zip(start, target)]
     size = [2 * math.ceil(abs(a - b) / 2) + 3 for a, b in zip(start, target)]
+    size[1] += 2  # Include an exposed pool one step below the bank.
     reply = bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
         'center': center, 'size': size, 'format': 'json',
     }})
@@ -400,12 +410,13 @@ def walk_destination_refusal(bridge, args):
     if not isinstance(volume.get('cells'), list) or (volume.get('stats') or {}).get('unloadedChunks'):
         return 'Refused: the crossing is unverified. Choose closer ground or hand_back.'
     dx, dz = target[0] + 0.5 - here[0], target[2] + 0.5 - here[2]
-    # Follow the four corners of the player's footprint along the straight walk.
-    path = {column for ox in (-0.3, 0.3) for oz in (-0.3, 0.3)
-            for column in crossed_columns(here[0] + ox, here[2] + oz, dx, dz)}
+    path = swept_columns(here, dx, dz)
     low, high = sorted((start[1], target[1]))
-    if any(c.get('b') == 'minecraft:lava' and low - 1 <= c['y'] <= high + 1
-           and (c['x'], c['z']) in path for c in volume['cells']):
+    floor = {(c['x'], c['z']): c['b'] for c in volume['cells'] if c['y'] == low - 1}
+    if any(c.get('b') == 'minecraft:lava' and (c['x'], c['z']) in path
+           and (low - 1 <= c['y'] <= high + 1
+                or (c['y'] == low - 2 and floor.get((c['x'], c['z']), 'minecraft:air').endswith('air')))
+           for c in volume['cells']):
         return 'Refused: the walk crosses lava. Choose a dry step around it or hand_back.'
     return None
 
@@ -828,7 +839,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                         if here:
                             spot = [math.floor(here[0]), math.floor(here[1]) - 3, math.floor(here[2])]
                             area = (bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
-                                'center': spot, 'size': [5, 7, 5], 'format': 'json'}}) or {}).get('structuredContent') or {}
+                                'center': spot, 'size': [7, 7, 7], 'format': 'json'}}) or {}).get('structuredContent') or {}
                             cells = area.get('cells')
                         yaw = seen.get('yaw') if isinstance(seen, dict) else None
                         refusal = drop_refusal(args, here, yaw, cells)
