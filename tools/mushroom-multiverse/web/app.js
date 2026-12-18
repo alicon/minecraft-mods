@@ -1028,10 +1028,13 @@ function trialFilm(record, key) {
     slider.value=index;
     const name=film.frames[index];
     still.src="./api/qa/trial-frame?"+new URLSearchParams({key,frame:name});
-    const seconds=film.elapsed?.[index];
+    const cause=film.cause?.first_frame===name ? film.cause : null;
+    const seconds=film.elapsed?.[index] ?? (cause && Number.isFinite(cause.seconds_from_first_frame)
+      ? Math.round(cause.seconds_from_first_frame) : null);
     const time=Number.isFinite(seconds) ? " · ~"+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0") : "";
     position.textContent="Frame "+(index+1)+" of "+film.frames.length+time;
-    note.textContent=film.notes[name] ? "Reviewer suggestion · "+film.notes[name] : "";
+    note.textContent=(cause ? "Reviewer finding · "+cause.tag+" · "+cause.cause+"  " : "")
+      +(film.notes[name] ? "Reviewer suggestion · "+film.notes[name] : "");
     note.hidden=!film.notes[name];
     rating.replaceChildren();
     if (film.notes[name] && record.can_manage && !record.read_only) {
@@ -1055,7 +1058,7 @@ function trialFilm(record, key) {
   slider.oninput=()=>{stop();show(slider.valueAsNumber);};
   dialog.addEventListener("close",stop,{once:true});
   const jumps=Object.keys(film.notes).map(name=>film.frames.indexOf(name)).filter(i=>i>=0)
-    .map(i=>button("Note at frame "+(i+1),()=>{stop();show(i);},"secondary"));
+    .map(i=>button((film.frames[i]===film.cause?.first_frame ? "Finding at frame " : "Note at frame ")+(i+1),()=>{stop();show(i);},"secondary"));
   show(0);
   return el("section",{class:"trial-film"},el("h3",{},"Trial replay"),still,
     el("div",{class:"actions"},play,slider,position),el("div",{class:"actions"},jumps),note,rating);
