@@ -110,6 +110,10 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
         if tune_pairs and member:
             segments[name]['environment']['MUSHROOM_DOJO_CHAIN'] = member
         env = segments[name]['environment']
+        if axis := profile.get('practice_stress'):
+            if priority or tune_pairs or profile.get('champion') or profile.get('variety'):
+                raise ValueError('Stress draws require isolated fixed practice')
+            env['MUSHROOM_DOJO_PRACTICE_STRESS'] = axis
         if profile.get('champion'):
             env.update(MUSHROOM_DOJO_MODE='confirm', MUSHROOM_DOJO_CHAMPION=json.dumps(profile['champion']),
                        MUSHROOM_DOJO_STATE_IN_REPORT='1')

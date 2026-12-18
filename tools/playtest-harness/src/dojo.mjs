@@ -22,7 +22,7 @@ import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
 import { PARKOUR_SPACE, parkourTry } from './dojo-parkour.mjs';
 import { LESSON_SPACE, PRODUCTION_LESSON, lessonTry } from './dojo-lesson.mjs';
-import { dojoIdentity } from './dojo-identity.mjs';
+import { dojoIdentity, inputDelays } from './dojo-identity.mjs';
 import { captionFor } from './expedition-narration.mjs';
 
 const curriculum = JSON.parse(await readFile(new URL('./dojo-curriculum.json', import.meta.url)));
@@ -62,6 +62,8 @@ assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill curren
 const label = process.env.MUSHROOM_DOJO_LABEL ?? (mode === 'anneal' ? 'anneal' : productionControl ? 'production' : 'practice');
 const fixedOverrides = mode === 'fixed' ? JSON.parse(process.env.MUSHROOM_DOJO_PARAMS || '{}') : {};
 const committedProfile = mode === 'fixed' && !Object.keys(fixedOverrides).length;
+const stress = committedProfile && !tunePairs && process.env.MUSHROOM_EXPEDITION_PRIVATE_RUN !== '1'
+  ? process.env.MUSHROOM_DOJO_PRACTICE_STRESS : null;
 const statePath = process.env.MUSHROOM_DOJO_STATE
   ?? (tunePairs || process.env.MUSHROOM_DOJO_STATE_IN_REPORT === '1' ? join(report, 'dojo-tuning.json') : undefined);
 assert.ok(mode === 'fixed' || (statePath && isAbsolute(statePath)), 'Set MUSHROOM_DOJO_STATE to an absolute path');
@@ -190,7 +192,9 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
   let outcome;
   // #320: standing around costs points, the same for every arm, so the search learns to keep busy.
   const idle = createIdleMeter({ exempt: sleepingExempt });
+  const lag = stress ? inputDelays(stress, arenaSeed + key, sleep) : null;
   const watched = async (name, args) => {
+    if (lag) await lag.before(name);
     const result = await smoothAction(name, args);
     if (name === 'observe') idle.see(result);
     return result;
@@ -223,6 +227,7 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
     origin: 'assisted', session_seed: arenaSeed,
     dogVariant: Boolean(arena.dog_variant),
     committed_profile: committedProfile,
+    ...(lag ? { stress: lag.receipt() } : {}),
     ...((committedProfile || arm === 'production') && productionControl
       ? { production_control: productionControl } : {}),
     ...(strategyAxis ? { approach: { axis: strategyAxis, value: params[strategyAxis] } } : {}),
