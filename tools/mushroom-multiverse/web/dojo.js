@@ -37,13 +37,17 @@ export function createDojo({ el, api }) {
   const liveGrid = el("div", { class: "dojo-grid dojo-live-grid" });
   const reelGrid = el("div", { class: "dojo-grid dojo-reel" });
   const thermostatLine = el("p", { class: "muted" });
+  const incidents = el("details", { class: "dojo-curriculum" });
+  const counts = el("div", {});
+  incidents.append(el("summary", {}, "Verified trial tags by drill · last 7 days"), counts);
+  incidents.hidden = true;
   const belts = el("details", { class: "dojo-curriculum" });
   const chart = el("div", {});
   belts.append(el("summary", {}, "Curriculum belts by skill"), chart);
   const element = el("section", { class: "dojo" },
     el("div", { class: "heading-row" }, el("h2", {}, "Skill dojo"),
       el("span", { class: "muted" }, "Short drills, annealed: hot chains try bold strategies, cold chains polish winners.")),
-    thermostatLine, liveGrid, reelGrid, belts, grid, status);
+    thermostatLine, liveGrid, reelGrid, incidents, belts, grid, status);
   let closed = false;
   let timer;
   let liveRequest;
@@ -252,8 +256,11 @@ export function createDojo({ el, api }) {
     }
     try {
       const key = location.hash.startsWith("#dojo-") ? location.hash.slice(1) : "";
-      const { drills, curriculum, thermostat, highlights } =
+      const { drills, curriculum, thermostat, highlights, verified_tags = [] } =
         await api(key ? `qa/dojo?highlight=${encodeURIComponent(key)}` : "qa/dojo");
+      counts.replaceChildren(...verified_tags.map(({ drill, tag, count }) =>
+        el("p", {}, [DRILL_NAMES[drill] ?? drill, tag, String(count)].join(" · "))));
+      incidents.hidden = !verified_tags.length;
       renderCurriculum(curriculum ?? []);
       thermostatLine.textContent = thermostat?.temperature == null ? ""
         : `System thermostat T=${thermostat.temperature.toFixed(2)}`

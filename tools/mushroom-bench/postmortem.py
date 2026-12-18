@@ -43,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 9
+VERSION = 10
 
 
 def instant(value):
@@ -459,6 +459,75 @@ def box_pacing(rows):
     return found
 
 
+LAVA_DEATH = re.compile(r'^\[(\d\d:\d\d:\d\d)\] \[Server thread/INFO\] (?:\(Minecraft\) )?Player\d+ tried to swim in lava(?: to escape .+)?$')
+LIGHT_ITEM = re.compile(r'(?:torch|lantern|glowstone|shroomlight|froglight|campfire|jack_o_lantern|light_block)$')
+
+
+def legacy_darkness(directory, rows):
+    """Before passage telemetry, pair timestamped gameplay frames with contemporaneous stock."""
+    from contact_sheet import read_png
+    import struct
+    import zlib
+
+    folder = directory / 'progress-screenshots'
+    if folder.is_symlink():
+        return
+    frames = sorted(folder.glob('90-timeline-gameplay-*.png'))
+    inventories = [r for r in rows if r['action'] == 'get_inventory' and r.get('ok', True)]
+    for frame in frames[:3]:
+        match = re.fullmatch(r'90-timeline-gameplay-(\d{10})\.png', frame.name)
+        if not match or frame.is_symlink():
+            continue
+        second = int(match[1])
+        stock = next((r for r in reversed(inventories) if r['t'] <= second), None)
+        if not stock or second - stock['t'] > 10:
+            continue
+        slots = observation_of(stock).get('slots')
+        if not isinstance(slots, list) or not slots or any(
+                not isinstance(item, dict) or not isinstance(item.get('id'), str) or LIGHT_ITEM.search(item['id'])
+                for item in slots):
+            continue
+        try:
+            width, height, pixels = read_png(frame)
+        except (OSError, ValueError, struct.error, zlib.error, IndexError):
+            continue
+        # Exclude the plan, hotbar and edges. This measures the rendered scene,
+        # never a native sky/block light value or the cause of the death.
+        samples = [(54 * line[x] + 183 * line[x + 1] + 19 * line[x + 2]) // 256
+                   for line in pixels[height // 3:height * 3 // 4:8]
+                   for x in range(width // 4 * 3, width * 3 // 4 * 3, 24)]
+        if samples and sum(value < 24 for value in samples) >= .9 * len(samples):
+            return {'frame': frame.name, 'inventory_at': stock['at'], 'light_items': 0,
+                    'rendered_luma_mean': round(sum(samples) / len(samples), 1)}
+
+
+def verified_tags(directory, rows):
+    tags = {}
+    log = directory / 'game.log'
+    if log.is_file() and not log.is_symlink():
+        try:
+            with log.open(errors='replace') as lines:
+                for number, line in enumerate(lines, 1):
+                    if match := LAVA_DEATH.fullmatch(line.rstrip()):
+                        tags['death:lava'] = {'line': number, 'server_time': match[1]}
+                        break
+        except OSError:
+            pass
+    sampled = False
+    for row in rows:
+        if row['action'] != 'passage_light':
+            continue
+        sampled = True
+        if (type(row.get('light_items')) is int and row['light_items'] == 0 and
+                all(type(row.get(key)) is int and 0 <= row[key] <= 7 for key in ('block_light', 'sky_light'))):
+            tags['dark-no-light'] = {k: row[k] for k in ('at', 'block_light', 'sky_light', 'light_items')}
+            break
+    if not sampled and 'death:lava' in tags:
+        if evidence := legacy_darkness(directory, rows):
+            tags['dark-no-light'] = evidence
+    return tags
+
+
 def review(path):
     path = Path(path)
     actions = path / 'actions.jsonl' if path.is_dir() else path
@@ -478,6 +547,7 @@ def review(path):
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,
             'dumb_seconds': round(sum(f['seconds'] for f in merge_spans(hits)), 1),
+            'verified_tags': verified_tags(actions.parent, rows),
             **movement,
             'findings': dedupe(hits)}
 

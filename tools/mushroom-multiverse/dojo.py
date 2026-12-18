@@ -96,6 +96,23 @@ def fleet_portfolios(folder):
     return portfolios
 
 
+def verified_trial_tags(qa_home):
+    """Count public trial evidence once per drill and report over the past week."""
+    database = (Path(qa_home) / 'knowledge/knowledge.sqlite3').resolve()
+    if not database.is_file():
+        return []
+    try:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.25)) as db:
+            return [{'drill': drill, 'tag': tag, 'count': count}
+                    for drill, tag, count in db.execute("""
+                        SELECT segment, tag, COUNT(*) FROM run_postmortem JOIN verified_trial_tag USING(report)
+                        WHERE finished_at >= date('now', '-7 days')
+                          AND julianday(finished_at) >= julianday('now', '-7 days')
+                        GROUP BY segment, tag ORDER BY segment, tag""")]
+    except sqlite3.Error:  # Older QA installations may not have collected any tags yet.
+        return []
+
+
 def system_thermostat(qa_home):
     database = (Path(qa_home) / 'knowledge/knowledge.sqlite3').resolve()
     if not database.is_file():
@@ -189,6 +206,7 @@ def summary(qa_home, live=(), highlight_key=None):
         if not any((row['drill'], row['day'], row['kind']) == (picked['drill'], picked['day'], picked['kind'])
                    for row in result['highlights']):
             result['highlights'].insert(0, picked)
+    result['verified_tags'] = verified_trial_tags(qa_home)
     thermostat = system_thermostat(qa_home)
     if thermostat:
         result['thermostat'] = thermostat

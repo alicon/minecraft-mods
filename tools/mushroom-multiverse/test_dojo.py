@@ -9,6 +9,22 @@ from dojo_highlights import import_native_clips
 
 
 class DojoSummaryTest(unittest.TestCase):
+    def test_recent_verified_tags_are_grouped_by_drill(self):
+        with tempfile.TemporaryDirectory() as home:
+            database = Path(home) / 'knowledge/knowledge.sqlite3'
+            database.parent.mkdir()
+            with sqlite3.connect(database) as db:
+                db.executescript("""
+                    CREATE TABLE run_postmortem(report, segment, finished_at);
+                    CREATE TABLE verified_trial_tag(report, tag);
+                    INSERT INTO run_postmortem VALUES ('a','walk',datetime('now')),
+                        ('b','walk',datetime('now')), ('c','log',datetime('now','-8 days'));
+                    INSERT INTO verified_trial_tag VALUES ('a','death:lava'), ('b','death:lava'), ('c','death:lava');
+                """)
+            self.assertEqual(dojo.summary(home)['verified_tags'],
+                             [{'drill': 'walk', 'tag': 'death:lava', 'count': 2}])
+
+
     def test_summary_crowns_only_well_sampled_best_and_lists_recent_tries(self):
         with tempfile.TemporaryDirectory() as home:
             folder = Path(home) / 'dojo' / 'walk'
