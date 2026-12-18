@@ -246,3 +246,95 @@ test('7xP36i retries only a lost status reply and records the unanswered endpoin
     ['path-timeout', '/path_status'], ['path-timeout', '/path_status'],
   ]);
 });
+
+test('a dark ridge releases the lease for one light and companion check before resuming', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  for (const retry of [false,true]) {
+    const order = [];
+    let starts = 0;
+    const bridge = async route => {
+      order.push(route);
+      if (route === '/path_to' && ++starts === 1) return { state:'pathing', inputsHeld:true };
+      return {state:route === '/path_cancel' ? 'stopped' : 'arrived', inputsHeld:false};
+    };
+    const action = async name => name === 'observe' ? ready : {arrived:true};
+    const recover = blockedWalkRecovery(action, bridge, undefined, {
+      needsLight: () => true,
+      lightAndCheck: async () => { order.push('light-and-check'); return retry; },
+    });
+    const result = await recover(move, blocked);
+    assert.deepEqual(order, ['/path_to','/path_cancel','light-and-check',...(retry ? ['/path_to'] : [])]);
+    assert.equal(result.arrived, retry);
+  }
+});
+
+test('the assisted ridge compares routes from the original approach with a bounded lease', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const calls = [];
+  const recover = blockedWalkRecovery(async name => name === 'observe' ? ready : {arrived:true},
+    async (route,body) => { calls.push([route,body.maxTicks]); return {state:'arrived',inputsHeld:false}; },
+    undefined, { preparedRidge:true });
+  await recover({...move,maxTicks:920},{arrived:false,reason:'ridge approach'});
+  assert.deepEqual(calls,[['/path_to',920]]);
+});
+
+test('only a surveyed, supported ore seam beats a long detour', async () => {
+  const { ridgeWaypoint } = await import('./baritone-walk.mjs');
+  const start = [0,60,0], goal = [24,60,0];
+  const cells = [];
+  for (let x=4;x<20;x++) for (let z=-16;z<=16;z++) for(let y=59;y<=64;y++) {
+    cells.push({x,y,z,b:x===5 && !z && y===60 ? 'minecraft:coal_ore' : 'minecraft:stone'});
+  }
+  const choose = rows => ridgeWaypoint(start,goal,{cells:rows});
+  assert.deepEqual(choose(cells),[12,60,0]);
+  assert.equal(choose(cells.filter(c=>Math.abs(c.z)<=2)),null);
+  assert.equal(choose(cells.filter(c=>c.x!==8||c.y!==59||c.z!==0)),null);
+  assert.equal(choose([...cells,{x:9,y:61,z:1,b:'minecraft:lava'}]),null);
+  assert.equal(choose(cells.filter(c=>c.y<62)),null);
+});
+
+test('mL4ZL8: resume a prepared detour once after verified stationary regroup, never after backtracking', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  for (const backedUp of [true,false]) {
+    let leases = 0;
+    const action = async name => name === 'observe' ? ready : {arrived:true};
+    const bridge = async route => {
+      if (route === '/path_to' && ++leases === 1) return {state:'pathing',inputsHeld:true};
+      return {state:route==='/path_cancel'?'idle':'arrived',inputsHeld:false};
+    };
+    const recover = blockedWalkRecovery(action,bridge,undefined,{
+      preparedRidge:true, pause:()=>true,
+      afterPause:async()=>backedUp ? {arrived:false,reason:'interrupted: regrouped with Mushroom'} : undefined,
+      together:async()=>true,
+    });
+    const result = await recover(move,{arrived:false,reason:'ridge approach'});
+    assert.equal(leases,backedUp?1:2);
+    assert.equal(result.arrived,!backedUp);
+  }
+});
+
+test('a regroup that changes the stance gets one fresh survey and retains the original deadline', async () => {
+  const { ridgeRoute } = await import('./baritone-walk.mjs');
+  const attempts = [];
+  const interrupted = {arrived:false, reason:'interrupted: regrouped with Mushroom'};
+  const next = {...ready,position:{x:1.5,y:60,z:.5}};
+  const walk = async (stance, args) => {
+    attempts.push([stance.position.x,args.maxTicks]);
+    return interrupted;
+  };
+  assert.equal(await ridgeRoute(ready,move,walk,async()=>next,async()=>true),interrupted);
+  assert.equal(attempts.length,2);
+  assert.equal(attempts[1][0],1.5);
+  assert.ok(attempts[1][1] <= move.maxTicks);
+  attempts.length = 0;
+  await ridgeRoute(ready,move,walk,async()=>({...next,onFire:true}),async()=>true);
+  assert.equal(attempts.length,1);
+});
+
+test('after a ridge waypoint or regroup the old rock is no longer a dig target', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const recover = blockedWalkRecovery(async name => name === 'observe' ? ready : undefined,
+    async () => ({ state: 'failed', inputsHeld: false }), undefined,
+    { dig: () => assert.fail('stale obstruction from the previous stance') });
+  assert.equal(await recover(move, blocked, { x: -2, y: 60, z: 0 }), blocked);
+});

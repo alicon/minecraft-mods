@@ -34,12 +34,19 @@ if [[ -f "$d/actions.jsonl" && ! -L "$d/actions.jsonl" && -f "$bench/postmortem.
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from postmortem import read_rows, verified_tags
+import json
+from postmortem import read_rows, verified_tags, trace_card
 trial = Path(sys.argv[2])
-print(', '.join(verified_tags(trial, read_rows(trial / 'actions.jsonl'))))
+rows = read_rows(trial / 'actions.jsonl')
+tags = verified_tags(trial, rows)
+if tags:
+    print('verified ' + ', '.join(tags), end='  ')
+card = trace_card(rows)
+if card:
+    print('trace ' + json.dumps(card, separators=(',', ':')))
 TAGS
 )
-  [[ -n "$tags" ]] && stats="verified $tags  $stats"
+  [[ -n "$tags" ]] && stats="$tags  $stats"
 fi
 frames=()
 if [[ ! -L "$d/progress-screenshots" ]]; then
