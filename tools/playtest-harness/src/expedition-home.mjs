@@ -1464,6 +1464,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (guardProgress) footing.plannedRoute = route => { planned = route; };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
+    // FnuIPS: finish stepping down into a clear target directly below before backing onto the rim.
+    const below = [x, y - 1, z];
+    if (exactTargets?.some(tile => String(tile) === String(below))
+        && !rejectedSteps.has(dryStepKey(center, below)) && quarryLandingIsClear(volume.cells, below)) {
+      return settleOnDryStep(action, below, setTimeout, true, 8, surveyedFeet, { onLanding: onDryArrival });
+    }
     // PdRQpE: crouch back onto the supporting ledge before scouting farther.
     // sLXLu5: the corner of a block can carry the player across both tile seams.
     const adjacentSupport = volume.cells
