@@ -1436,6 +1436,21 @@ test('a deeper scouting ledge can use a verified five-step route to the surface'
     [[1, 65, 0], [2, 66, 0], [3, 67, 0], [4, 68, 0], [5, 69, 0]]);
 });
 
+test('1ZTCSA: clear earth over a stable step even when the support itself is not diggable', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const here = [121, 82, 40];
+  const landing = [120, 83, 40];
+  const stair = (support, ...extra) => scoutingStairExit([
+    cell(121, 81, 40, 'red_mushroom_block'), cell(120, 82, 40, support), cell(...landing, 'grass_block'),
+    ...Array.from({ length: 7 }, (_, i) => cell(120, 83, 39 - i, 'grass_block')), ...extra,
+  ], here, new Set(), undefined, { onlyIfTrapped: true, allowHandRock: true });
+  for (const support of ['red_mushroom_block', 'oak_log', 'cobblestone']) {
+    assert.deepEqual(stair(support), [{ landing, clear: [landing] }]);
+    assert.equal(stair(support, cell(119, 83, 40, 'lava')), undefined);
+  }
+  for (const support of ['air', 'oak_leaves', 'sand', 'gravel']) assert.equal(stair(support), undefined);
+});
+
 test('nyYWdZ: shave the loose top off a two-block step without undercutting a stack', async () => {
   const { uphillScoutingStep } = await import('./expedition-navigation.mjs');
   const start = [-44, 67, -12];

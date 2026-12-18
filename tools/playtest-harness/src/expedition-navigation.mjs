@@ -924,9 +924,11 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     const tx = x + dx;
     const tz = z + dz;
     const landing = [tx, y + 1, tz];
-    // gv68pq: a verified canopy crossing can start on a leaf step.
+    // 1ZTCSA: we only dig above the step. Any stable walking surface can support it.
+    // gv68pq: leaves still need a verified canopy crossing.
     const support = at(tx, y, tz);
-    if (rejected.has(String(landing)) || !(foothold(support) || canopyStep && LEAVES.test(support))) continue;
+    if (rejected.has(String(landing)) || !hasDrySupport(support) || isQuarryHazard(support)
+        || (!canopyStep && LEAVES.test(support))) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
     // nyYWdZ: cut a single exposed sand or gravel cap, leaving the solid step under it.
     const skim = clear.length === 1 && clear[0] === y + 1 && foothold(support)
