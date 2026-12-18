@@ -1541,7 +1541,7 @@ test('zmi6U0: look again when the first Nether view shows only one bank and wait
         case 'get_entities': return { entities: [{ uuid: 'original', health: 12, distance: 1 }] };
         case 'get_blocks':
           scans++;
-          return scans === 1
+          return scans <= 2
             ? { cells: banks.filter(c => c.z * side >= 0), stats: { unloadedChunks: 0, emptySectionsSkipped: 3 } }
             : { cells: [...banks, { x: 4, y: 2, z: 3 * side, b: 'minecraft:lava' }] };
         case 'go_to':
@@ -1551,6 +1551,6 @@ test('zmi6U0: look again when the first Nether view shows only one bank and wait
       }
     };
     await assert.rejects(netherRoundTrip(action, 'original', undefined, undefined, NETHER), stop);
-    assert.equal(scans, 2);
+    assert.equal(scans, 3);
   }
 });

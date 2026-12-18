@@ -127,7 +127,7 @@ export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearab
 
 async function waitForPortalLanding(action, dimension, failure) {
   let landing;
-  let rechecked = false;
+  let partialViews = 0;
   // The client can see the player and Mushroom in the new dimension before it receives the portal blocks.
   await waitFor(action, async player => {
     if (player.dimension !== dimension || player.dead) return false;
@@ -135,10 +135,7 @@ async function waitForPortalLanding(action, dimension, failure) {
     if (!area?.cells?.some(cell => cell.b === PORTAL)) return false;
     // zmi6U0: the frame arrived before the opposite bank and its lavafall.
     const nether = dimension === NETHER;
-    if (nether && !rechecked && area.stats?.emptySectionsSkipped) {
-      rechecked = true;
-      return false;
-    }
+    if (nether && area.stats?.emptySectionsSkipped && partialViews++ < 6) return false;
     const sky = nether && await action('get_entities', { type: 'minecraft:ghast', radius: 64 });
     const ghasts = sky?.entities?.filter(entity => entity.type === 'minecraft:ghast' && entity.pos).map(entity => entity.pos);
     landing = findPortalFrame(area.cells, player.position, 0, { ghasts, nether });
