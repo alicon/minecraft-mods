@@ -138,12 +138,12 @@ public final class FetchPersistenceGameTests {
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
 	public void expeditionRetreatsOutOfWaterAfterArrow(GameTestHelper helper) {
-		ExpeditionCampScenarios.retreatsOutOfWaterAfterArrow(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
+		ExpeditionArrowRetreatScenario.WATER.run(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
 	public void expeditionKeepsMovingFromExposedBankAfterArrow(GameTestHelper helper) {
-		ExpeditionCampScenarios.keepsMovingFromExposedBankAfterArrow(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
+		ExpeditionArrowRetreatScenario.EXPOSED_BANK.run(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 150)
