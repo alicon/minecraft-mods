@@ -41,10 +41,10 @@ function safe(player, dimension = 'minecraft:overworld') {
 }
 
 /** Let Baritone try one blocked route, then return control to the ordinary mover. */
-export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig, needsLight, lightAndCheck } = {}) {
+export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig, needsLight, lightAndCheck, preparedRidge = false } = {}) {
   let lastObstruction;
   return async (args, walked) => {
-    if (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)
+    if ((!preparedRidge && (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)))
         || !Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
         || !Number.isInteger(args.maxTicks) || args.maxTicks < 1) return walked;
     const player = await action('observe');
@@ -54,11 +54,11 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
     const obstruction = `${from}:${x},${y},${z}:${walked.reason}`;
     if (obstruction === lastObstruction) return walked;
     lastObstruction = obstruction;
-    record('path-blocked', { from, target: [x, y, z], reason: walked.reason });
+    record(preparedRidge ? 'ridge-start' : 'path-blocked', { from, target: [x, y, z], reason: walked.reason });
     await action('stop');
     const stopped = await action('observe');
     if (!safe(stopped) || stopped.agent?.moveTicksLeft !== 0) return walked;
-    const maxTicks = Math.min(360, 2 * args.maxTicks);
+    const maxTicks = preparedRidge ? Math.min(920, args.maxTicks) : Math.min(360, 2 * args.maxTicks);
     const deadline = performance.now() + 4000 + 125 * maxTicks;
     let status;
     let paused = false;

@@ -29,6 +29,7 @@ final class ExpeditionRidgeTraversalScenario {
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId,
 			AtomicReference<UUID> original, Path status, boolean tunnel) throws IOException {
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		int width = tunnel ? HALF_WIDTH : 2;
 		BlockPos entrance = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
@@ -94,6 +95,7 @@ final class ExpeditionRidgeTraversalScenario {
 				});
 				return;
 			}
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		throw new AssertionError("The native ridge route exceeded its time allowance");

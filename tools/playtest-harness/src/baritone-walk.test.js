@@ -267,3 +267,13 @@ test('a dark ridge releases the lease for one light and companion check before r
     assert.equal(result.arrived, retry);
   }
 });
+
+test('the assisted ridge compares routes from the original approach with a bounded lease', async () => {
+  const { blockedWalkRecovery } = await import('./baritone-walk.mjs');
+  const calls = [];
+  const recover = blockedWalkRecovery(async name => name === 'observe' ? ready : {arrived:true},
+    async (route,body) => { calls.push([route,body.maxTicks]); return {state:'arrived',inputsHeld:false}; },
+    undefined, { preparedRidge:true });
+  await recover({...move,maxTicks:920},{arrived:false,reason:'ridge approach'});
+  assert.deepEqual(calls,[['/path_to',920]]);
+});

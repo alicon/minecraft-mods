@@ -191,11 +191,13 @@ let avatarSkillBoundary;
 let lastRulesArrival = 0;
 const walkBridge = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
   ? baritoneClient('Codex Expedition Survival', undefined, recordPath) : null;
+const ridgeFixture = ['ridge-tunnel', 'ridge-detour'].includes(process.env.MUSHROOM_EXPEDITION_STAGE);
 const recoverBlockedWalk = walkBridge
   ? blockedWalkRecovery((name, args) => playerAction(name, args), walkBridge, recordPath, {
     pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
       && companionTether.pausePath(player, companion),
     afterPause: player => companionTether.beforeTravel(player, companion),
+    preparedRidge: ridgeFixture,
     needsLight: needsRidgeLight,
     lightAndCheck: lightAndCheckRidge,
     dig: pos => breakVisible((name, args) => playerAction(name, args), pos).catch(() => null),
@@ -339,7 +341,6 @@ const passageLighting = process.env.MUSHROOM_EXPEDITION_PASSAGE_LIGHTING !== '0'
 let nextLightingCheck = 0;
 let lastPassageTorch;
 
-const ridgeFixture = ['ridge-tunnel', 'ridge-detour'].includes(process.env.MUSHROOM_EXPEDITION_STAGE);
 const ridgeLighting = ridgeFixture || process.env.MUSHROOM_EXPEDITION_RIDGE_LIGHTING === '1';
 
 function ridgeStock(stock) {
@@ -1191,7 +1192,9 @@ try {
     const fixture = JSON.parse(await readFile(join(dirname(statusFile), 'path-handoff-fixture.json'), 'utf8'));
     companion = fixture.dog;
     assert.ok(walkBridge && /^[a-f0-9-]{36}$/i.test(companion));
-    const result = await action('go_to', { pos: fixture.goal, stopDistance: 0.35, maxTicks: 240 });
+    await hold(playerAction, 'minecraft:diamond_pickaxe');
+    const result = await recoverBlockedWalk({ pos: fixture.goal, stopDistance: 0.35, maxTicks: 920 },
+      { arrived: false, reason: 'ridge approach' });
     assert.ok(result?.arrived, 'Could not finish the native ridge route: ' + result?.reason);
     await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 6 });
     recordPath('ridge-exit', { dog: companion, inventory: ridgeStock(await playerAction('get_inventory')) });
