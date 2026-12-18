@@ -318,5 +318,60 @@ class PostmortemTests(unittest.TestCase):
         self.assertNotIn('pacing', kinds(report))
 
 
+class FilmEvidenceTests(unittest.TestCase):
+    def test_only_verified_public_reports_count_once_and_cache_cannot_invent_deaths(self):
+        with TemporaryDirectory() as directory:
+            qa = Path(directory)
+            for name in ('private', 'public', 'public'):
+                report = qa / name
+                report.mkdir(exist_ok=True)
+                log = report / 'game.log'
+                log.write_text('[17:58:54] [Server thread/INFO] Player0 tried to swim in lava\n')
+                (report / 'actions.jsonl').write_text(''.join(json.dumps(observe(t, 0)) + '\n' for t in (0, 30)))
+                trial = {'report': str(report), 'host': 'mac', 'outcome': 'fail-bot'}
+                record_trial(qa, 'a' * 40, 'walk', trial, at(30), private=name == 'private')
+            with writer(qa / KNOWLEDGE_DATABASE) as db:
+                self.assertEqual(db.execute('SELECT * FROM verified_trial_tag').fetchall(),
+                                 [(str(report.resolve()), 'death:lava')])
+            log.unlink()
+            record_trial(qa, 'a' * 40, 'walk', trial, at(30))
+            with writer(qa / KNOWLEDGE_DATABASE) as db:
+                self.assertEqual(db.execute('SELECT * FROM verified_trial_tag').fetchall(), [])
+
+
+    def test_lava_is_server_verified_and_darkness_needs_inventory_and_light(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            game = root / 'game.log'
+            actions = root / 'actions.jsonl'
+            game.write_text('[17:58:54] [Render thread/INFO] (Minecraft) [System] [CHAT] Player0 tried to swim in lava\n')
+            actions.write_text(json.dumps({'at': at(1), 'action': 'passage_light', 'block_light': 0,
+                                          'sky_light': 0, 'light_items': 1}) + '\n')
+            self.assertEqual(review(root)['verified_tags'], {})
+            with game.open('a') as output:
+                output.write('[17:58:54] [Server thread/INFO] (Minecraft) Player0 tried to swim in lava\n')
+            self.assertEqual(list(review(root)['verified_tags']), ['death:lava'])
+            with actions.open('a') as output:
+                output.write(json.dumps({'at': at(10), 'action': 'passage_light', 'block_light': 2,
+                                         'sky_light': 0, 'light_items': 0}) + '\n')
+            tags = review(root)['verified_tags']
+            self.assertEqual(tags['dark-no-light']['at'], at(10))
+            self.assertEqual(tags['death:lava']['line'], 2)
+
+    def test_legacy_frame_without_recent_stock_is_not_verified(self):
+        from contact_sheet import write_png
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            frames = root / 'progress-screenshots'
+            frames.mkdir()
+            frame = frames / f'90-timeline-gameplay-{int(START.timestamp()) + 10}.png'
+            write_png(frame, 64, 48, [bytes([9] * 192)] * 48)
+            (root / 'game.log').write_text('[17:58:54] [Server thread/INFO] (Minecraft) Player0 tried to swim in lava\n')
+            for t, expected in ((-100, False), (8, True)):
+                (root / 'actions.jsonl').write_text(json.dumps({'at': at(t), 'action': 'get_inventory',
+                    'observation': {'slots': [{'id':'minecraft:iron_pickaxe', 'count':1}]}}) + '\n')
+                self.assertEqual('dark-no-light' in review(root)['verified_tags'], expected)
+
+
 if __name__ == '__main__':
     unittest.main()

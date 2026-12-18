@@ -355,6 +355,11 @@ async function lightAtWaypoint() {
   const nearSample = ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 2);
   if (!safeToLightShelter(player, true, { inPlace: true }) || player.dimension !== sample.dimension || !nearSample) return;
   const stock = await playerAction('get_inventory');
+  if (Array.isArray(stock?.slots) && stock.slots.every(item => typeof item?.id === 'string' && item.id)) {
+    const lights = stock.slots.filter(item => /(?:torch|lantern|glowstone|shroomlight|froglight|campfire|jack_o_lantern|light_block)$/.test(item.id));
+    recordPath('passage_light', { block_light: sample.block_light, sky_light: sample.sky_light,
+      light_items: lights.length, position: player.position });
+  }
   if (!hasShelterLightingSupplies(stock)) return;
   try {
     const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 16, smelt: false });

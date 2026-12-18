@@ -21,6 +21,9 @@ class ReviewTrialTests(unittest.TestCase):
                 return subprocess.check_output(['zsh', str(script), str(trial)], text=True,
                                                env={**os.environ, 'TIGHT_LOOP_HOME': directory})
 
+            (trial / 'actions.jsonl').write_text('')
+            (trial / 'game.log').write_text('[17:58:54] [Server thread/INFO] Player0 tried to swim in lava\n')
+            self.assertIn('verified death:lava', review())
             score = root / 'scored.json'
             reason = 'The Survival controller did not finish the selected stage within its window'
             row = {'report': str(trial.relative_to(root)), 'outcome': 'timeout', 'category': reason}

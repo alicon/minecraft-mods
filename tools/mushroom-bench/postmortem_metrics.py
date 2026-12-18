@@ -11,12 +11,15 @@ import re
 import sys
 
 from fixtures import read_json
-from postmortem import VERSION, archive_review, review
+from postmortem import VERSION, archive_review, read_rows, review, verified_tags
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_postmortem (
     report TEXT PRIMARY KEY, revision TEXT, host TEXT, segment TEXT, finished_at TEXT,
     span_seconds REAL NOT NULL, dumb_seconds REAL NOT NULL, kinds TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS verified_trial_tag (
+    report TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(report, tag)
 );
 CREATE INDEX IF NOT EXISTS postmortem_finished ON run_postmortem(finished_at);
 """
@@ -40,12 +43,16 @@ def inspect_trial(trial, *, archive=False):
         if not trace.is_file():
             return None
         data = review(report)
+    elif data.get('verified_tags'):
+        # Notes or stale cache entries cannot attest to events without their original evidence.
+        data['verified_tags'] = verified_tags(report, read_rows(trace)) if trace.is_file() else {}
     if archive and (needs_review or not data.get('contact_sheet')
                     and any((report / 'progress-screenshots').glob('95-deep-*.png'))):
         archive_review(report, data)
     if not data['span_seconds'] or trial.get('outcome') == 'fail-harness':
         return None
     return {'span_seconds': data['span_seconds'], 'dumb_seconds': data['dumb_seconds'],
+            'verified_tags': sorted(data.get('verified_tags') or {}),
             'kinds': dict(Counter(item['kind'] for item in data['findings'])),
             **({'trapped_share': data['trapped_share']} if data.get('trapped_share') is not None else {}),
             **({'contact_sheet': data['contact_sheet']} if data.get('contact_sheet') else {})}
@@ -72,6 +79,11 @@ def store(db, report, revision, host, segment, finished, metric):
                     span_seconds=excluded.span_seconds, dumb_seconds=excluded.dumb_seconds, kinds=excluded.kinds""",
                (str(report.resolve()), revision, host, segment, finished, metric['span_seconds'],
                 metric['dumb_seconds'], json.dumps(metric['kinds'], sort_keys=True)))
+    key = str(report.resolve())
+    db.execute('DELETE FROM verified_trial_tag WHERE report=?', (key,))
+    db.executemany('INSERT INTO verified_trial_tag VALUES (?, ?)',
+                   [(key, tag) for tag in set(metric.get('verified_tags', []))
+                    if tag in ('death:lava', 'dark-no-light')])
 
 
 def mac_campaign_receipts(qa, since):

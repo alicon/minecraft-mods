@@ -27,9 +27,26 @@ fi
 if [[ -z "$err" ]]; then
   err=$(sed -n 's/^.* Result | //p' "$d/playtest.log" 2>/dev/null | tail -n 1 | sed -n 's/^Run stopped\. //p' | cut -c1-140)
 fi
+bench="$here/../mushroom-bench"
+[[ -f "$here/bench/postmortem.py" ]] && bench="$here/bench"
+if [[ -f "$d/actions.jsonl" && ! -L "$d/actions.jsonl" && -f "$bench/postmortem.py" ]]; then
+  tags=$(python3 -I - "$bench" "$d" <<'TAGS'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from postmortem import read_rows, verified_tags
+trial = Path(sys.argv[2])
+print(', '.join(verified_tags(trial, read_rows(trial / 'actions.jsonl'))))
+TAGS
+)
+  [[ -n "$tags" ]] && stats="verified $tags  $stats"
+fi
 frames=()
 if [[ ! -L "$d/progress-screenshots" ]]; then
   frames=("$d"/progress-screenshots/95-deep-*.png(N.))
+  if (( ! ${#frames} )); then
+    frames=("$d"/progress-screenshots/90-timeline-gameplay-*.png(N.))
+  fi
 fi
 # The native client can finish between recorder frames.
 if [[ ! -L "$d/screenshots" ]]; then
