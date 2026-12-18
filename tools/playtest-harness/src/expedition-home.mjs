@@ -6655,7 +6655,9 @@ export async function collectCampFurnace(action, furnace, before) {
       // A walk can end directly above the item or under its branch. Get onto its level to collect it.
       const rise = drop.pos[1] - pickup?.position?.[1];
       const stranded = pickup?.arrived && (rise < -0.5 || rise > 1.5);
-      if (underCanopy || stranded || (!pickup?.arrived && /(?:^|: )blocked by /.test(pickup?.reason ?? ''))) {
+      // ykpvvo: a steep drop blocks a direct pickup just like a wall. Route around it on dry footing.
+      const blocked = !pickup?.arrived && /(?:^|: )(?:blocked by |drop of more than )/.test(pickup?.reason ?? '');
+      if (underCanopy || stranded || blocked) {
         // 9QOXer: the walk can finish in midair directly over the drop.
         const player = await observeAfterLanding(action);
         if (count(await action('get_inventory'), FURNACE) > before) return true;

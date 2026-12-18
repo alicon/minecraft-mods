@@ -26570,3 +26570,25 @@ test('J76ROy: step to supported sand at dusk if the shaft underfoot has an open 
     waitThroughNight: true, allowNearbySite: true,
   }), error => error === moved);
 });
+
+test('ykpvvo: route around a steep drop to pick up the furnace', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const drop = { id: 1799, item: { id: 'minecraft:furnace', count: 1 }, pos: [116.78, 101, 580.88] };
+  const steps = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: steps.length === 2 ? [drop.item] : [] };
+      case 'get_entities': return { entities: [drop] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 115.76, y: 101, z: 578.89 } };
+      case 'get_blocks': return { cells: [cell(115, 100, 578), cell(115, 100, 579),
+        cell(115, 100, 580, 'dirt'), cell(115, 101, 580), cell(116, 100, 580)] };
+      case 'go_to':
+        if (!steps.length && args.entityId === drop.id) return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+        steps.push(args.pos ?? args.entityId);
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [116, 101, 580], 0), true);
+  assert.deepEqual(steps, [[115, 102, 580], drop.id]);
+});
