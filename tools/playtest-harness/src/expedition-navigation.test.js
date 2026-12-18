@@ -1841,6 +1841,17 @@ test('a ring of harmless ground cover leaves the wool scout a way out (69H4fr)',
   for (const type of ['sweet_berry_bush', 'wither_rose', 'cactus']) assert.equal(route(type), null, type);
 });
 
+test('eMBQ1c: the lower oak stays closer from both sides of the hillside step', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const oak = [-6, 100, -5];
+  const timber = [oak, [-3, 106, -3], [-4, 119, 6]];
+  const survey = async () => ({ cells: timber.map(log => cell(...log, 'oak_log')) });
+  const caps = new Map();
+  for (const [x, y, z] of [[0.55, 94, 1.6], [-0.6, 95, 1.5], [0.5, 95, 2.5]]) {
+    assert.deepEqual(await chooseDistantStarterLog(survey, [...timber], { x, y, z }, caps), oak);
+  }
+});
+
 test('D4s8ns: a post across the ravine is out of reach even at the same height', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const post = [-75, 71, -42];
@@ -1921,7 +1932,8 @@ test('starter scouting skips a mineshaft support and keeps the lower hillside tr
   assert.deepEqual(await chooseDistantStarterLog(action, [post], player, surveyedCaps), undefined);
   assert.equal(await chooseDistantStarterLog(action, [post], { ...player, y: 39 }, surveyedCaps), undefined);
   assert.deepEqual(await chooseDistantStarterLog(action, [post], { x: -462, y: 39, z: -99 }, surveyedCaps), post);
-  assert.deepEqual(surveys, [[-461, 46, -99], [-483, 67, -96]]);
+  // The oak is closer in 3D. Only survey the buried post once it is the only option.
+  assert.deepEqual(surveys, [[-483, 67, -96], [-461, 46, -99]]);
 });
 
 test('starter scouting skips the entire dark oak support below the badlands', async () => {

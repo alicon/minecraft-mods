@@ -2099,14 +2099,18 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   return true;
 }
 
-export async function chooseDistantStarterLog(action, positions, { x, y, z }, surveyedCaps) {
-  const distance = ([logX, , logZ]) => Math.hypot(logX - x, logZ - z);
+export async function chooseDistantStarterLog(action, positions, player, surveyedCaps) {
+  // eMBQ1c: count the climb to the nearest log. Survey each trunk from the base as before.
+  const columns = Map.groupBy(positions, ([x, , z]) => String([x, z]));
+  const trees = Array.from(columns.values(), logs => ({
+    logs, distance: Math.min(...logs.map(pos => blockReachDistance(player, pos))),
+  })).sort((a, b) => a.distance - b.distance);
   // jc8jUy: a mineshaft open to the sky is wood too. Take it when no tree is in the survey.
   let openPost;
-  for (const pos of positions.sort((a, b) => distance(a) - distance(b))) {
+  for (const pos of trees.flatMap(tree => tree.logs)) {
     const [logX, logY, logZ] = pos;
     // D4s8ns: a distant mineshaft post can be level with the scout across a ridge.
-    if (canReachStarterWood({ x, y, z }, pos)) return pos;
+    if (canReachStarterWood(player, pos)) return pos;
 
     // Take reachable wood, and prefer a tree over a post holding up planks.
     const key = String(pos);
@@ -2135,7 +2139,7 @@ export async function chooseDistantStarterLog(action, positions, { x, y, z }, su
     }
     if (!post) return pos;
     // The clear column has to reach our own height, or the post is deep underground.
-    if (post === 'open' && logY + 2 * rise >= y) openPost ??= pos;
+    if (post === 'open' && logY + 2 * rise >= player.y) openPost ??= pos;
   }
   return openPost;
 }
