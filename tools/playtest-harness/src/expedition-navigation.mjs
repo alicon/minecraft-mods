@@ -1674,7 +1674,16 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     step[0] !== start[0] + (index + 1) * dx || step[2] !== start[2] + (index + 1) * dz
     || (splitAtHeightChange && step[1] !== start[1]));
   const length = straight < 0 ? best.length : straight;
-  const next = best[Math.min(MAX_WALK_SEGMENT, length) - 1];
+  const end = Math.min(MAX_WALK_SEGMENT, length) - 1;
+  const next = best[end];
+  // 64c0UR: back away under fire, but leave one block for knockback before a surveyed cliff.
+  if (end > 0 && hazards.length && survey?.origin && survey.size && !survey.stats?.unloadedChunks
+      && saferHazardStep(hazards, hazardPoint(start), hazardPoint(next))) {
+    const [x, y, z] = next;
+    const beyond = [x + dx, y - 4, z + dz];
+    if (beyond.every((v, i) => v >= survey.origin[i] && v < survey.origin[i] + survey.size[i])
+        && ![0, 1, 2, 3, 4].some(drop => hasDrySupport(block(x + dx, y - drop, z + dz)))) return best[end - 1];
+  }
   if (smoothFrom && !hazards.length && !stayNear && !targets && !rejectedSteps.size && !explorationState?.failedZones.length) {
     const firstHeightChange = best.findIndex(step => step[1] !== start[1]);
     const levelEnd = firstHeightChange < 0 ? best.length : firstHeightChange;

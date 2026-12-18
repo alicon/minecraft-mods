@@ -939,6 +939,36 @@ test('KZK0Qo: plant spare birch on clear ground one step below the field bed', a
   assert.deepEqual(planted, [[49, 76, 11]]);
 });
 
+test('JbVexZ: replant within reach while dinner cooks without walking away from the furnace', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4950, { position: { x: 52.5, y: 103, z: 85.5 } });
+  const sapling = { slot: 2, id: 'minecraft:oak_sapling', count: 1 };
+  const cells = [50, 51].map(x => ({ x, y: 103, z: 84, b: 'minecraft:white_bed' }));
+  cells.push({ x: 51, y: 103, z: 85, b: 'minecraft:furnace' });
+  const planted = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [sapling], selectedSlot: 2 };
+      case 'select_slot': return { mainHand: sapling };
+      case 'place_block': planted.push(args.pos); return { blockAtPos: sapling.id };
+      default: assert.fail(name);
+    }
+  };
+  const cook = ticks => doIdleWork(action, player, { activity: 'cooking', anchor: [51.5, 103, 85.5],
+    due: player.gameTime + ticks, gatherSupplies: false, tried: new Set(['look']) });
+  // Keep the far half of the bed, furnace and owner's footing clear. Do not reach past four and a half blocks.
+  for (const [x, z] of [[50, 82], [49, 85], [53, 85], [57, 85]]) cells.push({ x, y: 102, z, b: 'minecraft:grass_block' });
+  await cook(600);
+  assert.deepEqual(planted, []);
+  cells.push({ x: 55, y: 102, z: 85, b: 'minecraft:grass_block' });
+  await cook(180);
+  assert.deepEqual(planted, []);
+  assert.equal((await cook(600))?.job, 'plant-sapling');
+  assert.deepEqual(planted, [[55, 103, 85]]);
+});
+
 test('eitNrd: plant one spare sapling in the open beyond the bed while waiting for night', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(5637, { position: { x: 3.32, y: 68, z: -14.63 } });
