@@ -2336,7 +2336,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         && !overlapsFootprint(player.position, blocker[0], blocker[2]);
       // MD3SfA: keep clearing vegetation along the swing while each cut reveals a new blocker.
       // Retain the four-cut limit for slower wooden cover (54KtTg).
-      const clearable = !clearedCover.has(blockerKey) && (SOFT_VEGETATION.test(block)
+      // xpa1Ga: brush snow layers out of the swing just like leaves before abandoning a trunk.
+      const clearable = !clearedCover.has(blockerKey) && (SOFT_VEGETATION.test(block) || block === 'minecraft:snow'
         || (clearedCover.size < 4 && !belowFeet && woodenCover));
       if (!plannedLog && !clearable) {
         // A buried base can be left in place while we collect the accessible part of the trunk.

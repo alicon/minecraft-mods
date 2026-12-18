@@ -15139,6 +15139,23 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   assert.deepEqual(swings, [log, leaf, log]);
 });
 
+test('xpa1Ga: clear a snow layer in the swing and retry the spruce log', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [2, 79, -1], snow = [1, 81, 0];
+  const swings = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: 0.5, y: 81, z: 0.5 } };
+    if (name === 'get_blocks') return { cells: [cell(1, 80, 0, 'spruce_leaves'),
+      cell(...snow, 'snow')] };
+    assert.equal(name, 'break_block');
+    swings.push(args.pos);
+    return swings.length === 1 ? { status: 'blocked', blockedAt: snow } : { broken: true };
+  };
+  assert.equal(await chopStarterTrunk(action, [log], [], new Set()), true);
+  assert.deepEqual(swings, [log, snow, log]);
+});
+
 test('Tj3WYw: clear supported roots in the swing to the first mangrove log', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const log = [-252, 66, 465], root = [-251, 65, 465];
