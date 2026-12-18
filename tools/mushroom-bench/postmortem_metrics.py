@@ -52,6 +52,7 @@ def inspect_trial(trial, *, archive=False):
     if not data['span_seconds'] or trial.get('outcome') == 'fail-harness':
         return None
     return {'span_seconds': data['span_seconds'], 'dumb_seconds': data['dumb_seconds'],
+            **({'watcher_takeovers': data['watcher_takeovers']} if data.get('watcher_takeovers') else {}),
             'verified_tags': sorted(data.get('verified_tags') or {}),
             'kinds': dict(Counter(item['kind'] for item in data['findings'])),
             **({'trapped_share': data['trapped_share']} if data.get('trapped_share') is not None else {}),

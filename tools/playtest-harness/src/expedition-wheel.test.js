@@ -24,7 +24,7 @@ test('the controller yields the wheel until the watcher hands back', async t => 
     polls++;
     assert.ok(await readFile(join(report, 'watcher-wheel-granted.json')));
     if (polls === 3) await rm(request);
-    else await writeFile(request, JSON.stringify({ at: new Date(clock).toISOString(), intent: 'dig a hole and nap' }));
+    else await writeFile(request, JSON.stringify({ at: new Date(clock).toISOString(), id: 'a', intent: 'dig a hole and nap' }));
   };
   const yieldIfAsked = watcherWheel(report, { now: () => clock, wait, log: row => rows.push(row) });
   assert.equal(await yieldIfAsked(), false);
@@ -149,4 +149,76 @@ test('the controller lets the watcher finish a held bite before it acts (5gnMeW)
   assert.equal(await letHeldUseFinish(observe, { wait: async () => {} }), 19);
   assert.equal(await letHeldUseFinish(async () => ({ agent: { useTicksLeft: 0 } }), { wait: async () => {} }), 0);
   assert.equal(await letHeldUseFinish(async () => ({ agent: { useTicksLeft: 32 } }), { wait: async () => {}, maxPolls: 3 }), 3);
+});
+test('a scoped watcher cedes a stalled route after twenty seconds and cannot immediately reclaim it', async t => {
+  const { watcherWheel } = await import('./expedition-wheel.mjs');
+  const report = await fixture(t);
+  const request = join(report, 'watcher-wheel.json');
+  const wire = join(report, 'watcher-wheel-granted.json');
+  const rows = [];
+  const calls = [];
+  const handoff = { rejected: new Set(), goals: [[18, 64, 0]] };
+  let clock = 100_000;
+  const heartbeat = id => writeFile(request,
+    JSON.stringify({ id, at: new Date(clock).toISOString(), walk_contract: 1, intent: 'craft a button' }));
+  const mover = async name => {
+    calls.push(name);
+    return { position: { x: 0.5, y: 64, z: 0.5 }, inWorld: true, onGround: true };
+  };
+  const check = watcherWheel(report, { now: () => clock, monotonic: () => clock,
+    wait: async () => {
+      clock += 500;
+      await heartbeat('door');
+      assert.deepEqual(JSON.parse(await readFile(wire)).contract.goals, handoff.goals);
+    }, log: row => rows.push(row) });
+  await heartbeat('door');
+  assert.equal(await check(handoff, mover), true);
+  assert.equal(rows.at(-1).reason, 'no_progress');
+  assert.equal(rows.at(-1).watcher_drive_seconds, 19.5);
+  assert.equal(rows.at(-1).watcher_progress, 0);
+  assert.equal(calls.at(-1), 'stop');
+  assert.equal(handoff.needsRecovery, true);
+  await heartbeat('another-door');
+  assert.equal(await check(handoff, mover), false);
+  assert.match(JSON.parse(await readFile(wire)).denied, /recovering/);
+});
+
+test('only a new best distance extends a scoped lease, even if the player backtracks', async t => {
+  const { watcherWheel } = await import('./expedition-wheel.mjs');
+  const report = await fixture(t);
+  const request = join(report, 'watcher-wheel.json');
+  const rows = [];
+  const handoff = { rejected: new Set(), goals: [[18, 64, 0]] };
+  let elapsed = 0;
+  const clock = () => 100_000 + elapsed;
+  const heartbeat = () => writeFile(request,
+    JSON.stringify({ id: 'gain', at: new Date(clock()).toISOString(), walk_contract: 1 }));
+  const mover = async () => ({
+    position: { x: elapsed === 15_000 ? 1.5 : 0.5, y: 64, z: 0.5 }, inWorld: true, onGround: true,
+  });
+  const check = watcherWheel(report, { now: clock, monotonic: clock,
+    wait: async () => { elapsed += 500; await heartbeat(); }, log: row => rows.push(row) });
+  await heartbeat();
+  assert.equal(await check(handoff, mover), true);
+  assert.equal(rows.at(-1).watcher_progress, 1);
+  assert.equal(rows.at(-1).watcher_drive_seconds, 34.5);
+  assert.equal(rows.at(-1).reason, 'no_progress');
+});
+
+test('a delayed last timer still returns a stalled portal route inside twenty seconds', async t => {
+  const { watcherWheel, requestName } = await import('./expedition-wheel.mjs');
+  const report = await fixture(t);
+  let elapsed = 0;
+  const rows = [];
+  const clock = () => elapsed;
+  await writeFile(join(report, requestName), JSON.stringify({
+    at: new Date(0).toISOString(), id: 'slow', walk_contract: 1,
+  }));
+  const check = watcherWheel(report, { now: clock, monotonic: clock, log: row => rows.push(row),
+    wait: async ms => { elapsed += ms + 5; } });
+  await check({ goals: [[10, 64, 0]], rejected: new Set() }, async () => ({
+    inWorld: true, onGround: true, position: { x: 0.5, y: 64, z: 0.5 },
+  }));
+  assert.equal(rows.at(-1).reason, 'no_progress');
+  assert.ok(elapsed <= 20_000, String(elapsed));
 });

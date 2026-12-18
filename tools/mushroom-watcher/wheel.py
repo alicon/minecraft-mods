@@ -9,6 +9,7 @@ import base64
 import json
 
 import budget
+import walk_handoff
 import math
 import threading
 import time
@@ -246,14 +247,16 @@ def ask_for_wheel(report, intent):
 
     def heartbeat():
         temporary = report / f'.{REQUEST}.watcher'
-        temporary.write_text(json.dumps({'id': wheel_id, 'at': now(), 'intent': intent}))
+        temporary.write_text(json.dumps({'id': wheel_id, 'at': now(), 'intent': intent, 'walk_contract': 1}))
         temporary.replace(path)
 
     heartbeat()
     deadline = time.monotonic() + GRANT_WAIT
     while time.monotonic() < deadline:
         try:
-            if json.loads((report / GRANT).read_text()).get('id') == wheel_id:
+            award = json.loads((report / GRANT).read_text())
+            if award.get('id') == wheel_id:
+                heartbeat.award = award
                 return heartbeat
         except (OSError, ValueError):
             pass
@@ -521,7 +524,7 @@ def controller_recovery(player):
     return None
 
 
-def brainstem(report, finished, actions, hand_back=None):
+def brainstem(report, finished, actions, hand_back=None, active=lambda: True):
     """Reflexes that keep running whoever drives, like a person's: the slow brain takes seconds per move, so it
     can't be what keeps him alive. Every half second: out of air in water -> swim up; health falling fast with a
     threat near -> the amygdala fights back or runs."""
@@ -533,7 +536,7 @@ def brainstem(report, finished, actions, hand_back=None):
     native_hazards = settings.get('nativeHazardReflex') is True and settings.get('escapeFluids') is True
     native_pressure = settings.get('nativeAmygdalaReflex') is True
     history, blocked = [], 0
-    while not finished.wait(0.5):
+    while not finished.wait(0.5) and active():
         try:
             reply = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=5)
             player = reply.get('structuredContent') or {}
@@ -546,6 +549,8 @@ def brainstem(report, finished, actions, hand_back=None):
                 if hand_back and player.get('dimension') == 'minecraft:the_end':
                     hand_back('player in a lingering cloud')
                     return
+                if finished.is_set() or not active():
+                    return
                 result = bridge.call('tools/call', {'name': 'move', 'arguments': step}, timeout=8)
                 append(actions, {'at': now(), 'action': 'move', 'args': step, 'by': 'brainstem',
                                  'reason': 'standing in a lingering cloud: walk out of it',
@@ -557,6 +562,8 @@ def brainstem(report, finished, actions, hand_back=None):
             reflex = None if native_pressure else amygdala(player, history, time.monotonic())
             if reflex:
                 kind, call = reflex
+                if finished.is_set() or not active():
+                    return
                 result = bridge.call('tools/call', call, timeout=5)
                 append(actions, {'at': now(), 'action': call['name'], 'args': call['arguments'], 'by': 'amygdala',
                                  'reason': f"{kind}: health {player.get('health')} falling fast",
@@ -575,10 +582,14 @@ def brainstem(report, finished, actions, hand_back=None):
                 else:  # boxed in everywhere: dig up through whatever is overhead
                     x, y, z = (math.floor(v) for v in here)
                     for height in (2, 3):
+                        if finished.is_set() or not active():
+                            return
                         bridge.call('tools/call', {'name': 'break_block', 'arguments': {'pos': [x, y + height, z]}}, timeout=8)
                     arguments = {'jump': True, 'ticks': 10}
                     note = f"air {player['air']}, boxed in: dug up through the ceiling"
                     blocked = 0
+                if finished.is_set() or not active():
+                    return
                 result = bridge.call('tools/call', {'name': 'move', 'arguments': arguments}, timeout=8)
                 there = where(result.get('structuredContent') or {})
                 felt = efference(arguments, here, there)
@@ -657,6 +668,11 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     heartbeat = ask_for_wheel(report, intent)
     if not heartbeat:
         return 'the controller did not yield'
+    award = getattr(heartbeat, 'award', None)
+    award = award if isinstance(award, dict) else {}
+    if award.get('denied'):
+        return defer_takeover(award['denied'])
+    contract = award.get('contract')
     safe_to_drive = False
     try:
         player, blocked = observe_for_takeover(bridge)
@@ -672,6 +688,22 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     lease = threading.Lock()
     released_for = None
 
+    def active():
+        if not award:
+            return grant.exists()
+        try:
+            return json.loads(grant.read_text()).get('id') == award['id']
+        except (OSError, ValueError):
+            return False
+
+    def bridge_tool(name, args):
+        if finished.is_set() or not active():
+            raise ValueError('The controller took the wheel back')
+        params = {'name': name, 'arguments': args}
+        if contract:
+            return bridge.call('tools/call', params, timeout=5)
+        return bridge.call('tools/call', params)
+
     def hand_back_for_hazard(reason):
         nonlocal released_for
         with lease:
@@ -685,7 +717,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     def keep_lease():
         while not finished.wait(5):
             with lease:
-                if finished.is_set() or not grant.exists():
+                if finished.is_set() or not active():
                     break
                 try:
                     heartbeat()
@@ -694,18 +726,26 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
 
     keeper = threading.Thread(target=keep_lease, daemon=True)
     keeper.start()
-    reflexes = threading.Thread(target=brainstem, args=(report, finished, actions, hand_back_for_hazard), daemon=True)
+    reflexes = threading.Thread(target=brainstem, args=(report, finished, actions, hand_back_for_hazard, active), daemon=True)
     reflexes.start()
     append(actions, {'at': now(), 'action': 'watcher_drive', 'by': 'watcher', 'intent': intent})
     reason = 'stopped'
     try:
-        tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
+        scoped = walk_handoff.WalkHandoff(contract, bridge_tool, where) if contract else None
+        offered = bridge.call('tools/list', {}).get('tools', [])
+        tools = function_tools([tool for tool in offered if not scoped or tool.get('name') in walk_handoff.TOOLS])
         refused_batches = 0
         blocked_nudges = 0
         blocked_origin = None
         first = frame()
         system = DRIVE_PROMPT.format(intent=intent, walk_blocks=LOCAL_WALK_BLOCKS)
-        if plan:
+        if scoped:
+            inventory = scoped.read('get_inventory', {})
+            system = ('Walk toward a surveyed dry approach. Hand back if you cannot improve the best distance. '
+                      'Only clear a verified masonry obstruction from the last walk with an available pickaxe. '
+                      'Leave doors, buttons, chests, crafting and placing blocks to Rules. '
+                      f'Approach {json.dumps(contract)}. Inventory {json.dumps(inventory.get("slots", []))[:2500]}')
+        elif plan:
             system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
         if memory:
             system += '\n\nWhat you remember of the last few minutes (oldest first):\n' + memory
@@ -716,7 +756,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
         while True:
-            if finished.is_set() or not grant.exists():
+            if finished.is_set() or not active():
                 reason = 'the controller took the wheel back'
                 break
             message = chat(model, key, messages, tools, effort, **({"sampler": sampler} if sampler else {}))
@@ -727,7 +767,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                 break
             done = False
             for call in calls:
-                if finished.is_set() or not grant.exists():
+                if finished.is_set() or not active():
                     done, reason = True, 'the controller took the wheel back'
                     break
                 name = call['function']['name'].removeprefix('functions.')
@@ -735,6 +775,12 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     args = json.loads(call['function'].get('arguments') or '{}')
                 except ValueError:
                     args = {}
+                if not isinstance(args, dict):
+                    args = {}
+                if scoped and name not in walk_handoff.TOOLS and name not in ('hand_back', 'say'):
+                    done, reason = True, 'outside surveyed approach'
+                    append(actions, {'at': now(), 'action': 'watcher_refused', 'by': 'watcher', 'tool': name, 'reason': reason})
+                    break
                 if name == 'hand_back':
                     done, reason, result = True, str(args.get('reason', ''))[:200], {'ok': True}
                 elif name == 'say':
@@ -812,9 +858,13 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                                 raise RuntimeError('Refused: use one go_to per batch to check the path from your actual footing.')
                             if isinstance(walks[0], dict) and (refusal := walk_destination_refusal(bridge, walks[0])):
                                 raise RuntimeError(refusal)
-                        reply = bridge.call('tools/call', {'name': name, 'arguments': args})
+                        if scoped:
+                            args = scoped.prepare(name, args)
+                        reply = bridge_tool(name, args)
                         result = reply.get('structuredContent') or reply.get('content')
                         ok = not reply.get('isError')
+                        if scoped:
+                            scoped.observed(name, result)
                         if name == 'observe' and ok and isinstance(result, dict):
                             if boundary := drive_boundary(result, player.get('dimension')):
                                 done, reason = True, boundary
