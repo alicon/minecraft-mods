@@ -1,6 +1,17 @@
 {
   "version": 4,
   "selection_version": 1,
+  "world_axes": {
+    "client": ["Java 1.21.11", "Bedrock 26.62", "Bedrock 26.70", "Bedrock 1.26.6501.0"],
+    "resource_packs": ["On", "Off"],
+    "keep_inventory": ["On", "Off"],
+    "difficulty": ["Peaceful", "Easy", "Normal", "Hard"],
+    "cheats": ["On", "Off"],
+    "terrain": ["Default", "Superflat", "Amplified"],
+    "route": ["Local", "LAN", "Realms"],
+    "players": ["Solo", "Two"],
+    "mode": ["Survival", "Creative"]
+  },
   "cases": [
     {
       "id": "creative-deep-dive-wreck",

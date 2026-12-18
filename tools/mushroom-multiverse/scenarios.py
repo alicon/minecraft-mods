@@ -12,7 +12,7 @@ LANES = BUG_TEST_TYPES - {"Project"} | {"Windows · Bedrock server"}
 CATALOG = Path(__file__).with_name("scenarios.json")
 
 
-def scenario_catalog(platform="", seed=None, scenario=None):
+def scenario_catalog(platform="", seed=None, scenario=None, *, practice=False):
     if not isinstance(platform, str) or platform and platform not in LANES:
         raise ValueError("Unknown gameplay platform.")
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
@@ -47,7 +47,11 @@ def scenario_catalog(platform="", seed=None, scenario=None):
     if lane:
         variations = [variant for variant in variations if variant["id"] in lane["variants"]]
     variation = pick(case["id"], variations)
-    return {"version": catalog["version"], "platform": platform, "seed": seed, "scenario": case["id"],
+    plan = {}
+    if practice:
+        from world_coverage import draw
+        plan = {"world_draw": draw(catalog["world_axes"], platform, seed), "world_draw_version": 1}
+    return {**plan, "version": catalog["version"], "platform": platform, "seed": seed, "scenario": case["id"],
             "title": case["title"], "player_goal": case["player_goal"], "checks": case["checks"],
             "launch": lane["adapter"] if lane else None, "variation": variation}
 

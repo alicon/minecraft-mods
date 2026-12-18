@@ -557,7 +557,35 @@ function catalogInput(label,name,limit,{multiline=false,optional=false,type="tex
     {name,maxlength:limit,required:optional?null:"",type:multiline?null:type,rows:multiline?2:null}));
 }
 
-function scenariosView({catalog,job_scenarios:jobs,proposals,can_manage:canManage}) {
+function worldCoverage({axes,groups}) {
+  const controls=new Map();
+  const result=el("output",{"aria-live":"polite"});
+  const breakdown=el("div",{class:"muted"});
+  const count=rows=>rows.reduce((sum,row)=>sum+row.count,0);
+  function update() {
+    const rows=groups.filter(row=>[...controls].every(([key,select])=>
+      !select.value||select.value===row.observed[key]));
+    const n=count(rows);
+    result.textContent=n ? n+" recorded run"+(n===1?"":"s") : "Never tested in recorded runs";
+    breakdown.textContent=[...new Set(rows.map(row=>row.platform))].map(platform=>
+      platform+" ("+count(rows.filter(row=>row.platform===platform))+")").join(" · ");
+  }
+  const fields=Object.entries(axes).map(([key,values])=>{
+    const label=key.replaceAll("_"," ").replace(/^./,letter=>letter.toUpperCase());
+    const select=el("select",{onchange:update,"aria-label":label},el("option",{value:""},"Any"),
+      values.map(value=>el("option",{value},value+" ("+count(groups.filter(row=>row.observed[key]===value))+")")));
+    controls.set(key,select);
+    return el("label",{},label,select);
+  });
+  update();
+  return el("section",{class:"catalog-section"},
+    el("div",{class:"heading-row"},el("h3",{},"World coverage"),
+      button("Clear filters",()=>{controls.forEach(select=>select.value="");update();},"secondary")),
+    el("p",{class:"muted"},"Counts beside each option cover all reports. The total requires every selected setting in the same public run. Missing settings stay unknown."),
+    el("div",{class:"world-filters"},fields),result,breakdown);
+}
+
+function scenariosView({world_coverage:world,catalog,job_scenarios:jobs,proposals,can_manage:canManage}) {
   const filter=el("input",{type:"search","aria-label":"Filter scenarios",placeholder:"Filter scenarios",autocomplete:"off"});
   const audited=catalog.map(item=>{
     const lanes=Object.keys(item.lanes);
@@ -591,6 +619,7 @@ function scenariosView({catalog,job_scenarios:jobs,proposals,can_manage:canManag
   ];
   return [
     el("div",{class:"heading-row"},el("h2",{}, "Scenarios"),button("Refresh",render,"secondary")),
+    world && worldCoverage(world),
     el("div",{class:"catalog-toolbar"},filter,canManage&&catalogForm("Propose a scenario","Submit idea","control/scenario-idea",
       fields,data=>Object.fromEntries(data))),
     el("section",{class:"catalog-section"},el("h3",{},`Scenario library (${catalog.length})`),slots[0]),
