@@ -10,3 +10,24 @@ export function dojoIdentity(env) {
     seed: Number(env.MUSHROOM_DOJO_SEED ?? env.MUSHROOM_EXPEDITION_SEED ?? 301),
   };
 }
+
+// Public Dojo stress trials delay player inputs without delaying reads of the world.
+export function inputDelays(axis, seed, sleep) {
+  let state = seed >>> 0, inputs = 0, requested = 0, elapsed = 0;
+  const controls = new Set(['move', 'look', 'go_to', 'break_block', 'place_block', 'attack_entity',
+    'interact_entity', 'interact_block', 'select_slot', 'use_item', 'craft', 'click_slot', 'transfer_items']);
+  return {
+    async before(name) {
+      if (!controls.has(name)) return;
+      inputs++;
+      if (axis !== 'input-jitter') return;
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      const ms = 40 + state % 81;
+      requested += ms;
+      const start = performance.now();
+      await sleep(ms);
+      elapsed += performance.now() - start;
+    },
+    receipt: () => ({ axis, seed, inputs, requested_ms: requested, elapsed_ms: Math.round(elapsed) }),
+  };
+}

@@ -2255,3 +2255,25 @@ comes first, then gathering and crafting, combat, and survival habits. The
 phase changes after each skill has native baseline coverage. Higher levels
 still require mastery, and deterministic failures feed candidate work. A
 matched Dojo gain makes a candidate eligible for the separate full S0–S8 exam.
+
+### Dojo practice under load
+
+Run a disposable comparison on a revision containing the practice instrumentation.
+For example, run a walk with delayed inputs using the Linux worker pool.
+
+    python3 tools/mushroom-bench/dojo_robustness.py "$MUSHROOM_QA_HOME" linux "$(git rev-parse HEAD)" walk 500000000 --axis input-jitter --count 4
+
+Each comparison uses three separate launches with the same build, bridge, seed,
+level and arena keys. A clean run comes first, followed by the perturbation and
+another clean run. Omit the axis for a deterministic draw from the seed. Choose
+`input-jitter` for 40–120 ms of delay before each player action, `tick-spike`
+for a 160 ms integrated server stall at the start of each attempt, `low-fps`
+for a 20 FPS cap, or `distance` for four render and five simulation chunks.
+Natural walk, log and survive drills also accept `chunk-load` to delay requests
+for unloaded terrain by 100 ms during site selection. A cap measures the configured
+limit. It does not measure achieved frame rate.
+
+Multiverse shows clean, perturbed and restored scores together for each drill.
+Inspect the three arms under `dojo/<drill>/robustness` in the QA home. Missing
+measurements, mismatched terrain fingerprints and settings that fail to recover
+invalidate the comparison. These runs do not award belts or feed the paired gate.

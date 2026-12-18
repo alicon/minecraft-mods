@@ -9,6 +9,17 @@ from dojo_highlights import import_native_clips
 
 
 class DojoSummaryTest(unittest.TestCase):
+    def test_stress_comparisons_stay_out_of_clean_curriculum(self):
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / 'dojo/walk/robustness'
+            folder.mkdir(parents=True)
+            entry = dict(axis='input-jitter', clean=98, perturbed=72, restored=97, pairs=4, seed=100,
+                         lane='linux', revision='b'*40, level=1, at='2026-12-18T12:00:00Z')
+            (folder / 'results.jsonl').write_text(json.dumps(entry)+'\n'+json.dumps(dict(entry, pairs=0)))
+            drill, = dojo.summary(home)['drills']
+            self.assertEqual(drill['tries'], 0)
+            self.assertEqual(drill['robustness'], [entry])
+
     def test_recent_verified_tags_are_grouped_by_drill(self):
         with tempfile.TemporaryDirectory() as home:
             database = Path(home) / 'knowledge/knowledge.sqlite3'

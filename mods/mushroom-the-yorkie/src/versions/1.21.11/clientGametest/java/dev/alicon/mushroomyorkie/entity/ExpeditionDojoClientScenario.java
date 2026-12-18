@@ -51,7 +51,45 @@ final class ExpeditionDojoClientScenario {
 	private ExpeditionDojoClientScenario() {
 	}
 
+	// Only the disposable practice launcher sets this. Each arm gets a fresh client process.
+	private static String stress() {
+		if ("1".equals(env("MUSHROOM_EXPEDITION_PRIVATE_RUN", "0"))
+				|| !"fixed".equals(env("MUSHROOM_DOJO_MODE", "fixed"))) return "";
+		return env("MUSHROOM_DOJO_PRACTICE_STRESS", "");
+	}
+
+	private static void configurePractice(ClientGameTestContext context) {
+		String axis = stress();
+		if (axis.isEmpty()) return;
+		context.runOnClient(client -> {
+			if ("low-fps".equals(axis)) client.options.framerateLimit().set(20);
+			if ("distance".equals(axis)) {
+				client.options.renderDistance().set(4);
+				client.options.simulationDistance().set(5);
+			}
+			System.out.printf("Dojo practice axis=%s fps=%d render=%d simulation=%d%n", axis,
+					client.options.framerateLimit().get(), client.options.renderDistance().get(),
+					client.options.simulationDistance().get());
+		});
+	}
+
+	private static void stall(String axis, int ms) {
+		long started = System.nanoTime();
+		try {
+			Thread.sleep(ms);
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Practice interrupted", interrupted);
+		}
+		System.out.printf("Dojo practice %s elapsed_ms=%d%n", axis, (System.nanoTime() - started) / 1_000_000);
+	}
+
+	private static void tickSpike(TestServerContext server) {
+		if ("tick-spike".equals(stress())) server.runOnServer(minecraft -> stall("tick-spike", 160));
+	}
+
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		configurePractice(context);
 		var identity = BATCH.matcher(env("MUSHROOM_EXPEDITION_SEGMENT", ""));
 		boolean scopedBatch = identity.matches();
 		String drill = env("MUSHROOM_DOJO_DRILL", scopedBatch ? identity.group(1) : "walk");
@@ -148,6 +186,7 @@ final class ExpeditionDojoClientScenario {
 			while (!Files.exists(done)) {
 				String state = Files.readString(status).trim();
 				if ("failed".equals(state)) throw new AssertionError("The dojo controller failed on try " + n);
+				if (waited == 0) tickSpike(server);
 				if (waited >= TRY_TIMEOUT_TICKS) throw new AssertionError("The dojo controller did not finish try " + n);
 				// Live frames for Multiverse and the watcher (#311).
 				ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
@@ -218,6 +257,7 @@ final class ExpeditionDojoClientScenario {
 				if ("failed".equals(Files.readString(status).trim()) || tick > TRY_TIMEOUT_TICKS) {
 					throw new AssertionError("The scored dojo controller did not finish try " + attempt);
 				}
+				if (tick == 0) tickSpike(server);
 				if (tick % 5 == 0) ExpeditionCampaignCheckpoint.captureProgress(context, dir);
 				context.waitTicks(1);
 				var state = server.computeOnServer(observe::apply);
@@ -434,6 +474,7 @@ final class ExpeditionDojoClientScenario {
 
 	/** The air block above dry, solid, non-leaf ground, or null for water, lava and canopy. */
 	private static BlockPos dryFeet(net.minecraft.server.level.ServerLevel level, int x, int z) {
+		if ("chunk-load".equals(stress()) && !level.hasChunk(x >> 4, z >> 4)) stall("chunk-load", 100);
 		level.getChunk(x >> 4, z >> 4);
 		var feet = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, new BlockPos(x, 0, z));
 		var ground = level.getBlockState(feet.below());

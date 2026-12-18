@@ -128,6 +128,27 @@ def system_thermostat(qa_home):
     return None
 
 
+def robustness(folder):
+    """Most recent complete comparison per stress condition. Never mix with belt scores."""
+    path = folder / 'robustness' / 'results.jsonl'
+    if path.is_symlink() or path.parent.is_symlink():
+        return []
+    latest = {}
+    for row in reversed(_tail(path, 100)):
+        if not isinstance(row, dict) or row.get('axis') not in (
+                'low-fps', 'distance', 'tick-spike', 'input-jitter', 'chunk-load'):
+            continue
+        if (type(row.get('pairs')) is not int or not 1 <= row['pairs'] <= 20
+                or type(row.get('level')) is not int or type(row.get('seed')) is not int
+                or row.get('lane') not in ('mac', 'linux') or not re.fullmatch('[a-f0-9]{40}', str(row.get('revision')))
+                or any(type(row.get(k)) not in (int, float) or not 0 <= row[k] <= 100
+                       for k in ('clean', 'perturbed', 'restored'))):
+            continue
+        latest.setdefault(row['axis'], {k: row.get(k) for k in ('axis', 'seed', 'level', 'lane', 'at', 'revision',
+                                                               'clean', 'perturbed', 'restored', 'pairs')})
+    return list(latest.values())
+
+
 def drill_summary(folder):
     folder = Path(folder)
     state = None
@@ -148,6 +169,8 @@ def drill_summary(folder):
     if recent:
         summary['biomes'] = len({row.get('biome') for row in recent if row.get('biome')})
         summary['mean_score'] = round(sum(row.get('score', 0) for row in recent) / len(recent), 1)
+    if comparisons := robustness(folder):
+        summary['robustness'] = comparisons
     fleets = fleet_portfolios(folder)
     if fleets:
         summary['portfolios'] = fleets
