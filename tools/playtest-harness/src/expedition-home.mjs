@@ -8134,7 +8134,12 @@ export async function shelterUnderRangedFire(action, player, {
   if (!material) {
     // An empty-handed scout can use the first turf block as a lid only on a hand-diggable route.
     const surface = volume.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(plan.cap));
-    if (!waitThroughNight || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
+    // COjzLh: an empty-handed scout under sustained crossfire needs the same
+    // dirt lid in daylight. Keep running if a pursuer is already close.
+    const crossfire = player.health >= 8 && player.health <= 14 && !player.onFire && !isBedtime(player)
+      && player.threats?.every(t => t.distance > 7)
+      && player.threats.filter(t => t.lineOfSight && ARCHER.test(t.type) && t.distance <= 16).length >= 2;
+    if ((!waitThroughNight && !crossfire) || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
         || cutBlocks.some(requiresPickaxe)) return false;
   }
   if (cutBlocks.some(requiresPickaxe)) {

@@ -24588,7 +24588,9 @@ test('hwGAzO takes a quiet nighttime opening to shelter before scouting for timb
 
 test('an empty-handed scout recovers dirt from the first shallow cut before digging a shelter', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
-  for (const scenario of ['pickup', 'lost', 'stone']) {
+  for (const scenario of ['pickup', 'lost', 'stone', 'crossfire', 'too close', 'lone']) {
+    const daylight = ['crossfire', 'too close', 'lone'].includes(scenario);
+    const success = scenario === 'pickup' || scenario === 'crossfire';
     const terrain = new Map();
     for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) for (let y = 60; y < 64; y++) {
       terrain.set(String([x, y, z]), cell(x, y, z, y === 63 ? 'grass_block'
@@ -24596,6 +24598,13 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     }
     const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 12.3,
       position: { x: 0.5, y: 64, z: 0.5 }, gameTime: 14_940, timeOfDay: 14_940, threats: [] };
+    if (daylight) {
+      // COjzLh at line 170 was hit twice and had no building blocks.
+      player.timeOfDay = player.gameTime = 700;
+      player.health = 14;
+      const ranges = scenario === 'lone' ? [8.7] : [scenario === 'too close' ? 5 : 8.7, 13.5];
+      player.threats = ranges.map((distance, id) => ({ id, type: 'minecraft:pillager', distance, lineOfSight: true }));
+    }
     const stock = { slots: [] };
     let aim;
     let slept = false;
@@ -24608,7 +24617,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
       }
       if (name === 'get_blocks') return { cells: [...terrain.values()] };
       if (name === 'get_inventory') {
-        if (cuts.length === 1 && ++pickupChecks === 3 && scenario === 'pickup') {
+        if (cuts.length === 1 && ++pickupChecks === 3 && success) {
           stock.slots.push({ id: 'minecraft:dirt', count: 1, slot: 0 });
           stock.mainHand = stock.slots[0];
         }
@@ -24630,6 +24639,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
       if (name === 'place_block') {
         assert.deepEqual(args.pos, [0, 63, 0]);
         assert.equal(player.position.y, 61);
+        player.threats = [];
         terrain.set(String(args.pos), cell(...args.pos, 'dirt'));
         return { blockAtPos: stock.mainHand.id };
       }
@@ -24640,7 +24650,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
       if (name === 'get_entities') return { entities: [] };
       assert.fail(name);
     };
-    const result = await shelterUnderRangedFire(action, player, { waitThroughNight: true, wait: async ms => {
+    const result = await shelterUnderRangedFire(action, player, { waitThroughNight: !daylight, wait: async ms => {
       if (ms === 2500) {
         assert.equal(terrain.get('0,63,0')?.b, 'minecraft:dirt');
         slept = true;
@@ -24648,10 +24658,10 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
         player.timeOfDay = 10;
       }
     } });
-    assert.equal(result, scenario === 'pickup', scenario);
+    assert.equal(result, success, scenario);
     assert.equal(slept, scenario === 'pickup');
     if (result) assert.equal(player.position.y, 64);
-    else assert.equal(cuts.length, scenario === 'stone' ? 0 : 1);
+    else assert.equal(cuts.length, scenario === 'lost' ? 1 : 0);
   }
 });
 
