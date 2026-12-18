@@ -1431,6 +1431,37 @@ test('Dni1cK: turn away from a searched shelf when the fortress scout stops gain
   assert.ok(moves[0][0] * moves.at(-1)[0] < 0, JSON.stringify(moves));
 });
 
+test('2KRofA: block an incoming fireball between steps back to the shelter', async () => {
+  const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
+  const shield = { slot: 2, count: 1, id: 'minecraft:shield', damage: 7, maxDamage: 336 };
+  let position = { x: 6.5, y: 50, z: -1.5 };
+  const cells = [3, 4, 5, 6].map(x => ({ x, y: 49, z: -2, b: 'minecraft:netherrack' }));
+  const order = [];
+  await restAtShelter(async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:the_nether', onGround: true, position,
+      onFire: position.x > 4.5, health: 18, food: 20 };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:fireball' && order.length === 1
+      ? [{ type: 'minecraft:fireball', id: 307, distance: 22.3 }] : [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { selectedSlot: 2, slots: [shield] };
+    if (name === 'look') {
+      if (args.entityId) order.push(['face', args.entityId]);
+      return {};
+    }
+    if (name === 'use_item') {
+      order.push(['guard', args.ticks]);
+      return { completed: true };
+    }
+    assert.equal(name, 'go_to');
+    assert.ok(order.length < 5);
+    position = { ...position, x: position.x - 1 };
+    order.push(['step', position.x]);
+    return { arrived: true, position: Object.values(position) };
+  }, [4, 50, -2]);
+  assert.deepEqual(order, [['step', 5.5], ['face', 307], ['guard', 20], ['step', 4.5]]);
+});
+
 test('L2a1vv: take the last step off burning ground before waiting to heal', async () => {
   const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
   const landing = [4, 50, -1];

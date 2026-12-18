@@ -66,6 +66,8 @@ async function returnToShelter(action, landing, tolerance = 1, escortUuid) {
     assert.ok(player?.inWorld && !player.dead, 'The player is no longer in the Nether shelter route');
     assert.equal(player.dimension, NETHER, 'Returning to Mushroom at the shelter requires the Nether');
     const here = feet(player);
+    // 2KRofA: a new fireball can arrive between steps back to shelter.
+    if (player.onGround && await guardFireball(action)) continue;
     if (escortUuid) {
       const view = await action('get_entities', { type: DOG, radius: 24 });
       const dog = view?.entities.find(entity => entity.uuid === escortUuid && entity.health > 0);
