@@ -688,7 +688,9 @@ export function dugoutStone(cells, { floor: [x, y, z], exit }) {
 }
 
 // z3Du5E: a guarded lid stays shut. Only tunnel through solid ground to another verified stair.
-export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
+export function planCoveredExit(cells, [x, startY, z], hazards, passagesDug = 0) {
+  // B1p6LD: if a mob follows us to the new shaft, try one more surveyed passage.
+  if (passagesDug >= 2) return null;
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
   const solid = (x, y, z) => isShelterBlock(block([x, y, z]));
@@ -700,8 +702,8 @@ export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
     const queue = [{ tile: [x, startY, z], passage: [] }];
     const seen = new Set([`${x},${z}`]);
     for (const { tile: [px, py, pz], passage } of queue) {
-      // 1109xJ: share the eight steps across the whole passage, even if a mob follows us.
-      if (stepsDug + passage.length >= 8) break;
+      // Keep the entire stair and its outside wall inside this 25-block survey.
+      if (passage.length >= 8) break;
       for (const [dx, dz] of CARDINAL) {
         const tx = px + dx, tz = pz + dz;
         const key = `${tx},${tz}`;
@@ -721,7 +723,7 @@ export function planCoveredExit(cells, [x, startY, z], hazards, stepsDug = 0) {
         const plan = planEmergencyDugout(cells, [tx, y + 3, tz], exit =>
           exit.every(({ landing }) => clear(landing) && !passage.some(([ax, , az]) =>
             ax === landing[0] && az === landing[2])));
-        if (plan) return { ...plan, passage: path };
+        if (plan) return { ...plan, passage: path, passagesDug: passagesDug + 1 };
       }
     }
   }
