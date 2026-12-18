@@ -612,10 +612,10 @@ test('JUibPu: put the meal away and ready a sword before scouting past a hoglin'
   }
 });
 
-test('ddtsGb: block the approaching fireball before drawing a bow or waiting for Mushroom', async () => {
+test('ddtsGb, 26z5Qm: watch for incoming fire across the whole ghast approach', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
-  const fireball = { id: 289, type: 'minecraft:fireball', distance: 23.64, pos: [25.03, 51.19, -15.13] };
-  for (const nearby of [true, false]) {
+  for (const [nearby, distance] of [[true, 23.64], [false, 23.64], [true, 54]]) {
+    const fireball = { id: 289, type: 'minecraft:fireball', distance, pos: [6.5 + distance, 50, -0.5] };
     const guarded = new Error('shield raised');
     let slot = 3;
     let facing;
