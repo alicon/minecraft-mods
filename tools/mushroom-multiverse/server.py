@@ -369,7 +369,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
                     elif route.endswith("assignments"):
                         result = scenario_assignments(db, fields.get("platform"))
                     else:
-                        result = scenario_catalog(fields.get("platform", ""), fields.get("seed"), fields.get("scenario"))
+                        result = scenario_catalog(fields.get("platform", ""), fields.get("seed"), fields.get("scenario"),
+                                                  practice=fields.get("practice") == "1")
                 except ValueError as error:
                     self.json({"error": str(error)}, 400)
                     return

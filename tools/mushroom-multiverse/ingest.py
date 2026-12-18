@@ -1,4 +1,5 @@
 import argparse
+from world_coverage import observe
 from collections import Counter
 from quests import INDEX, campaign_from_manifest, campaign_quest, local_quest, milestone, store_quest, worker_quest
 from contextlib import closing, suppress
@@ -263,7 +264,7 @@ def import_report(db,path,platform=None):
     proof_paths = [proof_build, path / "game.log", path / "qa-assignment"] if proof_build.is_file() else []
     revision_stamp = "v10:" if archived_end.is_file() else "v9:"
     stamp = revision_stamp + modified([log,restored,launch,archived_end,build,status_file,closed,
-                                      path/"verification-fixture",sheet_path,*snaps,*manifests,*proof_paths])
+                                      path/"world-observed.json",path/"verification-fixture",sheet_path,*snaps,*manifests,*proof_paths])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)
@@ -353,6 +354,8 @@ def import_report(db,path,platform=None):
                 meta["assisted_exit"] = clean(outcome["reason"], 80)
             elif (path/"controller-timeout").is_file():
                 meta["assisted_exit"] = "runner-expired"
+    if observed := observe(path, platform, meta):
+        meta["world_observed"] = observed
     if contact_sheet:
         meta["contact_sheet"] = contact_sheet
     put(db,identity("run",run),"run" if log.is_file() else "evidence",at,platform,run,body,run,source,
@@ -474,6 +477,24 @@ def import_workers(db):
         if path.is_file():
             add_image(db,path,"Switch · Bedrock","switch-local-survival",GITHUB+"/issues/148#issuecomment-7267624226")
 
+def world_imported(db, path, stamp, platform, report):
+    """Backfill unchanged run metadata without recopying historical media."""
+    key = str(path)
+    previous = db.execute("SELECT stamp FROM imports WHERE source=?", (key,)).fetchone()
+    current = "world-v1:" + stamp
+    if previous and previous[0] == current:
+        return True
+    if previous and previous[0] == stamp:
+        actual = observe(path.parent, platform, report)
+        if actual:
+            db.execute("""UPDATE records SET meta=json_set(meta,'$.world_observed',json(?))
+                          WHERE id=? AND kind='run' AND platform=?""",
+                       (json.dumps(actual), identity('run', path.parent.name), platform))
+        db.execute("UPDATE imports SET stamp=? WHERE source=?", (current, key))
+        return True
+    return marked(db, key, current)
+
+
 def import_switch_reports(db):
     platform = "Switch · Bedrock"
     platform_name = "Nintendo Switch"
@@ -495,8 +516,9 @@ def import_switch_reports(db):
         latest = max(candidates,default=None)
         if latest is None and report.get("status") not in {"ended","passed","blocked","failed"}:
             continue
-        inputs = [path, *(item[1] for item in candidates)]
-        if marked(db, str(path), "v7:"+modified(inputs)):
+        inputs = [path, path.parent/"world-observed.json", *(item[1] for item in candidates)]
+        if world_imported(db, path, "v7:"+modified(inputs), platform,
+                          {**report, **latest[2]} if latest else report):
             continue
         run = path.parent.name
         at = file_time(path)
@@ -543,7 +565,8 @@ def import_switch_reports(db):
                     "Switch Survival player death","Native death screen captured on the test console.",
                     run,source,store_image(image))
         put(db,identity("run",run),"run",at,platform,scenario,body,run,source,
-            meta={"status":verdict["status"],"started":began})
+            meta={"status":verdict["status"],"started":began,
+                  "world_observed": observe(path.parent, platform, {**report, **verdict})})
 
 def import_background_scenario_reports(db):
     lane = "Windows · Bedrock server"
@@ -575,7 +598,7 @@ def import_mac_bedrock_reports(db):
         run = report.get("run")
         if run != path.parent.name or not str(run).startswith("mac-bedrock-"):
             continue
-        if marked(db, str(path), "v2:" + modified([path])):
+        if world_imported(db, path, "v2:" + modified([path, path.parent/"world-observed.json"]), platform, report):
             continue
         at = timestamp(report.get("observed_at"), file_time(path))
         began = at
@@ -587,7 +610,8 @@ def import_mac_bedrock_reports(db):
         store_quest(db, platform, run, int(datetime.fromisoformat(began).timestamp()),
                     {"kind": "side", "objective": scenario})
         put(db, identity("run", run), "run", at, platform, scenario, body, run, source_for(platform),
-            meta={"status": report["status"], "started": began})
+            meta={"status": report["status"], "started": began,
+                  "world_observed": observe(path.parent, platform, report)})
         put(db, identity(run, "result"), "evidence", at, platform, scenario, body, run, source_for(platform),
             meta={**assignment_reference(db, report.get("assignment_id"), platform),
                   "status": report["status"], "seed": report.get("seed"),

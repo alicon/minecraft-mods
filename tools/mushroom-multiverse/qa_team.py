@@ -151,7 +151,10 @@ def operator_context(home, role, now=None):
 def scenario_browser(home, catalog):
     with ledger(home) as db:
         proposals = [idea_record(row) for row in db.execute('SELECT * FROM qa_ideas ORDER BY created DESC,id LIMIT 100')]
-    return {'catalog': catalog['cases'], 'job_scenarios': SCENARIOS, 'proposals': proposals}
+    from audit import DB
+    from world_coverage import coverage
+    return {'world_coverage': coverage(DB, catalog.get('world_axes', {})),
+            'catalog': catalog['cases'], 'job_scenarios': SCENARIOS, 'proposals': proposals}
 
 
 def _is_agy_harness(value):

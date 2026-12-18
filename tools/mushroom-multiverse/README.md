@@ -260,3 +260,25 @@ proposed allowance and policy version. The application claims an approval once
 and applies it only to that same active job and allowance. The interpreted
 plan remains in history. A crash after the claim leaves the grant consumed,
 so a runner cannot repeat an uncertain operation on startup.
+
+### Public world coverage
+
+Scenarios → World coverage filters public run observations. Each option shows its
+own count. The combined count requires all chosen values on the same run. Unknown
+values, blocked attempts and requested settings cannot satisfy a filter. A LAN
+connection alone does not prove that two independent players joined.
+
+Use `GET /api/qa/scenarios?platform=Mac%20%C2%B7%20Java&seed=42&practice=1`
+for a reproducible world proposal alongside the existing scenario selection.
+Save the response with the practice report. The proposal is advisory. It never
+changes the paired launch or configures a device. The client options reflect the
+observed Java profiles, Switch receipts and Blockintosh builds in this fleet.
+
+Record measured settings only in a public report's `world-observed.json` before
+ingestion. Use the names and exact values in `scenarios.json` under `world_axes`.
+For example, after verifying both players in the same LAN world and inspecting
+the actual game mode, write `{"route":"LAN","players":"Two","mode":"Creative"}`.
+Omit unavailable observations. Keep account details and join addresses out.
+The importer can also recognize the Fabric game version and native Bedrock
+client metadata and confirmed routes. A failed run can provide evidence of
+the client it reached. Coverage measures exposure, independent of success.
