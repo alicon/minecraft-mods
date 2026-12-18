@@ -1635,7 +1635,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   // When the only walks lead back through searched ground, cut supported steps toward fresh terrain.
   if (repeated && rejectedClimbs && await escapeScoutingLedge(action, player, rejectedClimbs,
-    { survey: volume, allowHandRock: true, searched: visited })) return true;
+    { survey: volume, allowHandRock: true, searched: visited,
+      // KTj54l: follow the walk that gets us off the ledge before choosing another scouting direction.
+      followExit: preferPasture && !destination && !avoid && !exactTargets && !stayNear && !scoutHazardPositions.length })) return true;
   // bYGnM8: nothing to cut either? Then get our feet wet before pacing the same patch again.
   // KWWxP5: try a short crossing to fresh ground before scouting back along the approach.
   const backtracking = preferPasture && !destination && turnsBack && !scoutHazardPositions.length;

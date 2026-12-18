@@ -1036,7 +1036,9 @@ export function scoutingStairExit(cells, start, rejected, protectedDog,
     onCanopyExit ? undefined : 'surface', new Set(), undefined,
     // The new stair can itself be six blocks out. Prove a route beyond the landing.
     destinations.filter(([x, y, z]) => x !== from[0] || y !== from[1] || z !== from[2]),
-    { longDryRoute: true, survey, plannedRoute, onReach, preferFreshRoute: true });
+    { longDryRoute: true, survey, plannedRoute, onReach, preferFreshRoute: true,
+      // A walked escape can descend one landing at a time. Check the way onward from each drop.
+      maxDrop: onWalkExit ? 3 : 1, checkDropExit: Boolean(onWalkExit) });
   // vbGFAL: if the only way up starts across the hollow, walk to the foot of those stairs.
   const approach = route => {
     // Reserve most of the search for proving the climb, even on a broad floor.
