@@ -111,3 +111,13 @@ test('staged startup publishes the avatar thought locally and only sends diagnos
   assert.match(record.line, /^\[Avatar\] .+/);
   assert.equal(record.delivered, false);
 });
+
+test('a fresh notice survives crafting updates within the same chat poll', async () => {
+  const { latestDebugMessages } = await import('./expedition-chat-debug.mjs');
+  const now = Date.parse('2026-12-18T10:30:24Z');
+  const relay = latestDebugMessages([
+    '[2026-12-18T10:30:22Z] Notice | Three tries against this oak log.',
+    '[2026-12-18T10:30:23Z] Action | Crafted 4 × oak planks.',
+  ], [], now);
+  assert.deepEqual(relay[0], ['Notice','[Rules] Three tries against this oak log.']);
+});

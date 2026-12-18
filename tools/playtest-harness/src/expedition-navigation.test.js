@@ -9443,6 +9443,18 @@ test('1109xJ: a mob following the tunnel can leave a safe exit a few steps farth
   assert.deepEqual(tunnel.opened, [[60, 69, 1]]);
 });
 
+test('B1p6LD: take another covered passage when a creeper guards the first six steps', async () => {
+  const tunnel = { start: 24_423, opened: [], walks: [], end: 72 };
+  const creeper = { id: 3323, type: 'minecraft:creeper', lineOfSight: false };
+  // The creeper follows six blocks across the roof, then stays over the new shaft.
+  const hazard = () => tunnel.walks.length ? 59.4 : 51.6;
+  const threats = () => [{ ...creeper, distance: Math.hypot(53.5 + tunnel.walks.length - hazard(), 3) }];
+  await verifyDugoutOpening([23_569, 24_021, 24_423, 24_824], threats,
+    () => [{ ...creeper, pos: [hazard(), 70, 1.5] }], { tunnel, reflexes: { evadeCreepers: true } });
+  assert.equal(tunnel.walks.length, 13);
+  assert.deepEqual(tunnel.opened, [[66, 69, 1]]);
+});
+
 test('5tnyGn: turn under a solid roof when the only clear steps are off the straight line', async () => {
   const { planCoveredExit } = await import('./expedition-navigation.mjs');
   // A pillager is on the lid. The west edge loses a wall at roof height.
@@ -9459,7 +9471,10 @@ test('5tnyGn: turn under a solid roof when the only clear steps are off the stra
   assert.deepEqual(route?.floor, [-7, 80, 1]);
   assert.equal(route.passage.length, 8);
   assert.ok(route.exit.every(({ landing: [x, , z] }) => !route.passage.some(([px, , pz]) => x === px && z === pz)));
-  assert.equal(plan(terrain, 1), null, 'a bend does not renew the digging budget');
+  assert.equal(route.passagesDug, 1);
+  const second = plan(terrain, route.passagesDug);
+  assert.equal(second.passagesDug, 2);
+  assert.equal(plan(terrain, second.passagesDug), null, 'a bend does not renew the digging budget');
   for (const gap of ['-4,82,0', '-4,81,0', '-4,79,0']) {
     const missing = terrain.filter(c => String([c.x, c.y, c.z]) !== gap && String([c.x, c.y, c.z]) !== gap.replace(/0$/, '1'));
     assert.equal(plan(missing), null, 'the corner still needs a dry, enclosed passage');
@@ -9509,8 +9524,8 @@ test('the covered exit needs a continuous roof, floor and dry walls, and clear s
       }
     }
   }
-  assert.equal(planCoveredExit(terrain, [0, 63, 0], [[0.5, 66, 0.5]], 1), null,
-    'A mob following the player does not reset the eight-step limit');
+  assert.equal(planCoveredExit(terrain, [0, 63, 0], [[0.5, 66, 0.5]], 2), null,
+    'A mob following the player does not get a third passage');
   for (const [x, y, z] of [[2, 65, 0], [4, 62, 0], [6, 64, 1], [5, 63, -1]]) {
     const gap = terrain.filter(c => c.x !== x || c.y !== y || c.z !== z);
     assert.equal(plan(gap), null);
@@ -9531,7 +9546,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
     }
   }
   if (tunnel) {
-    for (let x = 58; x <= 65; x++) for (let z = 0; z <= 2; z++) {
+    for (let x = 58; x <= (tunnel.end ?? 65); x++) for (let z = 0; z <= 2; z++) {
       for (let y = 65; y < 70; y++) terrain.set(String([x, y, z]), cell(x, y, z, 'dirt'));
     }
   }

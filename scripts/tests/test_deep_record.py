@@ -46,7 +46,9 @@ class DeepRecordTests(unittest.TestCase):
             elif len(calls) == 3:
                 (self.report / 'status').write_text('finished')
 
-        with patch.object(recorder.time, 'sleep', side_effect=client):
+        # Simulate one complete capture interval between client responses.
+        with patch.object(recorder.time, 'monotonic', side_effect=lambda: len(calls) * recorder.PERIOD), \
+                patch.object(recorder.time, 'sleep', side_effect=client):
             self.assertEqual(recorder.record(self.report), 2)
         self.assertEqual(calls, ['95-deep-0000', '95-deep-0001', '95-deep-0001'])
 

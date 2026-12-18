@@ -10,7 +10,7 @@ import re
 from urllib.request import Request, urlopen
 
 from idle_score import CAP as IDLE_PENALTY_CAP
-from postmortem import instant, review as postmortem_review
+from postmortem import instant, parse, read_rows, verified_tags, review as postmortem_review
 from results import fisher_exact, read_log, summarize
 from postmortem_metrics import matched_rates
 
@@ -178,6 +178,44 @@ def sign_flip_p(differences, alternative='less'):
     return (hits + 1) / (PERMUTATION_SAMPLES + 1)
 
 
+def public_findings(runs):
+    """Summarize existing public evidence without running a reviewer or changing gate scores."""
+    counts, notices = Counter(), Counter()
+    for run in runs:
+        if (run.get('private') or run.get('sealed')
+                or not isinstance(run.get('report'), str) or not run['report']):
+            continue
+        report = Path(run['report'])
+        try:
+            if report.is_symlink():
+                continue
+            report = report.resolve()
+            if 'held-out' in report.parts or any((d / name).exists() for d in (report, *report.parents)
+                                          for name in ('.mushroom-private-benchmark', '.mushroom-text-only')):
+                continue
+            # A model label or an old postmortem is not evidence of a game event.
+            trace = report / 'actions.jsonl'
+            if trace.is_file() and not trace.is_symlink():
+                if str(run.get('outcome')).startswith('fail-'):
+                    rows = read_rows(trace)
+                    counts.update(verified_tags(report, rows).keys())
+                    notices.update(notice_kinds(rows))
+                else:
+                    with trace.open(errors='replace') as lines:
+                        notices.update(notice_kinds(parse(line) for line in lines if '"noticed"' in line[:160]))
+        except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+            continue
+    return dict(sorted(counts.items())), dict(sorted(notices.items()))
+
+
+def notice_kinds(rows):
+    for row in rows:
+        if isinstance(row, dict) and row.get('action') == 'noticed':
+            kind = row.get('kind')
+            if isinstance(kind, str) and re.fullmatch(r'[a-z][a-z0-9_-]{0,47}', kind):
+                yield kind
+
+
 def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False,
                    require_postmortem=False, claim_groups=None, max_ticks=None):
     if any(arm.get('observer_handoff', False) for arm in (base, candidate)):
@@ -250,6 +288,14 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                'base_idle_penalty': a['mean_idle_penalty'], 'candidate_idle_penalty': b['mean_idle_penalty'],
                'regression_p': None, 'improvement_p': None}
         rows[name] = row
+        if not private and not bedrock:
+            base_tags, base_notices = public_findings(before)
+            candidate_tags, candidate_notices = public_findings(after)
+            if base_notices or candidate_notices:
+                row['notices'] = {'base': base_notices, 'candidate': candidate_notices}
+            tags = {'base': base_tags, 'candidate': candidate_tags}
+            if any(tags.values()):
+                row['film_tags'] = tags
         if not bedrock:
             mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
                           for side, runs in (('base', before), ('candidate', after))}
@@ -483,6 +529,12 @@ def cohort_table(decision):
         label = f'{name} (regression guard)' if segment.get('regression_guard') else name
         rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
+        for arm, notices in segment.get('notices', {}).items():
+            if notices:
+                rows.append(f'\n{name} {arm} notices · ' + ', '.join(f'{k} ×{n}' for k, n in notices.items()))
+        for arm, tags in segment.get('film_tags', {}).items():
+            if tags:
+                rows.append(f'\n{name} {arm} film findings · ' + ', '.join(f'{k} ×{n}' for k, n in tags.items()))
         if rate := segment.get('dumb_seconds_per_hour'):
             if rate['complete']:
                 rows.append(f'\n{name} dumb-seconds per logged hour {rate["base"]:.1f} → {rate["candidate"]:.1f} '

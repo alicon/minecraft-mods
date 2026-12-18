@@ -8121,8 +8121,7 @@ async function moveUnderCover(action, player, plan, threats, wait) {
   const [x, y, z] = plan.floor;
   const area = await action('get_blocks', { center: [x, y + 3, z], size: [25, 11, 25], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks) return;
-  const dug = plan.passage ?? [];
-  const next = planCoveredExit(area.cells, plan.floor, hazards, dug.length);
+  const next = planCoveredExit(area.cells, plan.floor, hazards, plan.passagesDug);
   if (!next) return;
   let previous = plan.floor;
   for (const landing of next.passage) {
@@ -8136,7 +8135,7 @@ async function moveUnderCover(action, player, plan, threats, wait) {
       'Could not reach the next step under cover');
     previous = landing;
   }
-  return { ...next, passage: [...dug, ...next.passage] };
+  return next;
 }
 
 function stoneForKit(stock, needPick) {

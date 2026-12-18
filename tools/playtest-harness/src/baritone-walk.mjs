@@ -41,10 +41,10 @@ function safe(player, dimension = 'minecraft:overworld') {
 }
 
 /** Let Baritone try one blocked route, then return control to the ordinary mover. */
-export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig } = {}) {
+export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, afterPause, dig, needsLight, lightAndCheck, together, preparedRidge = false } = {}) {
   let lastObstruction;
-  return async (args, walked) => {
-    if (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)
+  return async (args, walked, blockedAt) => {
+    if ((!preparedRidge && (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)))
         || !Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
         || !Number.isInteger(args.maxTicks) || args.maxTicks < 1) return walked;
     const player = await action('observe');
@@ -54,29 +54,55 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
     const obstruction = `${from}:${x},${y},${z}:${walked.reason}`;
     if (obstruction === lastObstruction) return walked;
     lastObstruction = obstruction;
-    record('path-blocked', { from, target: [x, y, z], reason: walked.reason });
+    record(preparedRidge ? 'ridge-start' : 'path-blocked', { from, target: [x, y, z], reason: walked.reason });
     await action('stop');
     const stopped = await action('observe');
     if (!safe(stopped) || stopped.agent?.moveTicksLeft !== 0) return walked;
-    const maxTicks = Math.min(360, 2 * args.maxTicks);
+    const maxTicks = preparedRidge ? Math.min(920, args.maxTicks) : Math.min(360, 2 * args.maxTicks);
     const deadline = performance.now() + 4000 + 125 * maxTicks;
     let status;
     let paused = false;
-    try {
-      status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: true });
-      record('path-started', { status, target: [x, y, z], reason: walked.reason });
-      while (status.state === 'pathing' && performance.now() < deadline) {
-        const observed = await action('observe');
-        if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
-        paused = Boolean(await pause?.(observed));
-        if (paused) break;
-        status = await bridge('/path_status', {});
-        if (status.state === 'pathing') await sleep(125);
+    const started = performance.now();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let dark = false;
+      const remaining = maxTicks - Math.ceil((performance.now() - started) / 50) * attempt;
+      if (remaining <= 0) return walked;
+      status = undefined;
+      try {
+        status = await bridge('/path_to', { pos: { x, y, z }, maxTicks: remaining, allowBreak: true, allowPlace: true });
+        record('path-started', { status, target: [x, y, z], reason: walked.reason });
+        while (status.state === 'pathing' && performance.now() < deadline) {
+          const observed = await action('observe');
+          if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
+          paused = Boolean(await pause?.(observed));
+          if (paused) break;
+          if (!attempt && observed.onGround && await needsLight?.(observed)) {
+            dark = true;
+            break;
+          }
+          status = await bridge('/path_status', {});
+          if (status.state === 'pathing') await sleep(125);
+        }
+      } finally {
+        if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
+        assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
+        record('path-terminal', { status, target: [x, y, z] });
       }
-    } finally {
-      if (!status || status.inputsHeld || status.state === 'pathing') status = await bridge('/path_cancel', {});
-      assert.equal(status.inputsHeld, false, 'Baritone still owns movement after recovery');
-      record('path-terminal', { status, target: [x, y, z] });
+      if (paused && preparedRidge && !attempt) {
+        const interrupted = await afterPause?.(await action('observe'));
+        if (interrupted) return interrupted;
+        const stance = await action('observe');
+        if (!safe(stance) || !stance.onGround || stance.screen || stance.agent?.moveTicksLeft !== 0
+            || !await together?.()) return walked;
+        paused = false;
+        continue;
+      }
+      if (!dark) break;
+      // The torch and inventory grid belong to Rules. Never touch them while path inputs are held.
+      const landed = await action('observe');
+      if (!safe(landed) || !landed.onGround || !await lightAndCheck?.(landed)) return walked;
+      const resume = await action('observe');
+      if (!safe(resume) || !resume.onGround || resume.screen || resume.agent?.moveTicksLeft !== 0) return walked;
     }
     if (paused) {
       return (await afterPause?.(await action('observe'))) ?? walked;
@@ -91,6 +117,7 @@ export function blockedWalkRecovery(action, bridge, record = () => {}, { pause, 
       // When Baritone can't clear it in time, break that block and step again, as a player would (kQMCZc: 25
       // 4-second Baritone timeouts in a row, each followed by a sidestep, left the player tunnelling along a hillside
       // for ten minutes 20 blocks from the stronghold).
+      if (blockedAt && [blockedAt.x, blockedAt.y, blockedAt.z].some((v, i) => Math.floor(v) !== from[i])) return walked;
       const named = walked.reason.match(/ at (-?\d+),(-?\d+),(-?\d+) /)?.slice(1).map(Number);
       if (!dig || !named || !(await dig(named))?.broken) return walked;
       record('path-dug', { from, target: [x, y, z], block: named });
@@ -200,4 +227,53 @@ export async function followMovingEntity(action, bridge, record, uuid, player, s
     if (status) assert.ok(!status.inputsHeld && status.state !== 'pathing', 'Baritone still owns follow movement');
     record('path-terminal', { mode: 'follow_entity', dog: uuid, status, reason, progressBlocks, closestGap, widestGap });
   }
+}
+
+/** A dry ore seam can justify a short intermediate goal. Leave cheap climbs and detours to Baritone. */
+export function ridgeWaypoint(start, goal, area) {
+  const [x,y,z] = start;
+  const dx = Math.sign(goal[0]-x), dz = Math.sign(goal[2]-z);
+  const length = Math.abs(goal[0]-x)+Math.abs(goal[2]-z);
+  if (goal[1] !== y || Math.abs(dx)+Math.abs(dz) !== 1 || length > 30 || length < 8
+      || !area?.cells || area.stats?.unloadedChunks) return null;
+  const blocks = new Map();
+  for (const cell of area.cells) {
+    const along = (cell.x-x)*dx+(cell.z-z)*dz;
+    const side = (cell.z-z)*dx-(cell.x-x)*dz;
+    if (Math.abs(side) <= 2 && along >= 0 && along <= length
+        && /:(?:water|lava|gravel|sand|fire|magma_block)$/.test(cell.b)) return null;
+    blocks.set([along,cell.y-y,side].join(), cell.b);
+  }
+  const at = (i,h,s=0) => blocks.get([i,h,s].join());
+  const solid = b => /^minecraft:(?:stone|cobblestone|andesite|granite|diorite|obsidian|coal_ore|iron_ore)$/.test(b);
+  const seam = [];
+  let ore = false;
+  for (let i=1;i<length;i++) {
+    if (!at(i,0) || at(i,0)==='minecraft:air') continue;
+    if (![ -1,0,1,2,3,4 ].every(h=>solid(at(i,h)))) return null;
+    for (const h of [0,1]) {
+      if (at(i,h)==='minecraft:obsidian') return null;
+      ore ||= at(i,h).endsWith('_ore');
+    }
+    seam.push(i);
+  }
+  if (!ore || seam.length < 3 || seam.length > 16 || seam.at(-1)-seam[0]+1 !== seam.length) return null;
+  // Require at least as much solid wall on both sides as the entire cut is long.
+  for (let side=-seam.length;side<=seam.length;side++) {
+    if (![0,1,2,3,4].every(h=>solid(at(seam[0],h,side)))) return null;
+  }
+  const mid = seam[Math.floor(seam.length/2)];
+  return [x+mid*dx,y,z+mid*dz];
+}
+
+/** A regroup invalidates the old movement command. Survey from the actual landing before trying once more. */
+export async function ridgeRoute(start, args, walk, observe, together) {
+  const began = performance.now();
+  const first = await walk(start, args);
+  if (first?.reason !== 'interrupted: regrouped with Mushroom') return first;
+  const player = await observe();
+  if (!safe(player) || !player.onGround || player.screen || player.agent?.moveTicksLeft !== 0
+      || !await together()) return first;
+  const maxTicks = args.maxTicks - Math.ceil((performance.now() - began) / 50);
+  return maxTicks > 0 ? walk(player, { ...args, maxTicks }) : first;
 }

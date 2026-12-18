@@ -1107,3 +1107,76 @@ class GateTests(unittest.TestCase):
             self.assertEqual(effective['mac'], existing)
             self.assertEqual(effective['windows']['base'], windows_base)
             self.assertEqual(effective['windows']['verdict'], 'PASS')
+
+
+class FilmReviewTests(unittest.TestCase):
+    def test_tags_describe_public_failures_without_altering_outcomes(self):
+        from gate import cohort_table
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            write_json(path/'postmortem.json', {'verified_tags': {'death:lava': {}, 'dark-no-light': {}}})
+            write_json(path/'visual-review.json', {'class':'lost-companion'})
+            (path/'game.log').write_text('[17:58:54] [Server thread/INFO] (Minecraft) Player0 tried to swim in lava\n')
+            (path/'actions.jsonl').write_text('{"at":"2026-12-01T00:00:00Z","action":"passage_light","block_light":0,"sky_light":0,"light_items":0}\n')
+            before, after = attempt(3), attempt(8)
+            before['segments']['S4-blaze']['runs'][-1]['report'] = folder
+            after['segments']['S4-blaze']['runs'][0]['report'] = folder
+            def compare():
+                return compare_gate(before,after,['S4-blaze'])
+            summary = compare()
+            self.assertEqual(summary['segments']['S4-blaze']['film_tags'],
+                             {'base': {'death:lava':1,'dark-no-light':1}, 'candidate':{}})
+            self.assertIn('death:lava',str(cohort_table(summary)))
+            (path/'game.log').unlink()
+            self.assertEqual(compare()['segments']['S4-blaze']['film_tags']['base'], {'dark-no-light':1})
+            (path/'.mushroom-private-benchmark').touch()
+            self.assertNotIn('film_tags', compare()['segments']['S4-blaze'])
+
+    def test_notices_count_events_per_strategy_even_on_passes_and_exclude_private_traces(self):
+        from gate import cohort_table
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            before, after = attempt(3), attempt(8)
+            after['segments']['S4-blaze']['runs'][0]['report'] = folder
+            (path/'actions.jsonl').write_text(
+                '{"at":"2026-12-01T00:00:00Z","action":"noticed","kind":"repeated_block","count":3}\n'
+                '{"at":"2026-12-01T00:00:03Z","action":"noticed","kind":"repeated_block","count":6}\n'
+                '{"at":"2026-12-01T00:00:03Z","action":"noticed","kind":"bad | text"}\n{')
+            summary = compare_gate(before, after, ['S4-blaze'])
+            self.assertEqual(summary['segments']['S4-blaze']['notices'], {'base':{},'candidate':{'repeated_block':2}})
+            self.assertIn('candidate notices · repeated_block ×2', str(cohort_table(summary)))
+            (path/'.mushroom-private-benchmark').touch()
+            private = compare_gate(before, after, ['S4-blaze'])
+            self.assertEqual(summary['verdict'], private['verdict'])
+            self.assertNotIn('notices', private['segments']['S4-blaze'])
+
+class PairedReviewTests(unittest.TestCase):
+    def test_review_compares_only_public_same_fixture_across_arms_with_twelve_frames_total(self):
+        from visual_review import index_winners, paired_frames
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder)/'bench/runs'
+            arms = [attempt(0, size=1), attempt(1, size=1)]
+            reports = []
+            for rev, arm in zip(('a'*40,'b'*40), arms):
+                trial = runs/rev/'S4-blaze'/'seed-0'/'attempt'/('expedition-survival.'+rev[:6])
+                frames = trial/'progress-screenshots'
+                frames.mkdir(parents=True)
+                for n in range(15):
+                    (frames/f'95-deep-{n:04}.png').touch()
+                reports.append(trial)
+                arm['segments']['S4-blaze']['runs'][0]['report'] = str(trial)
+            lost, won = reports
+            winner = arms[1]['segments']['S4-blaze']['runs'][0]
+            winner['fixture_sha256'] = '1'*64
+            index_winners(runs, arms, ['S4-blaze'])
+            self.assertFalse(paired_frames(runs, lost))
+            winner['fixture_sha256'] = '0'*64
+            index_winners(runs, arms, ['S4-blaze'])
+            frames = paired_frames(runs, lost)
+            self.assertEqual([p.parents[1] for p in frames], [lost]*6 + [won]*6)
+            self.assertEqual(frames[-1].name,'95-deep-0014.png')
+            for image in sorted((won/'progress-screenshots').glob('*.png'))[4:]:
+                image.unlink()
+            self.assertEqual(len(paired_frames(runs, lost)), 8)
+            (won/'.mushroom-private-benchmark').touch()
+            self.assertFalse(paired_frames(runs, lost))
