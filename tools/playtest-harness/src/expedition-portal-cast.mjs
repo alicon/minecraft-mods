@@ -457,8 +457,15 @@ export async function castPreparedBank(action, companionUuid) {
   report('portal_pool_site', { origin: site.origin, front: site.front, sources: site.sources.length });
   const opening = await castPortalOnDryBank(action, site, { companionUuid, report });
   assert.ok(opening, `Could not park Mushroom at the selected casting bank ${site.origin}`);
+  return finishPreparedCast(action, site, opening);
+}
+
+export async function finishPreparedCast(action, site, opening) {
   const view = await action('get_blocks', { center: opening, size: [9, 9, 9], format: 'json' });
-  return verifyCastAtBank(view, site);
+  const goal = verifyCastAtBank(view, site);
+  // The native finish screenshot otherwise points down at the recalled dog.
+  await action('look', { at: portalSiteBlock(site, 0, 2, 0) });
+  return goal;
 }
 
 export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {}, resume, onPrepared } = {}) {
