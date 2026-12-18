@@ -1338,7 +1338,9 @@ def worker(job, folder, lock_fd):
         schema_path = None
         attached_images = []
         pair = []
-        if job.get('scope') != 'bedrock' and review_pattern(job) and not target:
+        # Pairing changes the frames of an existing call. Fix workers have no optional review budget key.
+        if (job.get('why') == 'failed' and job.get('scope') != 'bedrock'
+                and not target and not job.get('bug') and not job.get('plateau')):
             from visual_review import paired_frames
             pair = paired_frames(RUNS, trial)
         if job.get('scope') == 'bedrock':
