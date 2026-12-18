@@ -454,6 +454,12 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       return true;
     },
   });
+  // WGZK6d, XHT7bX: face the animal we’re circling at each turn, before starting the next leg.
+  const circleLeg = async (animal, pos) => {
+    const watching = await watchPlaymate(action, animal);
+    if (watching) await wait(400);
+    return reachPlayDestination(action, uuid, pos, wait, { exact: true, watching });
+  };
   let playTrail;
   let incompleteLaps = false;
   const repeatPats = async (target, minimumPause, randomPause) => {
@@ -583,7 +589,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
     const waypoints = circlePoints(home);
     const turns = [];
     for (const [index, pos] of waypoints.entries()) {
-      if (await reachPlayDestination(action, uuid, pos, wait, { exact: true })) {
+      if (await circleLeg(await findMushroom(action, uuid), pos)) {
         turns.push(index);
         action.reportObjectiveProgress?.(profile, turns.length);
         // pwiM9x: look back for Mushroom at the finish line before running off again.
@@ -608,10 +614,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       const sheep = view?.entities?.find(candidate => sheepId ? candidate.uuid === sheepId : candidate.name === 'Cupcake');
       if (!sheep?.pos) break;
       sheepId = sheep.uuid;
-      // XHT7bX: face Cupcake at each turn before running the next leg around her.
-      const watching = await watchPlaymate(action, sheep);
-      if (watching) await wait(400);
-      if (await reachPlayDestination(action, uuid, offset(sheep.pos.map(Math.floor), leg), wait, { exact: true, watching })) {
+      if (await circleLeg(sheep, offset(sheep.pos.map(Math.floor), leg))) {
         reached++;
         action.reportObjectiveProgress?.(profile, reached);
       }
