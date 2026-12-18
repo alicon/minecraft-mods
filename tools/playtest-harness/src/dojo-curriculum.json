@@ -108,6 +108,13 @@
       ],
       "arena": "lesson"
     },
+    "one-block": {
+      "title": "One-block harvest",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": ["one-block"],
+      "arena": "lesson"
+    },
     "clutch": {
       "title": "Water-bucket clutch",
       "group": "movement",

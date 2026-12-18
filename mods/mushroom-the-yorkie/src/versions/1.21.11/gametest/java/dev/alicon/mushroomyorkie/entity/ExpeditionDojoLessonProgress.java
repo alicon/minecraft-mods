@@ -49,6 +49,7 @@ final class ExpeditionDojoLessonProgress {
 	private boolean lavaEncounter;
 	private boolean creeperBlast;
 	private boolean fallFailure;
+	private boolean fell;
 
 	ExpeditionDojoLessonProgress(ServerLevel world, ServerPlayer owner, String drill, int level, BlockPos origin,
 			BlockPos start, BlockPos target, int required, List<BlockPos> work, List<Entity> actors,
@@ -106,6 +107,7 @@ final class ExpeditionDojoLessonProgress {
 			boolean lava = owner.isInLava();
 			if (drill.equals("safe-descent") && inLava && !lava && owner.onGround()) lavaEscapes++;
 			inLava = lava || (inLava && !owner.onGround());
+			if (drill.equals("one-block") && owner.getY() < origin.getY() - 1) fell = true;
 			progress = measure();
 			completed = progress >= required;
 		}
@@ -114,6 +116,7 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("required", required);
 		row.addProperty("ticks", ticks);
 		row.addProperty("completed", completed);
+		if (drill.equals("one-block")) row.addProperty("fell", fell);
 		if (drill.equals("clutch")) {
 			row.addProperty("landed", owner.isAlive() && owner.getY() < origin.getY() + 2
 					&& owner.getY() >= origin.getY() && (owner.onGround() || owner.isInWater()));
@@ -141,6 +144,8 @@ final class ExpeditionDojoLessonProgress {
 	private int measure() {
 		int mined = count(Items.RAW_IRON);
 		return switch (drill) {
+			case "one-block" -> fell ? 0 : (int) List.of(Items.DIRT, Items.OAK_LOG, Items.OAK_PLANKS,
+					Items.MOSS_BLOCK, Items.PUMPKIN, Items.WHITE_WOOL).stream().filter(item -> count(item) > 0).count();
 			case "tree" -> Math.min(remaining(Blocks.OAK_LOG), count(Items.OAK_LOG));
 			case "nearest-tree" -> yes(near(target, 2.75));
 			case "reach-log" -> yes(near(target, 2.4) && owner.onGround() && !owner.isInWater()

@@ -18,7 +18,7 @@ const closeMenu = action => action('stop', { closeScreen: true });
 const dx = arena => Math.sign(arena.target[0] - arena.start[0]);
 
 export const PRODUCTION_LESSON = {
-  travelTicks: AGILITY.cruiseTicks, gatherRange: 2.5, warningDistance: 7, eatAt: 16,
+  mineTicks: 76, travelTicks: AGILITY.cruiseTicks, gatherRange: 2.5, warningDistance: 7, eatAt: 16,
   ...REACH_LOG_DEFAULTS, climbStyle: 'auto', treeOrder: 'top',
   treePillar: false, attackTicks: 12, strafeTicks: 0, useShield: false,
   creeperWarning: 12, retreatDistance: 10, holeStyle: 'stairs', waitDistance: 5,
@@ -31,6 +31,7 @@ const combatKnobs = {
 };
 const climbKnob = { climbStyle: { type: 'enum', values: ['auto', 'dig', 'pillar', 'reroute'] } };
 export const LESSON_SPACE = {
+  'one-block': { mineTicks: { type: 'int', min: 60, max: 100 } },
   'reach-log': REACH_LOG_SPACE,
   tree: { treeOrder: { type: 'enum', values: ['top', 'bottom'] }, treePillar: { type: 'bool' } },
   eat: { eatAt: { type: 'int', min: 6, max: 19 } },
@@ -339,6 +340,7 @@ async function act(action, arena, state, player, params, memory) {
     case 'pet-terrain':
       return state.dog_distance > params.waitDistance ? sleep(150) : climb(action, arena, player, params);
     case 'swim': case 'row': case 'pet-water': return water(action, arena, state, player, params);
+    case 'one-block': return action('break_block', { pos: arena.target, maxTicks: params.mineTicks });
     case 'clutch':
       if (!memory.tool) {
         await hold(action, 'minecraft:water_bucket');
@@ -380,7 +382,7 @@ export async function lessonTry(action, arena, params, { readState, say }) {
   let state = await readState();
   let displayed = '';
   try {
-    while (!state.completed && !state.dead && !(arena.drill === 'clutch' && state.landed) && state.ticks < arena.max_ticks) {
+    while (!state.completed && !state.dead && !state.fell && !(arena.drill === 'clutch' && state.landed) && state.ticks < arena.max_ticks) {
       const display = `${arena.drill.replaceAll('-', ' ')} · level ${arena.level} · ${state.progress}/${state.required} · ${Math.floor(state.ticks / 20)}s`;
       if (display !== displayed) {
         await say(display);
@@ -402,6 +404,10 @@ export async function lessonTry(action, arena, params, { readState, say }) {
       if (!player?.position) throw new Error('The lesson lost the live player pose');
       await act(action, arena, state, player, params, memory);
       state = await readState();
+    }
+    if (arena.drill === 'one-block') {
+      const score = state.dead || state.fell ? 0 : Math.round(1000 * state.progress / state.required) / 10;
+      return { ...state, origin: arena.origin, score };
     }
     if (arena.drill === 'clutch') {
       const score = state.landed && !state.dead ? 50 + 2.5 * Math.min(20, state.health) : 0;

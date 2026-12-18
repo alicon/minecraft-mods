@@ -42,6 +42,8 @@ final class ExpeditionDojoLesson {
 	private MushroomYorkieEntity dog;
 	private final ExpeditionDojoLessonProgress progress;
 	private int required = 1;
+	private final List<Block> sequence = new ArrayList<>();
+	private int nextBlock;
 	private String variant;
 	private BlockPos bypass;
 
@@ -81,6 +83,16 @@ final class ExpeditionDojoLesson {
 			case "tunnel", "strip-branch", "lava-dig", "vein" -> buildMine(random);
 			case "swim", "row", "pet-water" -> buildPool(random);
 			case "clutch" -> buildDrop();
+			case "one-block" -> {
+				for (var pos : List.copyOf(before.keySet())) world.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+				target = origin.below();
+				sequence.addAll(List.of(Blocks.DIRT, Blocks.OAK_LOG, Blocks.OAK_PLANKS,
+						Blocks.MOSS_BLOCK, Blocks.PUMPKIN, Blocks.WHITE_WOOL));
+				java.util.Collections.shuffle(sequence, random);
+				required = Math.min(sequence.size(), level + 1);
+				world.setBlockAndUpdate(target, sequence.getFirst().defaultBlockState());
+				nextBlock = 1;
+			}
 			case "tree", "nearest-tree" -> buildTrees(random);
 			case "stone-tools" -> {
 				kit(Items.OAK_LOG, 4);
@@ -386,6 +398,9 @@ final class ExpeditionDojoLesson {
 	}
 
 	JsonObject observe() {
+		if (!sequence.isEmpty() && world.getBlockState(target).isAir()) {
+			world.setBlockAndUpdate(target, sequence.get(nextBlock++ % required).defaultBlockState());
+		}
 		return progress.observe();
 	}
 

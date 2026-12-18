@@ -32,3 +32,21 @@ test('clutch rewards a real landing and retained health, never a healthy timeout
     assert.equal(result.drop, 60);
   }
 });
+
+test('one-block mines only the regenerating origin and scores unique native pickups until a fall', async () => {
+  const { lessonTry } = await import('./dojo-lesson.mjs');
+  const arena = { drill:'one-block', level:2, max_ticks:650, target:[5,278,-2], origin:'assisted' };
+  for (const fell of [false,true]) {
+    const breaks = [];
+    const result = await lessonTry(async (name, args) => {
+      if (name === 'observe') return {position:{x:5.5,y:279,z:-1.5}};
+      if (name === 'break_block') breaks.push(args.pos);
+    }, arena, { mineTicks:72 }, {
+      say: async () => {},
+      readState: async () => ({ completed:false, health:20, required:4, progress:2, dead:false,
+        fell:fell && breaks.length > 0, ticks:breaks.length ? 650 : 0 }),
+    });
+    assert.deepEqual(breaks, [arena.target]);
+    assert.equal(result.score, fell ? 0 : 50);
+  }
+});
