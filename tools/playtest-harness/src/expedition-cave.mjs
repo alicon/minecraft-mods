@@ -34,13 +34,19 @@ async function clearPursuit(action) {
   for (let check = 0; check < 24; check++) {
     const player = await observeAfterLanding(action);
     if (!player?.inWorld || !player.onGround || player.dead || player.health < 12 || player.inWater || player.onFire) return;
-    const creeper = caveThreats(player).find(mob => mob.type === 'minecraft:creeper' && mob.distance <= 8);
+    const creeper = caveThreats(player).find(mob => mob.type === 'minecraft:creeper' && mob.distance <= 10);
     if (!creeper) return player;
     // pibFqF: the melee reflex has already landed a hit. Swapping to a bow
     // resets the sword and loses the draw when the pursuer rushes back in.
-    if (player.mainHand?.id?.endsWith('_sword') && creeper.health < 20 && creeper.distance <= 6) {
-      if (!defending || defending.health > creeper.health) defending = { health: creeper.health, check };
-      if (check - defending.check >= 8) return;
+    // 4LvEIL: knockback opened an eight-block gap for only one second.
+    const sword = player.mainHand?.id;
+    if (!defending && sword?.endsWith('_sword') && creeper.health < 20) {
+      defending = { id: creeper.id, health: creeper.health, check, sword };
+    }
+    if (defending && defending.id === creeper.id) {
+      if (defending.health > creeper.health) Object.assign(defending, { health: creeper.health, check });
+      if (check - defending.check >= 12) return;
+      if (sword !== defending.sword && !await hold(action, defending.sword, { allowConsumed: true })) return;
       await setTimeout(200);
       continue;
     }

@@ -751,16 +751,16 @@ test('jB8M4e: never draw a bow into a fuse or walk blindly after losing the land
   }
 });
 
-test('pibFqF: keep a defending sword charged while the same creeper returns from knockback', async () => {
+test('pibFqF, 4LvEIL: keep a defending sword charged while the same creeper returns from knockback', async () => {
   const { returnToCaveMark } = await import('./expedition-cave.mjs');
   let walks = 0;
   let observations = 0;
   const action = async name => {
     if (name === 'observe') {
-      const health = walks === 1 ? [19, 12, 5, 0][observations++] : 0;
+      const health = walks === 1 ? [19, 19, 12, 5, 0][observations++] : 0;
       return { inWorld: true, onGround: true, health: 17, mainHand: { id: 'minecraft:iron_sword' },
         position: { x: walks >= 2 ? -45.5 : -46.5, y: walks >= 2 ? 47 : 46, z: -41.5 },
-        threats: health ? [{id:654, type:'minecraft:creeper', health, distance:4.9, lineOfSight:true}] : [] };
+        threats: health ? [{id:654, type:'minecraft:creeper', health, distance:observations === 1 ? 8.6 : 4.9, lineOfSight:true}] : [] };
     }
     if (name === 'get_blocks') return { cells: [{x:-46,y:46,z:-42,b:'minecraft:stone'}] };
     if (name === 'go_to') {
