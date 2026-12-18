@@ -11116,7 +11116,9 @@ test('stay near the shelter and avoid guarded food while scouting', async () => 
   assert.equal(guarded[2], 47);
 });
 
-for (const { title, distance, rise = 0, table, sheepNearby = false } of [
+for (const { title, distance, rise = 0, table, sheepNearby = false, approach = 3 } of [
+  // jMMxCy: ten short walks, then break the bale and collect it on turn twelve.
+  { title: 'jMMxCy: bake bread after collecting hay on the last search turn', distance: 23, approach: 2, table: [6, 64, 1] },
   { title: 'a desert shelter turns harvested hay into bread at its nearby workbench', distance: 4, table: [4, 64, 1] },
   // 1tVYAM: the hay at [-197,71,932] was 17 blocks along Z from the table at [-199,73,915].
   { title: '1tVYAM: bring hay back to a workbench beyond the local survey', distance: 16, table: [1, 64, 1] },
@@ -11170,12 +11172,13 @@ for (const { title, distance, rise = 0, table, sheepNearby = false } of [
           return { broken: true };
         case 'go_to':
           if (!open) return { arrived: false };
+          const stride = harvested ? 3 : approach;
           if (args.entityId === drop.id) {
             at = hay;
             stock.push({ id: drop.item.id, count: 1 });
-          } else if (args.maxTicks <= 24 && Math.abs(args.pos[0] - at[0]) > 3) {
+          } else if (args.maxTicks <= 24 && Math.abs(args.pos[0] - at[0]) > stride) {
             // Short walks can time out on either leg of the trip.
-            const x = at[0] + 3 * Math.sign(args.pos[0] - at[0]);
+            const x = at[0] + stride * Math.sign(args.pos[0] - at[0]);
             at = [x, pathHeight(x), 0];
             return { arrived: false, position: at };
           } else at = args.pos;
