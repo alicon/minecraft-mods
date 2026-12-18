@@ -1053,6 +1053,42 @@ test('WryeRo: offer the wounded dog in reach a meal before retreating from dista
   }
 });
 
+test('CDEkGJ: screen a lone archer before healing and keep the dog’s space clear', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const archer = { id: 170, type: 'minecraft:skeleton', health: 14, distance: 10.4, lineOfSight: true };
+  const slots = ['iron_sword', 'shield', 'bow', 'arrow', 'cobblestone', 'cooked_beef']
+    .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: item === 'cobblestone' ? 62 : 1 }));
+  slots[1].maxDamage = 336;
+  const cells = [[66, 21], [66, 22], [65, 23]].map(([x, z]) => ({ x, z, y: 42, b: 'minecraft:soul_soil' }));
+  const used = [];
+  const eating = new Error('eating behind the wall');
+  let selectedSlot = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'scan_blocks': return { matches: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 13.6, food: 17, gameTime: 2211,
+        position: { x: 66.94, y: 43, z: 21.13 }, threats: [{ ...archer, lineOfSight: used.length < 3 }] };
+      case 'get_entities': return { entities: args.type === archer.type
+        ? [{ ...archer, pos: [61.55, 43, 29.98] }]
+        : [{ uuid: original, health: 9.2, distance: 1.6, pos: [66.38, 43, 22.62] }] };
+      case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+      case 'get_inventory': return { slots, selectedSlot, mainHand: slots[selectedSlot] };
+      case 'look': return {};
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots[selectedSlot] };
+      case 'place_block':
+        used.push(args.pos);
+        return { blockAtPos: slots[selectedSlot].id };
+      case 'use_item':
+        used.push(slots[selectedSlot].id);
+        if (slots[selectedSlot].id === meal) throw eating;
+        return { completed: true };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), e => e === eating);
+  assert.deepEqual(used, ['minecraft:shield', [65, 43, 23], [65, 44, 23], meal]);
+});
+
 test('aEi3Zt, mVUCUE: screen the second archer before drawing a bow in crossfire', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 186, type: 'minecraft:skeleton', health: 20, lineOfSight: true, distance: 7 };
