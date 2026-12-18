@@ -102,8 +102,8 @@ world.afterEvents.worldLoad.subscribe(async () => {
         console.warn("MUSHROOM_EXPEDITION_DRAGON_CLOUD_OBSERVED " + JSON.stringify({
           clouds: clouds.map(cloud => [cloud.id, cloud.location]), fireballs, impacts,
         }));
-        const centers = clouds.map(cloud => cloud.location);
-        const cloud = centers[0];
+        const centers = new Map(clouds.map(cloud => [cloud.id, cloud.location]));
+        const cloud = clouds[0].location;
         const y = Math.floor(cloud.y);
         const x = Math.floor(cloud.x);
         const z = Math.floor(cloud.z);
@@ -144,17 +144,33 @@ world.afterEvents.worldLoad.subscribe(async () => {
         let safeSince;
         let lastHealth;
         let retreating = false;
+        let sample;
         for (let elapsed = 0; elapsed < 180; elapsed += 2) {
           await system.waitTicks(2);
           const { position: location, health } = living("during retreat");
-          retreating ||= dog.getProperty("mushroom_yorkie:home_goal") === "camp";
-          const clearance = Math.min(...centers.map(center => Math.hypot(location.x - center.x, location.z - center.z)));
+          const goal = dog.getProperty("mushroom_yorkie:home_goal");
+          retreating ||= goal === "camp";
+          // Another fireball can land during the 40-tick survival window.
+          // Keep the original exposure as well as each new breath center.
+          for (const area of end.getEntities({ type: "minecraft:area_effect_cloud", location, maxDistance: 64 })) {
+            if (!existingClouds.has(area.id) && !centers.has(area.id)) centers.set(area.id, area.location);
+          }
+          let clearance = Infinity;
+          let nearestCloud;
+          for (const [id, center] of centers) {
+            const distance = Math.hypot(location.x - center.x, location.z - center.z);
+            if (distance < clearance) {
+              nearestCloud = id;
+              clearance = distance;
+            }
+          }
           if (!retreating || clearance <= 6 || health < lastHealth) {
             safeSince = undefined;
           } else {
             safeSince ??= elapsed;
           }
           lastHealth = health;
+          sample = { goal, nearestCloud, clearance, clearTicks: safeSince === undefined ? 0 : elapsed - safeSince };
           if (safeSince !== undefined && elapsed - safeSince >= 40) {
             console.warn("MUSHROOM_EXPEDITION_DRAGON_CLOUD_RETREAT " + JSON.stringify({
               originalId, at: location, from: cloud, health, clearance, clearTicks: elapsed - safeSince,
@@ -163,7 +179,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
           }
         }
         throw new Error("The real Dragon cloud did not produce a living retreat: " + JSON.stringify({
-          cloud, ...living("after retreat"),
+          originalId, ownerId: owner.id, cloud, centers: [...centers], impacts, ...sample, ...living("after retreat"),
         }));
       }
     }
