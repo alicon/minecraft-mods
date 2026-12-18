@@ -20,7 +20,8 @@ ISSUE = '#564'
 REVISION = re.compile(r'[0-9a-f]{40}')
 RETRY_DELAY = 300
 MAIN_REFRESH_SECONDS = 45
-MAIN_WINDOW = 8
+# A backlog of queued builds can fill a short window before either host gets a smoke.
+MAIN_WINDOW = 100
 CHECKS = {'build (1.21.11, build)': 'build', 'harness': 'harness'}
 BEDROCK_CHECKS = {'harness': 'harness', 'bedrock-smoke': 'bedrock-smoke'}
 SMOKE_PATHS = {
@@ -77,16 +78,18 @@ def qualified_source(home, queue, pins, revision=None, *, checks=CHECKS):
         'rev-list', '--first-parent', f'--max-count={MAIN_WINDOW}', tip, text=True).splitlines()
     commit_filter = ['--commit', revision] if revision else []
     runs = workflow_request(home, 'list', '--branch', 'main', '--event', 'push', '--workflow', 'build.yml',
-                            *commit_filter, '--limit', str(MAIN_WINDOW), '--json', 'databaseId,headSha')
+                            *commit_filter, '--limit', str(MAIN_WINDOW), '--json', 'databaseId,headSha,status')
     latest = {}
     for run in runs:  # gh returns newest first, including runs whose rerun is still pending.
-        latest.setdefault(run['headSha'], run['databaseId'])
+        latest.setdefault(run['headSha'], run)
     for sha in history:
         if sha != tip and pins and not any(advancing(base, sha) for base in pins):
             break  # No earlier first parent can advance either host.
-        if sha not in latest:
+        # Deduplicate first so a queued rerun hides any older result for that SHA.
+        if sha not in latest or latest[sha].get('status') == 'queued':
             continue
-        run = workflow_request(home, 'view', str(latest[sha]), '--json', 'headSha,status,attempt,jobs')
+        run_id = latest[sha]['databaseId']
+        run = workflow_request(home, 'view', str(run_id), '--json', 'headSha,status,attempt,jobs')
         if run['headSha'] != sha:
             raise ValueError('The release checks belong to a different commit')
         jobs = {job['name']: job for job in run['jobs']}
@@ -94,7 +97,7 @@ def qualified_source(home, queue, pins, revision=None, *, checks=CHECKS):
         if all(result == 'success' for result in conclusions):
             directory = queue / 'main-qualification' / sha
             # Reruns must not overwrite evidence already registered for the other host.
-            attempt = directory / f"ci-{latest[sha]}-{run['attempt']}"
+            attempt = directory / f"ci-{run_id}-{run['attempt']}"
             return sha, directory, record_source_checks(sha, attempt, jobs, checks=checks)
         if sha == tip and (run['status'] == 'completed' or any(
                 result and result != 'success' for result in conclusions)):
