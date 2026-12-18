@@ -20600,10 +20600,10 @@ test('the scout finishes a surveyed one-block descent after the drop guard stops
   }
 });
 
-test('or6X2q: let a checked two-block step settle when the drop warning arrives at the top', async () => {
+for (const y of [91, 92.92]) test(`or6X2q: let the surveyed descent from ${y} settle after a drop warning`, async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const landing = [-202, 89, -114];
-  const owner = { inWorld: true, health: 20, onGround: true, position: { x: -201.5, y: 91, z: -112.4 } };
+  const owner = { inWorld: true, health: 20, onGround: y === 91, position: { x: -201.5, y, z: -112.4 } };
   const cells = [cell(-202, 90, -113), cell(-202, 88, -114), cell(-202, 89, -114, 'snow'),
     cell(-202, 86, -115), cell(-202, 85, -116)];
   const reports = [[91, -113.3], [90.5, -113.4], [89.4, -113.5], [89, -113.55], [89, -113.56]];
