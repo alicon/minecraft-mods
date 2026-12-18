@@ -570,3 +570,22 @@ in another integrated Survival trial. The assisted quarry-tools drill with
 both `MUSHROOM_MOB_PATH=1` and `MUSHROOM_MOB_PATH_CHECK=1` checks a
 round trip through an oak door and a gap in iron bars. Inspect `mob_path`,
 `interact_block` and `go_to` rows in the trial action trace.
+
+### Recording owner decisions on #191 memos
+
+When the owner answers a published weekly or stall memo, chief of staff verifies the
+reply in the original conversation and summarizes the decision. A bot comment from
+the same GitHub account is insufficient evidence. Use a stable permalink or a
+session and turn ID for the reply. Keep private conversation text out of the ledger.
+
+```sh
+python3 memo_decision.py "$memo_key" "$reply_reference" "$summary"
+```
+
+Use the publication directory name under `knowledge/memos/.receipts` as the key.
+Relay the decision through the existing implementer thread. Repeat the command
+with `--relay "$message_receipt"` after delivery and with `--effect "$result_receipt"`
+when the implementer provides the commit or trial. Each step updates the same
+decision visible in `kb.py brief --full`. Conflicting evidence for a reply is
+rejected. The command only records receipts. It cannot authenticate a reply,
+send a message, grant promotion or change a production pin.
