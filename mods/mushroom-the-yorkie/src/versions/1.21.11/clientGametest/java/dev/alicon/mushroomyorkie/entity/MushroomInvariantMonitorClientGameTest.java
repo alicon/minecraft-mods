@@ -97,11 +97,24 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			context.waitTicks(65);
 			assertPlayerEvent(report, "P1-starving", true);
 			assertPlayerEvent(report, "P3-night-exposed", false);
-			Files.delete(shelter);
 			server.runOnServer(minecraft -> {
 				var level = minecraft.overworld();
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
 				owner.getInventory().setItem(9, new ItemStack(Items.WOODEN_SWORD));
+				owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SHIELD));
+				owner.startUsingItem(InteractionHand.MAIN_HAND);
+				var spider = Objects.requireNonNull(EntityType.SPIDER.create(level, EntitySpawnReason.EVENT));
+				float health = owner.getHealth();
+				owner.hurtServer(level, level.damageSources().mobAttack(spider), 1);
+				owner.stopUsingItem();
+				if (owner.getHealth() >= health) throw new AssertionError("The hit must land while raising the shield");
+			});
+			context.waitTicks(30);
+			assertPlayerEvent(report, "P2-unarmed", false);
+			Files.delete(shelter);
+			server.runOnServer(minecraft -> {
+				var level = minecraft.overworld();
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
 				owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STICK));
 				var spider = Objects.requireNonNull(EntityType.SPIDER.create(level, EntitySpawnReason.EVENT));
 				owner.hurtServer(level, level.damageSources().mobAttack(spider), 1);
