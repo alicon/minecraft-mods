@@ -258,9 +258,14 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         }
       }
       if (!next) {
-        const source = survey.sideSpring(current);
+        const side = survey.sideSpring(current);
+        const source = side ?? survey.wetStep(current);
         if (source && await plugSideSpring(action, source)) {
-          await narrate('Action', 'Blocked the spring in the side wall. Waiting for the steps to drain.');
+          // 5fylEL: if the source was in the path, recover the plug before surveying the step again.
+          if (!side) {
+            await breakVisible(action, source, { at: source }, { expectedBlock: 'minecraft:cobblestone', requirePickaxe: true });
+          }
+          await narrate('Action', 'Blocked the spring. Waiting for the steps to drain.');
           await setTimeout(800);
           continue;
         }

@@ -100,3 +100,16 @@ test('hMaOy8: take the longer visible descent over a nearer sheltered hollow', a
   ].map(pos => block(pos));
   assert.deepEqual(caveSurvey(cells).opening([-48, 65, -16]).at(-1), [-42, 64, -16]);
 });
+
+test('5fylEL: isolate water on a supported step with clear headroom before trying a temporary plug', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const from = [4, -12, 19];
+  const step = [4, -13, 20];
+  const water = pos => block(pos, 'minecraft:water');
+  const cells = [water(step), water([4, -13, 21]), water([4, -14, 21]), block([4, -14, 20])];
+  assert.deepEqual(caveSurvey(cells).wetStep(from), step);
+  assert.equal(caveSurvey(cells.slice(0, -1)).wetStep(from), undefined);
+  for (const extra of [water([4, -12, 20]), water([3, -13, 20]), block([4, -11, 20])]) {
+    assert.equal(caveSurvey([...cells, extra]).wetStep(from), undefined);
+  }
+});
