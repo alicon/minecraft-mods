@@ -1965,7 +1965,7 @@ async function wallOffArcher(action, player, archer) {
 
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape, destination } = {}) {
-  // A scouting walk can cover ten blocks before the next observation.
+  const retreatReach = Math.hypot(8, 8);
   let danger;
   let pursuit;
   let hazards;
@@ -2001,8 +2001,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
         || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
     const surveyGroup = threats.length > 1 || pursuit || warning > 7 || couldBeMounted;
+    // 7apKmQ: include hazards that could enter warning range during a full retreat.
     const nearby = await action('get_entities', surveyGroup
-      ? { radius: (creeper ? creeperWarning : surveyRange) + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
+      ? { radius: (creeper ? creeperWarning : surveyRange) + Math.ceil(retreatReach), max: 96 } : { type: threat.type, radius: 18, max: 16 });
     const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR)
       || HOSTILE_MOUNT.test(entity.type ?? '');
     const candidate = nearby?.entities?.find(entity => entity.id === threat.id && isHazard(entity));
@@ -2035,7 +2036,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   const dx = player.position.x - danger.pos[0];
   const dz = player.position.z - danger.pos[2];
   // Aim as far as a corner of the surveyed square, on the actual escape bearing.
-  const scale = Math.hypot(8, 8) / (Math.hypot(dx, dz) || 1);
+  const scale = retreatReach / (Math.hypot(dx, dz) || 1);
   const away = [here[0] + dx * scale, here[1], here[2] + dz * scale];
   // Fu7DbD: a pillager stood below, and a cliff stood straight away from it. The flight paced two tiles
   // under the cliff until hurt, because the open slope beside it first loses height toward the archer. Back

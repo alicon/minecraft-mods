@@ -26001,3 +26001,26 @@ test('wpAxVT: cut the next bamboo stalk before stepping back uphill away from th
     assert.deepEqual(work, supported ? [['break_block', [-124, 67, -144]]] : [['go_to', ridge]]);
   }
 });
+
+test('7apKmQ: check beyond the warning radius before retreating between bears', async () => {
+  const { giveBearsSpace } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -199.56, y: 63, z: 363.37 } };
+  const entities = [
+    { id: 3214, pos: [-205.7, 62.68, 347.3], distance: 17.55 },
+    { id: 3217, pos: [-204, 63, 382.6], distance: 19.43 },
+  ].map(entity => ({ ...entity, type: 'minecraft:polar_bear' }));
+  const cells = [];
+  for (let x = -200; x <= -197; x++) {
+    for (let z = 363; z <= 372; z++) cells.push(cell(x, 62, z, 'ice'));
+  }
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: entities.filter(e => e.distance <= args.radius) };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player;
+    if (name === 'set_reflexes' || name === 'look') return {};
+    assert.equal(name, 'go_to');
+    assert.ok(args.pos[0] > -200, `Move east instead of running south to ${args.pos}`);
+    return { arrived: true, position: args.pos };
+  };
+  assert.equal(await giveBearsSpace(action, player, [], new Set(), undefined, entities), true);
+});
