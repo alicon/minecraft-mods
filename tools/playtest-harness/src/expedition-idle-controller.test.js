@@ -3078,3 +3078,18 @@ test('i2Kzwj: take needed stone on the same visit when the coal is obscured', as
     due: 12542, tried: new Set(['look', 'sapling', 'no-tree']), leash: 5 });
   assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
 });
+
+test('0X2GMv: survey from just outside the furnace work radius without walking away', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(3745, { position: { x: -25.7066, y: 85, z: 12.6939 }, yaw: -134.84, pitch: 19.81,
+    crosshair: { type: 'block', pos: [-24, 85, 10], block: 'minecraft:furnace' } });
+  const calls = [];
+  const action = async name => {
+    calls.push(name);
+    return pose(3746, { crosshair: { type: 'miss' } });
+  };
+  const options = { activity: 'cooking', anchor: [-23.5, 85, 10.5], due: 4265, tried: new Set() };
+  assert.deepEqual(await doIdleWork(action, player, options), { job: 'survey' });
+  assert.equal(await doIdleWork(action, player, options), undefined);
+  assert.deepEqual(calls, ['look', 'observe']);
+});
