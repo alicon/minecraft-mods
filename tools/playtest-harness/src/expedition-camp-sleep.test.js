@@ -8,21 +8,25 @@ const player = {
   position: { x: 29.1485, y: 90, z: -107.2883 },
 };
 
-test('4FPWlV: seek an escape step before waiting in sight of a creeper on the way back to bed', async () => {
+test('4FPWlV, nh6HbW: use the usual escape before waiting at an exposed field bed', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
-  const threat = { id: 926, type: 'minecraft:creeper', distance: 7.4, lineOfSight: true };
-  const action = async (name, args) => {
-    if (name === 'observe') return { ...player, raining: false, gameTime: 7207, timeOfDay: 7207,
-      position: { x: -4.52, y: 118, z: -38.78 }, threats: [threat] };
-    if (name === 'get_entities') return { entities: args.type === threat.type
-      ? [{ ...threat, hostile: true, pos: [-4.52, 118, -46.18] }] : [] };
-    if (name === 'set_reflexes') return {};
-    if (name === 'get_blocks') throw new Error('surveying escape');
-    assert.fail(name);
-  };
-  action.idlePulse = () => assert.fail('waited in sight of the creeper');
-  await assert.rejects(adoptAtNight(action, { bed: [-1, 124, -28] }, undefined, { sleepStarted: true }),
-    /surveying escape/);
+  for (const [type, distance, timeOfDay] of [
+    ['minecraft:creeper', 7.4, 7207], ['minecraft:enderman', 6.3, 11811], ['minecraft:zombie', 4, 11811],
+  ]) {
+    const threat = { id: 926, type, distance, lineOfSight: true };
+    const action = async (name, args) => {
+      if (name === 'observe') return { ...player, raining: false, gameTime: timeOfDay, timeOfDay,
+        position: { x: -4.52, y: 118, z: -38.78 }, threats: [threat] };
+      if (name === 'get_entities') return { entities: !args.type || args.type === threat.type
+        ? [{ ...threat, hostile: true, pos: [-4.52, 118, -38.78 - distance] }] : [] };
+      if (name === 'set_reflexes') return {};
+      if (name === 'get_blocks') throw new Error('surveying escape');
+      assert.fail(name);
+    };
+    action.idlePulse = () => assert.fail(`waited in sight of the ${type}`);
+    await assert.rejects(adoptAtNight(action, { bed: [-1, 124, -28] }, undefined, { sleepStarted: true }),
+      /surveying escape/);
+  }
 });
 
 test('THJaIu: adoption waits for the storm sleeper to wake before doing camp work', async () => {
