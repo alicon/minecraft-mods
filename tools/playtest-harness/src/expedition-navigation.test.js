@@ -701,6 +701,84 @@ for (const [name, supports, floor, safe] of [
   assert.deepEqual(cuts, safe ? [plank] : []);
 });
 
+test('NRRe5Z: take string from a supported web with the sword and craft the missing bed wool', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sword = { id: 'minecraft:wooden_sword', count: 1, slot: 6, maxDamage: 59, damage: 0 };
+  const stack = { id: 'minecraft:string', count: 3 };
+  const wool = { id: 'minecraft:white_wool', count: 2 };
+  const web = [1, 83, 0];
+  const moves = [];
+  let selectedSlot = 1;
+  let cut = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 3000, threats: [],
+        position: { x: 0.5, y: 83, z: 0.5 }, crosshair: { type: 'block', block: 'minecraft:cobweb', pos: web } };
+      case 'get_inventory': return { slots: [sword, stack, wool, { id: 'minecraft:shears', slot: 1, count: 1 }], selectedSlot };
+      case 'select_slot':
+        assert.equal(args.slot, sword.slot, 'Shears would drop another web');
+        selectedSlot = args.slot;
+        return { mainHand: sword };
+      case 'get_blocks': return { cells: [cell(0, 82, 0, 'terracotta'), cell(1, 82, 0, 'terracotta'), cell(...web, 'cobweb')] };
+      case 'get_entities': return { entities: cut && args.type === 'item'
+        ? [{ id: 81, item: { id: stack.id, count: 1 }, pos: [1.45, 83, 0.5] }] : [] };
+      case 'scan_blocks': return { matches: [] };
+      case 'look': return {};
+      case 'break_block':
+        assert.equal(selectedSlot, sword.slot);
+        assert.deepEqual(args.pos, web);
+        cut = true;
+        return { broken: true };
+      case 'go_to':
+        assert.ok(cut);
+        moves.push(args.entityId ?? args.pos);
+        stack.count++;
+        return { arrived: true, position: [1.45, 83, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, count) => {
+    assert.equal(item, wool.id);
+    assert.equal(count, 1);
+    assert.equal(stack.count, 4);
+    stack.count -= 4;
+    wool.count++;
+  };
+  assert.equal(await gatherWool(action, async () => false, undefined, craft), 'white');
+  assert.equal(moves.length, 1);
+  assert.equal(wool.count, 3);
+});
+
+test('leave a web over lava or under fire while looking for bed wool', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  for (const danger of ['lava', 'archer']) {
+    const player = { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
+      threats: danger === 'archer' ? [{ type: 'minecraft:skeleton', distance: 8 }] : [] };
+    const volume = { cells: [cell(0, 63, 0), cell(2, 63, 0, danger === 'lava' ? 'lava' : 'stone'), cell(2, 64, 0, 'cobweb')] };
+    await stepOut(async name => {
+      assert.ok(!['select_slot', 'break_block'].includes(name), 'Leave the web');
+    }, player, [], undefined, 'grass', undefined, undefined, undefined, 90,
+    { volume, webSword: 'minecraft:wooden_sword' });
+  }
+});
+
+test('turn a pack of string into bed wool before walking out to look for sheep', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let string = 12;
+  let wool = 0;
+  const color = await gatherWool(async name => {
+    assert.equal(name, 'get_inventory');
+    return { slots: [{ id: 'minecraft:string', count: string }, { id: 'minecraft:white_wool', count: wool }] };
+  }, undefined, undefined, async (item, count) => {
+    assert.equal(item, 'minecraft:white_wool');
+    assert.ok(count > 0 && count <= string / 4);
+    string -= 4 * count;
+    wool += count;
+  });
+  assert.equal(color, 'white');
+  assert.equal(string, 0);
+});
+
 test('rO2mL4: take the longer bank over a steeper dead end when both lead downhill', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [33, 98, 74];
