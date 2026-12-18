@@ -1605,7 +1605,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         if (branch || covered || escapeHazards || (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange)) continue;
         // zEoKyP: a searched gap in the roof is no exit. Let the scout keep exploring under cover.
         if (leavingCover && preferPasture && visitsHere) continue;
-        if (acceptEndpoint && !acceptEndpoint(step)) continue;
+        if (acceptEndpoint && !acceptEndpoint(step, route)) continue;
         // ofBqWW: Take the shortest dry approach to an exposed stone face before scouting more ground.
         if (preferredGround === 'stone' && !destination && !survey?.stats?.unloadedChunks
             && !visits.has(`${tx},${tz}`) && CARDINAL.some(([ox, oz]) =>

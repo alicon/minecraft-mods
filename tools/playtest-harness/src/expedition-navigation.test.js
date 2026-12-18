@@ -26457,3 +26457,33 @@ test('n22eZk: bake the carried hay before closing the daylight kit workbench', a
   assert.deepEqual(crafts, [['minecraft:stone_pickaxe', 1], ['minecraft:furnace', 1],
     ['minecraft:wheat', 9], ['minecraft:bread', 3]]);
 });
+
+test('0gGfcJ: use the straight exit away from both attackers even with another mob behind the ridge', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const entities = [
+    { id: 236, type: 'minecraft:hoglin', distance: 9.8, pos: [22.88, 44, -13.94], lineOfSight: true },
+    { id: 223, type: 'minecraft:skeleton', distance: 14.1, pos: [42.31, 40, -3.45], lineOfSight: true },
+    { id: 237, type: 'minecraft:piglin', distance: 15.8, pos: [21.45, 44, -23.86], lineOfSight: false },
+  ].map(entity => ({ ...entity, hostile: true }));
+  const player = { inWorld: true, onGround: true, health: 9, dimension: 'minecraft:the_nether',
+    position: { x: 31.54, y: 40, z: -12.5 }, threats: entities };
+  const cells = [];
+  for (let x = 20; x <= 42; x++) {
+    for (let z = -24; z <= -2; z++) cells.push(cell(x, 39, z, 'soul_soil'));
+  }
+  // The longer route north bends around fire. Run the clear part before turning.
+  cells.push(cell(32, 40, -19, 'soul_fire'), cell(32, 40, -20, 'soul_fire'));
+  let goal;
+  await retreatFromNearbyMob(async (name, args) => {
+    if (name === 'get_entities') return { entities };
+    if (name === 'set_reflexes') return {};
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player;
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    goal = args.pos;
+    return { arrived: true, position: goal };
+  }, player, [], new Set());
+  assert.equal(goal[0], 31);
+  assert.ok(goal[2] <= -16 && goal[2] > -19, `Run north and stop before the fire, got ${goal}`);
+});
