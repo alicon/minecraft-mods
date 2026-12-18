@@ -4457,6 +4457,8 @@ async function reachQuarryWorkbench(action, bed, table, maxCampDistance = CAMP_S
     const volume = await action('get_blocks', { center: here, size: [width, 11, width], format: 'json' });
     if (!volume?.cells || volume.stats?.unloadedChunks) return false;
     const landings = volume.cells.filter(block => Math.abs(block.y + 1 - y) <= 1
+      // 8pTlch: the player must stay inside camp, even when the table is just beyond it.
+      && Math.hypot(block.x - bed[0], block.y + 1 - bed[1], block.z - bed[2]) <= maxCampDistance
       && Math.hypot(block.x - x, block.z - z) <= 2 && hasDrySupport(block.b))
       .map(block => [block.x, block.y + 1, block.z]);
     if (!await stepOut(action, player, [here], table, 'surface', rejected, undefined, undefined, 24,
@@ -7400,8 +7402,7 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
   if (fieldCamp?.table && blockReachDistance(player.position, fieldCamp.table) > BLOCK_REACH) {
     const { bed, table } = fieldCamp;
     const leash = BED_REACH + 2;
-    if (Math.hypot(table[0] - bed[0], table[2] - bed[2]) <= leash
-        && await reachQuarryWorkbench(action, bed, table, leash) && await open(table)) return table;
+    if (await reachQuarryWorkbench(action, bed, table, leash) && await open(table)) return table;
   }
   // 6vduwB: set down a replaceable travel table when camp has room but no usable bench.
   if (spareTableCamp && area?.cells && nearbyBuildingSpots(area.cells, player.position, false, true).length) {

@@ -3274,3 +3274,31 @@ test('ixoIyB: clear only the leaves blocking the view while cooking', async () =
     due: 6265, tried: new Set(['look']) });
   assert.equal(job?.broken, true);
 });
+
+test('8pTlch: reach a workbench beyond camp from dry ground inside camp', async () => {
+  const { openNearbyExpeditionTable } = await import('./expedition-home.mjs');
+  const fieldCamp = { bed: [-148, 94, 139], table: [-149, 94, 144] };
+  let position = { x: -145.51, y: 95, z: 138.50 };
+  const action = async (name, args) => {
+    if (name === 'observe') return pose(8904, { timeOfDay: 8904, position,
+      crosshair: { pos: position.z >= 142 ? fieldCamp.table : null } });
+    if (name === 'get_blocks') {
+      // Grass heights from the 05:54:47 survey, starting at (-149, 138).
+      const cells = [
+        [92, 93, 93, 94], [92, 93, 93, 94], [92, 93, 93, 94],
+        [92, 93, 94, 94], [93, 93, 94, 95], [93, 94, 94, 95],
+      ].flatMap((row, dz) => row.map((y, dx) => ({ x: -149 + dx, y, z: 138 + dz, b: 'minecraft:grass_block' })));
+      return { cells };
+    }
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      assert.ok(Math.hypot(x + 148, y - 94, z - 139) <= 5);
+      position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    if (name === 'look' || name === 'stop') return {};
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    assert.fail(name);
+  };
+  assert.deepEqual(await openNearbyExpeditionTable(action, { fieldCamp }), fieldCamp.table);
+});
