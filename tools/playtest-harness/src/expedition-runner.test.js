@@ -849,6 +849,18 @@ test('the timber scout keeps the second spruce in sight when the near route stal
   assert.ok(next[2] < 1, 'turn north toward the other known spruce instead of wandering south');
 });
 
+test('retry a blocked jungle log from closer footing (JO85Cu)', { timeout: 25_000 }, async t => {
+  const log = [-3, 80, 1];
+  const step = await firstStarterScoutStep(t, {
+    position: { x: -0.496, y: 81, z: 1.7 }, yaw: 90, food: 20, recordCut: true,
+    timber: [{ name: 'minecraft:jungle_log', positions: [log] }],
+    blockedBeforeLanding: [-2, 80, 1], replayedLandings: [[-3, 78, 2]],
+    cells: [{ x: -3, y: 80, z: 1, b: 'minecraft:jungle_log' },
+      ...[2, 3, 4].map(z => ({ x: -3, y: 77, z, b: 'minecraft:jungle_leaves' }))],
+  });
+  assert.deepEqual(step, { break: log });
+});
+
 test('a blocked route gives up the whole dark oak, not one of its columns (QCZXkr)', { timeout: 25_000 }, async t => {
   // QCZXkr's four columns were [187,254], [188,255], [188,256] and [187,255]. Same shape on the 1cbbCT ground.
   const next = await firstStarterScoutStep(t, {
@@ -1479,7 +1491,7 @@ test('T3lv18: keep going after picking up a plank on the last scouting step', { 
 async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
   expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans,
-  healthAfterLanding = 20, airborneAfterWalk = 0, finalCrosshair, slots = [] }) {
+  healthAfterLanding = 20, airborneAfterWalk = 0, finalCrosshair, blockedBeforeLanding, slots = [] }) {
   const root = await mkdtemp(join(tmpdir(), 'expedition-timber-step-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -1513,6 +1525,7 @@ async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells,
       const floor = [Math.floor(x), Math.floor(x) + 1].map(x => ({
         x, y: y - 1, z: Math.floor(z), b: 'minecraft:terracotta',
       }));
+      if (blockedBeforeLanding) floor.push(...cells.filter(cell => cell.b.endsWith('_log')));
       result = { cells: landings.length && !player.threats.length ? floor : cells };
       if (slots.length) {
         result.size = args.size;
@@ -1532,6 +1545,8 @@ async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells,
     if (!player.onGround && (name === 'go_to' || name === 'scan_blocks')) {
       reply.error = { code: -32603, message: 'Scouted before landing' };
       delete reply.result;
+    } else if (name === 'break_block' && landings.length && blockedBeforeLanding) {
+      reply.result.structuredContent = { broken: false, status: 'blocked', blockedAt: blockedBeforeLanding };
     } else if (name === 'go_to' && landings.length) {
       const [x, y, z] = landings.shift();
       player.threats = threatsAfterLanding;

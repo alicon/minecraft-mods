@@ -3687,7 +3687,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       'Could not scout for wood safely');
     // ZRd084: reconsider a stalled tree when the detour brings the scout closer.
     for (const [column, stall] of rejectedTrunks) {
-      if (stall && trunkRange(stall.target, positionAtStart.position) <= stall.range - 1) rejectedTrunks.delete(column);
+      if (trunkRange(stall.target, positionAtStart.position) <= stall.range - 1) rejectedTrunks.delete(column);
     }
     const { matches } = await action('scan_blocks', scanArgs);
     // O0TC9x: a capped forest scan can omit the tree beside us. Check chopping range before scouting farther.
@@ -3748,7 +3748,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
               continue;
             }
           }
-          rejectedTrunks.set(trunkColumn(trunk.logs[0]), null);
+          // JO85Cu: retry a blocked chop from closer footing just like a stalled approach.
+          const target = trunk.logs[0];
+          rejectedTrunks.set(trunkColumn(target), { target, range: trunkRange(target, positionAtStart.position) });
           await narrate('Decision', 'The tree is unsafe or out of reach. Scout for another trunk.');
         }
       }
