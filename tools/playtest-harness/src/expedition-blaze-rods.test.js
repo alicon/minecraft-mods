@@ -901,6 +901,8 @@ test('c7gDPx: check on Mushroom sooner without turning back toward the approachi
   const cells = Array.from({ length: 9 }, (_, i) => ({ x: 32 + i, y: 39, z: -12, b: 'minecraft:netherrack' }));
   for (const [threats, ticks] of [[[piglin], 18], [[], 90], [[{ ...piglin, lineOfSight: false }], 90],
     // RCFJ0M: an archer can still knock the scout off the next ledge from thirteen blocks away.
+    // rbgRQN: one full walk could put the player inside the piglin's reach.
+    [[{ ...piglin, distance: 12.7 }], 18],
     [[{ ...piglin, distance: 14 }], 90],
     [[{ ...piglin, type: 'minecraft:skeleton', distance: 13 }], 18],
     [[{ ...piglin, type: 'minecraft:skeleton', distance: 13, lineOfSight: false }], 90]]) {
