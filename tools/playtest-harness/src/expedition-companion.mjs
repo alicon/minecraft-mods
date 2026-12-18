@@ -94,8 +94,8 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   }
 
   if (attacker.distance > 4.25) {
-    // BPNjmW: protect Mushroom from a visible archer without charging into the next volley.
-    if (ARCHER.test(attacker.type) && player.threats?.some(t => t.id === attacker.id && t.lineOfSight)) {
+    // BPNjmW, Zz7NwE: take a clear shot from here before crossing open ground to protect Mushroom.
+    if (player.threats?.some(t => t.id === attacker.id && t.lineOfSight)) {
       const inventory = await action('get_inventory');
       const ready = inventory?.slots.some(stack => stack.id === 'minecraft:bow' && stack.slot < 9)
         && inventory.slots.some(stack => stack.id === 'minecraft:arrow' && stack.count > 0);
