@@ -645,6 +645,31 @@ test('ddtsGb: block the approaching fireball before drawing a bow or waiting for
   }
 });
 
+test('Hqz7OZ: finish the fight before stopping to eat in sight of two archers', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const slots = ['bow', 'arrow', 'cooked_beef'].map((id, slot) => ({ id: 'minecraft:' + id, slot, count: 1 }));
+  for (const lineOfSight of [true, false]) {
+    const threats = [6.7, 11.4].map((distance, id) => ({ id, distance, lineOfSight, type: 'minecraft:skeleton' }));
+    const choosing = new Error('picked an item');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, position: { x: 64.8, y: 35.875, z: -4.4 },
+        health: 12, food: 16, threats, gameTime: 1388 };
+      if (name === 'get_entities') return { entities: [
+        { uuid: original, health: 12, distance: 2, pos: [65, 36, -6] },
+      ] };
+      if (name === 'get_inventory') return { slots, selectedSlot: 1 };
+      if (name === 'look') return {};
+      if (name === 'select_slot') {
+        assert.equal(slots[args.slot].id, lineOfSight ? 'minecraft:bow' : 'minecraft:cooked_beef');
+        throw choosing;
+      }
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), e => e === choosing);
+  }
+});
+
 test('VQ94dt: shoot back from solid ground before walking into the archer on the slope', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const archer = { id: 261, type: 'minecraft:skeleton', distance: 7.1, health: 19, lineOfSight: true };

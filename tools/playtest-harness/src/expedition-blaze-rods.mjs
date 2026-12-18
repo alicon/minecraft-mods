@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
-import { ARCHER, breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
+import { ARCHER, breakVisible, canPauseForHealingMeal, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
   selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
@@ -311,7 +311,8 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       stock = await action('get_inventory');
     }
     const meal = FOOD.find(item => hasItem(stock, item));
-    if (meal && player.food < 18 && player.health < 16 && await eatExpeditionMeal(action, player, meal)) continue;
+    // Hqz7OZ: keep defending until it is safe to put the shield away for a meal.
+    if (meal && player.health < 16 && canPauseForHealingMeal(player) && await eatExpeditionMeal(action, player, meal)) continue;
     // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
     const threats = player.threats ?? [];
     const canShoot = threats.every(t => t.distance > 3) && hasItem(stock, BOW) && hasItem(stock, ARROW);
