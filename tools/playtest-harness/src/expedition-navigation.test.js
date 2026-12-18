@@ -2648,6 +2648,22 @@ test('bKLgX1: a swimmer goes around a bank lip when repeated strokes only bob in
   assert.deepEqual(moves.map(({ yaw }) => Math.round(yaw)), [90, 90, -169, 90]);
 });
 
+test('LPKPuS: finish stepping onto the chosen bank when the back foot is still wet', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const bank = [-249, 63, 464];
+  const shore = [cell(-248, 62, 464, 'water'), cell(-249, 62, 464, 'mud'), cell(-250, 62, 464, 'mud'),
+    cell(-249, 63, 464, 'vine'), cell(-249, 64, 464, 'vine')];
+  const aim = { toward: [-252, 66, 465], bank };
+  const last = (cells, options = {}) => waterExitWaypoint(cells, [-249, 62, 464], 68,
+    { ...aim, wetFooting: 62, ...options });
+  const stroke = waterExitWaypoint(shore, [-248, 62, 464], 68, aim);
+  assert.deepEqual(stroke, { surface: 62, waypoint: [-249, 464], bank });
+  assert.deepEqual(last(shore), stroke);
+  assert.equal(last(shore, { skipEdge: () => true }).waypoint, null);
+  assert.equal(last(shore, { wetFooting: undefined }), null);
+  assert.equal(last(shore.map(c => c.y === 64 ? cell(c.x, c.y, c.z, 'mangrove_roots') : c)).waypoint, null);
+});
+
 test('8W2NDa: walk off the wet lip of a bank instead of bouncing up the vines', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
