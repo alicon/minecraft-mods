@@ -560,8 +560,20 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     await route(parking);
     const park = castingPark(site);
     const [x, y, z] = park;
-    const dog = await waitForCastingPark(action, companionUuid, park,
+    const waitForDog = () => waitForCastingPark(action, companionUuid, park,
       { canPark: pos => safeNearbyCastingPark(action, site, park, pos) });
+    let dog = await waitForDog();
+    if (!dog && sameCell(feet(await safePlayer()), parking.at(-1))) {
+      // twMIlm: following can stop one tile shy of the safe stay. Draw
+      // Mushroom forward once without relaxing his clearance or losing our route.
+      const step = at(-7, 0, 5);
+      const center = [step[0] + 0.5, step[1], step[2] + 0.5];
+      if (await safeNearbyCastingPark(action, site, park, center)) {
+        await walk(step);
+        parking.push(step);
+        dog = await waitForDog();
+      }
+    }
     if (!dog || typeof dog.sitting !== 'boolean' || dog.sleeping) {
       return null;
     }
