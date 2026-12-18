@@ -324,7 +324,18 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const fresh = await action('observe');
     if (!safeIdleWork(fresh)) return;
     tried.add(String(tile));
-    const aimed = await aimAtLog(tile);
+    let aimed = await aimAtLog(tile);
+    // YYeOFH: if another block hides the log, take one dry step beside it and aim again.
+    if (safeIdleWork(aimed) && aimed.gameTime + pickupTicks + logTicks < due
+        && aimed.crosshair?.type === 'block' && String(aimed.crosshair.pos) !== String(tile)) {
+      const side = pickupNeighbors(tile, tileCenter(tile)).find(step =>
+        step[1] === origin[1] && range(step, origin) === 1 && range(step, tile) === 1 && viable(step));
+      if (side) {
+        const moved = await action('go_to', { pos: side, stopDistance: adjacentStop, maxTicks: pickupTicks });
+        if (!moved?.arrived) return;
+        aimed = await aimAtLog(tile);
+      }
+    }
     if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && String(aimed.crosshair?.pos) === String(tile)) {
       const broken = await action('break_block', { pos: tile, maxTicks: logTicks });
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };

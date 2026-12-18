@@ -3121,3 +3121,33 @@ test('0X2GMv: survey from just outside the furnace work radius without walking a
   assert.equal(await doIdleWork(action, player, options), undefined);
   assert.deepEqual(calls, ['look', 'observe']);
 });
+
+test('YYeOFH: step beside a stump hidden by the crafting table while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6537, { position: { x: -408.083, y: 64, z: -366.7 } });
+  const stump = [-410, 64, -368], table = [-409, 64, -368];
+  const cells = [
+    [-409, 63, -367, 'grass_block'], [-410, 63, -367, 'grass_block'], [-410, 63, -368, 'dirt'],
+    [...table, 'crafting_table'], [...stump, 'birch_log'], [-410, 66, -368, 'birch_log'],
+    [-410, 66, -367, 'birch_leaves'],
+  ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') { assert.deepEqual(args.at, stump); aimed = player.position.x < -409 ? stump : table; return; }
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed } };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [-410, 64, -367]);
+      player.position = { x: -409.5, y: 64, z: -366.5 };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, stump);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-408.5, 64, -365.5],
+    due: 7051, tried: new Set(['look']) });
+  assert.equal(job?.broken, true);
+});
