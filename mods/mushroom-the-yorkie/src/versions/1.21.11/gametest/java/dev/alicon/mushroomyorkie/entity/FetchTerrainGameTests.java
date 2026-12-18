@@ -46,4 +46,10 @@ public final class FetchTerrainGameTests {
 	public void scentYieldsWhenOwnerTurnsBack(GameTestHelper helper) {
 		StructureScentDigCueScenarios.rejoinsOwnerWhoTurnsBack(helper);
 	}
+
+	/** A wounded dog leaves the exposed ledge and stays behind the slope. */
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 80)
+	public void expeditionDogBreaksArcherSight(GameTestHelper helper) {
+		ExpeditionArcherSlopeScenario.run(helper, (dog, damage) -> helper.hurt(dog, damage, 4.9F));
+	}
 }

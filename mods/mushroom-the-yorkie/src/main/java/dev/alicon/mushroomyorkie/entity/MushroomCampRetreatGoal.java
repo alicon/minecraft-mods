@@ -16,11 +16,14 @@ import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class MushroomCampRetreatGoal extends Goal {
@@ -140,8 +143,11 @@ final class MushroomCampRetreatGoal extends Goal {
 			return;
 		}
 		BlockPos camp = this.dog.expeditionCamp.holding() ? markedMat(level, this.dog) : null;
+		boolean exposed = attacker instanceof RangedAttackMob && !this.dog.isOrderedToSit()
+				&& attacker.hasLineOfSight(this.dog);
 		// A landing can finish the escape before the path does. Stay on that bank instead of jumping back.
-		if (camp == null && !swimming && this.dog.onGround() && this.isSafe(level, this.dog.blockPosition(), breath, attacker)
+		if (!exposed && camp == null && !swimming && this.dog.onGround()
+				&& this.isSafe(level, this.dog.blockPosition(), breath, attacker)
 				&& (attacker == null || this.dog.distanceToSqr(attacker) >= HOSTILE_DESTINATION_CLEARANCE_SQR)) {
 			this.dog.getNavigation().stop();
 			this.destination = this.dog.blockPosition();
@@ -172,7 +178,7 @@ final class MushroomCampRetreatGoal extends Goal {
 			this.dog.expeditionCamp.setHolding(false);
 		}
 		this.headingToCamp = false;
-		this.holdAtSafeFooting(level, breath, attacker);
+		this.holdAtSafeFooting(level, breath, attacker, exposed);
 	}
 
 	private boolean stepAlongBank(ServerLevel level, List<AreaEffectCloud> breath, LivingEntity attacker) {
@@ -198,29 +204,50 @@ final class MushroomCampRetreatGoal extends Goal {
 		return true;
 	}
 
-	private void holdAtSafeFooting(ServerLevel level, List<AreaEffectCloud> breath, LivingEntity attacker) {
+	private void holdAtSafeFooting(ServerLevel level, List<AreaEffectCloud> breath, LivingEntity attacker, boolean exposed) {
 		BlockPos center = this.dog.blockPosition();
-		if (this.isSafe(level, center, breath, attacker)) {
+		boolean clear = this.isSafe(level, center, breath, attacker);
+		if (!exposed && clear) {
 			this.destination = center;
 			return;
 		}
+		// XitRvv: six blocks still leaves a clear shot. Prefer a reachable tile behind terrain.
+		List<BlockPos> cover = new ArrayList<>();
 		List<BlockPos> alternatives = new ArrayList<>();
 		List<BlockPos> awaySteps = new ArrayList<>();
-		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-SEARCH_RANGE, -1, -SEARCH_RANGE),
+		int drop = exposed ? (int) MushroomExpeditionFooting.SAFE_DROP : 1;
+		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-SEARCH_RANGE, -drop, -SEARCH_RANGE),
 				center.offset(SEARCH_RANGE, 1, SEARCH_RANGE))) {
 			if (!this.isDryFooting(level, pos, breath)) {
 				continue;
 			}
 			if (hasHostileClearance(pos, attacker)) {
-				alternatives.add(pos.immutable());
+				if (exposed && !this.at(level, pos) && this.behindCover(level, pos, attacker)) {
+					cover.add(pos.immutable());
+				} else {
+					alternatives.add(pos.immutable());
+				}
 			} else if (!this.at(level, pos) && this.increasesClearance(pos, attacker)) {
 				awaySteps.add(pos.immutable());
 			}
+		}
+		if (!cover.isEmpty() && this.reachClosest(level, cover, attacker, true)) {
+			return;
+		}
+		if (clear) {
+			this.destination = center;
+			return;
 		}
 		if (!this.reachClosest(level, alternatives, attacker, !this.dog.isOrderedToSit())) {
 			// Keep taking dry steps away from the threat when safe cover is beyond the search area.
 			this.headingAway = this.reachClosest(level, awaySteps, attacker, false);
 		}
+	}
+
+	private boolean behindCover(ServerLevel level, BlockPos pos, LivingEntity attacker) {
+		Vec3 eyes = Vec3.atBottomCenterOf(pos).add(0, this.dog.getEyeHeight(), 0);
+		return level.clip(new ClipContext(attacker.getEyePosition(), eyes, ClipContext.Block.COLLIDER,
+				ClipContext.Fluid.NONE, attacker)).getType() == HitResult.Type.BLOCK;
 	}
 
 	private boolean reachClosest(ServerLevel level, List<BlockPos> destinations, LivingEntity attacker, boolean preferOwner) {
