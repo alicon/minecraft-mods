@@ -652,3 +652,29 @@ test('X7zYuN: call a seated dog back off leaves before descending the cave', asy
   assert.deepEqual(cues, [false, true]);
   assert.deepEqual(dog.pos, [0.5, 76, -0.5]);
 });
+
+test('V1tXpm: take a dry step for Stay only with room behind cover', async () => {
+  const { retryCompanionStay } = await import('./expedition-gear.mjs');
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const camp = [-32, -44, 0];
+  const survey = caveSurvey([-32, -33].map(x => ({ x, y: -45, z: 0, b: 'minecraft:stone' })));
+  for (const [lineOfSight, distance, allowed] of [[false, 6.4, true], [true, 6.4, false], [false, 5, false]]) {
+    const dog = { uuid: 'original', id: 287, health: 12, pos: [-34.1, -44, 3.21], sitting: false, sleeping: false };
+    const walked = [];
+    let x = -32;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y: -44, z: 0.5 },
+          threats: [{ type: 'minecraft:creeper', lineOfSight, distance }], crosshair: x === -33 ? { id: dog.id } : {} };
+        case 'get_entities': return { entities: [{ ...dog, distance: x === -32 ? 3.76 : 3.15 }] };
+        case 'go_to': x = args.pos[0]; walked.push(x); return { arrived: true };
+        case 'get_inventory': return { selectedSlot: 0, slots: [] };
+        case 'look': return {};
+        case 'interact_entity': dog.sitting = true; return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await retryCompanionStay(action, camp, survey, dog.uuid), allowed);
+    assert.deepEqual(walked, allowed ? [-33, -32] : []);
+  }
+});

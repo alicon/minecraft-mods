@@ -194,13 +194,12 @@ export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable 
   return bed;
 }
 
-export const safeInteractionFooting = (player, { inPlace = false } = {}) =>
+export const safeInteractionFooting = (player, { inPlace = false, singleStep = false } = {}) =>
   player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => {
-    // A wall gives time for a stationary click, but keep a buffer for threats rounding the corner.
-    const covered = inPlace && threat.lineOfSight === false;
-    const closeRange = covered || threat.type === 'minecraft:zombified_piglin';
-    return threat.distance <= (closeRange ? 4 : 8);
+    // V1tXpm: behind cover, leave the four-block click buffer plus room for the next step.
+    if ((inPlace || singleStep) && threat.lineOfSight === false) return threat.distance <= (singleStep ? 5 : 4);
+    return threat.distance <= (threat.type === 'minecraft:zombified_piglin' ? 4 : 8);
   });
 
 export async function showCompanionRecallFood(action) {
@@ -828,7 +827,7 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
   const readyToStay = dog => dog?.pos && !dog.sleeping && !dog.recentlyHurt && dog.health >= 9;
   const player = await action('observe');
   let companion = await findDog();
-  if (!safeInteractionFooting(player) || player.onFire || !sameTile(feet(player), camp)
+  if (!safeInteractionFooting(player, { inPlace: true }) || player.onFire || !sameTile(feet(player), camp)
       || !readyToStay(companion)) return false;
   const distance = ([x, y, z], [dx, dy, dz]) => Math.hypot(x + 0.5 - dx, y - dy, z + 0.5 - dz);
   const fromCompanion = tile => distance(tile, companion.pos);
@@ -853,7 +852,9 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
         && fromCompanion(tile) < fromCompanion(here) && !path.some(step => sameTile(step, tile))
         && survey.nextSteps(tile).some(back => sameTile(back, here)))
         .sort((a, b) => fromCompanion(a) - fromCompanion(b))[0];
-      if (!nearer || !await walkFlat(action, nearer)) return false;
+      const owner = await action('observe');
+      if (!nearer || !safeInteractionFooting(owner, { singleStep: true }) || owner.onFire
+          || !await walkFlat(action, nearer)) return false;
       path.push(nearer);
       companion = await findDog();
       if (!readyToStay(companion) || fromCompanion(camp) > CAMP_STAY_RADIUS) return false;
