@@ -517,13 +517,24 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .map(visit => ({ ...visit, targets: reachableFrom(view.cells, visit) }))
       .filter(visit => visit.targets.length > 0)
       .sort((a, b) => walkPerLog(a) - walkPerLog(b));
+    // kwKXAd: count the walk around the trunk. Straight-line distance only bounds it from below.
+    let best, bestCost = Infinity;
     for (const visit of visits) {
+      if (walkPerLog(visit) >= bestCost) break;
       const legs = outboundLegs(view, visit.stance);
-      if (!legs || !walkLegs(view, visit.stance, home)) continue;
+      if (!legs) continue;
+      const distance = legs.reduce((sum, leg, i) => sum + range(tileCenter(leg),
+        i ? tileCenter(legs[i - 1]) : coords(pose)), 0);
+      const cost = distance / visit.targets.length;
+      if (cost >= bestCost || !walkLegs(view, visit.stance, home)) continue;
+      best = { ...visit, legs };
+      bestCost = cost;
+    }
+    if (best) {
       const stock = await action('get_inventory');
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
         .reduce((sum, item) => sum + item.count, 0);
-      return { ...visit, legs, view, logLimit: logsUntilCampAxe(stock), short: carried < woodReserve };
+      return { ...best, view, logLimit: logsUntilCampAxe(stock), short: carried < woodReserve };
     }
     tried.add('no-tree');
   }

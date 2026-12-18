@@ -3319,3 +3319,29 @@ test('EDgLeg: skip the quarry when the only stone supports the walk home', async
   await doIdleWork(action, player, { activity: 'before-bed', anchor: [-304.5, 73, 88.5],
     due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']) });
 });
+
+test('kwKXAd: take the short walk to the near face of the dark oak', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(7345, { position: { x: 84.54, y: 102, z: -141.5 } });
+  const cells = [];
+  for (let x = 84; x <= 93; x++) for (let z = -145; z <= -141; z++) {
+    if (x === 89 && z > -144) continue;
+    cells.push({ x, y: z <= -144 || x < 87 ? 101 : 100, z, b: 'minecraft:grass_block' });
+  }
+  for (const x of [90, 91]) for (const z of [-143, -142]) {
+    for (let y = 101; y <= 106; y++) cells.push({ x, y, z, b: 'minecraft:dark_oak_log' });
+    cells.push({ x, y: 107, z, b: 'minecraft:dark_oak_leaves' });
+  }
+  let stance, firstAim;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') { stance = args.pos; return { arrived: true }; }
+    if (name === 'observe') return player;
+    if (name === 'look' && args.at) firstAim ??= stance;
+  };
+  await doIdleWork(action, player, { activity: 'before-bed', anchor: [83.5, 102, -140.5],
+    due: 12542, tried: new Set(['look', 'sapling', 'coal']) });
+  assert.deepEqual(firstAim, [90, 102, -144]);
+});
