@@ -20708,6 +20708,35 @@ test('the scout finishes a surveyed one-block descent after the drop guard stops
   }
 });
 
+test('SdO7vp: recheck the base of a gravel bank before finishing a short step down', async () => {
+  const { reachQuarryLanding } = await import('./expedition-home.mjs');
+  const landing = [285, 64, 176];
+  const bank = [cell(...landing, 'snow'), ...[63, 62, 61].map(y => cell(285, y, 176, 'gravel')),
+    cell(285, 64, 175, 'gravel'), cell(285, 63, 175, 'stone')];
+  const base = cell(285, 60, 176, 'stone');
+  for (const [cells, safe] of [
+    [[...bank, base], true],
+    [bank, false],
+    [[...bank, base, cell(286, 64, 176, 'sand')], false],
+    [[...bank, base, cell(285, 65, 176, 'gravel')], false],
+    [[...bank, base, cell(285, 64, 177, 'water')], false],
+  ]) {
+    let moves = 0;
+    const action = async (name, args) => {
+      if (name === 'go_to') return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 285.51, y: moves ? 64 : 67, z: moves ? 176.5 : 176.27 } };
+      if (name === 'get_blocks') return { cells: cells.filter(c => Math.abs(c.y - args.center[1]) <= args.size[1] / 2) };
+      assert.equal(name, 'move');
+      assert.equal(args.ticks, 1);
+      moves++;
+      return {};
+    };
+    assert.equal(await reachQuarryLanding(action, landing, 3), safe);
+    assert.equal(moves, safe ? 1 : 0);
+  }
+});
+
 test('dNPPDw: finish a snowy step only if the rim still has a dry, supported landing', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const landing = [281, 69, 171];
