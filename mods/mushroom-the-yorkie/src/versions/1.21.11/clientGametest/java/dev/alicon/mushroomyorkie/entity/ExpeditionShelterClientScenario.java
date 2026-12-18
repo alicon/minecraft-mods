@@ -35,7 +35,7 @@ final class ExpeditionShelterClientScenario {
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 4000; tick += 5) {
-			String state = ExpeditionClientLifecycle.fixtureStatus(context, status);
+			String state = Files.readString(status);
 			if ("finished".equals(state)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -97,7 +97,7 @@ final class ExpeditionShelterClientScenario {
 		Files.writeString(status, "ready");
 		boolean sleptInside = false;
 		for (int tick = 0; tick < 1_000; tick += 5) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			sleptInside |= server.computeOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
 				return owner.isSleeping() && owner.blockPosition().getX() > door.getX()
