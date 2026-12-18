@@ -56,7 +56,7 @@ function distance(pos, player) {
   return Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
 }
 
-export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearable = false, ghasts = [] } = {}) {
+export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearable = false, ghasts = [], nether = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(pos.join(','));
   const air = pos => at(pos) === undefined || AIR.test(at(pos));
@@ -113,24 +113,35 @@ export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearab
   }
   // 2SSOV2: wait out the cooldown behind the frame when the nearest bank is in the open.
   const cover = new Set(obsidian.map(({ x, y, z }) => String([x, y, z])));
+  // A Nether lava source above a flat bank can spread seven steps during the wait.
+  const lava = nether ? cells.filter(c => c.b === 'minecraft:lava') : [];
+  const inFlow = ([x, y, z]) => lava.some(c => c.y >= y && Math.abs(c.x - x) + Math.abs(c.z - z) <= 7);
   const exposed = ([x, y, z]) => ghasts.some(pos => !blocksFireball(cover, pos, [x + 0.5, y, z + 0.5]));
   return found.sort((a, b) => Number(b.lit) - Number(a.lit)
     || (a.clear?.length ?? 0) - (b.clear?.length ?? 0)
     || a.missing.length - b.missing.length
+    || Number(inFlow(a.landing)) - Number(inFlow(b.landing))
     || Number(exposed(a.landing)) - Number(exposed(b.landing))
     || distance(a.landing, player) - distance(b.landing, player))[0];
 }
 
 async function waitForPortalLanding(action, dimension, failure) {
   let landing;
+  let rechecked = false;
   // The client can see the player and Mushroom in the new dimension before it receives the portal blocks.
   await waitFor(action, async player => {
     if (player.dimension !== dimension || player.dead) return false;
     const area = await action('get_blocks', { center: feet(player), size: [19, 13, 19], format: 'json' });
     if (!area?.cells?.some(cell => cell.b === PORTAL)) return false;
-    const sky = dimension === NETHER && await action('get_entities', { type: 'minecraft:ghast', radius: 64 });
+    // zmi6U0: the frame arrived before the opposite bank and its lavafall.
+    const nether = dimension === NETHER;
+    if (nether && !rechecked && area.stats?.emptySectionsSkipped) {
+      rechecked = true;
+      return false;
+    }
+    const sky = nether && await action('get_entities', { type: 'minecraft:ghast', radius: 64 });
     const ghasts = sky?.entities?.filter(entity => entity.type === 'minecraft:ghast' && entity.pos).map(entity => entity.pos);
-    landing = findPortalFrame(area.cells, player.position, 0, { ghasts });
+    landing = findPortalFrame(area.cells, player.position, 0, { ghasts, nether });
     return landing?.lit;
   }, failure);
   return landing;

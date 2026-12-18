@@ -1526,3 +1526,31 @@ test('2SSOV2: wait for the portal behind obsidian when a ghast can shoot the nea
   const gap = cells.filter(c => c.x !== 3 || c.z !== 24);
   assert.deepEqual(findPortalFrame(gap, player, 0, { ghasts }).landing, [2, 73, 19]);
 });
+
+test('zmi6U0: look again when the first Nether view shows only one bank and wait beyond the lava flow', async () => {
+  const { netherRoundTrip, NETHER } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, dimension: NETHER, position: { x: 0.5, y: 0, z: 0.5 } };
+  const banks = [...portalCells('x'), ...[0, 1].flatMap(x => [0, 1, 2].map(y => ({ x, y, z: 0, b: 'minecraft:nether_portal' })))];
+  const stop = new Error('checked the landing');
+  for (const side of [-1, 1]) {
+    let scans = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return player;
+        case 'set_reflexes': return {};
+        case 'get_entities': return { entities: [{ uuid: 'original', health: 12, distance: 1 }] };
+        case 'get_blocks':
+          scans++;
+          return scans === 1
+            ? { cells: banks.filter(c => c.z * side >= 0), stats: { unloadedChunks: 0, emptySectionsSkipped: 3 } }
+            : { cells: [...banks, { x: 4, y: 2, z: 3 * side, b: 'minecraft:lava' }] };
+        case 'go_to':
+          assert.deepEqual(args.pos, [0, 0, -3 * side]);
+          throw stop;
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(netherRoundTrip(action, 'original', undefined, undefined, NETHER), stop);
+    assert.equal(scans, 2);
+  }
+});
