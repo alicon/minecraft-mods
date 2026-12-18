@@ -422,7 +422,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const protectedGround = new Set();
       const keepFloor = ([x, y, z]) => protectedGround.add(String([x, y - 1, z]));
       keepFloor(stance);
-      if (!walkLegs(view, stance, home, steps => steps.forEach(keepFloor))) continue;
+      const returnLegs = walkLegs(view, stance, home, steps => steps.forEach(keepFloor));
+      if (!returnLegs) continue;
       for (const [index, leg] of legs.entries()) {
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
         const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });
@@ -435,11 +436,19 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         }
       }
       await hold(action, pickaxe.id);
-      const result = await mineFrom(stance, protectedGround, errand);
+      let result = await mineFrom(stance, protectedGround, errand);
       // i2Kzwj: if coal is out of reach, take needed stone here before walking home.
       if (!result.mined && errand === coalErrand && !tried.has(stoneErrand.tag) && needed(stoneErrand) > 0) {
         const stone = await mineFrom(stance, protectedGround, stoneErrand);
-        if (stone.mined) return stone;
+        if (stone.mined) result = stone;
+      }
+      // SAdMCH: follow the protected route home before a smaller survey loses sight of camp.
+      let from = standingTile(coords(await action('observe')));
+      if (String(from) !== String(stance)) returnLegs.unshift(stance);
+      for (const pos of returnLegs) {
+        const step = await action('go_to', { pos, stopDistance: adjacentStop, maxTicks: walkTicks(from, pos) });
+        if (!step?.arrived) break;
+        from = pos;
       }
       return result;
     }
