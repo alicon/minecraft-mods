@@ -87,3 +87,44 @@ class WorkerEffort(unittest.TestCase):
         data.update(verified=1, reopened=1, median_resolution_s=600)
         text = digest.compose([], [], [], [], [], now, snapshot)
         self.assertIn('1 verified · 1 reopened · median to verification 10.0 min', text)
+
+
+class ReviewCoverageTest(unittest.TestCase):
+    def test_offline_digest_matches_distinct_reports_and_counts_unopened_sheets(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mushroom-qa"))
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            chief = home / 'chief-of-staff'
+            chief.mkdir()
+            (chief / 'standing-review-backlog.json').write_text(json.dumps(
+                dict(observed_at=now.isoformat(), pending=dict(mac=3, linux=4))))
+            rev = 'b' * 40
+            rows = []
+            for ident, seed, reason in [('one', 10, 'stuck'), ('two', 10, 'stuck'), ('three', 10, 'hungry'),
+                                        ('four', 11, 'stuck'), ('private', 10, 'stuck')]:
+                p = home / 'bench/runs' / rev / 'S1-stone' / f'seed-{seed}' / (ident+'-standing-mac') / ('expedition-survival.'+ident)
+                p.mkdir(parents=True)
+                (p/'contact-sheet.png').write_bytes(b'image')
+                (p/'playtest.log').write_text('Result | Run stopped. '+reason)
+                if ident == 'private':
+                    (p/'.mushroom-private-benchmark').touch()
+                rows.append(dict(event='trial', trial=str(p), outcome='fail-bot', rung='S1-stone',
+                                 revision=rev, id=ident, status='failed'))
+            rows.append(rows[0])
+            with patch('visual_review.opportunity', side_effect=lambda runs, p: None if
+                       (p/'.mushroom-private-benchmark').exists() else dict(context={'policy':'rules'})):
+                summary = digest.review_coverage(home, rows, now)
+            self.assertEqual(summary['pending'], dict(mac=3, linux=4))
+            self.assertEqual(sorted(len(group['reports']) for group in summary['groups']), [1, 1, 2])
+            text = digest.compose(rows, [], [], [], [], now, coverage=summary)
+            self.assertIn('7 standing sheets', text)
+            self.assertIn('1 repeated failure', text)
+            self.assertNotIn(temp, text)
+            self.assertNotIn('private', text)
+            self.assertIsNone(digest.review_coverage(home, [], now + timedelta(hours=1))['pending'])
