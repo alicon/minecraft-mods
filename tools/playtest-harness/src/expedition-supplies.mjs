@@ -10,7 +10,7 @@ import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
 import { openWorkbench, recoverBlockedCraft } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
-import { baritoneClient, blockedWalkRecovery, followMovingEntity } from './baritone-walk.mjs';
+import { baritoneClient, blockedWalkRecovery, followMovingEntity, ridgeWaypoint, ridgeRoute } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse, starterHousePlanks } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -192,11 +192,16 @@ let avatarSkillBoundary;
 let lastRulesArrival = 0;
 const walkBridge = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
   ? baritoneClient('Codex Expedition Survival', undefined, recordPath) : null;
+const ridgeFixture = ['ridge-tunnel', 'ridge-detour'].includes(process.env.MUSHROOM_EXPEDITION_STAGE);
 const recoverBlockedWalk = walkBridge
   ? blockedWalkRecovery((name, args) => playerAction(name, args), walkBridge, recordPath, {
     pause: player => companion && !practicingCampRecall && !avatarSkillContext.getStore()
       && companionTether.pausePath(player, companion),
     afterPause: player => companionTether.beforeTravel(player, companion),
+    preparedRidge: ridgeFixture,
+    together: ridgeTogether,
+    needsLight: needsRidgeLight,
+    lightAndCheck: lightAndCheckRidge,
     dig: pos => breakVisible((name, args) => playerAction(name, args), pos).catch(() => null),
   })
   : null;
@@ -337,6 +342,78 @@ function confirmReplacement(uuid) {
 const passageLighting = process.env.MUSHROOM_EXPEDITION_PASSAGE_LIGHTING !== '0';
 let nextLightingCheck = 0;
 let lastPassageTorch;
+
+const ridgeLighting = ridgeFixture || (['stone', 'iron', 'expedition'].includes(process.env.MUSHROOM_EXPEDITION_STAGE)
+  && process.env.MUSHROOM_EXPEDITION_RIDGE_LIGHTING !== '0');
+
+function ridgeStock(stock) {
+  return Object.fromEntries(['cobblestone', 'coal', 'raw_iron', 'torch'].map(item => [item,
+    stock.slots.reduce((total, slot) => total + (slot.id === 'minecraft:' + item ? slot.count : 0), 0)]));
+}
+
+async function ridgeTogether() {
+  const dogs = await playerAction('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 8 });
+  return dogs?.entities?.some(dog => dog.uuid === companion && dog.health > 0 && dog.distance <= 8);
+}
+
+function walkRidge(start, args, blocked) {
+  return ridgeRoute(start, args, (player, goal) => surveyRidge(player, goal, blocked, start.position),
+    () => playerAction('observe'), ridgeTogether);
+}
+
+async function surveyRidge(start, args, blocked, blockedAt) {
+  const goal = args.pos.map(Math.floor);
+  if (!start?.position || !start.onGround || start.dimension !== OVERWORLD || !goal.every(Number.isFinite)) return blocked;
+  const from = ['x', 'y', 'z'].map(axis => Math.floor(start.position[axis]));
+  const length = Math.hypot(goal[0] - from[0], goal[2] - from[2]);
+  if (goal[1] !== from[1] || length < 8 || length > 30 || (goal[0] !== from[0] && goal[2] !== from[2])) {
+    return recoverBlockedWalk(args, blocked, blockedAt);
+  }
+  const stock = await playerAction('get_inventory');
+  if (!stock.slots.some(slot => /^minecraft:(iron|diamond|netherite)_pickaxe$/.test(slot.id))) {
+    return recoverBlockedWalk(args, blocked, blockedAt);
+  }
+  const center = from.map((v, i) => Math.floor((v + goal[i]) / 2));
+  center[1]++;
+  const area = await playerAction('get_blocks', { center, size: [33, 7, 33], format: 'json' });
+  const waypoint = ridgeWaypoint(from, goal, area);
+  recordPath('ridge-choice', { from, waypoint, goal, loaded: area?.stats });
+  if (!waypoint) return recoverBlockedWalk(args, blocked, blockedAt);
+  const started = performance.now();
+  const cut = await recoverBlockedWalk({ pos: waypoint, stopDistance: 0.35, maxTicks: Math.floor(args.maxTicks / 2) },
+    blocked, blockedAt);
+  if (!cut?.arrived) return cut;
+  await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 8 });
+  const maxTicks = args.maxTicks - Math.ceil((performance.now() - started) / 50);
+  if (maxTicks < 1) return { arrived: false, reason: 'ridge time limit' };
+  return recoverBlockedWalk({ ...args, maxTicks }, blocked, blockedAt);
+}
+
+async function needsRidgeLight(player) {
+  if (!ridgeLighting || !passageLighting || !companion || companionEmergency || player.screen
+      || !player.position || !safeToLightShelter(player, true, { inPlace: true })) return false;
+  const sample = await readFile(join(dirname(statusFile), 'passage-light.json'), 'utf8')
+    .then(JSON.parse).catch(() => null);
+  const dark = sample?.under_cover && sample.dimension === player.dimension
+    && Math.max(sample.block_light, sample.sky_light) <= 7
+    && ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 1);
+  if (!dark) return false;
+  const stock = await playerAction('get_inventory');
+  return hasShelterLightingSupplies(stock) && stock.slots.some(slot =>
+    ['minecraft:torch', 'minecraft:coal', 'minecraft:charcoal'].includes(slot.id) && slot.count > 0);
+}
+
+async function lightAndCheckRidge(player) {
+  const before = ridgeStock(await playerAction('get_inventory'));
+  recordPath('ridge-stock', { before, position: player.position });
+  nextLightingCheck = 0;
+  await lightAtWaypoint();
+  const dogs = await playerAction('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
+  const dog = dogs?.entities?.find(entity => entity.uuid === companion && entity.health > 0);
+  recordPath('ridge-check', { dog: dog?.uuid, distance: dog?.distance,
+    after: ridgeStock(await playerAction('get_inventory')) });
+  return Boolean(dog && dog.distance <= 12 && !await checkCompanion(await playerAction('observe')));
+}
 
 async function lightAtWaypoint() {
   if (companionEmergency || !passageLighting || performance.now() < nextLightingCheck) return;
@@ -512,7 +589,12 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
   if (name === 'go_to' && !nativeWalkOnly && recoverBlockedWalk && !result?.arrived) {
     recoveringWalk = true;
     try {
-      result = await recoverBlockedWalk(args, result);
+      if (ridgeLighting && companion && !ridgeFixture && args.maxTicks >= 180 && result && !result.arrived
+          && /^blocked by minecraft:stone at /.test(result.reason) && Array.isArray(args.pos)) {
+        result = await walkRidge(await playerAction('observe'), args, result);
+      } else {
+        result = await recoverBlockedWalk(args, result);
+      }
     } finally {
       recoveringWalk = false;
     }
@@ -1160,6 +1242,17 @@ try {
         message => narrate('Decision', message));
     });
     await withCompanion(action, OVERWORLD, companion);
+  }
+  else if (ridgeFixture) {
+    const fixture = JSON.parse(await readFile(join(dirname(statusFile), 'path-handoff-fixture.json'), 'utf8'));
+    companion = fixture.dog;
+    assert.ok(walkBridge && /^[a-f0-9-]{36}$/i.test(companion));
+    await hold(playerAction, 'minecraft:diamond_pickaxe');
+    const result = await walkRidge(start, { pos: fixture.goal, stopDistance: 0.35, maxTicks: 920 },
+      { arrived: false, reason: 'ridge approach' });
+    assert.ok(result?.arrived, 'Could not finish the native ridge route: ' + result?.reason);
+    await withCompanion(playerAction, OVERWORLD, companion, { maxDistance: 6 });
+    recordPath('ridge-exit', { dog: companion, inventory: ridgeStock(await playerAction('get_inventory')) });
   }
   else if (stage === 'noelle-play') {
     companion = (await readFile(join(dirname(statusFile), 'noelle-companion'), 'utf8')).trim();

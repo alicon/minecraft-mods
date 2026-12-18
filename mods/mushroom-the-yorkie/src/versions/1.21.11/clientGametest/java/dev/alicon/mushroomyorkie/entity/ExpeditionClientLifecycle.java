@@ -243,6 +243,8 @@ final class ExpeditionClientLifecycle {
 		switch (stage) {
 			case "defense" -> ExpeditionCompanionClientScenario.run(context, server, ownerId, status);
 			case "feeding" -> ExpeditionFeedingClientScenario.run(context, server, ownerId, status);
+			case "ridge-tunnel", "ridge-detour" -> ExpeditionRidgeTraversalScenario.run(
+					context, server, ownerId, originalDog, status, "ridge-tunnel".equals(stage));
 			case "noelle-play" -> ExpeditionNoellePlayClientScenario.run(context, server, ownerId, status);
 			case "portal-cast" -> ExpeditionPortalCastingClientScenario.run(context, server, ownerId, status);
 			case "portal", "nether-supplies", "nether-distant-supplies" ->
