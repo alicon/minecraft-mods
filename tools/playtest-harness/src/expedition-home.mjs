@@ -6669,7 +6669,7 @@ async function moveAwayFromFire(action, hazards) {
 
 const withinPickupDepth = (feetY, dropY) => Math.floor(dropY) >= feetY - 1;
 
-async function collectMineDrop(action, item, bed, protectedGround, triedDrops) {
+async function collectMineDrop(action, item, bed, protectedGround, triedDrops, cells) {
   const approachStart = await action('observe');
   // g6sLnw: A loose pickup is only worth a descent the player can jump back up in one step.
   if (!approachStart?.position || !item.pos || !withinPickupDepth(feet(approachStart)[1], item.pos[1])) return;
@@ -6680,6 +6680,13 @@ async function collectMineDrop(action, item, bed, protectedGround, triedDrops) {
     const nearby = await action('get_entities', { type: 'item', radius: 6 });
     const remaining = nearby.entities.find(entity => entity.id === item.id);
     if (!remaining?.pos || !withinPickupDepth(feet(approachStart)[1], remaining.pos[1])) return;
+    item = remaining;
+  }
+  // PDLtAi: ore can still be falling past the last step we could jump back from.
+  const [dx, dy, dz] = item.pos.map(Math.floor);
+  if (dy < Math.floor(y)) {
+    const floor = cells?.find(cell => cell.x === dx && cell.y === dy - 1 && cell.z === dz);
+    if (floor && !hasDrySupport(floor.b)) return;
   }
   // O5iAtf: During one camp wait, walk for each loose drop once, even across mining trips.
   const key = `mine-drop:${item.id}`;
@@ -6902,7 +6909,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     const nearbyDrops = entities.filter(entity => drops.has(entity.item?.id));
     let previous = player;
     for (const item of nearbyDrops) {
-      await collectMineDrop(action, item, bed, protectedGround, triedDrops);
+      await collectMineDrop(action, item, bed, protectedGround, triedDrops, volume.cells);
       if (!stairs?.length) continue;
       // R0y3cw: The item walker can report arrival mid-jump. A step down for a drop is part of the way out.
       const settled = await settledQuarryPlayer(action, await action('observe'));
