@@ -5318,6 +5318,19 @@ test('rPSzMy: scout fresh ground instead of returning beside the middle of a lon
   assert.ok(scout(south), 'The scout can still walk back when there is no other route');
 });
 
+test('1nV0dh: scout the side passage before walking the length of the same bank again', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const here = [-5, 33, 15];
+  const visited = [[-2, 33, 17], [-5, 33, 23], here];
+  const bank = Array.from({ length: 9 }, (_, i) => cell(-5, 32, 15 + i, 'soul_sand'));
+  const turn = [cell(-4, 32, 15, 'soul_sand'), cell(-3, 32, 15, 'soul_sand'),
+    ...Array.from({ length: 6 }, (_, i) => cell(-2, 32, 15 - i, 'soul_sand'))];
+  const scout = cells => dryWaypoint(cells, here, visited, undefined, undefined, undefined, undefined, undefined,
+    { explorationSector: 1 });
+  assert.deepEqual(scout([...bank, ...turn]), [-2, 33, 15]);
+  assert.ok(scout(bank), 'The bank is still a valid way back if there is no other route');
+});
+
 test('yLE40r: turn onto fresh ground before walking across the middle of a previous search', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [-579, 68, -83];

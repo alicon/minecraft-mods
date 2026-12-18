@@ -1634,9 +1634,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const widePasture = preferPasture && openGrass(tx, ty, tz)
           && (openGrass(tx - 1, ty, tz) || openGrass(tx + 1, ty, tz))
           && (openGrass(tx, ty, tz - 1) || openGrass(tx, ty, tz + 1));
-        // rPSzMy: judge open grass against the whole walk, including the ground between stops.
-        const searched = pasture || widePasture ? trail : visited;
-        const fresh = Math.min(12, ...searched.map(tile => distance(tile, step)));
+        // rPSzMy, 1nV0dh: a scout has seen the ground between stops on every surface.
+        const fresh = Math.min(12, ...trail.map(tile => distance(tile, step)));
         // HXaKpC, 8lFNgu: fade pasture appeal faster near the trail so familiar grass doesn't pull us back.
         const pastureBonus = widePasture ? 24 * Math.min(1, fresh / searchSteps) ** 2 : 0;
         const gapFromTrail = earlier.length ? trailGap(tx, tz) : 0;
