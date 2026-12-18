@@ -9054,6 +9054,15 @@ async function finishCampUpgrade(action, craft, upgrade) {
 async function craftCampTool(action, craft, tool) {
   if (tool === 'minecraft:wooden_axe') await ensurePlanks(action, craft, 3);
   await craft(tool, 1);
+  // EBN3bn: put a stone upgrade where the player already reaches for its wooden counterpart.
+  if (!tool.startsWith('minecraft:stone_')) return;
+  const { slots } = await action('get_inventory');
+  const wooden = slots.find(entry => entry.slot < 9 && entry.id === tool.replace('stone_', 'wooden_'));
+  const upgrade = slots.find(entry => entry.id === tool && entry.slot >= 9);
+  if (!wooden || !upgrade) return;
+  const menu = await action('get_container');
+  const source = menu.slots.find(entry => entry.section === 'player' && entry.invSlot === upgrade.slot);
+  if (source) await action('click_slot', { slot: source.slot, action: 'swap', hotbar: wooden.slot });
 }
 
 async function quarryStoneKit(playerAction, craft, camp,
