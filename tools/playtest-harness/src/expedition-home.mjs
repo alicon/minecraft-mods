@@ -6044,7 +6044,7 @@ async function useNativeBed(action, bed, onMissing) {
 // EDdKLH: guessing one step at a time paced a terrace above the bed for 64 seconds while the same survey
 // held a 13-step way down. Walk back to a placed block along a whole surveyed route into reach of it.
 // Guess a step only when the survey shows no route.
-async function stepBackTo(action, player, visited, block, reach, ground, rejectedSteps, options) {
+async function stepBackTo(action, player, visited, block, reach, ground, rejectedSteps, { allowTwoBlockDrop, ...options } = {}) {
   const near = [-3, -2, -1, 0, 1, 2, 3];
   const stances = near.flatMap(dx => [-1, 0, 1].flatMap(dy => near
     .filter(dz => (dx || dz) && Math.hypot(dx, dy, dz) <= reach)
@@ -6052,7 +6052,9 @@ async function stepBackTo(action, player, visited, block, reach, ground, rejecte
   const volume = await action('get_blocks', { center: feet(player), size: [23, 15, 23], format: 'json' });
   if (!volume) return false;
   return await stepOut(action, player, visited, block, 'surface', rejectedSteps, undefined, undefined, 90,
-      { volume, exactTargets: stances, longDryRoute: true })
+      // s5i2ax: the quarry stair ends two blocks above the path back to the table.
+      { volume, exactTargets: stances, longDryRoute: true, checkDropExit: allowTwoBlockDrop,
+        allowTwoBlockDrop: allowTwoBlockDrop && block[1] < feet(player)[1] })
     || stepOut(action, player, visited, block, ground, rejectedSteps, undefined, undefined, 90, options);
 }
 
@@ -7490,7 +7492,7 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
     else if (++detours >= 24) break;
     visited.push(feet(player));
     // xR5LDh: When the walk back to the workbench repeats, cut a surveyed stair out.
-    await stepBackTo(action, player, visited, table, 3, false, rejectedSteps, { rejectedClimbs });
+    await stepBackTo(action, player, visited, table, 3, false, rejectedSteps, { rejectedClimbs, allowTwoBlockDrop: true });
   }
   throw new Error('Could not walk back to the crafting table after quarrying');
 }
