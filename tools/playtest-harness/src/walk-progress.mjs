@@ -148,10 +148,12 @@ export async function walkTowardGoal(action, args, rejected, start, goal, { obse
   return observeOnly ? result : watched;
 }
 
-/** Following a real scent is route progress without changing the measured distance to the final goal. */
-export function creditScentTravel(rejected, now = performance.now()) {
+/** Credit a fresh scent lead without changing the measured distance to the final goal. */
+export function creditScentTravel(rejected, now = performance.now(), landing) {
   const state = progress.get(rejected);
-  if (!state) return;
+  if (!state) return false;
+  // AuwrWy: following Mushroom back to the same wall cannot erase the walk away from it.
+  if (landing && state.cells.has(String(tile(landing)))) return false;
   state.bestAt = now;
   state.replannedAt = undefined;
   state.revision++;
@@ -159,6 +161,7 @@ export function creditScentTravel(rejected, now = performance.now()) {
   state.edges.clear();
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_scent_progress',
     route: state.route, revision: state.revision, best: state.best }));
+  return true;
 }
 
 /** A verified opening allows one new plan until another real gain is measured. */

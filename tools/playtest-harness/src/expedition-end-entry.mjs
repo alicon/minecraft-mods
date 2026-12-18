@@ -514,8 +514,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     const scentProgress = action.scentProgress?.() ?? 0;
     if (scentProgress >= creditedScent + 0.5) {
       creditedScent = scentProgress;
-      creditScentTravel(rejected, clock);
-      spent = 0;
+      if (creditScentTravel(rejected, clock, here)) spent = 0;
     }
     const measured = goals && observeWalk(rejected, player.position, { position: player.position }, goals, clock);
     if (measured?.goalProgress?.gained) {
