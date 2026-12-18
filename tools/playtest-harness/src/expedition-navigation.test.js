@@ -198,14 +198,14 @@ test('OXWvEg: clear leaves beside a stranded scout only for a short dry descent 
   assert.deepEqual((await run(roots, path, 'stone')).cuts, [], 'solid wall');
 });
 
-test('5pwYD6: a wool scout can finish a melee fight before giving up on the route', async () => {
+test('5pwYD6, TEuVna: a wool scout can outlast a weakening threat before giving up on the route', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
-  const run = async health => {
+  const run = async (health, mob = {}) => {
     let walks = 0;
     const action = async name => {
       if (name === 'observe') return { inWorld: true, onGround: true, health: 17, food: 20,
         position: { x: 26.49, y: 75, z: 73.61 }, threats: [
-          { id: 199, type: 'minecraft:zombie', distance: 2, health: health[walks] ?? health.at(-1) },
+          { id: 199, type: 'minecraft:zombie', distance: 2, ...mob, health: health[walks] ?? health.at(-1) },
         ] };
       if (name === 'get_inventory') return { slots: [] };
       if (name === 'get_entities') return { entities: [] };
@@ -219,6 +219,9 @@ test('5pwYD6: a wool scout can finish a melee fight before giving up on the rout
   };
   assert.equal(await run([20]), 5);
   assert.ok(await run([20, 19.06, 15.124, 11.188, 7.252]) > 5);
+  const archer = { id: 4377, type: 'minecraft:skeleton', distance: 3.6, lineOfSight: false };
+  assert.ok(await run([3, 2, 2, 2, 1], archer) > 5);
+  assert.equal(await run([3], archer), 5);
 });
 
 test('erjJAl: look for a short descent with an onward path before giving up on a dry ledge', async () => {
