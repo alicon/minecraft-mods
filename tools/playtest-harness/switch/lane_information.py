@@ -13,7 +13,7 @@ from lane_soak import native_case_verified
 bench = Path(__file__).resolve().parents[2] / 'mushroom-bench'
 if bench.is_dir():
     sys.path.insert(0, str(bench))
-from information_value import (HEARTBEAT_SECONDS, fingerprint, finish, heartbeat_ready, history,
+from information_value import (expected_novelty, recent_outcomes, HEARTBEAT_SECONDS, fingerprint, finish, heartbeat_ready, history,
                                last_heartbeat, reserve, samples)  # noqa: E402
 
 
@@ -73,6 +73,9 @@ class SwitchInformation:
                         self.record_receipt(db, run, receipt, path)
                 except (OSError, KeyError, TypeError, ValueError):
                     continue
+            groups = recent_outcomes(db, LANE, at)
+            self.gains = {name: expected_novelty(db, case.inputs, at, groups=groups)
+                          for name, case in cases.items()}
             self.scores = {name: history(db, fingerprint(case.inputs)) for name, case in cases.items()}
             self.heartbeat_due = heartbeat_ready(db, LANE, at)
             last = last_heartbeat(db, LANE)
@@ -95,7 +98,10 @@ class SwitchInformation:
     def admit(self, name, run, now, *, heartbeat=False):
         case = self.cases[name]
         intent = 'heartbeat' if heartbeat else 'routine'
-        return self.reserve_case(case, run, now, intent)
+        receipt = self.reserve_case(case, run, now, intent)
+        if receipt and not heartbeat:
+            receipt['expected_novelty'] = self.gains[name]
+        return receipt
 
     def admit_comparison(self, name, request, now, budget):
         case = self.cases[name]

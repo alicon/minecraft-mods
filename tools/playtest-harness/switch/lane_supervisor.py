@@ -85,7 +85,7 @@ def scenario_ready(scenario, outcome, now):
     return outcome.get("retry_at", 0) <= now or reviewed_fixture_changed(scenario, outcome)
 
 
-def select_scenario(scenarios, state, now, *, unavailable=(), information_value=False):
+def select_scenario(scenarios, state, now, *, unavailable=(), information_value=False, gains=None):
     start = state.get("next", 0) % len(scenarios)
     outcomes = state.get("outcomes", {})
     has_generator = not information_value and any(case.get("rescue_roundtrip") for case in scenarios)
@@ -109,6 +109,9 @@ def select_scenario(scenarios, state, now, *, unavailable=(), information_value=
         if scenario.get("kind") == "companion" and (
                 not outcome or (scenario.get("assignment_id") and outcome.get("status") == "blocked")):
             return candidate
+    if gains:
+        return max((item for item in eligible if gains.get(item[1]["id"], 1) > 0),
+                   key=lambda item: gains.get(item[1]["id"], 1), default=None)
     for candidate in eligible:
         if candidate[1].get("kind") == "companion":
             return candidate
@@ -308,7 +311,7 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
     return report
 
 
-def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unavailable=(), information_value=False):
+def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unavailable=(), information_value=False, gains=None):
     if not config.get("mission_jobs"):
         return None, None, None
     home = runtime.parent
@@ -381,9 +384,13 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unava
             previous = outcomes.get(name, {}).get("tested_catalog_sha256")
             return previous is not None and previous != catalogs[name]
 
-        selected = min(ready, key=lambda name: (not changed(name), outcomes.get(name, {}).get("last_pass", 0), name))
+        ready = [name for name in ready if changed(name) or (gains or {}).get(name, 1) > 0]
+        if not ready:
+            return None, None, None
+        selected = min(ready, key=lambda name: (not changed(name), -(gains or {}).get(name, 1),
+                                               outcomes.get(name, {}).get("last_pass", 0), name))
         return selected, {
-            "selection": "Reviewed fixture changed" if changed(selected) else "Oldest verified coverage",
+            "selection": "Reviewed fixture changed" if changed(selected) else ("Expected novelty" if gains else "Oldest verified coverage"),
             "catalog_sha256": catalogs[selected], "deferred_scenarios": sorted(set(ready) - {selected}),
         }, None
     return None, None, None
@@ -468,6 +475,9 @@ def tick(config, runtime):
     else:
         unavailable = (*skipped, RETAIL_PAIR) if desktop_blocker else skipped
     comparison = None if waiting_for_windows_lease else lane_trial.pending(runtime)
+    gains = dict(learning.gains) if learning else {}
+    if learning and heartbeat:
+        gains.pop(heartbeat, None)
     rung_meta = None
     if config.get("rung_ladder") and not comparison:
         selected, rung_meta = select_switch_rung(
@@ -475,7 +485,7 @@ def tick(config, runtime):
         )
     else:
         selected = select_scenario(config["scenarios"], state, now, unavailable=unavailable,
-                                   information_value=learning is not None)
+                                   information_value=learning is not None, gains=gains)
     local = None if waiting_for_windows_lease else verified_local_case(config["scenarios"], outcomes)
     if local and local[1]['id'] in unavailable:
         local = None
@@ -533,7 +543,10 @@ def tick(config, runtime):
                          scenario=result.get("scenario", label),
                          failure_scope=result.get("failure_scope"))
         return
-    if selected is None and not (desktop_blocker and config.get("mission_jobs")):
+    # A zero-gain filler must not prevent an explicit mission from claiming a ready case.
+    check_missions = config.get("mission_jobs") and (desktop_blocker or any(
+        gain == 0 and name in ready and name not in unavailable for name, gain in gains.items()))
+    if selected is None and not check_missions:
         if desktop_blocker:
             report_state("deferred", desktop_blocker)
             return
@@ -566,9 +579,9 @@ def tick(config, runtime):
             return run_id
 
         chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run, bool(local_reason),
-                                                       unavailable=unavailable, information_value=learning is not None)
+                                                       unavailable=unavailable, information_value=learning is not None, gains=gains)
         if chosen is None and selected is None:
-            report_state("deferred", desktop_blocker)
+            report_state("deferred", desktop_blocker or "No new information expected from routine Switch trials.")
             return
         index, scenario = cases[chosen] if chosen else selected
         if rung_meta and chosen is None and not local_reason:

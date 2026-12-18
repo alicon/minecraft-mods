@@ -515,3 +515,19 @@ Existing control, wait and hazard checks still govern execution.
 Run `python3 tools/mushroom-watcher/practice_sampling.py < "$REPORT/avatar-draws.jsonl"`
 to verify draws and reconstruct selected text plans offline. The replay uses the saved
 candidate list. A fresh inference or a differently timed game may produce different options.
+
+### Measuring public practice novelty
+
+For each Java and Switch routine fixture the scheduler estimates the chance of a
+new result from the last six hours on the same lane, build, harness, client and
+scenario. A previously passed fixture cannot add another first pass. Distinct
+failure categories count once. Three identical outcomes on the same fixture
+exhaust its routine score until the window changes. Churn, required regressions,
+assigned work, heartbeats and gates have their own admission rules.
+Dojo applies the same weighting to the current level's recent public cohort
+after the baseline phase, using fresh seeds and retaining failure replays.
+
+Inspect expected_novelty in routine dispatch records and public scheduled.json
+files. Compare the steward's loop verdicts per scored run before and after
+promotion on the same lane. Exclude holds and distinguish simulated replay
+from live results. A reduction in total launches alone does not prove improvement.

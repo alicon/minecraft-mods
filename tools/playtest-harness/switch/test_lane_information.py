@@ -57,3 +57,26 @@ class SwitchInformationTests(unittest.TestCase):
             self.assertEqual(restarted.scores['feed']['n'], 1)
             same = SwitchInformation(home, {'feed': case}, 103, home)
             self.assertEqual(same.scores['feed']['n'], 1)
+
+    def test_switch_filler_prefers_unseen_case_and_records_expected_gain(self):
+        from lane_supervisor import select_scenario
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            scenarios = [dict(id=name, kind='companion', first_seed=9, min_interval_seconds=0)
+                         for name in ('same','new')]
+            config = dict(client_version='26.70')
+            cases = {s['id']:case_inputs(config,s,'native') for s in scenarios}
+            with samples(home,write=True) as db:
+                self.assertTrue(reserve(db,'run',cases['same'].inputs,'routine',1))
+                finish(db,'run','pass','2026-12-18T00:00:00Z','/proof')
+            policy = SwitchInformation(home,cases,101,home)
+            state = {'outcomes': {'same':{'status':'passed'},'new':{'status':'passed'}}}
+            choice = select_scenario(scenarios,state,101,information_value=True,gains=policy.gains)
+            self.assertEqual(choice[1]['id'],'new')
+            self.assertEqual(policy.admit('new','run-two',102)['expected_novelty'],1)
+
+    def test_no_idle_filler_when_all_gain_is_exhausted(self):
+        from lane_supervisor import select_scenario
+        scenarios = [dict(id='feed',kind='companion',min_interval_seconds=0)]
+        state = {'outcomes':{'feed':{'status':'passed'}}}
+        self.assertIsNone(select_scenario(scenarios,state,101,information_value=True,gains={'feed':0}))

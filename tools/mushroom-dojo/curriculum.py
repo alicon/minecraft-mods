@@ -37,7 +37,7 @@ def rows_in(path):
                 yield row
 
 
-def board(root, pins=None):
+def board(root, pins=None, *, practice_history=None):
     """Set production levels from distinct, ordered production receipts at each level."""
     groups = defaultdict(list)
     for file in sorted(Path(root).glob('*/results.jsonl')):
@@ -72,6 +72,9 @@ def board(root, pins=None):
             level += 1
         level = min(level, cap)
         cohort = list(by_level[level].values())[-MINIMUM:]
+        if practice_history is not None:
+            practice_history[drill] = [r for r in cohort if not r.get('private') and not r.get('sealed')
+                                       and 'held-out' not in str(r.get('report', ''))]
         n = len(cohort)
         score = sum(row['score'] for row in cohort) / n if n else None
         rate = sum(success(row) for row in cohort) / n if n else None
