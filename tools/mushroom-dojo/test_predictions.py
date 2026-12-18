@@ -39,3 +39,22 @@ class PredictionTest(unittest.TestCase):
             db.execute('CREATE TABLE run_postmortem (revision, segment, finished_at, report)')
             db.execute("INSERT INTO run_postmortem VALUES ('pin', 'S1-stone', ?, ?)", (now.isoformat(), temp))
             self.assertEqual(curriculum.recommend(db, now, pins=('pin',)), [item])
+
+    def test_sequence_recurrence_needs_two_different_starts_and_a_matching_exercise(self):
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as root, sqlite3.connect(':memory:') as db:
+            db.execute('CREATE TABLE run (id, revision, source, outcome, category, finished_at, segment, report)')
+            for i, seed in enumerate([1, 1, 2]):
+                path = Path(root) / f'seed-{seed}' / str(i)
+                path.mkdir(parents=True)
+                chunk = dict(sequence=['mine_block', 'go_to'], situation='watcher', objective='approach', gain=3)
+                (path / 'postmortem.json').write_text(json.dumps({'skill_chunks': [chunk, chunk]}))
+                db.execute("INSERT INTO run VALUES (?,'pin','bench','pass',NULL,?,'S1-stone',?)",
+                           (i, now.isoformat(), str(path)))
+                ranking = curriculum.recommend(db, now, pins=('pin',))
+                if i < 2:
+                    self.assertEqual(ranking, [])
+            item, = ranking
+            self.assertEqual(item['drill'], 'tunnel')
+            self.assertEqual(item['skill_chunks'][0]['starts'], 2)
+            self.assertFalse(curriculum.recommend(db, now, pins=('other',)))
