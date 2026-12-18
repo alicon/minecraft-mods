@@ -705,6 +705,28 @@ def _collect_hosts(qa_home, host_health, pool_state, switch_status, now):
     ]
 
 
+def _missing_public_rosters(home):
+    """Scoped Dojo manifests can exist before the full promotion route is ready."""
+    config = _read_json(home / 'knowledge/convergence-config.json', {})
+    if not isinstance(config, dict) or config.get('autonomous_selection') is not True:
+        return None
+    lanes = config.get('candidate_lanes', ['mac', 'linux'])
+    if not isinstance(lanes, list) or not lanes:
+        return None
+    missing = []
+    for lane in lanes:
+        if lane not in ('mac', 'linux'):
+            return None
+        root = home / 'bench/ladders' / lane
+        version = max((int(p.parent.name[1:]) for p in root.glob('v*/roster*.json')
+                       if re.fullmatch(r'v[1-9][0-9]{0,5}', p.parent.name)
+                       and re.fullmatch(r'roster(?:-[a-f0-9]{16})?\.json', p.name)), default=0)
+        if version < 2 or (root / f'v{version}/roster.json').is_file():
+            return None
+        missing.append(f'{lane.title()} v{version}')
+    return 'Full public promotion roster missing for ' + ', '.join(missing)
+
+
 def _read_knowledge_summary(qa_home):
     db_path = Path(qa_home) / 'knowledge/knowledge.sqlite3'
 
@@ -715,14 +737,14 @@ def _read_knowledge_summary(qa_home):
             out['runs'] = db.execute('SELECT count(*) FROM run').fetchone()[0]
         if 'wtf' in tables:
             out['wtf_flagged'] = db.execute("SELECT count(*) FROM wtf WHERE score >= 2").fetchone()[0]
-        if 'candidate_job' in tables:
-            for state, cnt in db.execute('SELECT state, count(*) FROM candidate_job GROUP BY state'):
+        if 'candidate_bet' in tables:
+            for state, cnt in db.execute('SELECT state, count(*) FROM candidate_bet GROUP BY state'):
                 if state in ('building', 'gating'):
                     out['bets_active'] += cnt
                 elif state == 'queued':
                     out['bets_queued'] += cnt
             rows = db.execute(
-                'SELECT issue, lane, state, updated_at FROM candidate_job ORDER BY updated_at DESC LIMIT 6'
+                'SELECT issue, lane, state, updated_at FROM candidate_bet ORDER BY updated_at DESC LIMIT 6'
             ).fetchall()
             out['recent_bets'] = [dict(r) for r in rows]
         if 'poke' in tables:
@@ -1568,7 +1590,8 @@ def snapshot(qa_home=QA_HOME, *, db=None, now=None):
             'active_count': max(len(bet_calls), knowledge['bets_active']),
             'queue_depth': knowledge['bets_queued'],
             'stall_age_s': None,
-            'stall_reason': None,
+            'stall_reason': (_missing_public_rosters(qa) if knowledge['bets_queued']
+                             and not (bet_calls or knowledge['bets_active']) else None),
             'metrics': {'active_bets': knowledge['bets_active'], 'queued_bets': knowledge['bets_queued']},
             'workers': [
                 {'id': c['id'], 'label': c.get('target_id') or 'bet', 'stage': c.get('stage'),
