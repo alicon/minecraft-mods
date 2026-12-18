@@ -1459,7 +1459,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
       y - ty < ROCK_CHECK_HEIGHT || !rockBetween(volume, [x, y + 1.3, z], [tx, ty + 1.3, tz]));
   }
   // IKQBsu: use the same terrain survey to take cover before running past a safe spot.
-  if (preferShelter && await shelterUnderRangedFire(action, player, { volume })) return true;
+  if (preferShelter && await shelterUnderRangedFire(action, player, { volume, fled: fledArchers.get(visited) })) return true;
   const surveyedFeet = (pose, tile) => routeFeet(pose, volume, tile);
   const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
@@ -2059,10 +2059,12 @@ async function wallOffArcher(action, player, archer) {
 
 // sXfclj: with three clear shots the next volley can erase the digging
 // window. Use the first safe patch after damage, while the group is distant.
-function needsRangedCover(player) {
+function needsRangedCover(player, fled) {
   if (!(player.health >= 8 && player.health < 20) || player.onFire || isBedtime(player)
       || !player.threats?.every(t => t.distance > 7)) return false;
-  const archers = player.threats.filter(t => t.lineOfSight && ARCHER.test(t.type) && t.distance <= 16);
+  // MQtBhe: keep the shelter opportunity when the ridge blocks a known
+  // pursuer. A hidden archer never seen on this retreat is not evidence.
+  const archers = player.threats.filter(t => (t.lineOfSight || fled?.has(t.id)) && ARCHER.test(t.type) && t.distance <= 16);
   // ncnCnY: without natural regeneration a single shot can now push us
   // below the eight-health scouting floor before the next opening.
   if (player.health <= 12 && player.food < 18) return archers.length > 0;
@@ -8093,7 +8095,7 @@ function dugoutFeet(player) {
 }
 
 export async function shelterUnderRangedFire(action, player, {
-  report, waitThroughNight = false, allowNearbySite = false, tendShelter, wait = setTimeout, volume: observed,
+  report, waitThroughNight = false, allowNearbySite = false, tendShelter, wait = setTimeout, volume: observed, fled,
 } = {}) {
   if (!player.onGround || player.inWater) return false;
   let here = dugoutFeet(player);
@@ -8157,7 +8159,7 @@ export async function shelterUnderRangedFire(action, player, {
     const surface = volume.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(plan.cap));
     // COjzLh: an empty-handed scout under sustained crossfire needs the same
     // dirt lid in daylight. Keep running if a pursuer is already close.
-    if ((!waitThroughNight && !needsRangedCover(player)) || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
+    if ((!waitThroughNight && !needsRangedCover(player, fled)) || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
         || cutBlocks.some(requiresPickaxe)) return false;
   }
   if (cutBlocks.some(requiresPickaxe)) {

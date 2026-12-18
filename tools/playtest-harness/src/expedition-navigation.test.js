@@ -18151,6 +18151,14 @@ test('IKQBsu: a wounded scout can break sight before sprinting past a safe dugou
   enemy.lineOfSight = false;
   await assert.rejects(retreat(flight), /dig at the last sheltered crossing/);
   await assert.rejects(retreat(), /keep running/);
+  // MQtBhe: a hungry, empty-handed scout lost sight of the same archer
+  // on the only usable turf before the next hit.
+  slots = [];
+  player.health = 9;
+  player.food = 17;
+  await assert.rejects(retreat(flight), /dig at the last sheltered crossing/);
+  await assert.rejects(retreat(), /keep running/);
+  slots = [lid];
   enemy.lineOfSight = true;
   enemy.distance = 4;
   enemy.pos = [4.5, 86, -211.5];
