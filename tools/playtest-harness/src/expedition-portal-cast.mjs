@@ -114,7 +114,8 @@ async function waitForBlock(action, pos, block) {
 
 // The caller verifies the work tiles and supplies ordinary movement between
 // them. A carved or walled well can wet the target before the lava arrives.
-export async function castPortalCell(action, { target, well, sources, toWell, toLava, toSource, toTarget, openGate }) {
+export async function castPortalCell(action, { target, well, sources, toWell, toLava, toSource, toTarget, openGate,
+  triedIntakes = new Set() }) {
   const initialWell = await observeBlock(action, well);
   const initialTarget = await observeBlock(action, target);
   if (initialWell === 'minecraft:air') {
@@ -133,10 +134,14 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
   if (!await hasItem(action, LAVA_BUCKET)) {
     assert.ok(await hasItem(action, EMPTY_BUCKET), 'The casting player has no empty bucket');
     await toLava();
-    for (const pos of sources) {
+    // BniDvY: flowing lava still reads as lava. Try unused routes first,
+    // retaining old positions as fallbacks if a previous scoop missed.
+    const tried = pos => triedIntakes.has(String(pos));
+    for (const pos of [...sources.filter(pos => !tried(pos)), ...sources.filter(tried)]) {
       if (await observeBlock(action, pos) !== 'minecraft:lava') continue;
       await toSource?.(pos);
       await useBucket(action, EMPTY_BUCKET, pos);
+      triedIntakes.add(String(pos));
       if (await hasItem(action, LAVA_BUCKET)) break;
     }
   }
@@ -488,6 +493,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   const departure = at(-7, 0, 1);
   const parking = [at(-7, 0, 2), at(-7, 0, 3), at(-7, 0, 4)];
   let stayAt;
+  const triedIntakes = new Set();
   const verifyCampStay = () => companionUuid && verifyCastingCampStay(action, companionUuid, stayAt);
   const form = resume ? await loadResumedCastingForm(action, site, at, resume) : new Map();
   let placed = 0;
@@ -662,7 +668,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
         return action(name, args);
       };
       await castPortalCell(guardedAction, {
-        target, well, sources: site.sources.map(source => source.pos),
+        target, well, triedIntakes, sources: site.sources.map(source => source.pos),
         toWell: () => walk(stance),
         toLava: () => route([...climb(layer).reverse(), departure]),
         toSource: async pos => {
