@@ -2954,12 +2954,12 @@ test('dXrucx: upgrade the wooden axe once with spare stone before waiting for be
   assert.deepEqual(crafts, ['minecraft:stone_axe']);
 });
 
-test('TThgP7: before-bed mining checks passage light before swinging', async () => {
+async function beforeBedQuarry(torchCount) {
   const { createIdleController } = await import('./expedition-idle-controller.mjs');
-  const player = pose(8908, { timeOfDay: 8908, position: { x: 75.48, y: 58, z: -48.56 } });
+  const player = pose(8908, { timeOfDay: 8908, position: { x: -125.75, y: 79, z: 12.70 } });
   const cells = [
-    { x: 75, y: 57, z: -49, b: 'minecraft:stone' },
-    { x: 74, y: 58, z: -50, b: 'minecraft:stone' },
+    { x: -126, y: 78, z: 12, b: 'minecraft:stone' },
+    { x: -126, y: 79, z: 13, b: 'minecraft:stone' },
   ];
   const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 };
   const events = [];
@@ -2967,7 +2967,7 @@ test('TThgP7: before-bed mining checks passage light before swinging', async () 
   const action = async (name, args) => {
     if (name === 'get_blocks') return { cells };
     if (name === 'get_entities') return { entities: [] };
-    if (name === 'get_inventory') return { slots: [pick, { id: 'minecraft:torch', count: 3, slot: 6 }],
+    if (name === 'get_inventory') return { slots: torchCount ? [pick, { id: 'minecraft:torch', count: torchCount, slot: 6 }] : [pick],
       mainHand: pick, selectedSlot: 8 };
     if (name === 'select_slot') return { mainHand: pick };
     if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
@@ -2976,12 +2976,20 @@ test('TThgP7: before-bed mining checks passage light before swinging', async () 
     events.push(args.pos);
     return { broken: true };
   };
-  action.lightAtWaypoint = async () => { events.push('light'); };
+  action.lightAtWaypoint = async () => { events.push('light'); return torchCount ? undefined : 'unlit'; };
   const idle = createIdleController(action);
   idle.observe('observe', { ...player, gameTime: 8828 });
   idle.observe('observe', player);
   await idle.pulse('before-bed', player, { due: 12542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']) });
-  assert.deepEqual(events.slice(0, 2), ['light', [74, 58, -50]]);
+  return events;
+}
+
+test('TThgP7: before-bed mining checks passage light before swinging', async () => {
+  assert.deepEqual((await beforeBedQuarry(3)).slice(0, 2), ['light', [-126, 79, 13]]);
+});
+
+test('j8Ljz4: stop stockpiling stone at an unlit face without torch supplies', async () => {
+  assert.deepEqual(await beforeBedQuarry(0), ['light']);
 });
 
 test('xlwq5D: finish a birch stump under its separated crown while cooking', async () => {

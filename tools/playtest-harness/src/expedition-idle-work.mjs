@@ -507,9 +507,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
           break;
         }
         if (here.gameTime + 200 >= due) break;
+        // j8Ljz4: walk home instead of stockpiling spare stone in darkness without torch supplies.
+        const light = await action.lightAtWaypoint?.();
+        if (material === stoneErrand && light === 'unlit') {
+          tried.add(tag);
+          return { job, mined: mined.size };
+        }
         const before = mined.size;
         await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
-          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']), protectedGround, { triedDrops: tried });
+          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']), protectedGround, { triedDrops: tried, lightChecked: true });
         if (mined.size === before) break;
       }
       // Stone is plentiful: keep coming back while the pickaxe is still getting some.
