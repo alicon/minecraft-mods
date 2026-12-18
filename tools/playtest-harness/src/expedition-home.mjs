@@ -3660,6 +3660,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           continue;
         }
       }
+      // Y8y50r: after a chase, steer toward the animal's current position, not where the hunt began.
+      const nearbyAnimals = await action('get_entities', { type: target.type, radius: 16 });
+      const current = nearbyAnimals.entities.find(entity => entity.id === target.id);
+      if (target === sheep) sheep = current;
+      target = current;
     }
     const mixed = craft && inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) >= 3;
     // RLCOu8: take a nearby dye source that can finish the bed before chasing a distant flock.
