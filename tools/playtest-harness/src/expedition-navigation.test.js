@@ -22952,6 +22952,11 @@ test('QfFAIt and 7USm8o: pack the table on stable ground with room to walk into 
   const leaves = cell(-3, 84, -3, 'oak_leaves');
   const trunk = cell(-6, 84, -4, 'oak_log');
   for (const [position, cells, expected] of [
+    // 7vqX3q: the nearest plank is the only step into the doorway.
+    [{ x: -144.6334, y: 71, z: 183.6247 }, [
+      cell(-146, 71, 182, 'oak_door'), cell(-146, 72, 182, 'oak_door'),
+      cell(-145, 70, 182, 'oak_planks'), cell(-143, 70, 182, 'oak_planks'),
+    ], [-143, 71, 182]],
     [shaft, [...beam, open], [131, 71, 15]],
     [shaft, beam, [130, 71, 16]],
     [canopy, [leaves, trunk], [-6, 85, -4]],
