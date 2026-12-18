@@ -2,6 +2,8 @@ package dev.alicon.mushroomyorkie.entity;
 
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.animal.equine.Horse;
+import net.minecraft.world.entity.animal.sheep.Sheep;
+import net.minecraft.world.item.DyeColor;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.List;
@@ -109,6 +111,7 @@ final class ExpeditionDojoLessonProgress {
 			row.add("work", blocks);
 		}
 		if (dog != null) row.addProperty("dog", dog.getId());
+		if (drill.equals("shears")) row.addProperty("sheep", actors.getFirst().getId());
 		if (drill.equals("horse")) row.addProperty("horse", actors.getFirst().getId());
 		if (drill.equals("row")) row.addProperty("boat", actors.getFirst().getId());
 		row.addProperty("fingerprint", "%016x".formatted(fingerprint));
@@ -164,6 +167,13 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("required", required);
 		row.addProperty("ticks", ticks);
 		row.addProperty("completed", completed);
+		if (drill.equals("shears")) {
+			var sheep = (Sheep) actors.getFirst();
+			row.addProperty("crafted", count(Items.SHEARS) > 0);
+			row.addProperty("dyed", sheep.getColor() == DyeColor.PINK);
+			row.addProperty("sheared", sheep.isSheared());
+			row.addProperty("pink_wool", count(Items.PINK_WOOL));
+		}
 		if (drill.equals("horse")) {
 			var horse = (Horse) actors.getFirst();
 			row.addProperty("mounted", owner.getVehicle() == horse);
@@ -225,6 +235,9 @@ final class ExpeditionDojoLessonProgress {
 			case "vein", "strip-branch" -> mined;
 			case "lava-dig" -> !ignited && hp == owner.getMaxHealth() ? mined : 0;
 			case "swim" -> yes(submerged && near(target, 3) && owner.onGround() && !owner.isInWater());
+			case "shears" -> yes(actors.getFirst() instanceof Sheep sheep && sheep.isAlive() && sheep.isSheared()
+					&& sheep.getColor() == DyeColor.PINK && count(Items.SHEARS) > 0 && count(Items.PINK_WOOL) > 0
+					&& dog.isAlive());
 			case "horse" -> yes(actors.getFirst() instanceof Horse horse && horse.isAlive() && horse.isTamed()
 					&& horse.getItemBySlot(EquipmentSlot.SADDLE).is(Items.SADDLE)
 					&& horse.getControllingPassenger() == owner && horse.position().distanceTo(Vec3.atBottomCenterOf(target)) <= 2

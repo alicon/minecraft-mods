@@ -125,17 +125,17 @@ final class ExpeditionDojoLesson {
 			}
 			case "eat" -> kit(Items.COOKED_BEEF, 4);
 			case "raid-defense" -> buildVillage();
+			case "shears" -> {
+				buildPaddock();
+				kit(Items.IRON_INGOT, 2);
+				kit(Items.PINK_DYE, 1);
+				target = at(2 + level, 0, random.nextInt(-2, 3));
+				spawn(EntityType.SHEEP, target).setColor(net.minecraft.world.item.DyeColor.WHITE);
+			}
 			case "horse" -> {
 				target = at(10 + level, 0, 0);
 				put(10 + level, -1, 0, Blocks.GOLD_BLOCK);
-				for (int x = -7; x <= 17; x++) {
-					put(x, 0, -5, Blocks.OAK_FENCE);
-					put(x, 0, 5, Blocks.OAK_FENCE);
-				}
-				for (int z = -4; z <= 4; z++) {
-					put(-7, 0, z, Blocks.OAK_FENCE);
-					put(17, 0, z, Blocks.OAK_FENCE);
-				}
+				buildPaddock();
 				spawn(EntityType.HORSE, at(3, 0, random.nextInt(-2, 3)));
 				var saddle = new ItemEntity(world, start.getX() + 0.5, start.getY(), start.getZ() + 0.5,
 						new ItemStack(Items.SADDLE));
@@ -175,13 +175,24 @@ final class ExpeditionDojoLesson {
 		owner.getFoodData().setFoodLevel(drill.equals("eat") ? 6 + level + random.nextInt(3) : 20);
 		owner.getFoodData().setSaturation(0);
 		owner.setAirSupply(owner.getMaxAirSupply());
-		if (drill.equals("horse") || drill.startsWith("pet-") || drill.equals("regroup")) {
+		if (drill.equals("shears") || drill.equals("horse") || drill.startsWith("pet-") || drill.equals("regroup")) {
 			dog = spawn(ModEntities.MUSHROOM_YORKIE, drill.equals("regroup") ? target : at(-2, 0, 0));
 			dog.claimFor(owner);
 		}
 		setStart.accept(owner);
 		progress = new ExpeditionDojoLessonProgress(world, owner, drill, level, origin,
 				start, target, required, work, actors, dog);
+	}
+
+	private void buildPaddock() {
+		for (int x = -7; x <= 17; x++) {
+			put(x, 0, -5, Blocks.OAK_FENCE);
+			put(x, 0, 5, Blocks.OAK_FENCE);
+		}
+		for (int z = -4; z <= 4; z++) {
+			put(-7, 0, z, Blocks.OAK_FENCE);
+			put(17, 0, z, Blocks.OAK_FENCE);
+		}
 	}
 
 	private void buildNearbyCover(String nearby) {

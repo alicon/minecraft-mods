@@ -97,6 +97,16 @@
       ],
       "arena": "lesson"
     },
+    "shears": {
+      "title": "Dye a sheep and gather pink wool",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": [
+        "shear a sheep",
+        "dye a sheep"
+      ],
+      "arena": "lesson"
+    },
     "horse": {
       "title": "Tame a horse and ride with Mushroom",
       "group": "movement",
