@@ -76,22 +76,6 @@ test('75mJhy retraces the skipped cave stair only while both climbs are safe', a
   assert.equal(caveSurvey([...cells, block([99, 64, -64])]).returnSteps(here, mark), undefined);
 });
 
-test('5fylEL: recognize a spring on a supported stair above a narrow run of water', async () => {
-  const { caveSurvey } = await import('./expedition-cave-route.mjs');
-  const from = [4, -12, 19];
-  const step = [4, -13, 20];
-  const water = pos => block(pos, 'minecraft:water');
-  const cells = [block([4, -13, 19]), block([4, -14, 20]), block([4, -15, 21]),
-    water(step), water([4, -13, 21]), water([4, -14, 21])];
-  assert.deepEqual(caveSurvey(cells).stairSpring(from), step);
-  for (const extra of [water([5, -13, 20]), water([4, -12, 20]), block([4, -11, 20], 'minecraft:gravel'),
-    block([3, -13, 20], 'minecraft:lava')]) {
-    assert.equal(caveSurvey([...cells, extra]).stairSpring(from), undefined);
-  }
-  assert.equal(caveSurvey(cells.slice(2)).stairSpring(from), undefined);
-  assert.equal(caveSurvey(cells.slice(0, -1)).stairSpring(from), undefined);
-});
-
 test('ggbCZF: block a single side spring above a supported stair, never the passage or a flood', async () => {
   const { caveSurvey } = await import('./expedition-cave-route.mjs');
   const from = [4, -13, 31];
@@ -99,12 +83,12 @@ test('ggbCZF: block a single side spring above a supported stair, never the pass
   const water = pos => block(pos, 'minecraft:water');
   const cells = [block([4, -14, 31]), block([5, -14, 32]), block([4, -15, 32]),
     water([4, -13, 32]), water([4, -14, 32]), water(spring)];
-  assert.deepEqual(caveSurvey(cells).stairSpring(from), spring);
+  assert.deepEqual(caveSurvey(cells).sideSpring(from), spring);
   for (const extra of [water([3, -13, 32]), water([4, -12, 32]), block([4, -14, 33], 'minecraft:lava')]) {
-    assert.equal(caveSurvey([...cells, extra]).stairSpring(from), undefined);
+    assert.equal(caveSurvey([...cells, extra]).sideSpring(from), undefined);
   }
-  assert.equal(caveSurvey(cells.filter(cell => cell.y !== -15)).stairSpring(from), undefined);
-  assert.equal(caveSurvey([...cells.slice(0, -1), water([4, -13, 33])]).stairSpring(from), undefined);
+  assert.equal(caveSurvey(cells.filter(cell => cell.y !== -15)).sideSpring(from), undefined);
+  assert.equal(caveSurvey([...cells.slice(0, -1), water([4, -13, 33])]).sideSpring(from), undefined);
 });
 
 test('hMaOy8: take the longer visible descent over a nearer sheltered hollow', async () => {
@@ -115,4 +99,17 @@ test('hMaOy8: take the longer visible descent over a nearer sheltered hollow', a
     [-42, 63, -16], [-41, 62, -16], [-40, 61, -16], [-42, 67, -16],
   ].map(pos => block(pos));
   assert.deepEqual(caveSurvey(cells).opening([-48, 65, -16]).at(-1), [-42, 64, -16]);
+});
+
+test('5fylEL: isolate water on a supported step with clear headroom before trying a temporary plug', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const from = [4, -12, 19];
+  const step = [4, -13, 20];
+  const water = pos => block(pos, 'minecraft:water');
+  const cells = [water(step), water([4, -13, 21]), water([4, -14, 21]), block([4, -14, 20])];
+  assert.deepEqual(caveSurvey(cells).wetStep(from), step);
+  assert.equal(caveSurvey(cells.slice(0, -1)).wetStep(from), undefined);
+  for (const extra of [water([4, -12, 20]), water([3, -13, 20]), block([4, -11, 20])]) {
+    assert.equal(caveSurvey([...cells, extra]).wetStep(from), undefined);
+  }
 });

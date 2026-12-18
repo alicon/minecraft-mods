@@ -15,11 +15,11 @@ export function caveSurvey(cells) {
       offset(tile, dx, 0, dz), offset(tile, dx, 1, dz),
     ])].some(pos => /^minecraft:(?:lava|fire|soul_fire|powder_snow)$/.test(at(pos) ?? ''));
   }
-  function nextSteps(from) {
+  function nextSteps(from, accepts = open) {
     return CARDINAL.flatMap(([dx, dz]) => [-1, 0, 1].map(dy => offset(from, dx, dy, dz)))
       .filter(tile => {
         const dy = tile[1] - from[1];
-        return footing(at(offset(tile, 0, -1, 0))) && open(at(tile)) && open(at(offset(tile, 0, 1, 0)))
+        return footing(at(offset(tile, 0, -1, 0))) && accepts(at(tile)) && open(at(offset(tile, 0, 1, 0)))
           && (dy <= 0 || open(at(offset(from, 0, 2, 0))))
           && (dy >= 0 || open(at(offset(tile, 0, 2, 0))))
           && !GRAVITY_BLOCK.test(at(offset(tile, 0, 2, 0)) ?? '') && !touchesHazard(tile);
@@ -60,22 +60,23 @@ export function caveSurvey(cells) {
     choices.sort((a, b) => a.floor - b.floor || Number(b.sheltered) - Number(a.sheltered) || a.route.length - b.route.length);
     return choices[0]?.route;
   }
-  function stairSpring(from) {
+  // 5fylEL: only consider draining a walkable downhill step with no water feeding it from the sides.
+  function wetStep(from) {
+    return nextSteps(from, block => block === 'minecraft:water').find(step => {
+      const [dx, dz] = [step[0] - from[0], step[2] - from[2]];
+      return step[1] < from[1] && [-1, 1].every(sign =>
+        at(offset(step, sign * dz, 0, sign * dx)) !== 'minecraft:water');
+    });
+  }
+  function sideSpring(from) {
     // ggbCZF: a single spring can run sideways onto an otherwise sound stair.
-    // A temporary plug can clear the step itself. Leave open floods alone.
+    // Leave the step itself clear, and leave open floods alone.
     const wet = tile => at(tile) === 'minecraft:water';
     for (const [dx, dz] of CARDINAL) {
       const lip = offset(from, dx, 0, dz);
       const step = offset(lip, 0, -1, 0);
-      if (!wet(step) || !open(at(offset(lip, 0, 1, 0)))
+      if (!wet(lip) || !wet(step) || !open(at(offset(lip, 0, 1, 0)))
           || !footing(at(offset(step, 0, -1, 0))) || touchesHazard(step)) continue;
-      // 5fylEL: water can start on the next stair and flow straight down the flight.
-      if (open(at(lip))) {
-        const below = offset(step, dx, -1, dz);
-        if (wet(below) && wet(offset(below, 0, 1, 0)) && footing(at(offset(below, 0, -1, 0)))
-            && !touchesHazard(below) && ![1, -1].some(side => wet(offset(step, dz * side, 0, dx * side)))) return step;
-      }
-      if (!wet(lip)) continue;
       const feeds = CARDINAL.map(([x, z]) => offset(lip, x, 0, z)).filter(wet);
       if (feeds.length === 1 && !sameTile(feeds[0], offset(lip, dx, 0, dz))
           && footing(at(offset(feeds[0], 0, -1, 0)))) return feeds[0];
@@ -100,7 +101,7 @@ export function caveSurvey(cells) {
     const priorities = [['lava', 'lava nearby'], ['water', 'water nearby'], ['gravel', 'gravel nearby']];
     return priorities.find(([name]) => near.some(({ b }) => b === `minecraft:${name}`))?.[1] ?? '';
   }
-  return { at, roof, nextSteps, returnSteps, opening, gravelFace, stairSpring, hazard };
+  return { at, roof, nextSteps, returnSteps, opening, gravelFace, sideSpring, wetStep, hazard };
 }
 
 export function rightWallTorch(cells, from, heading) {

@@ -264,7 +264,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         }
       }
       if (!next) {
-        const source = survey.stairSpring(current);
+        const source = survey.sideSpring(current) ?? survey.wetStep(current);
         if (source && await drainSpring(action, source, current)) {
           await narrate('Action', 'Blocked the spring. Checking the stairs before going down.');
           continue;
