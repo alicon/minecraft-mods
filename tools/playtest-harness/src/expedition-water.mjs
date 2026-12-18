@@ -206,16 +206,17 @@ async function voyage(action, start, route, material, companion, observe, report
       from = feet(player);
       const [dx, , dz] = dog.pos;
       const gap = range(from, dog.pos);
-      if (gap > 1.35 && gap < 3.7 && await companionWaterAtFeet(action, dog.pos)) {
-        aim = [dx, y + 0.88, dz];
+      const offshore = (dx - x - 0.5) * -Math.sin(yaw) + (dz - z - 0.5) * Math.cos(yaw);
+      if (gap > 1.6 && gap < 3.7 && offshore > 0.6 && await companionWaterAtFeet(action, dog.pos)) {
+        aim = [dx - Math.sin(yaw) * 0.25, y + 0.89, dz + Math.cos(yaw) * 0.25];
         break;
       }
-      if (range(from, aim) > 4) return false;
+      if (range(from, aim) > 5) return false;
       await action('move', { yaw: bearing(from, route.bank), forward: true, jump: player.inWater, ticks: 6 });
     }
   }
   const pitch = Math.atan2(from[1] + 1.62 - aim[1], range(from, aim)) * 180 / Math.PI;
-  if (!await action('look', { yaw: bearing(from, aim), pitch })) return false;
+  if (!await action('look', { yaw: bearing(from, aim), pitch, fastAim: true })) return false;
   if (!(await action('use_item'))?.success) return false;
   let boat;
   for (let retry = 0; retry < 6 && !boat; retry++) {
