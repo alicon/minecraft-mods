@@ -10,6 +10,7 @@ export function standingTile([x, y, z]) {
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const MAX_GAP = 12;
+const LOCAL_FOLLOW_RANGE = 32;
 const SHORT_ROUTE_GAP = 24;
 const RESUME_GAP = 8;
 const DEPARTURE_GAP = 6;
@@ -72,7 +73,7 @@ export function createCompanionTether(action, regroup, report, {
   let recovering = false;
   let pausedPath;
 
-  const findDog = async uuid => (await action('get_entities', { type: DOG, radius: 32 }))
+  const findDog = async uuid => (await action('get_entities', { type: DOG, radius: 128 }))
     ?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
 
   async function separation(player, uuid, destination) {
@@ -99,7 +100,8 @@ export function createCompanionTether(action, regroup, report, {
     // With mobs close a player doesn't stand and wait, but doesn't walk on away from Mushroom either (rPBaFX: night
     // zombies kept the tether yielding while the route walked 75 blocks on and left him behind). Steps that lead
     // farther from a dog already past the gap turn into going back to him.
-    if (!safeToWait(player)) {
+    // GFHB1M: keep the same sight range as regroup, but never wait for a distant dog to cross unknown terrain.
+    if (!safeToWait(player) || dog.distance > LOCAL_FOLLOW_RANGE) {
       return calm(player) && dog.distance > MAX_GAP && destination
         && distanceTo(destination, dog) > dog.distance ? { dog } : undefined;
     }
@@ -182,8 +184,8 @@ export function createCompanionTether(action, regroup, report, {
     const started = now();
     report('companion_tether', { state: 'hold', dog: uuid, gap: dog.distance, gameTime: player.gameTime });
     await action('stop');
-    if (!safeToWait(player)) {
-      report('companion_tether', { state: 'return', dog: uuid, threats: true });
+    if (!safeToWait(player) || dog.distance > LOCAL_FOLLOW_RANGE) {
+      report('companion_tether', { state: 'return', dog: uuid, threats: !safeToWait(player) });
       const returned = await regroup(uuid, dog.pos, trail);
       recordRegroup(uuid, returned);
       return;
