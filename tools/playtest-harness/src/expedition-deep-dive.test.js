@@ -233,7 +233,28 @@ test('Jrwi8G: finish an interrupted dive block once while healthy and breathing 
       return { broken: true, block };
     };
     const observe = () => ({ waterBreathing: true, onGround: true, health: 19.06, threats: [{ distance: 8.1 }], ...change });
-    assert.equal(await mineUnderwater(action, observe, pos), mined);
+    assert.equal(await mineUnderwater(action, observe, pos, block), mined);
     assert.equal(swings, attempts);
+  }
+});
+
+test('99D0g7: re-aim after the swimmer settles on the floor without mining the wrong block', async () => {
+  const { mineUnderwater } = await import('./expedition-deep-dive.mjs');
+  const pos = [-3, 29, 1];
+  for (const block of ['minecraft:prismarine', 'minecraft:sand']) {
+    let aims = 0;
+    const action = async (name, args) => {
+      if (name === 'look') {
+        assert.deepEqual(args.at, pos);
+        return { pitch: ++aims === 1 ? -4.73 : 45 };
+      }
+      if (name === 'observe') return { crosshair: aims === 1 ? { type: 'miss' } : { pos, block } };
+      assert.equal(name, 'break_block');
+      assert.equal(block, 'minecraft:prismarine');
+      return { broken: true };
+    };
+    const observe = () => ({ health: 20, onGround: true, waterBreathing: true, threats: [{ distance: 7.9 }] });
+    assert.equal(await mineUnderwater(action, observe, pos, 'minecraft:prismarine'), block === 'minecraft:prismarine');
+    assert.equal(aims, 2);
   }
 });
