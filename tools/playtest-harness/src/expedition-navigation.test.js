@@ -14532,6 +14532,30 @@ test('o8oEDS: after arrival a hunt aims again once before detouring past moving 
   }
 });
 
+test('Ty7XzM: let the sword recover after switching tools and check the target again before swinging', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 860, type: 'minecraft:sheep', distance: 1.6, pos: [203.79, 93, 144.22], health: 8 };
+  const sword = { id: 'minecraft:wooden_sword', count: 1, slot: 2 };
+  for (const moved of [false, true]) {
+    let aim = 0;
+    let hit;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [sword] };
+        case 'select_slot': return { mainHand: sword };
+        case 'get_entities': return { entities: hit ? [] : [sheep] };
+        case 'look': aim++; return { aimed: true };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 204.7, y: 93, z: 143 },
+          attackStrength: [0.1, 0.52, 0.76, 1][aim] ?? 1, crosshair: { id: moved && aim > 1 ? 861 : sheep.id } };
+        case 'attack_entity': hit = [aim, args.entityId]; return { targetAlive: false };
+        default: assert.fail(name);
+      }
+    };
+    await hunt(action, sheep, () => false);
+    assert.deepEqual(hit, moved ? undefined : [3, sheep.id]);
+  }
+});
+
 test('QK4niz: leave livestock alone when a neutral animal crowds it on arrival', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 75, type: 'minecraft:sheep', pos: [-53.33, 69, 59.48], health: 3 };
