@@ -309,13 +309,13 @@ def call(body, key, timeout, kind, *, target_id=None, subsystem=None, lane=None)
         with _track('agy', model_name, effort_name):
             reply = agy_call(body, timeout, kind)
         record('agy', kind, {})
-        return reply
+        return dict(reply, backend_model=model_name, backend_effort=effort_name)
     if via_codex(kind):
         model_name, effort_name = CODEX_MODELS.get(kind, CODEX_MODELS['deep'])
         with _track('codex', model_name, effort_name):
             reply = codex_call(body, timeout, kind)
         record('codex', kind, {})
-        return reply
+        return dict(reply, backend_model=model_name, backend_effort=effort_name)
     if not allows(kind):
         raise OverBudget(f'daily watcher budget reached (${spent():.2f} of ${cap():.2f}); {kind} waits for tomorrow')
     if body.get('model', '').startswith('gpt-5.4') and body.get('reasoning_effort') == 'minimal':

@@ -249,7 +249,7 @@ SKILL_PROMPT = ('Use the skill tools in preference to taking the wheel. Rules ke
                 'Recent skill status: ')
 
 
-def think_deep(model, key, frames, report, why, memory='', older=(), skill_context=None):
+def think_deep(model, key, frames, report, why, memory='', older=(), skill_context=None, sampler=None):
     """One slow, careful look at the whole situation. Returns the plan dict."""
     tried = wheel.tail(report / 'avatar-plan.jsonl', 3)
     goal = objective(report)
@@ -274,11 +274,13 @@ def think_deep(model, key, frames, report, why, memory='', older=(), skill_conte
     offer_skills(body, skill_context)
     if model.startswith('gpt-5'):
         body['reasoning_effort'] = 'medium'
-    return skill_reply(budget.call(body, key, 180, 'deep')['choices'][0]['message'])
+    reply = (sampler.call(body, key, 180, 'deep', plans=True) if sampler
+             else budget.call(body, key, 180, 'deep'))
+    return skill_reply(reply['choices'][0]['message'])
 
 
 def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons='', waits='',
-        skill_context=None, *, kind='look', style=''):
+        skill_context=None, *, kind='look', style='', sampler=None):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
     if style:
         context += "\n" + style
@@ -304,7 +306,7 @@ def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', le
             **({'reasoning_effort': 'minimal'} if model.startswith('gpt-5') else {})}
     offer_skills(body, skill_context)
     started = time.monotonic()
-    reply = budget.call(body, key, 60, kind)
+    reply = (sampler or budget).call(body, key, 60, kind)
     return skill_reply(reply['choices'][0]['message']), round(time.monotonic() - started, 1)
 
 
@@ -351,7 +353,14 @@ def main():
     parser.add_argument('--once', action='store_true', help='one look, then exit')
     parser.add_argument('--min-gap', type=float, default=12, help='seconds between spoken lines')
     parser.add_argument('--reminder', type=float, default=26, help='speak again about the same trouble after this long')
+    parser.add_argument('--practice-seed', type=int, help='opt into public Avatar sampling on an explicit report')
     args = parser.parse_args()
+    sampler = None
+    if args.practice_seed is not None:
+        from practice_sampling import Practice
+        if not args.report:
+            parser.error('--practice-seed requires --report')
+        sampler = Practice(args.report, args.practice_seed)
     key = api_key(required=not budget.via_agy('look'))
     report = args.report or latest_report()
     if not report:
@@ -417,7 +426,7 @@ def main():
             def ponder(snapshot=snapshot, seen=observed_at, why=list(why), recalled=recalled, older=older,
                        skill_context=skills.context() if skills.available else None):
                 try:
-                    result = think_deep(args.deep_model, key, snapshot, report, why, recalled, older, skill_context)
+                    result = think_deep(args.deep_model, key, snapshot, report, why, recalled, older, skill_context, sampler)
                     deep['plan'] = dict(result, observedAt=seen)
                 except Exception as error:  # a failed think just means the fast brain carries on
                     print(f'deep think error: {error}', file=sys.stderr, flush=True)
@@ -443,7 +452,7 @@ def main():
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
                 try:
                     # The plan came from the slow brain; steering it step by step is fast work for the fast model.
-                    outcome = wheel.drive(report, key, args.model, intent, frame, speak,
+                    outcome = wheel.drive(report, key, args.model, intent, frame, speak, sampler=sampler,
                                           plan=plan.get('plan'), memory=memory.recall(time.time()))
                 except (OSError, RuntimeError, ValueError) as error:
                     outcome = f'watcher drive stopped: {error}'
@@ -464,7 +473,7 @@ def main():
                     args.model, key, list(frames), actions, recent_thoughts, (stress, why),
                     memory.recall(time.time(), lines=10),
                     sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'),
-                    waits=waits, style=play_style(report), skill_context=skills.context() if skills.available else None)
+                    waits=waits, style=play_style(report), sampler=sampler, skill_context=skills.context() if skills.available else None)
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
@@ -498,7 +507,7 @@ def main():
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:
-                    outcome = wheel.drive(report, key, args.model, intent, frame, speak,
+                    outcome = wheel.drive(report, key, args.model, intent, frame, speak, sampler=sampler,
                                           memory=memory.recall(time.time(), lines=10))
                 except (OSError, RuntimeError, ValueError) as error:
                     outcome = f'watcher drive stopped: {error}'

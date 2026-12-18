@@ -498,3 +498,20 @@ noise (pause in milliseconds, missed or extra press and yaw offset in degrees). 
 streams are independent. Equal inputs reproduce draws, though world timing can change which
 moves are safe enough to perturb. The Avatar announces the style in watcher-narration.jsonl
 even when model calls are off.
+
+### Public Avatar decision practice
+
+Start a single watcher for an unsealed public practice report with
+`python3 tools/mushroom-watcher/watch.py --report "$REPORT" --practice-seed 471`.
+Keep the same uint32 seed on restart. Omit the flag on ordinary or paired trials.
+Each look, plan, fallback review and drive decision has a separate sequence in
+`avatar-draws.jsonl`. The seed selects a run temperature for nonreasoning GPT-5.4
+API requests. Slow API planning occasionally uses the mini model. Subscription
+backends keep their configured model and effort. Null temperature means provider default.
+All paths use budget.py. A slow planner can issue a normal skill call or return three
+options in one reply. Only well-formed options the planner marked viable can be drawn.
+Existing control, wait and hazard checks still govern execution.
+
+Run `python3 tools/mushroom-watcher/practice_sampling.py < "$REPORT/avatar-draws.jsonl"`
+to verify draws and reconstruct selected text plans offline. The replay uses the saved
+candidate list. A fresh inference or a differently timed game may produce different options.

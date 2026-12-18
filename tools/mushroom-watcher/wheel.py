@@ -233,11 +233,11 @@ def image_part(picture):
                                                'detail': 'low'}}
 
 
-def chat(model, key, messages, tools, effort='minimal'):
+def chat(model, key, messages, tools, effort='minimal', sampler=None):
     body = {'model': model, 'messages': budget.only_latest_screens(messages), 'tools': tools}
     if model.startswith('gpt-5'):
         body['reasoning_effort'] = effort  # the fast brain acts like a player; the slow brain may think a little
-    return budget.call(body, key, 120, 'drive')['choices'][0]['message']
+    return (sampler or budget).call(body, key, 120, 'drive')['choices'][0]['message']
 
 
 def ask_for_wheel(report, intent):
@@ -640,7 +640,7 @@ def companion_stay_refusal(bridge, entity_id):
     return None
 
 
-def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, memory=''):
+def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, memory='', sampler=None):
     """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
         return 'this run predates the wheel'
@@ -719,7 +719,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
             if finished.is_set() or not grant.exists():
                 reason = 'the controller took the wheel back'
                 break
-            message = chat(model, key, messages, tools, effort)
+            message = chat(model, key, messages, tools, effort, **({"sampler": sampler} if sampler else {}))
             messages.append({k: v for k, v in message.items() if k in ('role', 'content', 'tool_calls')})
             calls = message.get('tool_calls') or []
             if not calls:
