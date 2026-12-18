@@ -16,10 +16,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionStripMiningClientScenario {
@@ -96,7 +98,14 @@ final class ExpeditionStripMiningClientScenario {
 		var workbench = camp.south(2);
 		var chest = camp.north(2);
 		var obsidian = camp.west(2);
-		for (BlockPos pos : BlockPos.betweenClosed(camp.offset(-5, -15, -6), camp.offset(descent + 12, 5, 6))) {
+		var min = camp.offset(-5, -15, -6);
+		var max = camp.offset(descent + 12, 5, 6);
+		// Disabling spawns leaves earlier cave mobs alive inside the new floor (wA5zFb).
+		var course = AABB.encapsulatingFullBlocks(min, max);
+		var occupants = level.getEntitiesOfClass(Mob.class, course);
+		occupants.forEach(Mob::discard);
+		if (!occupants.isEmpty()) System.out.println("Cleared " + occupants.size() + " pre-existing mobs from the assisted strip mine.");
+		for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
 			level.setBlock(pos, (pos.getY() < -48 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState(), 2);
 		}
 		for (BlockPos pos : BlockPos.betweenClosed(camp.offset(-3, 0, -3), camp.offset(0, 2, 3))) {
@@ -126,6 +135,9 @@ final class ExpeditionStripMiningClientScenario {
 		var lava = bottom.offset(9, 0, -4);
 		level.setBlockAndUpdate(lava, Blocks.LAVA.defaultBlockState());
 		level.setBlockAndUpdate(bottom.offset(6, 0, 1), Blocks.GRAVEL.defaultBlockState());
+		if (!level.getEntitiesOfClass(Mob.class, course).isEmpty()) {
+			throw new AssertionError("A mob remained inside the rebuilt strip mine before adoption");
+		}
 		owner.teleportTo(camp.getX() + 0.5, camp.getY(), camp.getZ() + 0.5);
 		kit.supply(owner, "strip-miner", List.of(new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.IRON_PICKAXE),
 				new ItemStack(Items.IRON_SHOVEL), new ItemStack(Items.WATER_BUCKET), new ItemStack(Items.COBBLESTONE, 16),
