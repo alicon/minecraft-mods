@@ -3,6 +3,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import json
 from unittest.mock import patch
 
 import verify_launch_frames as probe
@@ -21,6 +22,14 @@ class DedicatedFrames(unittest.TestCase):
             env = segment['environment']
             self.assertEqual('MUSHROOM_EXPEDITION_DEFENSE_CREEPER_EVADE' in env, name == 'evade')
             self.assertEqual(env['MUSHROOM_DEEP_DIVE'], '1')
+
+    def test_scouted_trail_replays_the_same_route_on_both_hosts(self):
+        for host in ('mac', 'linux'):
+            segment, case, _ = probe.scenario(Path('.'), host, 'scouted-trail-recording')
+            plan = json.loads(segment['environment']['MUSHROOM_EXPEDITION_TRAIL'])
+            self.assertEqual(plan['seed'], str(case[1]))
+            self.assertEqual(plan['care'], 'meal')
+            self.assertEqual([leg['kind'] for leg in plan['route']], ['bridge', 'steps', 'turn'])
 
     def test_linux_uses_bridge_from_prepared_runtime_not_the_mac_cache(self):
         with TemporaryDirectory() as tmp:
