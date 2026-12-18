@@ -153,3 +153,24 @@ class ClipTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class ReelMomentTest(unittest.TestCase):
+    def test_one_label_per_attempt_and_a_working_daily_link(self):
+        from datetime import date
+        from dojo_highlights import reel
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            day = '2026-12-18'
+            report = root / 'report'
+            for kind in ('best', 'great-save'):
+                source = report / 'dojo-highlights' / day / kind
+                source.mkdir(parents=True)
+                frames = [f'frame-{i:03d}.png' for i in range(3)]
+                for frame in frames:
+                    (source / frame).write_bytes(b'\x89PNG\r\n\x1a\nrest')
+                (source / 'clip.json').write_text(json.dumps(dict(at=day + 'T09:01:02Z', frames=frames, rank=60)))
+            import_native_clips(root / 'dojo', 'clutch', report)
+            rows = reel(root / 'dojo', date.fromisoformat(day))
+            self.assertEqual([r['kind'] for r in rows], ['great-save'])
+            self.assertIsNotNone(dojo.clip_frame(root, 'clutch', frames[0], day, 'great-save'))
+            self.assertIsNotNone(dojo.highlight((root / 'dojo').resolve(), 'dojo-clutch-' + day + '-great-save'))
