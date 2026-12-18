@@ -161,7 +161,7 @@ test('the player packs one bed from earned wool before leaving camp, then keeps 
       case 'get_entities':
         assert.ok(safe);
         assert.equal(args.type, 'mushroom_yorkie:mushroom_yorkie');
-        return { entities: [{ uuid: 'original', health: 12, distance: 1 }] };
+        return { entities: [{ uuid: 'original', health: 12, distance: 8.38 }] };
       case 'get_blocks': return { cells: [{ x: table[0], y: table[1], z: table[2], b: 'minecraft:crafting_table' }] };
       case 'look': return {};
       case 'interact_block':
@@ -179,6 +179,10 @@ test('the player packs one bed from earned wool before leaving camp, then keeps 
   };
   assert.equal(await packFieldBed(action, craft, { bed }, 'original'), undefined);
   safe = true;
+  // 7AO9el: Mushroom is too far away for a wool hunt, but the kit is complete.
+  supplies.slots[0].count = 2;
+  assert.equal(await packFieldBed(action, craft, { bed }, 'original'), undefined);
+  supplies.slots[0].count = 3;
   assert.equal(await packFieldBed(action, craft, { bed }, 'original'), 'minecraft:white_bed');
   assert.equal(await packFieldBed(action, craft, { bed }, 'original'), undefined);
   assert.deepEqual(made, ['minecraft:white_bed']);
