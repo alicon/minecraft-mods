@@ -97,8 +97,7 @@ function blocksFireball(cover, [sx, sy, sz], [px, py, pz]) {
   }));
 }
 
-async function buildFireballCover(action, cells, shooters, player,
-  cover = new Set(), blocked = new Set(), placed = new Set()) {
+function coverColumn(cells, shooters, player, cover, blocked) {
   const [, y] = routeFeet(player, { cells });
   const blocks = new Set(cells.map(({ x, y, z }) => String([x, y, z])));
   const pose = [player.position.x, player.position.y, player.position.z];
@@ -113,19 +112,25 @@ async function buildFireballCover(action, cells, shooters, player,
     if (blocked.has(String(base)) || blocks.has(String(base)) || blocks.has(String(top))) continue;
     const projectedCover = new Set([...cover, String(base), String(top)]);
     if (!shooters.every(shooter => blocksFireball(projectedCover, shooter, pose))) continue;
-    const stock = await action('get_inventory');
-    if (!stock?.slots.some(stack => stack.id === COBBLESTONE && stack.count >= 2)) return false;
-    await hold(action, COBBLESTONE);
-    for (const pos of [base, top]) {
-      if ((await action('place_block', { pos }))?.blockAtPos !== COBBLESTONE) {
-        blocked.add(String(base));
-        return false;
-      }
-      placed.add(String(pos));
-    }
-    return true;
+    return [base, top];
   }
-  return false;
+}
+
+async function buildFireballCover(action, cells, shooters, player,
+  cover = new Set(), blocked = new Set(), placed = new Set()) {
+  const column = coverColumn(cells, shooters, player, cover, blocked);
+  if (!column) return false;
+  const stock = await action('get_inventory');
+  if (!stock?.slots.some(stack => stack.id === COBBLESTONE && stack.count >= 2)) return false;
+  await hold(action, COBBLESTONE);
+  for (const pos of column) {
+    if ((await action('place_block', { pos }))?.blockAtPos !== COBBLESTONE) {
+      blocked.add(String(column[0]));
+      return false;
+    }
+    placed.add(String(pos));
+  }
+  return true;
 }
 
 // pEmM2X: cross the line of fire on level ground. Leave one extra block to stop before a drop.
@@ -419,8 +424,17 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       if (flank?.pos) {
         const area = await action('get_blocks', { center: here, size: [7, 5, 7], format: 'json' });
         const occupied = new Set([String(dog.pos.map(Math.floor))]);
-        if (area?.cells && !area.stats?.unloadedChunks
-            && await buildFireballCover(action, area.cells, [flank.pos], player, new Set(), occupied)) continue;
+        if (area?.cells && !area.stats?.unloadedChunks) {
+          if (await buildFireballCover(action, area.cells, [flank.pos], player, new Set(), occupied)) continue;
+          // Xm0qCt: pull back onto the middle of this block if that frees a spot for cover.
+          const [x, y, z] = here;
+          const center = { x: x + 0.5, y, z: z + 0.5 };
+          if (Math.hypot(center.x - player.position.x, center.z - player.position.z) > 0.3
+              && area.cells.some(c => c.x === x && c.y === y - 1 && c.z === z && hasDrySupport(c.b))
+              && !area.cells.some(c => c.x === x && c.z === z && (c.y === y || c.y === y + 1) && !gap(c.b))
+              && coverColumn(area.cells, [flank.pos], { ...player, position: center }, new Set(), occupied)
+              && (await action('go_to', { pos: here, stopDistance: 0.15, maxTicks: 6 }))?.arrived) continue;
+        }
       }
     }
     if (canShoot && shooter) {
