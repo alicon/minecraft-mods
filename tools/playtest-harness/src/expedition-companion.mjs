@@ -139,22 +139,19 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
     await setTimeout(650);
     aimed = await aimAtAttacker(action, attacker.id);
   }
-  if (aimed?.crosshair?.type === 'block') {
-    await approachOnDryFooting(action, dog.pos);
-    return true;
-  }
+  // Nn6oq4, ZqUUme: before stepping out to line up a missed swing, block a
+  // visible attacker in reach or a second hostile closing on the dog.
   let target = aimed?.crosshair?.id;
-  // In a narrow passage a second hostile can block the swing at the dog's attacker.
-  let blocker = threats.find(entity => entity.id === target && entity.distance <= 3
-    && entity.type !== 'minecraft:creeper');
-  // A hostile at 3.1-4.25 blocks is inside the outer gate but outside 3-block melee reach, so aiming misses.
-  // Close the gap once instead of freezing in place repeating stop + look (#501).
-  if (!target && !blocker && attacker.distance > MELEE_APPROACH_DISTANCE) {
-    // ZqUUme: let a second attacker close on the shield before chasing the first one.
-    const rush = aimed?.threats?.find(t => t.id !== attacker.id && t.lineOfSight
-      && t.distance <= MELEE_DEFENSE_DISTANCE && threats.some(entity => entity.id === t.id));
+  const blocked = aimed?.crosshair?.type === 'block';
+  if (!target && (blocked || attacker.distance > MELEE_APPROACH_DISTANCE)) {
+    const rush = aimed?.threats?.find(t => t.lineOfSight && threats.some(entity => entity.id === t.id)
+      && t.distance <= (t.id === attacker.id ? MELEE_APPROACH_DISTANCE : MELEE_DEFENSE_DISTANCE));
     if (rush && await selectShieldUseSlot(action) && await action('look', { entityId: rush.id, fastAim: true })) {
       await action('use_item', { ticks: 12 });
+      return true;
+    }
+    if (blocked) {
+      await approachOnDryFooting(action, dog.pos);
       return true;
     }
     await approach(action, attacker, dog.pos);
@@ -164,9 +161,10 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
       return true;
     }
     target = aimed?.crosshair?.id;
-    blocker = threats.find(entity => entity.id === target && entity.distance <= 3
-      && entity.type !== 'minecraft:creeper');
   }
+  // In a narrow passage a second hostile can block the swing at the dog's attacker.
+  const blocker = threats.find(entity => entity.id === target && entity.distance <= 3
+    && entity.type !== 'minecraft:creeper');
   // At three health the next zombie hit can be fatal. Take a solid swing
   // while the actual pursuer is in reach and the crosshair is clear.
   const urgentStrike = target === attacker.id && dog.health <= 3 && ZOMBIE.test(attacker.type);

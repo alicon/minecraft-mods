@@ -1260,3 +1260,34 @@ test('ZqUUme: guard against a second rush before chasing a knocked-back attacker
     assert.deepEqual(decisions, [visible ? ['guard', 12] : ['approach', hoglin.id]]);
   }
 });
+
+test('Nn6oq4: block a visible attacker in reach when the blade points at the floor', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const companion = { ...dog, pos: [24.89, 44, -10.42], distance: 3.15, health: 3.6, recentlyHurt: false };
+  const piglin = { ...spider, id: 219, type: 'minecraft:piglin', pos: [23.51, 44, -13.83], health: 7.74, distance: 2.18 };
+  const sword = { id: 'minecraft:iron_sword', slot: 3 };
+  const shield = { id: 'minecraft:shield', slot: 2, maxDamage: 336, damage: 0 };
+  for (const clear of [false, true]) {
+    const owner = { ...player, health: 8.2, onGround: true, position: { x: 22, y: 45, z: -12.3 }, mainHand: sword,
+      threats: [{ id: piglin.id, distance: 2.6, lineOfSight: true }],
+      crosshair: clear ? { type: 'entity', id: piglin.id }
+        : { type: 'block', block: 'minecraft:soul_soil', pos: [23, 43, -14] } };
+    let selectedSlot = sword.slot;
+    const decisions = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [companion, piglin] };
+        case 'get_inventory': return { selectedSlot, slots: [sword, shield] };
+        case 'select_slot': selectedSlot = args.slot; return {};
+        case 'observe': return owner;
+        case 'stop': return {};
+        case 'look': assert.equal(args.entityId, piglin.id); return {};
+        case 'use_item': decisions.push([name, selectedSlot, args.ticks]); return { completed: true };
+        case 'attack_entity': decisions.push([name, selectedSlot, args.entityId]); return { targetAlive: false };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, companion.uuid), true);
+    assert.deepEqual(decisions, [clear ? ['attack_entity', sword.slot, piglin.id] : ['use_item', shield.slot, 12]]);
+  }
+});
