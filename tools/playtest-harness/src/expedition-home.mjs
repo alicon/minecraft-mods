@@ -5958,11 +5958,13 @@ export async function placeCampWorkbench(action, { bed, door, entrance }, requir
   if (!door) return placeBeside(action, 'minecraft:crafting_table', { required });
   const [x, y, z] = entrance;
   const inside = [2 * door[0] - x, door[1], 2 * door[2] - z];
+  // 7vqX3q: porch stairs put the indoor destination two blocks in. Keep the step through the door clear too.
+  const threshold = [door[0] + Math.sign(door[0] - x), door[1], door[2] + Math.sign(door[2] - z)];
   // Leave a full step in every direction at the porch, including its only
   // walkable exit when the natural house has planters or rails on both sides.
   const aroundEntrance = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
   return placeBeside(action, 'minecraft:crafting_table', {
-    avoidColumns: [bed, door, entrance, inside, ...aroundEntrance], required,
+    avoidColumns: [bed, door, entrance, threshold, inside, ...aroundEntrance], required,
   });
 }
 
