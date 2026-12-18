@@ -43,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 10
+VERSION = 11
 
 
 def instant(value):
@@ -576,6 +576,13 @@ def verified_tags(directory, rows):
     return tags
 
 
+def watcher_takeovers(rows):
+    keys = ('id', 'reason', 'watcher_drive_seconds', 'watcher_progress', 'goal_best_before', 'goal_best_after')
+    return [{key: row[key] for key in keys} for row in rows
+            if row.get('action') == 'watcher_wheel' and row.get('state') == 'resumed'
+            and all(key in row for key in keys)]
+
+
 def review(path):
     path = Path(path)
     actions = path / 'actions.jsonl' if path.is_dir() else path
@@ -598,7 +605,7 @@ def review(path):
             'trace_card': trace_card(rows),
             'verified_tags': verified_tags(actions.parent, rows),
             **movement,
-            'findings': dedupe(hits)}
+            'findings': dedupe(hits), 'watcher_takeovers': watcher_takeovers(rows)}
 
 
 def dedupe(findings):

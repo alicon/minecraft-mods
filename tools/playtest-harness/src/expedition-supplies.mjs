@@ -2,7 +2,7 @@ import { recordBrainKnobs } from './brain-knobs.mjs';
 import { bridgeRequestTimeout } from './bridge-request-deadline.mjs';
 import { recordSurveys } from './expedition-survey-trace.mjs';
 import { digOutIfBuried } from './expedition-dig-out.mjs';
-import { duringWalkRecovery } from './walk-progress.mjs';
+import { duringWalkRecovery, walkHandoff } from './walk-progress.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop, obstacleNoticer } from './expedition-player-monitor.mjs';
 import { createIdleController, pauseBetweenObjectives, waitForIdleReply } from './expedition-idle-controller.mjs';
@@ -306,7 +306,7 @@ const milestoneObjectives = {
   'quarry-care': 'Feed the original Mushroom below the quarry entrance and bring him back to camp.',
 };
 
-async function rpc(method, params) {
+async function rpc(method, params, timeout = bridgeRequestTimeout(method, params)) {
   const headers = {
     Authorization: `Bearer ${config.authToken}`,
     'Content-Type': 'application/json',
@@ -317,7 +317,7 @@ async function rpc(method, params) {
     headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
     redirect: 'error',
-    signal: AbortSignal.timeout(bridgeRequestTimeout(method, params)),
+    signal: AbortSignal.timeout(timeout),
   });
   assert.ok(response.ok, `Local controller returned HTTP ${response.status}`);
   session = response.headers.get('Mcp-Session-Id') ?? session;
@@ -723,8 +723,19 @@ let diggingOut = false;
 
 const perchedOn = new Map();
 const longSwing = new Set();
+async function watchBridgeAction(name, timeout) {
+  const result = await rpc('tools/call', { name, arguments: {} }, timeout);
+  return result.isError ? null : result.structuredContent;
+}
+
 async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
-  if (!recoveringWalk && await yieldToWatcher()) await letHeldUseFinish(() => runAction('observe'));
+  if (!recoveringWalk) {
+    const handoff = walkHandoff();
+    if (await yieldToWatcher(handoff, watchBridgeAction)) {
+      await letHeldUseFinish(() => watchBridgeAction('observe', 800));
+      if (handoff && name === 'go_to') return null;
+    }
+  }
   // Native walking adjusts yaw and preserves pitch from the previous input.
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   // Back off from close creepers that can reach the route (QBzSwY, VQuUFY). Checked after the look, which
