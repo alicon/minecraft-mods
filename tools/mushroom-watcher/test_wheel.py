@@ -507,7 +507,7 @@ class WheelTests(unittest.TestCase):
                 (report / wheel.GRANT).touch()
                 return lambda: None
 
-            def detect_cloud(report, finished, actions, hand_back):
+            def detect_cloud(report, finished, actions, hand_back, active):
                 if began_chat.wait(2):
                     hand_back('player in a lingering cloud')
                     returned.set()
