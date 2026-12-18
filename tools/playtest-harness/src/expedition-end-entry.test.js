@@ -210,6 +210,30 @@ test('a player on fresh bridge footing extends it across the gap before stepping
   assert.equal(stack.count, 0);
 });
 
+test('v8T26e: survey from the reunion before trying a second route around lava', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const cells = [...frame, ...[3, 4, 5, 6, 7, 8].flatMap(z =>
+    [cell(0, 63, z, 'stone_bricks'), cell(1, 63, z, 'stone_bricks')]),
+  cell(1, 64, 5, 'stone_bricks'), cell(1, 65, 5, 'stone_bricks'), cell(3, 64, 8, 'lava')];
+  const surveyed = new Error('surveyed from the new bank');
+  let x = 0.5;
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x, y: 64, z: 8.5 }, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 3 }] };
+    if (name === 'get_blocks') {
+      if (x === 0.5) return { cells };
+      assert.deepEqual(args.center, [6, 64, 8]);
+      throw surveyed;
+    }
+    assert.equal(name, 'go_to');
+    assert.equal(x, 0.5, 'the previous fallback is now across lava');
+    x = 6.5;
+    return { arrived: false, position: [x, 64, 8.5], reason: 'interrupted: regrouped with Mushroom' };
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), surveyed);
+});
+
 test('SkLlIx: take the stairs across a lower room even when the portal is level with the ledge', async () => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   const cells = [...frame, cell(0, 64, 11, 'cobblestone'),
@@ -1568,4 +1592,32 @@ test('FrNCuq: a new side passage cannot revive the hallway step that already led
     assert.fail(name);
   };
   await assert.rejects(findStrongholdPortalRoom(action, 'original'), error => error === next);
+});
+
+test('cPfklW: a support above a frame retires the old approach even when the ring center is unchanged', async t => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const previous = process.env.MUSHROOM_MOB_PATH;
+  t.after(() => {
+    if (previous === undefined) delete process.env.MUSHROOM_MOB_PATH;
+    else process.env.MUSHROOM_MOB_PATH = previous;
+  });
+  process.env.MUSHROOM_MOB_PATH = '1';
+  const targets = [];
+  const finished = new Error('two surveys');
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: player, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') return { cells: [...frame, ...dryFloor,
+      ...(targets.length ? [cell(0, 66, 2, 'cobblestone')] : [])] };
+    if (name === 'mob_path') {
+      targets.push(args.to);
+      if (targets.length === 2) throw finished;
+      return { reached: true, nodes: [{ pos: [0,64,4] }, { pos: [0,64,3] }] };
+    }
+    if (name === 'go_to') return { arrived: false, position: [0.5,64,4.5] };
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), finished);
+  assert.deepEqual(targets, [[0,64,3], [3,64,0]]);
 });

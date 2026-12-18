@@ -33,7 +33,7 @@ PROTECTED = ('tools/mushroom-bench/', 'tools/mushroom-pool/', 'tools/mushroom-re
              'tools/mushroom-qa/', 'tools/mushroom-dojo/', 'tools/playtest-harness/src/dojo',
              'docs/MUSHROOM_QA_TASTE.md', '.github/')
 DOJO_FIXTURES = frozenset(('ExpeditionDojoClientScenario.java', 'ExpeditionDojoLesson.java',
-                           'ExpeditionParkourCourse.java'))
+                           'ExpeditionDojoLessonProgress.java', 'ExpeditionParkourCourse.java'))
 
 
 def command(repo, *args, timeout=120, capture=False, env=None):

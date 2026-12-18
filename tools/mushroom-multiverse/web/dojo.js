@@ -193,7 +193,8 @@ export function createDojo({ el, api }) {
       if (clip.day) { query.set("day", clip.day); query.set("kind", clip.kind); }
       return `api/qa/dojo/clip-frame?${query}`;
     };
-    const caption = { best: "Best of the day", fall: "Fall", creeper: "Creeper blowup", lava: "Lava encounter" }[clip.kind]
+    const caption = { best: "Best of the day", fall: "Fall", creeper: "Creeper blowup", lava: "Lava encounter",
+      "great-save": "Great save", "mushroom-cute": "Together again", funny: "Bloopers" }[clip.kind]
       ?? "Best-ever replay";
     let index = progress.get(key) ?? 0;
     const image = el("img", { class: "dojo-clip", src: src(clip.frames[index % clip.frames.length]),

@@ -1,3 +1,4 @@
+import { mobRoute, mobPathEnabled } from './mob-path.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import assert from 'node:assert/strict';
@@ -345,6 +346,7 @@ export function findStrongholdPortalRoom(action, uuid, report = async () => {}, 
 }
 
 async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix) {
+  const vanilla = mobPathEnabled() && mobRoute();
   let insideThrows = 0;
   let sameTile = 0;
   let sinceBest = 0;
@@ -446,7 +448,9 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         await report('portal_survey', { center: ring.center, from: here });
       }
     }
-    if (ring && String(ring.center) !== String(knownRing?.center)) knownRing = ring;
+    // A new support can obstruct a frame without changing the center. Keep the last
+    // complete survey only while the ring is out of view.
+    if (ring) knownRing = ring;
     // An opening may have been mined while another driver held the wheel.
     if (knownRing && previousRoom && !room.stats?.unloadedChunks) {
       const blocks = new Map(room.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
@@ -524,12 +528,17 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     let needsRecovery = Boolean(movementGoals && (takeStalledHandoff() || measured?.trapped));
     if (needsRecovery && !goals && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
     const onProgress = () => { spent = 0; };
-    const advance = async pos => {
+    const advance = async (pos, openedDoor = false) => {
       const walk = await walkTowardGoal(action, { pos, stopDistance: 0.3, maxTicks: 45 },
         rejected, player.position, movementGoals);
       recordStrongholdDrop(rejected, here, walk);
       if (goals && walk?.goalProgress?.gained) onProgress();
+      if (openedDoor) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+        method: 'open', from: here, toward: pos, traversed: Boolean(walk?.arrived) }));
       if (walk?.arrived) return true;
+      // v8T26e: an interruption can move us across lava. Replan from there before trying any fallback.
+      if (walk?.reason?.startsWith('interrupted:') && Array.isArray(walk.position)
+          && String(walk.position.map(Math.floor)) !== String(here)) return true;
       rejected.add(dryStepKey(here, pos));
       const stalled = takeStalledHandoff() || walk?.trapped;
       if (goals) {
@@ -538,6 +547,14 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
       return stalled && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold');
     };
+    if (vanilla && !needsRecovery && !room.stats?.unloadedChunks && player.onGround) {
+      const step = await vanilla(action, here, movementGoals, pos => rejected.has(dryStepKey(here, pos)));
+      if (step?.open && await useShelterDoor(action, step.open)) continue;
+      if (step?.pos) {
+        await advance(step.pos);
+        continue; // A refused step can include a regroup. Survey again before moving.
+      }
+    }
     if (scout?.step) {
       await advance(scout.step);
       continue;
@@ -583,11 +600,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       rejectedWalls.add(String(passage.wall));
       if (passage.open) {
         if (await advance(passage.far)) continue;
-        if (await useShelterDoor(action, passage.open)) {
-          const traversed = await advance(passage.far);
-          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
-            method: 'open', from: here, toward: passage.far, traversed }));
-        }
+        if (await useShelterDoor(action, passage.open)) await advance(passage.far, true);
         continue;
       }
       let opened = true;
