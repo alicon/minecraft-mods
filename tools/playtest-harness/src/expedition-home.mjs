@@ -2222,7 +2222,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
           || await retreatFromNearbyMob(action, player, visited, rejectedSteps)) return false;
     }
     let mined = await harvest('break_block', { pos, maxTicks: 100 });
-    const clearedCover = new Set();
+    const clearedCover = new Map();
     while (mined?.status === 'blocked' && mined.blockedAt) {
       const player = await harvest('observe');
       const blocker = mined.blockedAt;
@@ -2242,9 +2242,12 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         && WOOD_LOGS.includes(block?.replace(/^minecraft:/, ''));
       // GnOwTz: clear wooden cover beside the player only when it leaves solid footing.
       const wood = /^minecraft:(\w+)_(?:stairs|slab|planks)$/.exec(block)?.[1];
+      // raawHK: the space left by our last cut still has the dry footing we checked below it.
+      const supported = hasDrySupport(at(-1))
+        || (!at(-1) && clearedCover.get(String([blocker[0], blocker[1] - 1, blocker[2]])));
       // Tj3WYw: a supported root can block the swing too. More canopy above it will stay up.
       const woodenCover = (WOOD_TYPES.includes(wood) || block === 'minecraft:mangrove_roots')
-        && safeCompanionWait(player) && (!at(1) || canopyBlock(at(1))) && hasDrySupport(at(-1))
+        && safeCompanionWait(player) && (!at(1) || canopyBlock(at(1))) && supported
         && !overlapsFootprint(player.position, blocker[0], blocker[2]);
       // MD3SfA: keep clearing vegetation along the swing while each cut reveals a new blocker.
       // Retain the four-cut limit for slower wooden cover (54KtTg).
@@ -2269,7 +2272,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         pendingLogs.delete(blockerKey);
         progressing = true;
       } else {
-        clearedCover.add(blockerKey);
+        clearedCover.set(blockerKey, woodenCover);
       }
       mined = await harvest('break_block', { pos, maxTicks: 100 });
     }
