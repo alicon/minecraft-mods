@@ -621,14 +621,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       await action('look', { yaw: pose.yaw, pitch: pose.pitch });
       return { job: plant.b.endsWith('_leaves') ? 'clear-leaves' : 'clear-grass', block: plant.b, broken: broken?.broken === true };
     }
-    // eitNrd: give the next visit a source of wood. Keep the tree off both the bed and our stance.
-    if (activity === 'before-bed' && bedside.length >= 3 && !tried.has('sapling') && pose.gameTime + 200 < due) {
+    // eitNrd, JbVexZ: replant during a long camp wait. Placement uses arm's reach without leaving the furnace.
+    if ((activity === 'cooking' || bedside.length >= 3) && !tried.has('sapling') && pose.gameTime + 200 < due) {
       // AnBKg4: keep replanting on separate open sites while we have spare saplings.
-      const clearOf = bedside.concat(area.cells.filter(cell => cell.b.endsWith('_sapling'))
+      const clearOf = workArea.concat(area.cells.filter(cell => cell.b.endsWith('_sapling')
+        || cell.b.endsWith('_bed') || cell.b === 'minecraft:crafting_table' || cell.b === 'minecraft:furnace')
         .map(({ x, y, z }) => [x, y, z]));
       // KZK0Qo: plant on reachable ground up to one step above or below our feet.
       const sites = area.cells.filter(({ x, y, z, b }) => Math.abs(y + 1 - origin[1]) <= 1
-        && /^minecraft:(?:grass_block|dirt|podzol)$/.test(b) && inBounds([x, y + 1, z])
+        && /^minecraft:(?:grass_block|dirt|podzol)$/.test(b)
         && eyeDistance({ x, y, z }) <= 4.5
         && !tried.has(String([x, y + 1, z]))
         && clearOf.every(([bx, , bz]) => Math.hypot(x - bx, z - bz) >= 3))
