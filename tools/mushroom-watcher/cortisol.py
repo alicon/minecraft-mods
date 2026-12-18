@@ -181,6 +181,10 @@ def level(rows, now):
     if failures >= 4:
         signals[f'{failures} failed actions'] = min(0.8, 0.15 * failures)
 
+    misses = sum(row.get('action') == 'prediction_error' and row.get('mismatch') is True for row in recent)
+    if misses:
+        signals['skill predictions missed'] = min(0.5, 0.15 * misses)
+
     bumps = {row['felt'] for row in recent if isinstance(row.get('felt'), str)
              and row['felt'].startswith('target line hit terrain')}
     if bumps:

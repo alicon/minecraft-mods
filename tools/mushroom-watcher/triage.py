@@ -23,6 +23,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -72,6 +73,47 @@ def finished(stamp):
         return 0.0
 
 
+OWNER_DEATH = 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'
+SERVER_OWNER = re.compile(r'^(?:\[[\d:]+\] )?\[Server thread/INFO\] (?:\(Minecraft\) )?Player0 (.*)$')
+CAUSES = (
+    ('fell from a high place', 'fall'), ('hit the ground too hard', 'fall'),
+    ('drowned', 'drowning'), ('tried to swim in lava', 'lava'),
+    ('burned to death', 'fire'), ('went up in flames', 'fire'),
+    ('was blown up by Creeper', 'Creeper explosion'), ('was slain by Enderman', 'Enderman melee'),
+    ('was shot by Skeleton', 'Skeleton projectile'), ('was slain by Zombie', 'Zombie melee'),
+    ('was killed by Ender Dragon using magic', 'dragon magic'),
+    ('was killed by magic', 'magic'), ('was fireballed by Blaze', 'Blaze fireball'),
+    ('suffocated in a wall', 'suffocation'), ('fell out of the world', 'void'),
+)
+
+
+def failure_reason(run):
+    """Keep the score untouched. Only split generic deaths with a native server receipt."""
+    reason = str(run['category'])
+    if reason != OWNER_DEATH or run.get('outcome') != 'fail-bot' or not run.get('report'):
+        return reason
+    try:
+        with (Path(run['report']) / 'game.log').open('rb') as log:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - 512 * 1024))
+            lines = log.read().decode(errors='replace').splitlines()
+    except (OSError, TypeError, ValueError):
+        return reason
+    for line in reversed(lines):
+        match = SERVER_OWNER.fullmatch(line)
+        if not match:
+            continue
+        message = match[1]
+        if message.startswith(('lost connection:', 'left the game')):
+            continue
+        for prefix, cause in CAUSES:
+            if message == prefix or message.startswith(prefix + ' '):
+                return f'Survival player death from {cause}'
+        # An unrecognized latest event is not evidence for an earlier death.
+        break
+    return reason
+
+
 def failed_runs(results, now, window=WINDOW):
     """Failed runs from result files finished in the window: dicts with reason, rung, host, revision, report."""
     out = []
@@ -91,7 +133,7 @@ def failed_runs(results, now, window=WINDOW):
                     continue
                 if 'held-out' in str(run.get('report', '')) or run.get('origin') == 'held-out':
                     continue
-                out.append({'reason': str(run['category']), 'outcome': run.get('outcome'), 'rung': rung,
+                out.append({'reason': failure_reason(run), 'outcome': run.get('outcome'), 'rung': rung,
                             'host': run.get('host') or result.get('platform'), 'revision': result.get('revision'),
                             'report': str(run.get('report', '')), 'at': at})
     return out

@@ -108,3 +108,25 @@ class TriageTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NativeCauses(unittest.TestCase):
+    def test_437_keeps_distinct_deaths_out_of_one_failure_bucket(self):
+        generic = 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'
+        with tempfile.TemporaryDirectory() as folder:
+            reports = []
+            for case, message in [('uLeboE', 'fell from a high place'), ('ahncgQ', 'was blown up by Creeper'),
+                                  ('nh6HbW', 'was slain by Enderman'), ('unknown', 'left the game')]:
+                p = Path(folder) / case
+                p.mkdir()
+                (p / 'game.log').write_text(f'[11:47:21] [Server thread/INFO] (Minecraft) Player0 {message}\n'
+                                            '[Server thread/INFO] (Minecraft) <Alex> Player0 drowned\n'
+                                            '[Render thread/INFO] (Minecraft) [System] [CHAT] Player0 drowned\n')
+                reports.append(run(str(p), generic))
+            runs = triage.failed_runs([result(folder, 'outcomes', reports)], NOW)
+            self.assertEqual(len(runs), 4)
+            self.assertFalse(triage.patterns(runs, repeats=2))
+            self.assertIn('fall', runs[0]['reason'])
+            self.assertIn('Creeper', runs[1]['reason'])
+            self.assertIn('Enderman', runs[2]['reason'])
+            self.assertEqual(runs[3]['reason'], generic)

@@ -31,7 +31,7 @@ import {
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
-  hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
+  canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
 import {
@@ -434,7 +434,9 @@ async function lightAtWaypoint() {
 
   const player = await playerAction('observe');
   const nearSample = ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 2);
-  if (!safeToLightShelter(player, true, { inPlace: true }) || player.dimension !== sample.dimension || !nearSample) return;
+  const quick = !safeToLightShelter(player, true, { inPlace: true });
+  if (player.dimension !== sample.dimension || !nearSample
+      || (quick && (!canLightCoveredStep(player) || Math.max(sample.block_light, sample.sky_light) > 7))) return;
   const stock = await playerAction('get_inventory');
   if (Array.isArray(stock?.slots) && stock.slots.every(item => typeof item?.id === 'string' && item.id)) {
     const lights = stock.slots.filter(item => /(?:torch|lantern|glowstone|shroomlight|froglight|campfire|jack_o_lantern|light_block)$/.test(item.id));
@@ -443,7 +445,8 @@ async function lightAtWaypoint() {
   }
   if (!hasShelterLightingSupplies(stock)) return;
   try {
-    const spot = await lightPassage(playerAction, { anyDimension: true, reserve: 16, smelt: false });
+    const spot = quick ? await lightCoveredStep(playerAction, player, stock)
+      : await lightPassage(playerAction, { anyDimension: true, reserve: 16, smelt: false });
     if (spot) {
       const [x, y, z] = spot;
       lastPassageTorch = { dimension: sample.dimension, x, y, z };
@@ -473,7 +476,12 @@ async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnl
   if (avatarSkillBoundary) await avatarSkillBoundary;
   if (!deferAvatarSkill && runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
       && !lastPlayer.dead && !lastPlayer.screen) {
-    avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action, lastRulesArrival));
+    avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action, lastRulesArrival, () => ({
+      rung: process.env.MUSHROOM_EXPEDITION_STAGE,
+      danger: companionEmergency || lastPlayer?.onFire || lastPlayer?.dead || lastPlayer?.air < 80
+        || lastPlayer?.threats?.some(t => t.distance <= 3 || (lastPlayer.health <= 10 && t.distance <= 8)),
+      urgent: lastPlayer?.threats?.some(t => t.distance <= 8),
+    })));
     try {
       await avatarSkillBoundary;
     } finally {
@@ -1566,6 +1574,26 @@ try {
   } else if (stage === 'quarry-tools') {
     const targets = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-tool-targets'), 'utf8'));
     assert.ok(targets.length === 2 && targets.every(blockPosition));
+    if (process.env.MUSHROOM_SKILL_CHECK === '1' && !watchRun) {
+      const report = dirname(statusFile);
+      const mailbox = await openSkillMailbox(report, recordPath);
+      const { x, y, z } = start.position;
+      for (const distance of [0, 80]) {
+        const handle = randomUUID().replaceAll('-', '');
+        const request = { name: 'go_to', at: Date.now(), args: { x: x + distance, y, z } };
+        await writeFile(join(report, 'skill-api', 'requests', handle), JSON.stringify(request));
+        const other = randomUUID().replaceAll('-', '');
+        await writeFile(join(report, 'skill-api', 'requests', other), JSON.stringify({
+          ...request, source: 'slow', urgency: 0.2, args: { x, y, z },
+        }));
+        assert.ok(await mailbox(playerAction));
+        const loser = JSON.parse(await readFile(join(report, 'skill-api', 'statuses', other), 'utf8'));
+        assert.equal(loser.state, 'cancelled');
+        const status = JSON.parse(await readFile(join(report, 'skill-api', 'statuses', handle), 'utf8'));
+        assert.equal(status.state, distance ? 'failed' : 'succeeded');
+        if (distance) assert.match(status.error, /closer dry waypoint/);
+      }
+    }
     if (process.env.MUSHROOM_MOB_PATH_CHECK === '1') {
       const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
       const [x, y, z] = feet(start);

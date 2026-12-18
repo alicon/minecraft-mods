@@ -2,7 +2,7 @@
 from hashlib import sha256
 import re
 
-from class_outcomes import COMMENT, SAMPLE, occurrence_bounds, visual_disposition
+from class_outcomes import public_comment, review_thread, SAMPLE, occurrence_bounds, visual_disposition
 from supervisor import read_json
 from visual_review import SHA, SLUG, opportunity, validate
 
@@ -29,7 +29,7 @@ def latest_visual_outcome(meta):
             reviews = [review for arm in arms for review in arm]
             if (any(len(arm) != SAMPLE for arm in arms) or len({r.get('run') for r in reviews}) != 2 * SAMPLE
                     or any(r.get('outcome') not in ('present', 'absent', 'unclear')
-                           or not COMMENT.fullmatch(r.get('url', '')) for r in reviews)):
+                           or not public_comment(r.get('url'), r.get('thread', 553)) for r in reviews)):
                 continue
             if visual_disposition(*arms) != disposition:
                 continue
@@ -83,9 +83,11 @@ def visual_findings(home, aggregate):
             except ValueError:
                 continue
             claim = sha256(str(trial).encode()).hexdigest()[:24]
-            proof = aggregate(home, home / 'tight-loop/workers' / claim / 'receipt.json')
+            worker = home / 'tight-loop/workers' / claim
+            proof = aggregate(home, worker / 'receipt.json')
             url = proof.get('result', '')
-            if (proof.get('evidence') != str(trial) or review['class'] != slug or not COMMENT.fullmatch(url or '')):
+            if (proof.get('evidence') != str(trial) or review['class'] != slug
+                    or not public_comment(url, review_thread(worker))):
                 continue
             with (trial / 'playtest.log').open('rb') as log:
                 log.seek(max(0, log.seek(0, 2) - 4096))

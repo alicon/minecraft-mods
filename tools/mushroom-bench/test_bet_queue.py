@@ -36,6 +36,47 @@ class CandidateQueueTests(unittest.TestCase):
                    **fields}
         return record_gate_result(self.home, self.home / 'bench/gates' / f'{CANDIDATE}.json', receipt)
 
+    def test_closed_issue_frees_capacity_once_without_retiring_an_unscored_gate(self):
+        from converge import reconcile_queue
+        from unittest.mock import Mock
+
+        for issue in (351, 358, 454):
+            self.queue(issue, hypothesis=str(issue), target=str(issue), mechanism=str(issue), novelty='structural')
+        client = Mock()
+        client.repository = 'alicon/minecraft-mods'
+
+        def lookup(method, route):
+            self.assertEqual(method, 'GET')
+            number = int(route.split('/')[-1])
+            # A builder can claim work between the snapshot and the response.
+            if number == 358:
+                with writer(self.database) as db:
+                    bet_queue.begin_gate(db, number, CANDIDATE, BASE, 'mac')
+            return dict(number=number, state='open' if number == 454 else 'closed')
+
+        client.request.side_effect = lookup
+        self.assertEqual(reconcile_queue(self.database, client), [351])
+        self.assertEqual(reconcile_queue(self.database, client), [])
+        with writer(self.database) as db:
+            rows = bet_queue.inventory(db)
+        self.assertEqual([row['state'] for row in rows], ['blocked', 'gating', 'queued'])
+        self.assertIsNone(rows[0]['generation'])
+        self.assertIn('closed', rows[0]['worker_reason'])
+        self.assertEqual(client.request.call_count, 4)
+
+    def test_no_queue_change_without_an_exact_issue_response(self):
+        from converge import reconcile_queue
+        from unittest.mock import Mock
+
+        self.queue(351)
+        client = Mock(repository='alicon/minecraft-mods')
+        client.request.side_effect = [TimeoutError(), {}, dict(state='closed', number=358),
+                                      dict(state='closed', number=351, pull_request={})]
+        for _ in range(4):
+            self.assertEqual(reconcile_queue(self.database, client), [])
+        with writer(self.database) as db:
+            self.assertEqual(bet_queue.inventory(db)[0]['state'], 'queued')
+
     def test_identity_survives_retry_and_rejects_duplicate_cross_lens(self):
         issue = self.queue(10)
         self.assertEqual(self.queue(10), issue)

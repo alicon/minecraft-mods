@@ -1,3 +1,4 @@
+import { chooseSkill } from './skill-gate.mjs';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -126,14 +127,23 @@ export const expeditionSkills = {
     const view = await action('get_entities', { radius: 96, max: 128 });
     const entity = view?.entities.find(candidate => candidate.id === id);
     if (!entity) throw new Error('Target is out of view');
+    const outcome = async part => {
+      const result = { target: id, released: true, part };
+      if (!Number.isFinite(entity.health) || entity.recentlyHurt) return result;
+      const after = await action('get_entities', { radius: 96, max: 128 });
+      const seen = after?.entities?.find(e => e.id === id && e.uuid === entity.uuid);
+      if (Number.isFinite(seen?.health) && seen.health < entity.health) result.hit = true;
+      // A projectile may still be in flight. Only a confirmed miss is negative evidence.
+      return result;
+    };
     if (entity.type === DRAGON && !entity.perched && entity.parts?.length) {
       const shot = await shootFlyingDragon(action, player, entity);
-      if (shot) return { target: id, part: shot.part, released: true };
+      if (shot) return outcome(shot.part);
     } else if (entity.type === BLAZE) {
-      if (await shootBlaze(action, entity)) return { target: id, released: true };
+      if (await shootBlaze(action, entity)) return outcome();
     } else {
       const shot = await fireAtTarget(action, { entityId: id }, 'minecraft:bow');
-      if (shot?.completed) return { target: id, released: true };
+      if (shot?.completed) return outcome();
     }
     throw new Error('No safe shot or bow draw was interrupted');
   },
@@ -257,6 +267,7 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
   const statuses = join(root, 'statuses');
   const cancels = join(root, 'cancels');
   for (const dir of [requests, statuses, cancels]) await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(join(root, 'gate-v1'), '1', { mode: 0o600 });
   const lastChecked = new Map();
   let busy = false;
 
@@ -271,11 +282,12 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
     return readFile(join(cancels, handle), 'utf8').then(() => true, () => false);
   }
 
-  return async function runAtBoundary(action, lastArrival = 0) {
+  return async function runAtBoundary(action, lastArrival = 0, situation = () => ({})) {
     // ptqbo4: keep the current driver through reserved work, including the check after aiming at a dugout floor.
     if (busy || controllerWheelReason()) return false;
     busy = true;
     try {
+      const pending = [];
       const files = (await readdir(requests)).filter(file => HANDLE.test(file) && !lastChecked.has(file));
       for (const handle of files.slice(0, MAX_QUEUED_PER_SCAN)) {
         const path = join(statuses, handle);
@@ -302,22 +314,67 @@ export async function openSkillMailbox(report, record, skills = expeditionSkills
           await status('failed', { error: 'Unknown skill or invalid arguments' });
           continue;
         }
-        await status('running');
-        const call = async (...args) => {
-          if (await cancelled(handle)) throw new SkillCancelled();
-          return action(...args);
-        };
-        try {
-          const result = await skills[request.name](call, request.args, { cleanup: action });
-          await status(await cancelled(handle) ? 'cancelled' : 'succeeded', { result });
-        } catch (error) {
-          await status(error instanceof SkillCancelled ? 'cancelled' : 'failed', { error: error.message });
-        }
-        return true;
+        pending.push({ handle, request, row, status });
       }
+      if (!pending.length) return false;
+      const decision = chooseSkill(pending, situation());
+      record('skill_gate', decision);
+      for (const item of pending) {
+        if (item.handle !== decision.selected) {
+          await item.status('cancelled', { error: 'Yielded to ' + decision.winner });
+        }
+      }
+      const selected = pending.find(item => item.handle === decision.selected);
+      if (!selected) return false;
+      const { handle, request, row, status } = selected;
+      const prediction = skills === expeditionSkills && predictions[request.name];
+      const started = Date.now();
+      const measure = (matched, reason) => {
+        if (prediction) record('prediction_error', { ...row, source: decision.winner, expected: prediction[0],
+          mismatch: typeof matched === 'boolean' ? !matched : null, elapsedMs: Date.now() - started, reason });
+      };
+      await status('running');
+      const call = async (...args) => {
+        if (await cancelled(handle)) throw new SkillCancelled();
+        const live = situation();
+        if (live.danger) {
+          record('skill_gate', chooseSkill([selected], live));
+          throw new SkillCancelled('Reflex took over in danger');
+        }
+        return action(...args);
+      };
+      try {
+        const result = await skills[request.name](call, request.args, { cleanup: action });
+        const stopped = await cancelled(handle);
+        if (!stopped && prediction) measure(prediction[1](result));
+        await status(stopped ? 'cancelled' : 'succeeded', { result });
+      } catch (error) {
+        const stopped = error instanceof SkillCancelled || await cancelled(handle);
+        if (!stopped) measure(false, error.message);
+        await status(stopped ? 'cancelled' : 'failed', { error: error.message });
+      }
+      return true;
     } finally {
       busy = false;
     }
-    return false;
   };
 }
+
+// An undefined verdict is unobserved. Releasing a projectile alone cannot prove a hit.
+const pour = ['empty bucket on visible support', r => Array.isArray(r?.support)];
+export const predictions = {
+  can_reach: ['target within reach', r => r?.ok],
+  throw: ['projectile released', r => Boolean(r?.completed || r?.success)],
+  go_to: ['reach the dry waypoint within eight segments', r => r?.arrived],
+  eat: ['consume a meal', r => Boolean(r?.meal)],
+  shoot_at: ['target loses health after shot', r => r?.hit],
+  strike: ['strike registered', r => r?.success],
+  flee_to_cover: ['reach cover', r => Boolean(r?.reached || r?.state === 'arrived')],
+  pillar_up: ['stand at requested height', r => Number.isInteger(r?.top)],
+  bridge_across: ['stand across the bridge', r => r?.arrived],
+  mine_block: ['break target block', r => r?.broken],
+  mine_vein: ['mine reachable ore', r => r?.mined > 0],
+  place_water: pour,
+  waterfall: pour,
+  escape_water: ['regain dry ground', r => r?.outOfWater],
+};

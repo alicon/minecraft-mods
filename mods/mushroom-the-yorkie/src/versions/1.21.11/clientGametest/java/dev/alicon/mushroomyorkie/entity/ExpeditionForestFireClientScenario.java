@@ -63,10 +63,12 @@ final class ExpeditionForestFireClientScenario {
 		var scoreFile = status.resolveSibling("forest-fire-native.json");
 		var liveFile = status.resolveSibling("forest-fire-live.json");
 		var monitor = new Monitor(pattern, fixture);
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		boolean initialPicture = false;
 		boolean threatPicture = false;
 		for (int tick = 0; tick < MAX_TICKS; tick += SAMPLE_TICKS) {
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			String state = Files.readString(status);
 			boolean regroup = Files.isRegularFile(status.resolveSibling("forest-fire-regroup"));
 			boolean rescue = Files.isRegularFile(status.resolveSibling("forest-fire-rescue"));

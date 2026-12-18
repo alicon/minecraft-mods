@@ -462,6 +462,38 @@ def review_request(qa_home, repo, config, source=None):
         return receipt
 
 
+def reconcile_queue(database, github):
+    """Free proposal slots only for confirmed closed issues, never for active gates or Dojo offers."""
+    if github.repository != 'alicon/minecraft-mods':
+        return []
+    with writer(database) as db:
+        pending = [row for row in bet_queue.inventory(db)
+                   if row['state'] == 'queued' and not row['receipt_issue'] and not row['offer_lane']]
+    changed = []
+    for row in pending:
+        number = row['issue']
+        # Never hold the knowledge writer across a network request.
+        try:
+            issue = github.request('GET', f'/issues/{number}')
+        except (OSError, ValueError, URLError) as error:
+            print(f'Candidate #{number} status unavailable: {type(error).__name__}', file=sys.stderr)
+            continue
+        if (not isinstance(issue, dict) or issue.get('number') != number
+                or issue.get('state') != 'closed' or 'pull_request' in issue):
+            continue
+        with writer(database) as db:
+            updated = db.execute("""UPDATE candidate_bet SET state='blocked', updated_at=?
+                WHERE issue=? AND state='queued' AND identity=? AND updated_at=? AND generation IS NULL
+                AND NOT EXISTS (SELECT 1 FROM dojo_offer WHERE issue=?)
+                AND NOT EXISTS (SELECT 1 FROM candidate_transfer WHERE issue=?)""",
+                (datetime.now(timezone.utc).isoformat(), number, row['identity'], row['updated_at'], number, number))
+            if updated.rowcount:
+                db.execute('UPDATE candidate_job SET reason=? WHERE issue=?',
+                           (f'GitHub issue #{number} closed before dispatch', number))
+                changed.append(number)
+    return changed
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -482,6 +514,11 @@ def main():
         config = settings(root, args.config)
         source = args.source
         if args.check:
+            if args.publish and config['autonomous_selection']:
+                try:
+                    reconcile_queue(root / KNOWLEDGE_DATABASE, github_client(root))
+                except (OSError, ValueError, URLError) as error:
+                    print(f'Candidate status refresh is pending: {type(error).__name__}', file=sys.stderr)
             if config['autonomous']:
                 try:
                     collect_recent(root, datetime.now(timezone.utc).timestamp() - 7200)

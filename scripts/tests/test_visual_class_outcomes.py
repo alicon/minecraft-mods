@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/mushroom-qa'))
-from class_outcomes import API, advance, cohort, frame_proofs, publish_result, step, verified_pin
+from class_outcomes import API, outcomes, advance, cohort, frame_proofs, publish_result, step, verified_pin
 from visual_review import REVIEW_PROTOCOL, measurement_claim, measurement_reference, opportunity
 
 BASE = 'a' * 40
@@ -106,6 +106,22 @@ class OutcomesTest(unittest.TestCase):
         self.save(folder / 'receipt.json', {'result': f'https://github.com/alicon/minecraft-mods/issues/553#issuecomment-{index}'})
         self.save(folder / 'measurement.json', {'class': SLUG, 'outcome': result,
                                                  'evidence_frames': [FRAME] if result != 'unclear' else []})
+
+    def test_measurement_follows_the_workers_public_thread_after_rollover(self):
+        trial = self.natural(BASE, 1, 120)
+        self.review(trial, 72, 'present')
+        request = dict(id=SLUG, slug=SLUG, protocol=REVIEW_PROTOCOL)
+        rows = [opportunity(self.home / 'bench/runs', trial)]
+        worker = self.home / 'tight-loop/workers' / measurement_claim(request, trial)
+        self.assertEqual(len(outcomes(self.home, request, rows)), 1)
+        for issue in (2598, 3001):
+            url = f'https://github.com/alicon/minecraft-mods/issues/{issue}#issuecomment-72'
+            self.save(worker / 'receipt.json', dict(result=url))
+            self.assertFalse(outcomes(self.home, request, rows))
+            self.save(worker / 'review-issue.json', dict(issue=issue))
+            self.assertEqual(outcomes(self.home, request, rows)[0]['url'], url)
+            self.save(worker / 'receipt.json', dict(result=url.replace('alicon/', 'another/')))
+            self.assertFalse(outcomes(self.home, request, rows))
 
     def pin(self, revision=LIVE, at='1970-01-01T00:06:40Z'):
         self.github.fix = {'number': 43, 'merged_at': '1970-01-01T00:05:00Z', 'merge_commit_sha': FIX,

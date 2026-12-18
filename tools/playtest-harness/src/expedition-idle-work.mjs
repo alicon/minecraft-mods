@@ -1,6 +1,6 @@
 import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
-import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
+import { dryWaypoint, hasDrySupport, pickupNeighbors, withinPickupWidth } from './expedition-navigation.mjs';
 
 // lVKhev: collect loose sticks for tools and torches during safe waits.
 const useful = /^minecraft:(?:[a-z_]+_(?:log|sapling)|stick|apple|wheat_seeds|coal|cobblestone|raw_iron|poppy|dandelion|cornflower|azure_bluet|oxeye_daisy|[a-z]+_tulip)$/;
@@ -292,9 +292,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     // HPhaAS: a log falling through clear air has the same pickup spot as a ground-level log.
     return !area.cells.some(c => c.x === x && c.z === z && c.y >= footY && c.y < y)
       && area.cells.some(c => c.x === x && c.z === z && c.y === footY - 1 && hasDrySupport(c.b))
-      // POP27N: a pickup stance we're already standing in needs no walking route.
+      // POP27N, wF5ZOC: use actual pickup reach when already standing beside the drop.
       && pickupStances(landing, tileCenter(landing)).some(tile =>
-        (inBounds(tile) && range(coords(pose), tileCenter(tile)) <= adjacentStop) || viable(tile) || (!canFellTree && pickupTurn(tile)));
+        (String(tile) === String(origin) && inBounds(tile) && withinPickupWidth(coords(pose), tileCenter(landing)))
+        || viable(tile) || (!canFellTree && pickupTurn(tile)));
   });
   // 9RoxBK: clear soft vegetation hiding the log, then check the crosshair again.
   async function aimAtLog(tile) {
@@ -323,11 +324,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   // DDVTRN: use an axe or a free hand for camp timber, sparing the tool left in hand.
   if (tree && await selectBreakingTool(action, tree.b)) {
-    const tile = [tree.x, tree.y, tree.z];
+    let tile = [tree.x, tree.y, tree.z];
     const fresh = await action('observe');
     if (!safeIdleWork(fresh)) return;
-    tried.add(String(tile));
     let aimed = await aimAtLog(tile);
+    // e7fCPg: cut the same trunk's exposed log first when it hides the base.
+    const hit = aimed?.crosshair;
+    if (hit?.block === tree.b && String(hit.pos) === String([tree.x, tree.y + 1, tree.z])
+        && !tried.has(String(hit.pos))) tile = hit.pos;
+    tried.add(String(tile));
     // YYeOFH: if another block hides the log, take one dry step beside it and aim again.
     if (safeIdleWork(aimed) && aimed.gameTime + pickupTicks + logTicks < due
         && aimed.crosshair?.type === 'block' && String(aimed.crosshair.pos) !== String(tile)) {

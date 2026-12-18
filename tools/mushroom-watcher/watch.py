@@ -377,7 +377,8 @@ def main():
     recent_thoughts = deque(maxlen=3)
     deep = {'thread': None, 'plan': None, 'at': -1e9}
     memory = hippocampus.Hippocampus(report)
-    skills = wheel.SkillMailbox(report)
+    from skill_history import track_record
+    skills = wheel.SkillMailbox(report, track_record(sleep.qa_home(), sleep.rung_of(report)))
     knobs = brain_knobs(report)
     grace = knobs.get('handbackGrace', HANDBACK_GRACE_SECONDS)
     every = float(knobs.get('watcherEvery', args.every))
@@ -438,7 +439,7 @@ def main():
         if plan and mode != 'danger':
             patient = cortisol.calm_wait_in_trace(report / 'actions.jsonl', time.time())
             plan = respect_calm_wait(plan, patient)
-            skill_requested = not patient and skills.apply(plan, plan['observedAt'])
+            skill_requested = not patient and skills.apply(plan, plan['observedAt'], source='slow')
             plan['at'] = wheel.now()
             wheel.append(report / 'avatar-plan.jsonl', plan)
             wheel.append(report / 'watcher.jsonl', {'at': plan['at'], 'brain': 'deep', 'model': args.deep_model,

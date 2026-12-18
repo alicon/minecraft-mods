@@ -114,6 +114,8 @@ SKILL_TOOLS = [
                {'name': {'type': 'string', 'enum': [
                    'go_to', 'eat', 'shoot_at', 'strike', 'flee_to_cover', 'pillar_up', 'bridge_across',
                    'mine_block', 'mine_vein', 'place_water', 'waterfall', 'escape_water', 'can_reach', 'throw']},
+                'urgency': {'type': 'number', 'minimum': 0, 'maximum': 1,
+                            'description': '0 can wait, 0.6 routine progress, 1 immediate need'},
                 'args': {'type': 'object', 'description': (
                     'x,y,z for go_to, mine_block, mine_vein, and the support for place_water and waterfall. '
                     'entity_id for shoot_at or strike. can_reach and throw accept entity_id or x,y,z and projectile item ID. '
@@ -128,8 +130,10 @@ SKILL_TOOL_NAMES = {tool['function']['name'] for tool in SKILL_TOOLS}
 
 
 class SkillMailbox:
-    def __init__(self, report):
+    def __init__(self, report, history=None):
+        self.history = history or {}
         self.root = report / 'skill-api'
+        self.pending = {}
         self.handle = None
         self.last_result = None
 
@@ -151,22 +155,33 @@ class SkillMailbox:
             state = 'queued' if pending else 'cancelled'
             return {'handle': handle, 'name': request['name'], 'state': state}
 
+    def active_requests(self):
+        states = {source: self.status(handle) for source, handle in self.pending.items()}
+        return {source: row for source, row in states.items() if row.get('state') in ('queued', 'running')}
+
     def context(self):
-        return {'current': self.status(self.handle) if self.handle else None, 'last_reply': self.last_result}
+        active = self.active_requests()
+        current = next((row for row in active.values() if row['state'] == 'running'), None)
+        current = current or next(iter(active.values()), None) or (self.status(self.handle) if self.handle else None)
+        return {'current': current, 'last_reply': self.last_result}
 
     def active(self):
-        return self.handle and self.status(self.handle).get('state') in ('queued', 'running')
+        return bool(self.active_requests())
 
-    def call(self, name, args, observed_at=None):
+    def call(self, name, args, observed_at=None, source="fast"):
         if name == 'start_skill':
-            if self.active():
+            pending = self.active_requests()
+            if (source in pending or any(row['state'] == 'running' for row in pending.values())
+                    or pending and not (self.root / 'gate-v1').is_file()):
                 return {'error': 'A skill is already active', **self.context()}
             if not isinstance(args.get('name'), str) or not isinstance(args.get('args'), dict):
                 return {'error': 'Supply a skill name and arguments'}
             handle = uuid.uuid4().hex
             write_json(self.root / 'requests' / handle, {'at': int(time.time() * 1000),
-                                                         'observedAt': observed_at,
+                                                         'observedAt': observed_at, 'source': source,
+                                                         'urgency': args.get('urgency'), 'history': self.history,
                                                          'name': args['name'], 'args': args['args']})
+            self.pending[source] = handle
             self.handle = handle
             return {'handle': handle, 'name': args['name'], 'state': 'queued'}
         handle = args.get('handle')
@@ -177,7 +192,7 @@ class SkillMailbox:
                     'cancel_requested': True}
         return state
 
-    def apply(self, reply, observed_at=None):
+    def apply(self, reply, observed_at=None, source="fast"):
         used = False
         for tool in reply.pop('_skill_calls', []):
             name = tool['function']['name']
@@ -186,7 +201,7 @@ class SkillMailbox:
             try:
                 args = json.loads(tool['function'].get('arguments') or '{}')
                 if isinstance(args, dict):
-                    self.last_result = self.call(name, args, observed_at)
+                    self.last_result = self.call(name, args, observed_at, source)
             except (OSError, ValueError) as error:
                 self.last_result = {'error': str(error)[:160]}
             used = True
@@ -330,6 +345,12 @@ def crossed_columns(x, z, dx, dz):
     yield math.floor(x + dx), math.floor(z + dz)
 
 
+def swept_columns(here, dx, dz):
+    # The player is 0.6 blocks wide, even during a short nudge.
+    return {column for ox in (-0.3, 0.3) for oz in (-0.3, 0.3)
+            for column in crossed_columns(here[0] + ox, here[2] + oz, dx, dz)}
+
+
 def drop_refusal(args, here, yaw, cells):
     """Look before you step: refuse a nudge toward lava or off a ledge of three blocks or more (4K2rAw)."""
     if not isinstance(args, dict):
@@ -351,6 +372,9 @@ def drop_refusal(args, here, yaw, cells):
     blocks = {(c.get('x'), c.get('y'), c.get('z')): str(c.get('b', '')) for c in cells if isinstance(c, dict)}
     feet = math.floor(here[1] + 0.01)
     current = math.floor(here[0]), math.floor(here[2])
+    entering = swept_columns(here, 2 * dx, 2 * dz) - swept_columns(here, 0, 0)
+    if any('lava' in blocks.get((x, y, z), '') for x, z in entering for y in (feet, feet - 1)):
+        return 'Refused: the edge of that step clips lava. Step another way, or hand_back.'
     for x, z in crossed_columns(here[0], here[2], 2 * dx, 2 * dz):
         if (x, z) == current:
             continue
@@ -378,6 +402,7 @@ def walk_destination_refusal(bridge, args):
     target = [math.floor(v) for v in pos]
     center = [(a + b) // 2 for a, b in zip(start, target)]
     size = [2 * math.ceil(abs(a - b) / 2) + 3 for a, b in zip(start, target)]
+    size[1] += 2  # Include an exposed pool one step below the bank.
     reply = bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
         'center': center, 'size': size, 'format': 'json',
     }})
@@ -385,12 +410,13 @@ def walk_destination_refusal(bridge, args):
     if not isinstance(volume.get('cells'), list) or (volume.get('stats') or {}).get('unloadedChunks'):
         return 'Refused: the crossing is unverified. Choose closer ground or hand_back.'
     dx, dz = target[0] + 0.5 - here[0], target[2] + 0.5 - here[2]
-    # Follow the four corners of the player's footprint along the straight walk.
-    path = {column for ox in (-0.3, 0.3) for oz in (-0.3, 0.3)
-            for column in crossed_columns(here[0] + ox, here[2] + oz, dx, dz)}
+    path = swept_columns(here, dx, dz)
     low, high = sorted((start[1], target[1]))
-    if any(c.get('b') == 'minecraft:lava' and low - 1 <= c['y'] <= high + 1
-           and (c['x'], c['z']) in path for c in volume['cells']):
+    floor = {(c['x'], c['z']): c['b'] for c in volume['cells'] if c['y'] == low - 1}
+    if any(c.get('b') == 'minecraft:lava' and (c['x'], c['z']) in path
+           and (low - 1 <= c['y'] <= high + 1
+                or (c['y'] == low - 2 and floor.get((c['x'], c['z']), 'minecraft:air').endswith('air')))
+           for c in volume['cells']):
         return 'Refused: the walk crosses lava. Choose a dry step around it or hand_back.'
     return None
 
@@ -813,7 +839,7 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                         if here:
                             spot = [math.floor(here[0]), math.floor(here[1]) - 3, math.floor(here[2])]
                             area = (bridge.call('tools/call', {'name': 'get_blocks', 'arguments': {
-                                'center': spot, 'size': [5, 7, 5], 'format': 'json'}}) or {}).get('structuredContent') or {}
+                                'center': spot, 'size': [7, 7, 7], 'format': 'json'}}) or {}).get('structuredContent') or {}
                             cells = area.get('cells')
                         yaw = seen.get('yaw') if isinstance(seen, dict) else None
                         refusal = drop_refusal(args, here, yaw, cells)

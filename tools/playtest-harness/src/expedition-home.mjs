@@ -606,7 +606,8 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     if (!present || !canYieldDrops(present)) return false;
     const livestock = animal.type === 'minecraft:sheep' || BACKUP_MEAT[animal.type];
     const before = livestock && present.pos ? await action('observe') : undefined;
-    const lowerGround = before?.position && before.position.y - present.pos[1] > 1;
+    // q4um43: even a one-block descent can hide a ravine between us and the animal.
+    const lowerGround = before?.position && before.position.y - present.pos[1] >= 1;
     if (before && (before.dead || before.inWater || before.onGround === false)) return false;
     // A nearby animal can be below a cliff with no direct descent.
     const directChase = !lowerGround && !useSurveyedRoute;
@@ -904,6 +905,14 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       const opened = [];
       for (let height = ty; height <= Math.max(fy, ty) + 1; height++) opened.push([tx, height, tz]);
       if (ty > fy) opened.push([fx, fy + 2, fz]);
+      // KHMMtE: a cut under gravel opens the whole column, right up to the water above it.
+      for (const [ox, oy, oz] of [...opened]) {
+        if (air(blocks.get(String([ox, oy, oz])))) continue;
+        for (let h = oy + 1; falling(blocks.get(String([ox, h, oz]))); h++) {
+          if (h >= y + verticalRadius) return true; // The cap is outside the survey.
+          opened.push([ox, h, oz]);
+        }
+      }
       const exposed = [[tx, ty - 1, tz], ...(repair ? [[tx, ty - 2, tz]] : [])];
       return hazardCells.some(([hx, hy, hz]) => exposed.some(([ex, ey, ez]) => hx === ex && hy === ey && hz === ez)
         || opened.some(([ox, oy, oz]) => Math.abs(hx - ox) + Math.abs(hy - oy) + Math.abs(hz - oz) <= 1));
@@ -1171,28 +1180,38 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       }
     }
     if (masonry && allowReposition) {
-      // 8F8yO5: go around a blocked face if the next column leads forward. Prefer an open side.
-      const stance = inspectLandings(sides).sort((a, b) => a.clear.length - b.clear.length)
-        .find(side => !rejected.has(`flank:${center}>${side.landing}`) && usableCut(side)
-          && inspectLandings(adjacent(side.landing)).some(exit => distance(exit.landing) < distance(center)
-            && usableCut(exit)));
-      if (stance) {
-        // The walk guard may have rejected this safe tile as an aimless revisit.
-        // Try it once as part of the newly verified route around the obstruction.
-        rejected.add(`flank:${center}>${stance.landing}`);
-        if (stance.clear.length ? await traverseCut(stance, center) : await walkOpening(stance.landing)) {
-          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
-            method: 'reposition', from: center, toward: stance.landing, traversed: true }));
-          const back = dryStepKey(stance.landing, center);
-          const wasRejected = rejected.has(back);
-          rejected.add(back);
-          let advanced = false;
-          try {
-            advanced = Boolean(await recoverWalkRoute(action, goal, visited, rejected, preferredGround, false));
-          } finally {
-            if (advanced && !wasRejected) rejected.delete(back);
+      // 8F8yO5, fTvTT0: follow the wall to the nearest surveyed turn that gains ground.
+      const routes = [];
+      for (const [sx, , sz] of sides) {
+        const path = [];
+        for (let step = 1; step <= 3; step++) {
+          const pos = [x + (sx - x) * step, y, z + (sz - z) * step];
+          const [side] = inspectLandings([pos]);
+          if (!side || !usableCut(side) || rejected.has(`flank:${path.at(-1)?.landing ?? center}>${pos}`)) break;
+          path.push(side);
+          const exit = inspectLandings(adjacent(pos).filter(next => surveyedCut(next, pos)
+            && (sx === x ? next[0] !== x : next[2] !== z) && distance(next) < distance(center))).find(usableCut);
+          if (exit) {
+            routes.push([...path, exit]);
+            break;
           }
-          return advanced;
+        }
+      }
+      routes.sort((a, b) => a.length - b.length || a[0].clear.length - b[0].clear.length);
+      const route = routes[0];
+      if (route) {
+        let from = center;
+        for (const step of route) {
+          rejected.add(`flank:${from}>${step.landing}`);
+          const moved = step.clear.length ? await traverseCut(step, from) : await walkOpening(step.landing, from);
+          if (moved === false) return false;
+          if (!moved) break;
+          from = step.landing;
+        }
+        if (from !== center) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+            method: 'reposition', from: center, toward: from, traversed: true }));
+          return true;
         }
       }
     }
@@ -1617,9 +1636,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
       && await climbWithEarth(action, player)) return true;
   // U5FcCv: try a supported stair before descending farther from an uphill goal.
   const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
-  const dropsAway = pos && pos[1] < y && destination && distance(pos) > distance(center);
-  if (rejectedClimbs && !player.onFire && destination?.[1] > y + 1
-      && (returningToLedge || dropsAway)) {
+  const walkingAway = destination && pos && distance(pos) > distance(center);
+  const uphill = destination?.[1] > y + 1;
+  // FUOoZO: cut a closer step before walking away from the goal again, even if the goal is lower.
+  if (rejectedClimbs && !player.onFire && (walkingAway && repeatedAt(center)
+      || uphill && (returningToLedge || walkingAway && pos[1] < y))) {
     if (await cutScoutingFoothold(action, player, {
       // dgPjnn: clear safe headroom for the next uphill step before retracing the climb.
       anchor: destination, rejectedClimbs, approachSurvey: volume, allowCeiling: true,
@@ -1627,7 +1648,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
         destination[1] - player.position.y, destination[2] - player.position.z),
     })) return true;
     // n36L2I: if the wall resists the cut, build up before retracing the bank.
-    if (returningToLedge && !avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
+    if (uphill && returningToLedge && !avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
   }
   if (!pos && requireStoneFace) return false;
   if (!pos && onCanopy && crossCanopy && await dropCanopy(player)) return true;
@@ -1719,11 +1740,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
     if (!pos) return false;
   }
-  // tc7x4V: when the only walk keeps taking us back, gain one checked stair toward daylight.
-  if (repeated && backtracking && !avoid && !stayNear && !exactTargets && rejectedClimbs
+  // tc7x4V, FUOoZO: when the walk repeats, cut a checked stair toward the goal or daylight.
+  if (repeated && (backtracking || (destination && retracing)) && !avoid && !stayNear && !exactTargets && rejectedClimbs
       && !volume.stats?.unloadedChunks && player.onGround && !player.inWater && !player.onFire) {
-    const step = uphillScoutingStep(volume.cells, center, center, rejectedClimbs, { allowCeiling: true });
-    if (step && (await action('get_inventory')).slots.some(readyReserveTool)
+    const step = uphillScoutingStep(volume.cells, center, destination ?? center, rejectedClimbs, { allowCeiling: true });
+    if (step && (!destination || distance(step.landing) < distance(center))
+        && (await action('get_inventory')).slots.some(readyReserveTool)
         && (await action('get_entities', { type: DOG, radius: 8 }))?.entities?.length === 0
         && await cutScoutingFoothold(action, player, {
           anchor: step.landing, landing: step.landing, allowCeiling: true, rejectedClimbs,
@@ -2341,6 +2363,8 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       // Retain the four-cut limit for slower wooden cover (54KtTg).
       // xpa1Ga: brush snow layers out of the swing just like leaves before abandoning a trunk.
       const clearable = !clearedCover.has(blockerKey) && (SOFT_VEGETATION.test(block) || block === 'minecraft:snow'
+        // DeLFas: brush overhead snow out of the swing without digging into footing or dropping blocks.
+        || (block === 'minecraft:snow_block' && blocker[1] > Math.floor(y) && !at(1))
         || (clearedCover.size < 4 && !belowFeet && woodenCover));
       if (!plannedLog && !clearable) {
         // A buried base can be left in place while we collect the accessible part of the trunk.
@@ -3238,8 +3262,8 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
 
 export async function leaveSearchedShore(action, player, acceptBank, toward, survey) {
   const start = feet(player);
-  // ve9qXp: survey the same depth and reach before stepping off as during a swim.
-  const terrain = survey ?? await action('get_blocks', { center: start, size: [35, 13, 35], format: 'json' });
+  // HXnLYp: look down the full hillside on land. A swimmer's view can miss the water entirely from a ridge.
+  const terrain = survey ?? await action('get_blocks', { center: start, size: [35, 39, 35], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
   const water = new Set(terrain.cells.filter(({ b }) => isWaterColumnBlock(b))
     .map(({ x, y, z }) => String([x, y, z])));
@@ -3253,6 +3277,7 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
     // MEvXM6: start a crossing from a shore in the direction of the known destination.
     const step = dryWaypoint(terrain.cells, start, [], toward, 'surface', undefined, undefined, undefined, {
       survey: terrain, acceptEndpoint: departure, plannedRoute: route => { approach = route; },
+      maxDrop: safeCompanionWait(player) ? 3 : 1, checkDropExit: true, longDryRoute: true,
     });
     if (!step) {
       if (survey) return false;
@@ -3271,9 +3296,13 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
       return swimToDryGround(action, await action('observe'), false, toward, { acceptBank });
     }
   }
-  for (const step of approach) {
-    const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
-    if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, !moved?.arrived, 12)) return false;
+  if (approach.some((tile, i) => (approach[i - 1] ?? start)[1] - tile[1] > 1)) {
+    if (await walkScoutingRoute(action, start, approach) !== approach.at(-1)) return false;
+  } else {
+    for (const step of approach) {
+      const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
+      if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, !moved?.arrived, 12)) return false;
+    }
   }
   const edge = approach.length ? await action('observe') : player;
   if (!edge?.onGround || edge.inWater || edge.air < 270 || edge.health < 12) return false;
@@ -7101,8 +7130,9 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
 
   // The native lookahead can include the next column beyond this stair.
   // Recheck the actual landing before moving the last fraction of a block.
-  const view = await action('get_blocks', { center: landing, size: [3, 5, 3], format: 'json' });
-  if (!view || view.stats?.unloadedChunks || !quarryLandingIsClear(view.cells, landing, masonry)) return false;
+  const view = await action('get_blocks', { center: landing, size: [3, 9, 3], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks
+      || !quarryLandingIsClear(view.cells, landing, masonry, { walking: !masonry })) return false;
   await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 1 });
   return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet, { onLanding });
 }
@@ -7769,6 +7799,32 @@ export function hasShelterLightingSupplies(stock) {
       || stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= 2);
   }
   return count(stock, FURNACE) > 0 && logs >= (needsTorchPlanks(stock) ? 2 : 1);
+}
+
+// SAdMCH: a screened zombie stopped the player lighting a dark step for several arrivals.
+// Permit one hotbar click only. The caller restores the slot and view even on failure.
+export function canLightCoveredStep(player) {
+  if (!Array.isArray(player?.threats) || player.health < 18 || player.agent?.useTicksLeft > 0) return false;
+  const threats = player.threats.filter(t => !(t.type === 'minecraft:zombie'
+    && t.lineOfSight === false && t.distance > 4.5));
+  return safeToLightShelter({ ...player, threats }, true, { inPlace: true });
+}
+
+export async function lightCoveredStep(action, player, stock) {
+  const torch = stock.slots.find(s => s.id === 'minecraft:torch' && s.count && Number.isInteger(s.slot)
+    && s.slot >= 0 && s.slot < 9);
+  if (!torch || !canLightCoveredStep(player)) return;
+  const center = feet(player);
+  const area = await action('get_blocks', { center, size: [9, 5, 9], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(c =>
+    /:(?:lava|fire|soul_fire|torch|wall_torch|lantern)$/.test(c.b))) return;
+  const pos = nearbyBuildingSpots(area.cells, player.position, false, true)
+    .find(([x, y, z]) => Math.hypot(x - center[0], y - center[1], z - center[2]) <= 2);
+  if (!pos || (await action('select_slot', { slot: torch.slot }))?.mainHand?.id !== torch.id) return;
+  const current = await action('observe');
+  if (!canLightCoveredStep(current) || current.dimension !== player.dimension || String(feet(current)) !== String(center)) return;
+  const result = await action('place_block', { pos });
+  if (result?.placed && /^minecraft:(?:wall_)?torch$/.test(result.blockAtPos)) return pos;
 }
 
 export function lightOverworldShelter(action) {

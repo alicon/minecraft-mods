@@ -2537,6 +2537,44 @@ test('a known tree guides the dry approach to a crossing (MEvXM6)', async () => 
   assert.equal(await leaveSearchedShore(action, player(), tile => String(tile) === String(bank), tree), true);
 });
 
+test('HXnLYp: follow a checked hillside down to a shore below the first six blocks', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const ridge = [74, 74, 74, 74, 72, 71, 69, 67, 66, 66, 65, 63];
+  const player = { inWorld: true, onGround: true, health: 20, air: 300, position: { x: 101.5, y: 74, z: 113.5 } };
+  const water = cell(101, 62, 125, 'water');
+  for (const broken of [true, false]) {
+    const cells = ridge.flatMap((y, i) => broken && i === 6 ? [] : [cell(101, y - 1, 113 + i, 'grass_block')]);
+    for (let x = 97; x <= 105; x++) if (x !== 101) cells.push(cell(x, 62, 124, 'grass_block'));
+    cells.push(water);
+    const steps = [];
+    const atShore = new Error('look across the water');
+    let position = player.position;
+    const action = async (name, args) => {
+      if (name === 'observe') return { ...player, position };
+      if (name === 'get_blocks') {
+        if (position.y === 63 && args.size[0] >= 35) throw atShore;
+        const [x, y, z] = args.center;
+        return { cells: cells.filter(c => [c.x - x, c.y - y, c.z - z].every((d, i) => Math.abs(d) < args.size[i] / 2)) };
+      }
+      if (name === 'look') return {};
+      assert.equal(name, 'go_to');
+      const [x, y, z] = args.pos;
+      assert.ok(position.y - y <= 2);
+      position = { x: x + 0.5, y, z: z + 0.5 };
+      steps.push(args.pos);
+      return { arrived: true, position: Object.values(position), player: { onGround: true } };
+    };
+    const cross = () => leaveSearchedShore(action, player, () => true, [118, 70, 157]);
+    if (broken) {
+      assert.equal(await cross(), false);
+      assert.deepEqual(steps, []);
+    } else {
+      await assert.rejects(cross(), atShore);
+      assert.deepEqual(steps.at(-1), [101, 63, 124]);
+    }
+  }
+});
+
 for (const distance of [13, 24]) test(`ve9qXp: check a bank ${distance} blocks away below a three-block ledge`, async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
   const bank = [-64 + distance, 63, 16];
@@ -13685,6 +13723,34 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('q4um43: follow the rim to a sheep one block lower across a ravine', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 17, type: 'minecraft:sheep', pos: [116.9, 60, 146.16], distance: 4.92 };
+  const position = { x: 113.714, y: 61, z: 142.546 };
+  const cells = [
+    cell(112, 60, 141), cell(113, 59, 141), cell(114, 57, 141), cell(112, 61, 142),
+    cell(113, 60, 142), cell(114, 58, 142), cell(113, 61, 143), cell(114, 60, 143),
+    cell(114, 61, 144), cell(115, 57, 144), cell(115, 61, 145), cell(116, 59, 146),
+  ];
+  let step;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [sheep] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position };
+      case 'look': return {};
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        assert.equal(args.entityId, undefined, 'direct chase fell to Y37');
+        step = args.pos;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await hunt(action, sheep, () => false, () => !step);
+  assert.deepEqual(step, [113, 60, 141]);
+});
+
 test('RKUrMg: take the dry step down when the rim hides an animal already within reach', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 41, type: 'minecraft:rabbit', pos: [13.9, 65, -528.1], distance: 1.27 };
@@ -13725,7 +13791,7 @@ test('a timed-out hunt detours toward the latest sighting of the rabbit (dIrywr)
     cell(56, 76, 92), cell(56, 76, 91), cell(57, 75, 91),
     cell(57, 76, 90), cell(57, 76, 89),
   ];
-  let position = { x: 55.4816, y: 76, z: 99.896 };
+  let position = { x: 55.4816, y: 75, z: 99.896 };
   let chased = false;
   let detoured = false;
   const action = async (name, args) => {
@@ -15222,6 +15288,22 @@ test('starter trunk retries the log after clearing the leaf blocking its mining 
   };
   assert.equal(await chopStarterTrunk(action, [log], [], new Set()), true);
   assert.deepEqual(swings, [log, leaf, log]);
+});
+
+test('DeLFas: clear overhead snow in the swing and retry the spruce log', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const log = [4, 134, 11], snow = [5, 135, 9];
+  const swings = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: 5.3, y: 134, z: 8.7 } };
+    if (name === 'get_blocks') return { cells: [cell(...snow, 'snow_block')] };
+    assert.equal(name, 'break_block');
+    swings.push(args.pos);
+    return swings.length === 1 ? { status: 'blocked', blockedAt: snow } : { broken: true };
+  };
+  assert.equal(await chopStarterTrunk(action, [log], [], new Set()), true);
+  assert.deepEqual(swings, [log, snow, log]);
 });
 
 test('xpa1Ga: clear a snow layer in the swing and retry the spruce log', async () => {
@@ -18629,7 +18711,7 @@ test('a shared forage hunt breaks off when a short approach separates Mushroom v
     switch (name) {
       case 'get_inventory': return { slots: [] };
       case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 10_000,
-        position: { x: separated ? -15.26 : -18.26, y: separated ? 86 : 87, z: separated ? 9.7 : 7.46 },
+        position: { x: separated ? -15.26 : -18.26, y: 86, z: separated ? 9.7 : 7.46 },
         crosshair: { id: pig.id } };
       case 'get_entities':
         if (args.type !== 'mushroom_yorkie:mushroom_yorkie') return { entities: [pig] };
@@ -20705,6 +20787,35 @@ test('the scout finishes a surveyed one-block descent after the drop guard stops
     assert.equal(await stepOut(action, player, [start], sheep, 'elevation', rejected), floorStillPresent);
     assert.equal(nudged, floorStillPresent);
     assert.equal(rejected.size, floorStillPresent ? 0 : 1);
+  }
+});
+
+test('SdO7vp: recheck the base of a gravel bank before finishing a short step down', async () => {
+  const { reachQuarryLanding } = await import('./expedition-home.mjs');
+  const landing = [285, 64, 176];
+  const bank = [cell(...landing, 'snow'), ...[63, 62, 61].map(y => cell(285, y, 176, 'gravel')),
+    cell(285, 64, 175, 'gravel'), cell(285, 63, 175, 'stone')];
+  const base = cell(285, 60, 176, 'stone');
+  for (const [cells, safe] of [
+    [[...bank, base], true],
+    [bank, false],
+    [[...bank, base, cell(286, 64, 176, 'sand')], false],
+    [[...bank, base, cell(285, 65, 176, 'gravel')], false],
+    [[...bank, base, cell(285, 64, 177, 'water')], false],
+  ]) {
+    let moves = 0;
+    const action = async (name, args) => {
+      if (name === 'go_to') return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        position: { x: 285.51, y: moves ? 64 : 67, z: moves ? 176.5 : 176.27 } };
+      if (name === 'get_blocks') return { cells: cells.filter(c => Math.abs(c.y - args.center[1]) <= args.size[1] / 2) };
+      assert.equal(name, 'move');
+      assert.equal(args.ticks, 1);
+      moves++;
+      return {};
+    };
+    assert.equal(await reachQuarryLanding(action, landing, 3), safe);
+    assert.equal(moves, safe ? 1 : 0);
   }
 });
 
@@ -23621,6 +23732,42 @@ test('s5i2ax: return to the lower workbench over a surveyed two-block drop', asy
   await earnStoneKit(action, async item => crafts.push(item), { table, bed: [-55, 79, -10] }, { beforeNight: true });
   assert.deepEqual(walks[0], [-50, 81, -5]);
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+});
+
+test('FUOoZO: when the return walk doubles back, cut the lip facing the workbench', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [-125, 71, 53];
+  const back = [-125, 71, 54];
+  const table = [-130, 71, 43];
+  const lip = [-125, 72, 52];
+  const cells = [53, 54].map(z => cell(-125, 70, z, 'grass_block'));
+  cells.push(cell(-125, 71, 52, 'dirt'), cell(...lip, 'grass_block'), cell(-125, 72, 51, 'grass_block'),
+    cell(-125, 73, 52, 'leaf_litter'), cell(-125, 73, 51, 'leaf_litter'), cell(-125, 75, 53, 'oak_leaves'));
+  const terrain = new Map(cells.map(c => [String([c.x, c.y, c.z]), c]));
+  const visited = [here, back, here, back, here];
+  const player = { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 2800,
+    position: { x: -124.5, y: 71, z: 53.5 } };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: 'minecraft:wooden_pickaxe', count: 1, damage: 11, maxDamage: 59 }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'look': player.crosshair = { pos: args.at, block: terrain.get(String(args.at))?.b }; return {};
+      case 'break_block': cuts.push(args.pos); return { broken: terrain.delete(String(args.pos)) };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(player.position) };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await stepOut(action, player, visited, table, false, new Set(), undefined, undefined, 90,
+    { rejectedClimbs: new Set() });
+  assert.deepEqual(cuts, [lip]);
+  assert.deepEqual(player.position, { x: -124.5, y: 72, z: 52.5 });
 });
 
 test('the workbench return cuts a stair out of a repeating quarry walk (xR5LDh)', async () => {
@@ -26800,4 +26947,25 @@ test('Y8y50r: scout toward the fleeing sheep after losing the close chase', asyn
     assert.match(message, /Saw a sheep about 7 blocks away/);
     throw decision;
   }), decision);
+});
+
+test('FUOoZO: cut toward the table before walking away down the quarry again', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [-125, 71, 53], back = [-125, 71, 54], lip = [-125, 72, 52];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20,
+    position: { x: -124.56, y: 71, z: 53.74 } };
+  const cells = [cell(-125, 70, 53, 'stone'), cell(-125, 70, 54, 'stone'),
+    cell(-125, 71, 52, 'dirt'), cell(...lip), cell(-125, 72, 51)];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') {
+      player.crosshair = { pos: args.at, block: 'minecraft:grass_block' };
+      return {};
+    }
+    throw new Error(name + ' ' + args.pos);
+  };
+  await assert.rejects(stepOut(action, player, [here, back, here, back, here], [-130, 71, 43],
+    false, new Set(), undefined, undefined, 90, { rejectedClimbs: new Set() }), /break_block -125,72,52/);
 });

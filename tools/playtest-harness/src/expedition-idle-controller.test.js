@@ -2688,6 +2688,31 @@ test('j7PHVo: cut reachable oak while cooking when pickup takes one dry turn', a
   assert.equal(job?.broken, true);
 });
 
+test('wF5ZOC: collect a log within reach from the edge of the crafting table while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const cells = [
+    [-217, 68, 9, 'crafting_table'], [-217, 69, 7, 'furnace'], [-216, 68, 8, 'dirt'],
+    [-216, 69, 8, 'acacia_log'], [-216, 70, 8, 'acacia_log'], [-216, 71, 8, 'acacia_leaves'],
+  ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
+  for (const [x, reachable] of [[-216.07, true], [-216.99, false]]) {
+    const player = pose(5703, { timeOfDay: 5703, position: { x, y: 69, z: 9.5 } });
+    const cuts = [];
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'observe') return { ...player, crosshair: { pos: [-216, 69, 8] } };
+      if (name === 'look') return;
+      assert.equal(name, 'break_block');
+      cuts.push(args.pos);
+      return { broken: true };
+    };
+    await doIdleWork(action, player, { activity: 'cooking', anchor: [-216.5, 69, 7.5],
+      due: 6290, tried: new Set(['look', 'sapling']) });
+    assert.deepEqual(cuts, reachable ? [[-216, 69, 8]] : []);
+  }
+});
+
 test('POP27N: cut the adjacent jungle log from the furnace stance without walking', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(8274, { timeOfDay: 8274, position: { x: 342.7, y: 64, z: 390.318 } });
@@ -3416,4 +3441,30 @@ test('kwKXAd: take the short walk to the near face of the dark oak', async () =>
   await doIdleWork(action, player, { activity: 'before-bed', anchor: [83.5, 102, -140.5],
     due: 12542, tried: new Set(['look', 'sapling', 'coal']) });
   assert.deepEqual(firstAim, [90, 102, -144]);
+});
+
+test('e7fCPg: cut the exposed birch above the base while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4145, { timeOfDay: 4145, position: { x: -65.3, y: 64, z: -23.23628 } });
+  const cells = [
+    [-66, 63, 'grass_block'], [-65, 63, 'dirt'], [-65, 64, 'birch_log'],
+    [-65, 65, 'birch_log'], [-65, 67, 'birch_log'], [-66, 67, 'birch_leaves'],
+  ].map(([x, y, block]) => ({ x, y, z: -24, b: 'minecraft:' + block }));
+  for (const x of [-65, -66]) cells.push({ x, y: 63, z: -23, b: 'minecraft:grass_block' });
+  const crosshair = { type: 'block', pos: [-65, 65, -24], block: 'minecraft:birch_log' };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { ...player, crosshair };
+    if (name === 'look') return assert.deepEqual(args.at, [-65, 64, -24]);
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, crosshair.pos);
+    return { broken: true };
+  };
+  const tried = new Set(['look']);
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-66.5, 64, -23.5],
+    due: 4046 + 600, tried });
+  assert.equal(job?.broken, true);
+  assert.equal(tried.has('-65,64,-24'), false);
 });

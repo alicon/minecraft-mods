@@ -111,8 +111,85 @@ def recommend(db, as_of, *, ratings=(), pins=(), limit=6):
             weakness = 1 - (known['rate'] if known.get('rate') is not None and known.get('n', 0) >= MINIMUM else 0)
             points[drill] += count * max(weakness, 0.1) / len(drills)
             contributors[drill][category] = count
+    rates = defaultdict(dict)
+    repeats = defaultdict(set)
+    chunks = defaultdict(list)
+    for name, rate in prediction_rates(db, since, as_of.isoformat(), pins, revisions, repeats).items():
+        drill = SKILL_DRILLS[name]
+        rates[drill][name] = rate
+    for drill, observed in rates.items():
+        # At most one additional vote per drill, even for repeated failures.
+        if max(observed.values()):
+            points[drill] += max(observed.values())
+    for (stage, situation, objective, sequence), starts in sorted(repeats.items()):
+        if len(starts) < 2:
+            continue
+        drill = PRACTICE[sequence]
+        if not chunks[drill]:
+            points[drill] += 0.5
+        chunks[drill].append(dict(stage=stage, situation=situation, objective=objective,
+                                  sequence=list(sequence), starts=len(starts)))
     ranking = sorted(points, key=lambda drill: (-points[drill], drill))
     return [{'drill': key, 'level': items.get(key, {}).get('level', 1),
              'pressure': round(points[key], 2),
+             **({'skill_chunks': chunks[key][:3]} if chunks[key] else {}),
+             **({'skill_error_rates': rates[key]} if rates[key] else {}),
              'failure_kinds': [kind for kind, _ in sorted(contributors[key].items(), key=lambda item: (-item[1], item[0]))[:3]]}
             for key in ranking[:limit]]
+
+
+SKILL_DRILLS = {
+    'can_reach': 'reach-log', 'throw': 'skeleton', 'go_to': 'walk', 'eat': 'eat',
+    'shoot_at': 'skeleton', 'strike': 'zombie', 'flee_to_cover': 'retreat', 'pillar_up': 'climb',
+    'bridge_across': 'gap', 'mine_block': 'tunnel', 'mine_vein': 'vein', 'place_water': 'clutch',
+    'waterfall': 'clutch', 'escape_water': 'swim',
+}
+
+
+# Only exercises with a matching sequence. A practice vote never authorizes registry changes.
+PRACTICE = {
+    ('mine_block', 'go_to'): 'tunnel', ('go_to', 'mine_block'): 'log',
+    ('go_to', 'go_to'): 'walk', ('go_to', 'strike'): 'zombie',
+    ('go_to', 'mine_vein'): 'vein', ('pillar_up', 'go_to'): 'climb',
+}
+
+
+def prediction_rates(db, since, until, pins, revisions, repeats):
+    """Read bounded summaries, keeping skill learning separate from terminal failure votes."""
+    if not any(column[1] == 'report' for column in db.execute('PRAGMA table_info(run)')):
+        return {}
+    trials = """SELECT report, revision, segment, finished_at FROM run
+        WHERE source IN ('bench','bench-linux') AND outcome IN ('pass','fail-bot','fail-mushroom','timeout')"""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='run_postmortem'").fetchone():
+        trials += ' UNION ALL SELECT report, revision, segment, finished_at FROM run_postmortem'
+    paths = db.execute(f"""SELECT report, segment FROM ({trials})
+        WHERE segment GLOB 'S[0-8]-*' AND report IS NOT NULL
+          AND julianday(finished_at) BETWEEN julianday(?) AND julianday(?) AND (? OR revision IN (?,?))
+        GROUP BY report ORDER BY max(finished_at) DESC LIMIT 64""", (since, until, not pins, *revisions))
+    misses, attempts = Counter(), Counter()
+    for path, stage in paths:
+        try:
+            summary = json.loads((Path(path) / 'postmortem.json').read_text())
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(summary, dict):
+            continue
+        seed = next((m[1] for part in Path(path).parts if (m := re.fullmatch(r'seed-(-?[0-9]+)(?:-.*)?', part))), None)
+        if seed and isinstance(summary.get('skill_chunks'), list):
+            for entry in summary['skill_chunks']:
+                if not isinstance(entry, dict) or entry.get('situation') not in ('watcher', 'skills'):
+                    continue
+                seq = entry.get('sequence')
+                if (isinstance(seq, list) and all(isinstance(name, str) for name in seq) and tuple(seq) in PRACTICE
+                        and isinstance(entry.get('objective'), str) and type(entry.get('gain')) in (int, float)
+                        and entry['gain'] > 0):
+                    repeats[stage, entry['situation'], entry['objective'], tuple(seq)].add(seed)
+        values = summary.get('skill_predictions')
+        if not isinstance(values, dict):
+            continue
+        for name, pair in values.items():
+            if (name in SKILL_DRILLS and isinstance(pair, list) and len(pair) == 2
+                    and all(type(v) is int for v in pair) and 0 <= pair[0] <= pair[1] and pair[1]):
+                misses[name] += pair[0]
+                attempts[name] += pair[1]
+    return {name: round(misses[name] / n, 4) for name, n in attempts.items()}
