@@ -125,42 +125,8 @@ final class ExpeditionDojoLesson {
 			}
 			case "eat" -> kit(Items.COOKED_BEEF, 4);
 			case "raid-defense" -> buildVillage();
-			case "pet-zoo" -> {
-				buildPaddock();
-				int entry = 4 + level;
-				target = at(entry + 5, 0, 0);
-				for (int z = -4; z <= 4; z++) {
-					if (Math.abs(z) > 1) put(entry, 0, z, Blocks.OAK_FENCE);
-					put(entry + 7, 0, z, Blocks.OAK_FENCE);
-				}
-				work.add(put(0, 0, -2, Blocks.CRAFTING_TABLE));
-				work.add(at(entry, 0, -1));
-				work.add(at(entry, 0, 1));
-				work.add(at(entry, 0, 0));
-				kit(Items.STRING, 5);
-				kit(Items.OAK_FENCE, 2);
-				kit(Items.OAK_FENCE_GATE, 1);
-				kit(Items.WHEAT, 2);
-				spawn(EntityType.SHEEP, at(2, 0, -1));
-				spawn(EntityType.SHEEP, at(2, 0, 1));
-			}
-			case "shears" -> {
-				buildPaddock();
-				kit(Items.IRON_INGOT, 2);
-				kit(Items.PINK_DYE, 1);
-				target = at(2 + level, 0, random.nextInt(-2, 3));
-				spawn(EntityType.SHEEP, target).setColor(net.minecraft.world.item.DyeColor.WHITE);
-			}
-			case "horse" -> {
-				target = at(10 + level, 0, 0);
-				put(10 + level, -1, 0, Blocks.GOLD_BLOCK);
-				buildPaddock();
-				spawn(EntityType.HORSE, at(3, 0, random.nextInt(-2, 3)));
-				var saddle = new ItemEntity(world, start.getX() + 0.5, start.getY(), start.getZ() + 0.5,
-						new ItemStack(Items.SADDLE));
-				saddle.setDeltaMovement(Vec3.ZERO);
-				world.addFreshEntity(saddle);
-			}
+			case "pet-zoo", "shears", "horse" ->
+					target = new ExpeditionDojoPaddock(this).build(drill, level, random, world, work);
 			case "first-night" -> {
 				world.setDayTime(12_000);
 				target = at(4, 0, 0);
@@ -201,17 +167,6 @@ final class ExpeditionDojoLesson {
 		setStart.accept(owner);
 		progress = new ExpeditionDojoLessonProgress(world, owner, drill, level, origin,
 				start, target, required, work, actors, dog);
-	}
-
-	private void buildPaddock() {
-		for (int x = -7; x <= 17; x++) {
-			put(x, 0, -5, Blocks.OAK_FENCE);
-			put(x, 0, 5, Blocks.OAK_FENCE);
-		}
-		for (int z = -4; z <= 4; z++) {
-			put(-7, 0, z, Blocks.OAK_FENCE);
-			put(17, 0, z, Blocks.OAK_FENCE);
-		}
 	}
 
 	private void buildNearbyCover(String nearby) {
@@ -493,11 +448,11 @@ final class ExpeditionDojoLesson {
 		}
 	}
 
-	private void kit(Item item, int quantity) {
+	void kit(Item item, int quantity) {
 		owner.getInventory().add(new ItemStack(item, quantity));
 	}
 
-	private <T extends Entity> T spawn(EntityType<T> type, BlockPos pos) {
+	<T extends Entity> T spawn(EntityType<T> type, BlockPos pos) {
 		T entity = java.util.Objects.requireNonNull(type.create(world, EntitySpawnReason.TRIGGERED));
 		entity.setPos(Vec3.atBottomCenterOf(pos));
 		world.addFreshEntity(entity);
@@ -509,14 +464,14 @@ final class ExpeditionDojoLesson {
 		for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) put(x, y, z, block);
 	}
 
-	private BlockPos put(int x, int y, int z, Block block) {
+	BlockPos put(int x, int y, int z, Block block) {
 		var pos = at(x, y, z);
 		before.putIfAbsent(pos, world.getBlockState(pos));
 		world.setBlock(pos, block.defaultBlockState(), Block.UPDATE_CLIENTS);
 		return pos;
 	}
 
-	private BlockPos at(int x, int y, int z) {
+	BlockPos at(int x, int y, int z) {
 		return origin.offset(x * side, y, z * side);
 	}
 
