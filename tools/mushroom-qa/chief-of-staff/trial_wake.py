@@ -128,6 +128,27 @@ def standing_report(report):
             and any(report.is_relative_to((QA / root).resolve()) for root in ('bench/runs', 'bench/creative')))
 
 
+def public_ack(name):
+    return HERE / 'public-reviews' / sha256(os.fsencode(name)).hexdigest()
+
+
+def acknowledge_public(names):
+    # Use independent markers so a concurrent wake cannot overwrite a review.
+    if not names:
+        raise ValueError('Expected public receipt names')
+    for name in names:
+        path = PUBLIC / name
+        if (path.name != name or not name.endswith('.complete.json') or path.is_symlink()
+                or not path.is_file()):
+            raise ValueError('Expected public receipt names')
+        report = Path(json.loads(path.read_text())['report']).resolve()
+        if not report.is_relative_to((QA / 'bench/runs').resolve()) or not report.is_dir():
+            raise ValueError('Expected a public trial report')
+    (HERE / 'public-reviews').mkdir(exist_ok=True)
+    for name in names:
+        public_ack(name).touch(exist_ok=True)
+
+
 def acknowledgment(report):
     key = sha256(os.fsencode(report)).hexdigest()
     return HERE / 'standing-reviews' / key
@@ -251,9 +272,23 @@ def tick():
         return
     state = json.loads(STATE.read_text())
     seen = set(state["seen"])
-    all_pending_public = sorted((p for p in PUBLIC.glob("*.complete.json") if p.name not in seen), reverse=True)
-    pending = all_pending_public[:BATCH]
     now = time.time()
+    delivered = state.get('public_sent_at', {})
+    all_pending_public = []
+    for path in PUBLIC.glob("*.complete.json"):
+        if path.name in seen:
+            continue
+        if public_ack(path.name).is_file():
+            seen.add(path.name)
+        else:
+            all_pending_public.append(path)
+    state['seen'] = sorted(seen)
+    delivered = {p.name: delivered[p.name] for p in all_pending_public if p.name in delivered}
+    state['public_sent_at'] = delivered
+    # Send new work first, then the oldest unanswered delivery after the usual cooldown.
+    pending = sorted((p for p in all_pending_public
+                      if p.name not in delivered or now - delivered[p.name] >= FALLBACK_SECONDS),
+                     key=lambda p: (delivered.get(p.name, 0), p.name))[:BATCH]
     batch = state.get('standing_batch')
     awaiting = [Path(report) for report in batch['reports'] if needs_standing_review(Path(report))] if batch else []
     if batch and not awaiting:
@@ -330,7 +365,10 @@ def tick():
             raise ValueError(f"unexpected public report in {path}")
         prompt.append(f"Read every reported sheet and the public receipt {path.name} before commenting. "
                       + review_trial(report))
-        seen.add(path.name)
+    if pending:
+        command = shlex.join([sys.executable, str(HERE / 'trial_wake.py'), 'acknowledge-public',
+                              *(p.name for p in pending)])
+        prompt.append(f"After opening these public reports and sheets, record their visual review with: {command}")
     for report in standing:
         prompt.append(f"Read the standing trial report at {report} and its sheet before commenting. "
                       + review_trial(report))
@@ -359,9 +397,9 @@ def tick():
         state['standing_batch'] = {'reports': list(map(str, standing)), 'offset': offset, 'sent_at': sent_at}
     elif not batch:
         state['standing_offset'] = offset
-    remaining_public = max(0, len(all_pending_public) - len(pending))
+    delivered.update({p.name: sent_at for p in pending})
     state.update(seen=sorted(seen), last_wake=sent_at, backoff=30, backoff_until=0)
-    _update_queue_telemetry(state, pending_public=remaining_public, pending_standing=len(standing),
+    _update_queue_telemetry(state, pending_public=len(all_pending_public), pending_standing=len(standing),
                             queue_depth=(queue_depth + 1) if queue_depth is not None else None,
                             queue_blocked=False, now=sent_at)
     if live_telemetry is not None:
@@ -379,6 +417,8 @@ def tick():
 if __name__ == "__main__":
     if sys.argv[1:] == ["register"]:
         register()
+    elif sys.argv[1:2] == ['acknowledge-public']:
+        acknowledge_public(sys.argv[2:])
     elif sys.argv[1:2] == ['acknowledge']:
         acknowledge_standing(sys.argv[2:])
     else:
