@@ -125,6 +125,18 @@ async function buildFireballCover(action, cells, shooters, player,
   return false;
 }
 
+// pEmM2X: cross the line of fire on level ground. Leave one extra block to stop before a drop.
+function ghastSidestep(player, cells, [sx, , sz]) {
+  const [x, y, z] = routeFeet(player, { cells });
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const alongX = Math.abs(sx - player.position.x) < Math.abs(sz - player.position.z);
+  for (const side of [-1, 1]) {
+    const step = n => [x + (alongX ? n * side : 0), y, z + (alongX ? 0 : n * side)];
+    if ([1, 2, 3].map(step).every(([tx, ty, tz]) => hasDrySupport(blocks.get(String([tx, ty - 1, tz])))
+        && !blocks.has(String([tx, ty, tz])) && !blocks.has(String([tx, ty + 1, tz])))) return step(2);
+  }
+}
+
 async function openTemporaryCoverExit(action, player, landing, placed) {
   const here = feet(player);
   const [x, y, z] = here;
@@ -340,11 +352,16 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
         if (threats.every(t => t.distance > 6)) {
           // LlKZU3: even a shielded blast can light the landing. Build while a long shot is in flight.
           if (shooter.type === GHAST && shooter.pos && shot.health >= player.health
-              && shot.reachability?.flightTicks >= 20
-              && stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2)) {
-            const area = await action('get_blocks', { center: here, size: [3, 5, 3], format: 'json' });
+              && shot.reachability?.flightTicks >= 20) {
+            const area = await action('get_blocks', { center: here, size: [7, 5, 7], format: 'json' });
             if (area?.cells && !area.stats?.unloadedChunks) {
-              await buildFireballCover(action, area.cells, [shooter.pos], player);
+              const blocked = new Set();
+              const screened = stock.slots.some(stack => stack.id === COBBLESTONE && stack.slot < 9 && stack.count >= 2)
+                && await buildFireballCover(action, area.cells, [shooter.pos], player, new Set(), blocked);
+              if (!screened && !blocked.size) {
+                const pos = ghastSidestep(player, area.cells, shooter.pos);
+                if (pos) await action('go_to', { pos, stopDistance: 0.3, maxTicks: 12 });
+              }
               await action('look', { entityId: shooter.id, fastAim: true });
             }
           }
