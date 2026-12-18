@@ -191,7 +191,9 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   let waiting = await campDog(4);
   if (support(waiting)?.endsWith('_leaves')) {
     await narrate('Action', 'Call Mushroom back onto solid ground before heading down.');
-    assert.ok(await recallNearbySeatedCompanion(action, dog) && await showCompanionRecallFood(action)
+    // oSbmQS: after a running jump he can settle just beyond the crosshair. Get close, then lead him back.
+    assert.ok(await recallNearbySeatedCompanion(action, dog, { approach: true })
+      && await showCompanionRecallFood(action) && await returnToCaveMark(action, camp)
       && await waitForForagingCompanion(action, await action('observe'), waiting, 2, { stableArrival: true })
       && await askCompanionToStay(action, dog), 'Could not call Mushroom off the leaves');
     waiting = await campDog(4);
