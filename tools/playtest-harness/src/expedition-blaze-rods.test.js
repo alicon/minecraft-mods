@@ -896,7 +896,10 @@ test('c7gDPx: check on Mushroom sooner without turning back toward the approachi
   const piglin = { id: 182, type: 'minecraft:piglin', distance: 7.5, lineOfSight: true };
   const cells = Array.from({ length: 9 }, (_, i) => ({ x: 32 + i, y: 39, z: -12, b: 'minecraft:netherrack' }));
   for (const [threats, ticks] of [[[piglin], 18], [[], 90], [[{ ...piglin, lineOfSight: false }], 90],
-    [[{ ...piglin, distance: 14 }], 90]]) {
+    // RCFJ0M: an archer can still knock the scout off the next ledge from thirteen blocks away.
+    [[{ ...piglin, distance: 14 }], 90],
+    [[{ ...piglin, type: 'minecraft:skeleton', distance: 13 }], 18],
+    [[{ ...piglin, type: 'minecraft:skeleton', distance: 13, lineOfSight: false }], 90]]) {
     const walked = new Error('first step');
     const action = async (name, args) => {
       if (name === 'scan_blocks') return { matches: [] };
