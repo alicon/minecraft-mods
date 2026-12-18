@@ -492,8 +492,13 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
     const [x, y, z] = target;
     visited.push(here);
     let exactTargets = [target, [x, y - 1, z]];
-    const canWalk = () => dryWaypoint(volume.cells, here, visited, item.pos, 'surface', rejectedSteps, undefined,
-      exactTargets, { survey: volume });
+    // z1aTB0: on a tree, use the same checked branches for pickup as for walking off the canopy.
+    const justBelow = y < here[1] && pickupNeighbors([x, here[1], z], item.pos).some(step => String(step) === String(here));
+    const onTree = solo && !justBelow && volume.cells.some(c => c.x === here[0] && c.y === here[1] - 1 && c.z === here[2]
+      && canopyBlock(c.b));
+    const terrain = onTree ? undefined : 'surface';
+    const canWalk = () => dryWaypoint(volume.cells, here, visited, item.pos, terrain, rejectedSteps, undefined,
+      exactTargets, { survey: volume, checkBranches: onTree });
     let footing = volume;
     // CbrZOk: when we can't stand on a drop, a dry step beside it can still bring it within pickup range.
     if (!canWalk()) {
@@ -505,7 +510,7 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
       if (solo && safeCompanionWait(player) && !canWalk()) {
         const next = pickupRidgeStep(volume, here, exactTargets, rejectedSteps, remaining);
         // liGCTI: when no path reaches a drop beside the trunk, descend toward it one safe block at a time.
-        if (!next && y < here[1] && pickupNeighbors([x, here[1], z], item.pos).some(step => String(step) === String(here))
+        if (!next && justBelow
             && await descendExpeditionCanopy(action, player, { maxDrop: 1 })) {
           const drops = await action('get_entities', { type: 'item', radius: 12 });
           item = drops?.entities.find(entity => entity.id === drop.id);
@@ -521,8 +526,8 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
         if (next) exactTargets = [next.step];
       }
     }
-    const moved = await stepOut(action, player, visited, item.pos, 'surface', rejectedSteps, undefined, undefined, maxTicks,
-      { volume: footing, exactTargets });
+    const moved = await stepOut(action, player, visited, item.pos, terrain, rejectedSteps, undefined, undefined, maxTicks,
+      { volume: footing, exactTargets, checkBranches: onTree });
     // uuM0l7: let an unreachable drop settle and retry only if it changed blocks.
     if (!moved) await setTimeout(350);
     const drops = await action('get_entities', { type: 'item', radius: 12 });

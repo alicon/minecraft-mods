@@ -22956,6 +22956,28 @@ test('Mushroom on a mineshaft fence post right beside the owner counts as regrou
   assert.equal(reunited.uuid, dog.uuid);
 });
 
+test('z1aTB0: collect fallen wood across connected branches before chopping another trunk', async () => {
+  const { collectLooseLogs } = await import('./expedition-home.mjs');
+  const log = { id: 724, pos: [3.46, 78, -5.76], item: { id: 'minecraft:jungle_log', count: 12 } };
+  const cells = [cell(3, 77, -2, 'jungle_leaves'), cell(3, 77, -3, 'jungle_leaves'),
+    cell(3, 77, -4, 'jungle_leaves'), cell(3, 77, -5, 'jungle_log'), cell(3, 77, -6, 'jungle_log')];
+  let here = [3, 78, -2];
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: steps.length ? [] : [log] };
+    if (name === 'get_blocks') return { cells: args.size[0] === 1 ? cells.slice(0, 1) : cells };
+    if (name === 'observe') return { inWorld: true, health: 20, onGround: true,
+      position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+    assert.equal(name, 'go_to');
+    assert.ok(args.pos, 'use surveyed footing instead of chasing the entity');
+    here = args.pos;
+    steps.push(here);
+    return { arrived: true, position: here };
+  };
+  await collectLooseLogs(action);
+  assert.deepEqual(steps, [[3, 78, -6]]);
+});
+
 test('wHXK4d: check the path to every loose log before crossing a canopy gap', async () => {
   const { collectLooseLogs } = await import('./expedition-home.mjs');
   const oak = { id: 476, pos: [-2.21, 84.43, -3.79], item: { id: 'minecraft:oak_log' } };
