@@ -51,6 +51,7 @@ RECORDINGS = {
 
 DEDICATED = {
     'equipment': 'companion equipment',
+    'shelter': 'sheltered adoption',
     'defense': 'companion defense',
     'quarry-tools': 'native quarry tools',
     'evade': 'native live creeper evade',
@@ -69,7 +70,7 @@ def scenario(home, host, mode, revision=None):
         marker = 'Expedition ' + DEDICATED[name] + ' passed'
         env = dict(MUSHROOM_EXPEDITION_POLICY='rules', MUSHROOM_EXPEDITION_WATCHER='0',
                    MUSHROOM_EXPEDITION_LIVE_VIEW='1', MUSHROOM_DEEP_DIVE='1',
-                   MUSHROOM_DEEP_DIVE_PERIOD='0.5' if name in ('equipment', 'defense', 'quarry-tools', 'evade') else '2')
+                   MUSHROOM_DEEP_DIVE_PERIOD='0.5' if name in ('equipment', 'defense', 'quarry-tools', 'evade', 'shelter') else '2')
         if name == 'scouted-trail':
             # Both the native builder and the controller need the same trail.
             env['MUSHROOM_EXPEDITION_TRAIL'] = json.dumps({

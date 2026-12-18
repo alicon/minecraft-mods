@@ -11,7 +11,7 @@ import verify_launch_frames as probe
 
 class DedicatedFrames(unittest.TestCase):
     def test_defense_variants_and_equipment_are_visible_and_do_not_use_a_save(self):
-        for name in ('equipment', 'defense', 'evade', 'quarry-tools', 'eye-route',
+        for name in ('shelter', 'equipment', 'defense', 'evade', 'quarry-tools', 'eye-route',
                      'scouted-trail', 'ender-supplies', 'end-kit', 'quarry-iron'):
             segment, case, visible = probe.scenario(Path('.'), 'linux', name + '-recording', 'a' * 40)
             self.assertTrue(visible)
