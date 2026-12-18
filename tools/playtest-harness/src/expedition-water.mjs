@@ -131,13 +131,13 @@ async function recoverBoat(action, boat, item) {
   const count = async () => (await action('get_inventory')).slots
     .filter(stack => stack.id === item).reduce((n, stack) => n + stack.count, 0);
   const stock = await count();
-  for (let hit = 0; hit < 6; hit++) {
+  for (let hit = 0; hit < 10; hit++) {
     const entity = (await action('get_entities', { type: item, radius: 8 }))?.entities
       .find(candidate => candidate.uuid === boat.uuid);
     if (!entity) break;
     if (entity.distance > 3.5 || !await action('look', { entityId: entity.id })) return false;
     await action('attack_entity', { entityId: entity.id });
-    await setTimeout(300);
+    await setTimeout(75);
   }
   if (await count() > stock) return true;
   const drop = (await action('get_entities', { type: 'item', radius: 6 }))?.entities
@@ -196,14 +196,23 @@ async function voyage(action, start, route, material, companion, observe, report
   const [x, y, z] = route.launch;
   const yaw = route.yaw * Math.PI / 180;
   let aim = [x + 0.5 - Math.sin(yaw), y + 0.88, z + 0.5 + Math.cos(yaw)];
-  const from = feet(await action('observe'));
+  let from = feet(await action('observe'));
   if (companion) {
-    const dog = await findOriginalDog(action, companion);
-    if (!dog || dog.recentlyHurt || dog.health < 9 || dog.distance > 6) return false;
-    // An unoccupied boat can pick up a swimmer. Leave the hull just beside the dog.
-    const [dx, , dz] = dog.pos;
-    const next = [dx - Math.sin(yaw) * 0.75, aim[1], dz + Math.cos(yaw) * 0.75];
-    if (range(next, from) < 4 && range(next, from) > 1.4 && await companionWaterAtFeet(action, dog.pos)) aim = next;
+    // Swim ahead first. Walking through the hull just pushes it away from the dog (Mt1pQS).
+    for (let step = 0; step < 13; step++) {
+      const dog = await findOriginalDog(action, companion);
+      const player = await action('observe');
+      if (!safe(player) || player.air < 230 || !dog || dog.recentlyHurt || dog.health < 9 || dog.distance > 6) return false;
+      from = feet(player);
+      const [dx, , dz] = dog.pos;
+      const gap = range(from, dog.pos);
+      if (gap > 1.35 && gap < 3.7 && await companionWaterAtFeet(action, dog.pos)) {
+        aim = [dx, y + 0.88, dz];
+        break;
+      }
+      if (range(from, aim) > 4) return false;
+      await action('move', { yaw: bearing(from, route.bank), forward: true, jump: player.inWater, ticks: 6 });
+    }
   }
   const pitch = Math.atan2(from[1] + 1.62 - aim[1], range(from, aim)) * 180 / Math.PI;
   if (!await action('look', { yaw: bearing(from, aim), pitch })) return false;
