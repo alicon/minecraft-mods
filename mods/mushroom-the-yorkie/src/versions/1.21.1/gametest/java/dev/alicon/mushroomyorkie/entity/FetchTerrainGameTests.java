@@ -48,6 +48,11 @@ public final class FetchTerrainGameTests {
 	}
 
 	/** A wounded dog leaves the exposed ledge and stays behind the slope. */
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
+	public void expeditionStopsWhenArcherLeaves(GameTestHelper helper) {
+		ExpeditionArrowRetreatScenario.ARCHER_LEAVES.run(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
+	}
+
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 80)
 	public void expeditionDogBreaksArcherSight(GameTestHelper helper) {
 		ExpeditionArcherSlopeScenario.run(helper, (dog, damage) -> dog.hurt(damage, 4.9F));

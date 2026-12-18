@@ -1597,14 +1597,22 @@ dismount controls also seed old movement/steering and require owner help to clea
 it for boats, chest boats and carts. Live dock sequences separately check the
 complete landing and settling behavior.
 
-To replay the arrow retreat from water, use the seed from the #2506 build.
-Mushroom must stay on dry ground once he lands clear of the attacker.
-Following the old path made him jump off that bank in 48 of 400 trials.
+Check the arrow retreat in two conditions. With the skeleton still present,
+Mushroom may step down from the bank to break line of sight. Watch all 50
+ticks for water re-entry, damage or a return within five blocks of the skeleton.
+Require the same dog to finish on solid ground for ten consecutive ticks. If
+the skeleton leaves once Mushroom has six blocks of clearance, he must keep
+his footing for the entire watch. Following the old path failed that control
+in 49 of 400 trials.
 
 ```sh
-MUSHROOM_GAME_TEST_SEED=-1399513970732642707 \
+MUSHROOM_GAME_TEST_SEED=-228275801855406790 \
   ./gradlew :mushroom-the-yorkie:runGameTestServer -Ptarget_minecraft_version=1.21.11 \
   -Pgame_test_filter=mushroom_yorkie_gametest:fetch_persistence_game_tests_expedition_retreats_out_of_water_after_arrow \
+  -Pgame_test_verify=true
+MUSHROOM_GAME_TEST_SEED=-1399513970732642707 \
+  ./gradlew :mushroom-the-yorkie:runGameTestServer -Ptarget_minecraft_version=1.21.11 \
+  -Pgame_test_filter=mushroom_yorkie_gametest:fetch_terrain_game_tests_expedition_stops_when_archer_leaves \
   -Pgame_test_verify=true
 ```
 
