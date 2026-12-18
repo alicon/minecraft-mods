@@ -677,6 +677,33 @@ def companion_stay_refusal(bridge, entity_id):
     return None
 
 
+# X9lfdR: a watcher poured the only water bucket into the lava bank.
+CAST_APPROACH_TOOLS = (walk_handoff.TOOLS - {'break_block'}) | {'get_entities'}
+
+
+def casting_approach(report, actions):
+    try:
+        checkpoint = json.loads((report / 'restored-checkpoint.json').read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(checkpoint, dict) or checkpoint.get('benchmark_start') != 'cast-portal-frame':
+        return None
+    goal = 'survey the supplied lava bank'
+    completed = 0
+    for row in tail(actions, 20000):
+        if row.get('action') == 'portal_pool_site':
+            evidence = row.get('evidence')
+            origin = evidence.get('origin') if isinstance(evidence, dict) else None
+            if isinstance(origin, list) and len(origin) == 3 and all(type(v) is int for v in origin):
+                goal = f'cast at {origin}'
+                completed = 0
+        elif row.get('action') == 'portal_pool_cast_block':
+            completed += 1
+    pending = f'cell {completed + 1} of 10' if completed < 10 else 'open the frame and recall Mushroom'
+    return (f'Rules must {goal}. Pending work is {pending}. Help only with a short dry approach. '
+            'Leave the bucket, lava, mold and Mushroom to Rules. Hand back before changing the bank.')
+
+
 def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, memory='', sampler=None):
     """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
@@ -759,7 +786,11 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
     try:
         scoped = walk_handoff.WalkHandoff(contract, bridge_tool, where) if contract else None
         offered = bridge.call('tools/list', {}).get('tools', [])
-        tools = function_tools([tool for tool in offered if not scoped or tool.get('name') in walk_handoff.TOOLS])
+        casting = casting_approach(report, actions)
+        allowed = walk_handoff.TOOLS if scoped else None
+        if casting:
+            allowed = CAST_APPROACH_TOOLS if not scoped else CAST_APPROACH_TOOLS & walk_handoff.TOOLS
+        tools = function_tools([tool for tool in offered if allowed is None or tool.get('name') in allowed])
         refused_batches = 0
         blocked_nudges = 0
         blocked_origin = None
@@ -771,6 +802,10 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                       'Only clear a verified masonry obstruction from the last walk with an available pickaxe. '
                       'Leave doors, buttons, chests, crafting and placing blocks to Rules. '
                       f'Approach {json.dumps(contract)}. Inventory {json.dumps(inventory.get("slots", []))[:2500]}')
+            if casting:
+                system = casting + ' Stay on this approach: ' + json.dumps(contract)
+        elif casting:
+            system = casting
         elif plan:
             system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
         if memory:
@@ -803,8 +838,8 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, m
                     args = {}
                 if not isinstance(args, dict):
                     args = {}
-                if scoped and name not in walk_handoff.TOOLS and name not in ('hand_back', 'say'):
-                    done, reason = True, 'outside surveyed approach'
+                if allowed is not None and name not in allowed and name not in ('hand_back', 'say'):
+                    done, reason = True, 'outside casting approach' if casting else 'outside surveyed approach'
                     append(actions, {'at': now(), 'action': 'watcher_refused', 'by': 'watcher', 'tool': name, 'reason': reason})
                     break
                 if name == 'hand_back':

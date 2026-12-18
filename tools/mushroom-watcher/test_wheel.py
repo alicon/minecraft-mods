@@ -534,6 +534,36 @@ class WheelTests(unittest.TestCase):
 
 
 class NavigationHandoffTests(unittest.TestCase):
+    def test_prepared_cast_protects_the_only_bucket_and_identifies_the_next_cell(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, patch('wheel.brainstem'), \
+                patch('wheel.ask_for_wheel') as ask, patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            grant = {'id': 'cast'}
+            (report / wheel.GRANT).write_text(json.dumps(grant))
+            ask.return_value.award = grant
+            (report / 'restored-checkpoint.json').write_text(json.dumps({'benchmark_start': 'cast-portal-frame'}))
+            actions = report / 'actions.jsonl'
+            wheel.append(actions, {'action': 'portal_pool_site', 'evidence': {'origin': [-150, 99, -253]}})
+            wheel.append(actions, {'action': 'portal_pool_cast_block', 'evidence': {'target': [-150, 99, -253]}})
+            healthy = {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:overworld'}}
+            bridge = connection.return_value
+            for name in ('use_item', 'batch', 'place_block', 'break_block'):
+                bridge.call.reset_mock()
+                bridge.call.side_effect = [healthy, healthy, {'tools': [{'name': 'go_to'}, {'name': name}]}]
+                chat.return_value = {'tool_calls': [{'id': 'spill', 'function': {'name': name, 'arguments': '{}'}}]}
+                result = wheel.drive(report, 'key', 'm', 'pour a bucket', lambda: None, print)
+                self.assertEqual(result, 'outside casting approach')
+                self.assertEqual(bridge.call.call_count, 3)
+                system = chat.call_args.args[2][0]['content']
+                self.assertIn('[-150, 99, -253]', system)
+                self.assertIn('2 of 10', system)
+                tools = [item['function']['name'] for item in chat.call_args.args[3]]
+                self.assertIn('go_to', tools)
+                self.assertNotIn(name, tools)
+            (report / 'restored-checkpoint.json').write_text(json.dumps({'benchmark_start': 'find-dry-portal-site'}))
+            self.assertIsNone(wheel.casting_approach(report, actions))
+
     def test_scoped_drive_refuses_a_batch_before_its_first_step_and_uses_the_observed_goal(self):
         with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, patch('wheel.brainstem'), \
                 patch('wheel.ask_for_wheel') as ask, patch('wheel.chat') as chat:
