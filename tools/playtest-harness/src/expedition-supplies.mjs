@@ -3613,6 +3613,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     const inventory = await action('get_inventory');
     const wood = carriedWoodInPlanks(inventory);
     if (wood >= planksNeeded) return;
+    // jWJKHG: gathering planks on the same stretch of ground is progress, even without a tree in sight.
+    if (wood > (woodCounts.at(-1) ?? wood)) walksWithoutTimber = 0;
     woodCounts.push(wood);
     if (step === maxScoutSteps) {
       const closer = !companion && finishTimberApproach(positionAtStart, timberApproach, widerRadius, finishingTree);
