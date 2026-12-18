@@ -6428,6 +6428,29 @@ test('Qi7svg: a healthy wool scout leaves the only meal for adoption', async () 
   await assert.rejects(gatherWool(action, () => assert.fail('dry shore')), error => error === scouted);
 });
 
+test('b7o04S: eat the last ration when hunger stops the wool scout from sprinting to a new shore', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const ration = { id: 'minecraft:mutton', count: 1, slot: 2 };
+  for (const food of [6, 7]) {
+    const scouted = new Error('continued scouting');
+    let ate = false;
+    const action = async name => {
+      switch (name) {
+        case 'get_inventory': return { slots: [{ id: 'minecraft:brown_wool', count: 1, slot: 0 }, ...(ate ? [] : [ration])] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: ate ? food + 2 : food,
+          position: { x: 740, y: 63, z: -24 } };
+        case 'select_slot': return { mainHand: ration };
+        case 'use_item': ate = true; return { completed: true, food: food + 2 };
+        case 'get_entities': throw scouted;
+        case 'look': return {};
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(gatherWool(action, () => assert.fail('dry shore')), e => e === scouted);
+    assert.equal(ate, food === 6);
+  }
+});
+
 test('a nearly starving player may eat the final mutton and still build the bed once the wool is ready', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 15, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };
