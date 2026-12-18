@@ -279,6 +279,43 @@ class TrialWakeTest(unittest.TestCase):
                 wake.publish_standing_backlog(state, [], now + wake.BACKLOG_REFRESH_SECONDS + 2)
                 self.assertEqual(json.loads(receipt.read_text())['pending'], {'mac': 0, 'linux': 0})
 
+    def test_repeat_precedes_singles_without_skipping_the_older_sheet(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            ledger = root / 'tight-loop/ledger.jsonl'
+            ledger.parent.mkdir()
+            now = datetime.now(timezone.utc)
+            rows = []
+            for run, seed in enumerate([1, 2, 2]):
+                report = (root / 'bench/runs' / ('a' * 40) / 'S1-stone' / f'seed-{seed}'
+                          / f'{run}-standing-linux/reports' / f'expedition-survival.t{run}')
+                report.mkdir(parents=True)
+                (report / 'source-build.txt').write_text('Revision ' + 'a' * 40)
+                (report / 'campaign-launch').write_text('stage=stone\nmode=fresh\nwalk_driver=baritone')
+                (report / 'status').write_text('failed')
+                (report / 'start').touch()
+                (report / 'contact-sheet.png').touch()
+                (report / 'playtest.log').write_text(
+                    'Started the Survival controller. Stage stone, policy rules.\nResult | Run stopped. No wood')
+                rows.append(dict(event='trial', completed_at=now.isoformat(), trial=str(report),
+                                 outcome='fail-bot', why='wood'))
+            ledger.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            with patch.multiple(wake, QA=root, HERE=root, PUBLIC=root, STATE=root / 'state', Queue=None,
+                                BATCH=2), patch.object(wake.subprocess, 'run') as run, patch.object(
+                                    wake, 'review_trial', return_value='sheet'):
+                (root / 'active-profile.json').write_text('{"Harness":"Codex"}')
+                (root / 'wake-thread').write_text('test')
+                wake.save(dict(last_wake=now.timestamp(), standing_offset=0, seen=[]))
+                wake.tick()
+                message = run.call_args.args[0][-2]
+                self.assertIn('2 matching failures', message)
+                self.assertNotIn('seed-1', message)
+                batch = json.loads(wake.STATE.read_text())['standing_batch']
+                self.assertEqual(batch['reports'], [r['trial'] for r in rows[1:]])
+                wake.acknowledge_standing(batch['reports'])
+                wake.tick()
+                self.assertIn('seed-1', run.call_args.args[0][-2])
+
     def test_a_restart_retries_only_standing_reports_still_awaiting_review(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

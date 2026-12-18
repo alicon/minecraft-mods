@@ -167,7 +167,7 @@ def needs_standing_review(report):
     return standing_report(report) and not acknowledgment(report).is_file() and not has_visual_judgment(report)
 
 
-def standing_trials(offset, since, limit):
+def standing_trials(offset, since, limit, *, evidence=None):
     """Read only completed public standing trials from the existing review ledger."""
     ledger = QA / 'tight-loop/ledger.jsonl'
     if limit == 0 or not ledger.is_file():
@@ -197,8 +197,32 @@ def standing_trials(offset, since, limit):
                     continue
             if completed >= since and report not in seen and needs_standing_review(report):
                 reports.append(report)
+                if evidence is not None:
+                    evidence.append(row)
                 seen.add(report)
     return reports, offset
+
+
+def priority_repeat(offset, available, now):
+    """Use the digest's public evidence rules only when a wake can actually be delivered."""
+    if offset is None or available < 2:
+        return None
+    module = Path(__file__).resolve().parents[2] / 'mushroom-tight-loop'
+    if not (module / 'digest.py').is_file():
+        module = QA / 'tight-loop/app'
+    if not (module / 'digest.py').is_file():
+        return None
+    sys.path.insert(0, str(module))
+    try:
+        from digest import review_coverage
+        evidence = []
+        standing_trials(offset, 0, None, evidence=evidence)
+        groups = review_coverage(QA, evidence, datetime.fromtimestamp(now, timezone.utc))['groups']
+    except (ImportError, OSError, ValueError, TypeError):
+        return None
+    finally:
+        sys.path.remove(str(module))
+    return next((group for group in groups if 2 <= len(group['reports']) <= available), None)
 
 
 def publish_standing_backlog(state, awaiting, now):
@@ -331,6 +355,13 @@ def tick():
                                     queue_depth=queue_depth, queue_blocked=True, now=now)
             return
     prompt = [WAKE]
+    if standing and not batch and (repeat := priority_repeat(old_offset, available, now)):
+        # Leave the ledger cursor before any singles we passed over. Acknowledged
+        # reports drop out on the next scan, including after a process restart.
+        standing = list(map(Path, repeat['reports']))
+        offset = old_offset
+        prompt.append(f"Review {len(standing)} matching failures together on {repeat['revision']} "
+                      f"{repeat['rung']} {repeat['fixture']}. Representative sheet {repeat['sheet']}")
     # Batch these into a normal wake. Never create an extra paid turn or acknowledge on queue failure.
     escalations = QA / 'tight-loop/escalations'
     handed_off = set(state.get('escalations_sent', []))
