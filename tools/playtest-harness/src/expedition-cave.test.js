@@ -543,7 +543,7 @@ test('FAnVCM: fight off the interruption and recheck a surveyed stair once befor
   const sword = { id: 'minecraft:iron_sword', slot: 1, count: 1 };
   const floor = [21, 20, 19, 18].map((y, x) => ({ x, y, z: 0, b: 'minecraft:stone' }));
   const zombie = { id: 390, type: 'minecraft:zombie', health: 7, distance: 1.1, lineOfSight: true };
-  for (const result of ['clear', 'creeper', 'blocked']) {
+  for (const result of ['clear', 'creeper', 'blocked', 'Ha44xx']) {
     let here = camp;
     let attempts = 0;
     let hits = 0;
@@ -559,9 +559,9 @@ test('FAnVCM: fight off the interruption and recheck a surveyed stair once befor
         case 'get_inventory': return { slots: [sword] };
         case 'select_slot': return { mainHand: sword };
         case 'observe': return {
-          inWorld: true, onGround: true, food: 20, health: attempts ? 15 : 18, gameTime: 100,
+          inWorld: true, onGround: true, food: 20, health: attempts ? 18.5 : 20, gameTime: 100,
           position: { x: here[0] + 0.5, y: here[1], z: 0.5 },
-          threats: hits >= attempts ? [] : [result === 'creeper' ? { ...zombie, type: 'minecraft:creeper' } : zombie],
+          threats: result === 'Ha44xx' || hits >= attempts ? [] : [result === 'creeper' ? { ...zombie, type: 'minecraft:creeper' } : zombie],
         };
         case 'attack_entity':
           assert.equal(args.entityId, zombie.id);
@@ -571,8 +571,10 @@ test('FAnVCM: fight off the interruption and recheck a surveyed stair once befor
         case 'go_to':
           if (args.pos[0] === 3) {
             assert.ok(++attempts <= 2);
+            // Ha44xx: knockback undid arrival and the native reflex finished the zombie.
+            if (attempts === 1 && result === 'Ha44xx') return { arrived: true };
             if (attempts === 1 || result === 'blocked') return { arrived: false, reason: 'interrupted: took damage' };
-            assert.ok(surveyedAgain && hits === 1);
+            assert.ok(surveyedAgain && hits === (result === 'Ha44xx' ? 0 : 1));
           }
           here = args.pos;
           return { arrived: true };
@@ -582,7 +584,7 @@ test('FAnVCM: fight off the interruption and recheck a surveyed stair once befor
     const quiet = async () => {};
     await runCaveExpedition(action, { camp, dog: 'original', targetY: 19 }, quiet, quiet, value => { score = value; });
     assert.equal(attempts, result === 'creeper' ? 1 : 2, result);
-    assert.equal(score.minimumY, result === 'clear' ? 19 : 20);
+    assert.equal(score.minimumY, ['clear', 'Ha44xx'].includes(result) ? 19 : 20);
     assert.deepEqual(here, camp);
   }
 });
