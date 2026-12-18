@@ -855,16 +855,19 @@ test('WryeRo: offer the wounded dog in reach a meal before retreating from dista
   }
 });
 
-test('LlKZU3: screen a distant ghast on solid ground and still face it with the shield', async () => {
+test('LlKZU3 and pEmM2X: screen or sidestep a long shot, then face the ghast with the shield', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   const ghast = { type: 'minecraft:ghast', id: 170, health: 10, distance: 60.7, pos: [66.2, 47.84, 10.21] };
-  const slots = ['iron_sword', 'bow', 'arrow', 'shield', 'cobblestone']
+  const kit = ['iron_sword', 'bow', 'arrow', 'shield', 'cobblestone']
     .map((item, slot) => ({ id: 'minecraft:' + item, slot, count: item === 'cobblestone' ? 64 : 1, maxDamage: 336 }));
-  for (const [flightTicks, floor, build, y = 50] of [
+  for (const [flightTicks, floor, build, y = 50, ledge] of [
     [25.89, 'minecraft:cobblestone', true], [25.89, undefined, false], [8, 'minecraft:cobblestone', false],
     // Hqz7OZ: on soul sand the player stands an eighth of a block below the empty tile.
     [20.84, 'minecraft:soul_sand', true, 49.875],
+    ...['clear', 'no stone', 'fire', 'head', 'drop'].map(edge => [20.79, 'minecraft:cobblestone', false, 50, edge]),
   ]) {
+    const slots = ledge === 'no stone' ? kit.slice(0, -1) : kit;
+    const steps = [];
     let selectedSlot = 0;
     const placed = [];
     let facing;
@@ -884,7 +887,19 @@ test('LlKZU3: screen a distant ghast on solid ground and still face it with the 
       }
       if (name === 'get_blocks') {
         assert.ok(flightTicks > 20);
-        return { cells: floor ? [6, 7].map(x => ({ x, y: 49, z: -1, b: floor })) : [] };
+        if (!ledge) return { cells: floor ? [6, 7].map(x => ({ x, y: 49, z: -1, b: floor })) : [] };
+        assert.ok(args.size[2] >= 7);
+        const cells = [-1, -2, -3, -4, 0, 1].map(z => ({ x: 6, y: 49, z, b: floor }));
+        if (ledge === 'fire') cells.push({ x: 6, y: 50, z: -2, b: 'minecraft:fire' });
+        if (ledge === 'head') cells.push({ x: 6, y: 51, z: -3, b: 'minecraft:basalt' });
+        if (ledge === 'drop') cells.splice(3, 1);
+        return { cells };
+      }
+      if (name === 'go_to') {
+        steps.push(args.pos);
+        assert.ok(args.maxTicks <= 12);
+        facing = undefined;
+        return { arrived: false, reason: 'interrupted: took damage' };
       }
       if (name === 'place_block') {
         if (!placed.length) assert.equal(facing, ghast.id);
@@ -900,6 +915,7 @@ test('LlKZU3: screen a distant ghast on solid ground and still face it with the 
       assert.fail(name);
     };
     await assert.rejects(scoutNetherFortress(action, original, { landing: [6, 50, -1] }), e => e === guarded);
+    assert.deepEqual(steps, ['clear', 'no stone'].includes(ledge) ? [[6, 50, -3]] : [], ledge);
     assert.deepEqual(placed, build ? [[7, 50, -1], [7, 51, -1]] : []);
   }
 });
