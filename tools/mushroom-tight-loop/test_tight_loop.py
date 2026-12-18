@@ -136,7 +136,7 @@ class ReviewThreadTest(unittest.TestCase):
             for number in (553, 2598):
                 self.assertEqual(tl.existing_review(self.folder, 'tester', 'mushroom-review-abc'), 'found')
                 self.assertIn(f'/issues/{number}/comments?', gh.call_args.args[2])
-                self.assertIn('mushroom-review-abc', gh.call_args.args[-1])
+                self.assertIn('index("<!-- mushroom-review-abc -->")', gh.call_args.args[-1])
                 tl.save(self.folder / 'review-issue.json', dict(issue=2598))
                 tl.save(tl.STATE / 'review-issue.json', dict(issue=3001))
 

@@ -1211,7 +1211,7 @@ def existing_review(folder, author, marker):
     # the last attempt even if another worker has since opened the next thread.
     issue = review_issue(folder, 553)
     urls = gh('api', '--paginate', f'repos/{PROJECT}/issues/{issue}/comments?per_page=100', '--jq',
-              f'.[] | select(.user.login == "{author}" and (.body | startswith("<!-- {marker} -->"))) | .html_url')
+              f'.[] | select(.user.login == "{author}" and (.body | split("\\n") | index("<!-- {marker} -->"))) | .html_url')
     return urls.splitlines()[0] if urls else None
 
 
