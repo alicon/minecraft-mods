@@ -168,18 +168,24 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
   return target;
 }
 
-async function safeCastingPlayer(action, options) {
-  const player = await action('observe', undefined, options);
-  assert.ok(player?.inWorld && !player.dead && !player.inWater && !player.inLava && !player.onFire
-    && player.dimension === 'minecraft:overworld' && player.health >= 14
-    && !player.threats?.some(threat => threat.distance <= 8), 'The open lava casting site became unsafe');
-  return player;
+async function safeCastingPlayer(action, options, defenseChecks = 0) {
+  for (let check = 0; ; check++) {
+    const player = await action('observe', undefined, check ? { deferAvatarSkill: true } : options);
+    assert.ok(player?.inWorld && !player.dead && !player.inWater && !player.inLava && !player.onFire
+      && player.dimension === 'minecraft:overworld' && player.health >= 14, 'The open lava casting site became unsafe');
+    if (!player.threats?.some(threat => threat.distance <= 8)) return player;
+    // Observe runs companion defense every six ticks. Let an active interception
+    // finish before resuming a walk. Never retry a cut or bucket use here.
+    assert.ok(check < defenseChecks && action.defendingCompanion?.(), 'The open lava casting site became unsafe');
+    await setTimeout(320);
+  }
 }
 
 class CastingRouteError extends Error {}
 
 export async function walkToCastingTile(action, tile) {
-  const player = await safeCastingPlayer(action);
+  const checkApproach = options => safeCastingPlayer(action, options, 3);
+  const player = await checkApproach();
   if (sameCell(feet(player), tile) && player.onGround) return;
   const walk = () => action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
   let result = await walk();
@@ -187,14 +193,14 @@ export async function walkToCastingTile(action, tile) {
   const inspect = async (name, args) => {
     if (name === 'observe') {
       // A queued look skill can walk away between the grounded samples.
-      const current = await safeCastingPlayer(action, { deferAvatarSkill: true });
+      const current = await checkApproach({ deferAvatarSkill: true });
       reachedLanding ||= current.onGround && sameCell(feet(current), tile);
       return current;
     }
     // The walker can arrive horizontally while the player's hitbox still
     // overlaps the higher stair. Only center within a verified dry column.
     if (name !== 'move' || !result?.arrived || result.reason) return;
-    const current = await safeCastingPlayer(action);
+    const current = await checkApproach();
     const [x, y, z] = tile;
     if (!current.onGround || !sameCell(feet(current), [x, y + 1, z])) return;
     const terrain = await action('get_blocks', { center: tile, size: [1, 5, 1], format: 'json' });
@@ -210,7 +216,7 @@ export async function walkToCastingTile(action, tile) {
   // The player can land after the bridge result and be moved before settling.
   const observedArrival = reachedLanding && result?.reason !== 'lava ahead, stopped';
   if (pausedForMushroom || result?.arrived || observedArrival) {
-    const current = await safeCastingPlayer(action);
+    const current = await checkApproach();
     // A handoff after arrival can move the player before the dry footing check.
     if (pausedForMushroom || !sameCell(feet(current), tile)) {
       result = await walk();
@@ -220,7 +226,7 @@ export async function walkToCastingTile(action, tile) {
   if (result?.reason === 'lava ahead, stopped') {
     const rejectedSteps = new Set();
     for (let attempt = 0; attempt < 12; attempt++) {
-      const center = feet(await safeCastingPlayer(action));
+      const center = feet(await checkApproach());
       const volume = await action('get_blocks', { center, size: [29, 13, 29], format: 'json' });
       if (!volume?.cells || volume.stats?.unloadedChunks) break;
       const waypoint = dryWaypoint(volume.cells, center, [], tile, 'surface', rejectedSteps, undefined, [tile]);
@@ -238,10 +244,10 @@ export async function walkToCastingTile(action, tile) {
   if (blocked) {
     const leaf = blocked.slice(2).map(Number);
     const [x, y, z] = tile;
-    const current = await safeCastingPlayer(action);
+    const current = await checkApproach();
     if (current.onGround && feet(current)[1] === y + 1 && sameCell(leaf, [x, y + 2, z])
         && await observeBlock(action, leaf) === blocked[1] && (await breakVisible(action, leaf))?.broken) {
-      await safeCastingPlayer(action);
+      await checkApproach();
       result = await walk();
       if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
     }
