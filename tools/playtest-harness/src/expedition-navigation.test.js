@@ -23651,6 +23651,42 @@ test('s5i2ax: return to the lower workbench over a surveyed two-block drop', asy
   assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 
+test('FUOoZO: when the return walk doubles back, cut the lip facing the workbench', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [-125, 71, 53];
+  const back = [-125, 71, 54];
+  const table = [-130, 71, 43];
+  const lip = [-125, 72, 52];
+  const cells = [53, 54].map(z => cell(-125, 70, z, 'grass_block'));
+  cells.push(cell(-125, 71, 52, 'dirt'), cell(...lip, 'grass_block'), cell(-125, 72, 51, 'grass_block'),
+    cell(-125, 73, 52, 'leaf_litter'), cell(-125, 73, 51, 'leaf_litter'), cell(-125, 75, 53, 'oak_leaves'));
+  const terrain = new Map(cells.map(c => [String([c.x, c.y, c.z]), c]));
+  const visited = [here, back, here, back, here];
+  const player = { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 2800,
+    position: { x: -124.5, y: 71, z: 53.5 } };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: 'minecraft:wooden_pickaxe', count: 1, damage: 11, maxDamage: 59 }] };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'look': player.crosshair = { pos: args.at, block: terrain.get(String(args.at))?.b }; return {};
+      case 'break_block': cuts.push(args.pos); return { broken: terrain.delete(String(args.pos)) };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(player.position) };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await stepOut(action, player, visited, table, false, new Set(), undefined, undefined, 90,
+    { rejectedClimbs: new Set() });
+  assert.deepEqual(cuts, [lip]);
+  assert.deepEqual(player.position, { x: -124.5, y: 72, z: 52.5 });
+});
+
 test('the workbench return cuts a stair out of a repeating quarry walk (xR5LDh)', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const table = [23, 69, 74];
