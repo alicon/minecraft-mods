@@ -254,10 +254,25 @@ async function voyage(action, start, route, material, companion, observe, report
       return false;
     }
   }
+  // sle0D6: the client predicted a mount beyond server reach. Close the gap
+  // and wait for authoritative passenger state before starting to steer.
+  for (let step = 0; step < 6; step++) {
+    const view = await observe(boat.id);
+    const player = await action('observe');
+    if (!safe(player) || player.air < 210 || view.boat !== boat.uuid
+        || (companion && !view.passengers?.includes(companion))) return false;
+    const hull = [view.x, y, view.z];
+    if (range(feet(player), hull) <= 2.4) break;
+    await action('move', { yaw: bearing(feet(player), hull), forward: true, jump: true, ticks: 5 });
+  }
   await action('look', { entityId: boat.id });
   await action('interact_entity', { entityId: boat.id });
-  const boarded = await observe(boat.id);
-  if (boarded.boat !== boat.uuid || !boarded.driving || boarded.riding !== boat.uuid) return false;
+  for (let retry = 0; ; retry++) {
+    const boarded = await observe(boat.id);
+    if (boarded.boat === boat.uuid && boarded.driving && boarded.riding === boat.uuid) break;
+    if (retry >= 4) return false;
+    await setTimeout(100);
+  }
   await report('boarded', { boat: boat.uuid, dog: companion ?? null });
   let completed;
   try {
