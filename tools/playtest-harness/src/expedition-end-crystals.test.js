@@ -806,6 +806,33 @@ test('a grounded crystal fighter scoops the landing source before it floods camp
   assert.equal(selectedSlot, bow.slot);
 });
 
+test('iBEjdX: check the next tick for footing after the native pour, keeping active refuge water', async () => {
+  const { catchEndFall } = await import('./expedition-end-cage.mjs');
+  const full = { id: 'minecraft:water_bucket', slot: 0 };
+  const empty = { id: 'minecraft:bucket', slot: 0 };
+  const pick = { id: 'minecraft:diamond_pickaxe', slot: 5 };
+  for (const mode of ['grounded', 'drifting', 'pursued']) {
+    const falling = { inWorld: true, onGround: false, inWater: false, health: 16.3 };
+    const wet = { ...falling, inWater: true, position: { x: 72.26, y: 57.64, z: -31.34 } };
+    const ticks = [{ ...falling, events: ['placed water beneath a dangerous fall'] }, wet,
+      { ...wet, onGround: mode !== 'drifting', position: { x: 72.3, y: 57, z: -31.41 },
+        threats: mode === 'pursued' ? [{ type: 'minecraft:enderman', distance: 3 }] : [] }];
+    let scoops = 0, selectedSlot = pick.slot;
+    const action = async (name, args) => {
+      if (name === 'set_reflexes') return { waterLanding: true };
+      if (name === 'observe') return ticks.shift();
+      if (name === 'get_inventory') return { slots: [ticks.length === 3 || scoops ? full : empty, pick], selectedSlot };
+      if (name === 'select_slot') { selectedSlot = args.slot; return { mainHand: selectedSlot ? pick : empty }; }
+      if (name === 'look') { assert.equal(args.pitch, 90); return {}; }
+      if (name === 'use_item') { assert.equal(ticks.length, 0); scoops++; return { success: true }; }
+      assert.fail(name);
+    };
+    assert.equal(await catchEndFall(action, falling), true);
+    assert.equal(scoops, Number(mode === 'grounded'));
+    assert.equal(selectedSlot, pick.slot);
+  }
+});
+
 test('landing on the client one tick before a lethal server hit is not a recovery', async () => {
   const { catchEndFall } = await import('./expedition-end-cage.mjs');
   const bucket = { id: 'minecraft:water_bucket', slot: 4 };
