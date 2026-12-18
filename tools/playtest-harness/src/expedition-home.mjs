@@ -1416,12 +1416,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // PdRQpE: crouch back onto the supporting ledge before scouting farther.
-    const adjacentSupport = [[-1, 0], [1, 0], [0, -1], [0, 1]]
-      .map(([dx, dz]) => [x + dx, y, z + dz])
-      .filter(([tx, , tz]) => touchesFeet(player.position, tx, tz));
+    // sLXLu5: the corner of a block can carry the player across both tile seams.
+    const adjacentSupport = volume.cells
+      .filter(c => c.y === y - 1 && touchesFeet(player.position, c.x, c.z) && hasDrySupport(c.b))
+      .map(c => [c.x, y, c.z]);
     // RCHW1T: center on the block already supporting us before applying onward terrain preferences.
     const support = adjacentSupport.length && dryWaypoint(volume.cells, center, visited, undefined,
-      undefined, rejectedSteps, avoid, adjacentSupport, footing);
+      undefined, rejectedSteps, avoid, adjacentSupport, { ...footing, recenter: true });
     if (support && adjacentSupport.some(tile => String(tile) === String(support))) {
       const dx = support[0] + 0.5 - player.position.x;
       const dz = support[2] + 0.5 - player.position.z;

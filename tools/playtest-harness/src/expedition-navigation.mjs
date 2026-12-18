@@ -1215,7 +1215,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     { allowTwoBlockDrop = false, maxDrop = allowTwoBlockDrop ? 2 : 1, avoidOverheadCover = false, avoidCanopy = false,
       stayNear, longDryRoute = false, preferInland = false, checkBranches = false,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
-      stayOutsideHazards = false, smoothFrom,
+      stayOutsideHazards = false, smoothFrom, recenter = false,
       searchSteps = 12, minimumRange = 0, plannedRoute, onReach, acceptEndpoint, knownAir, strongholdFrontier, escapeHazards = false,
       minimumHazardClearance = 0, checkDropExit = false, requireStoneFace = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
@@ -1329,6 +1329,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   }
   const walkDirections = pos => {
     const [x, y, z] = pos;
+    // Centering only moves within the blocks already supporting our feet.
+    if (recenter) return exactTargets.map(([tx, , tz]) => [tx - x, tz - z]);
     // OIeBPs: on equally short scouting routes, turn onto new ground before retracing the last walk.
     if (pos === start && previous && !hazards.length) {
       const back = dryStepKey(start, previous);
@@ -1454,7 +1456,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     if (path.length >= (targets ? (longDryRoute ? 96 : 48) : searchSteps)) continue;
     if (diversifyTargets && path.length > firstTargetLength + 16) continue;
     const [x, y, z] = pos;
-    const heights = [y, y + 1, ...drops.map(drop => y + drop)];
+    const heights = recenter ? [y] : [y, y + 1, ...drops.map(drop => y + drop)];
     for (const [dx, dz] of walkDirections(pos)) {
       const tx = x + dx;
       const tz = z + dz;
