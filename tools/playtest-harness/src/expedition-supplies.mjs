@@ -4,7 +4,7 @@ import { recordSurveys } from './expedition-survey-trace.mjs';
 import { digOutIfBuried } from './expedition-dig-out.mjs';
 import { duringWalkRecovery } from './walk-progress.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
-import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
+import { monitorPlayerLoop, obstacleNoticer } from './expedition-player-monitor.mjs';
 import { createIdleController, pauseBetweenObjectives, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { letHeldUseFinish, shareBridge, watcherWheel, withControllerWheel } from './expedition-wheel.mjs';
@@ -117,6 +117,7 @@ const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
 const recordSurvey = recordSurveys(dirname(statusFile));
+const noticeObstacle = obstacleNoticer();
 const playerLoop = monitorPlayerLoop(dirname(statusFile));
 const idleHands = createIdleController(action, { report: dirname(statusFile) });
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
@@ -691,6 +692,11 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
   }
   if (name === 'go_to' && !result.isError) observation = checkStepArrival(perchedOn, args, observation);
   if (!result.isError) {
+    const notice = noticeObstacle(name, observation);
+    if (notice) {
+      recordPath('noticed', notice);
+      if (notice.line) await narrate('Decision', notice.line);
+    }
     playerLoop.observe(name, observation);
     idleHands.observe(name, observation);
   }
@@ -1440,6 +1446,14 @@ try {
   } else if (stage === 'quarry-tools') {
     const targets = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-tool-targets'), 'utf8'));
     assert.ok(targets.length === 2 && targets.every(blockPosition));
+    if (process.env.MUSHROOM_QUARRY_BUMP_CHECK === '1') {
+      const { x, y, z } = start.position;
+      for (let i = 0; i < 3; i++) {
+        const hit = await sendPlayerAction('go_to', { pos: [Math.floor(x) + 2, Math.floor(y), Math.floor(z)],
+          stopDistance: 0.3, maxTicks: 30 });
+        assert.match(hit.reason, /^blocked by minecraft:oak_log at /);
+      }
+    }
     await gatherStarterTools(start, { includeShovel: true });
     for (const [index, block] of ['minecraft:dirt', 'minecraft:stone'].entries()) {
       const result = await breakVisible(action, targets[index]);
