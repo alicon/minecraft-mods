@@ -276,7 +276,7 @@ export async function matchWoolWithDye(action, craft, inventory) {
   return recipe.color;
 }
 
-export async function findDyeSource(action, player, stock, tried, currentTarget) {
+const dyeSources = (() => {
   const sources = new Map();
   for (const [color, ingredients] of Object.entries(WOOL_DYES)) {
     for (const [drop, dyeYield] of Object.entries(ingredients)) {
@@ -284,6 +284,33 @@ export async function findDyeSource(action, player, stock, tried, currentTarget)
       sources.set(DYE_SOURCE_BLOCKS[drop] ?? drop, { drop, color, dyeYield });
     }
   }
+  return sources;
+})();
+
+// cdJLIG: pocket a full bed color on the way to sheep if the whole patch is within reach.
+export function bedDyePatch(player, cells, stock, tried) {
+  const { x, y, z } = player.position;
+  const supply = new Map(Object.keys(WOOL_DYES).map(color =>
+    [color, availableDye(stock, color) + count(stock, `minecraft:${color}_wool`)]));
+  if ([...supply.values()].some(n => n >= 3)) return;
+  const nearby = [];
+  for (const cell of cells) {
+    const source = dyeSources.get(cell.b);
+    if (!source) continue;
+    const pos = [cell.x, cell.y, cell.z];
+    const distance = Math.hypot(cell.x + 0.5 - x, cell.y + 0.5 - y, cell.z + 0.5 - z);
+    if (distance >= DYE_HARVEST_REACH || tried.has(String(pos))) continue;
+    // Count only the base of a double flower.
+    if (source.dyeYield > 1 && cells.some(c => c.b === cell.b && c.x === cell.x
+        && c.z === cell.z && c.y === cell.y - 1)) continue;
+    supply.set(source.color, supply.get(source.color) + source.dyeYield);
+    nearby.push({ ...source, name: cell.b, pos, distance });
+  }
+  return nearby.filter(source => supply.get(source.color) >= 3).sort((a, b) => a.distance - b.distance)[0];
+}
+
+export async function findDyeSource(action, player, stock, tried, currentTarget) {
+  const sources = dyeSources;
   const { x, y, z } = player.position;
   const score = ({ color, dyeYield, distance }) => {
     const wool = count(stock, `minecraft:${color}_wool`);
@@ -1432,7 +1459,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, plannedRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks, webSword,
-    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, pursuers, preferShelter, needTorchCoal,
+    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, pursuers, preferShelter, needTorchCoal, bedDye,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1472,6 +1499,14 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // NbJZyL: get out of powder snow before choosing the next walking direction.
   if (volume.cells?.some(cell => cell.b === 'minecraft:powder_snow' && cell.x === x && cell.z === z
       && (cell.y === y || cell.y === y + 1))) return escapePowderSnow(action, player);
+  if (bedDye && player.onGround && !player.inWater) {
+    const source = bedDyePatch(player, volume.cells, bedDye.stock, bedDye.tried);
+    if (source) {
+      bedDye.tried.add(String(source.pos));
+      await collectDyeSource(action, source);
+      return true;
+    }
+  }
   if (webSword && await salvageNearbyMaterial(action, player, center, volume, visited, rejectedSteps, true, webSword)) return true;
   // Cobwebs pin the player in place: cut any web at body height around them before stepping, like a player would.
   const web = volume.cells?.find(cell => /:cobweb$/.test(cell.b) && Math.abs(cell.x - x) <= 1
@@ -4011,6 +4046,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         // OOgxqt, 6mPyC3: steer around bears and creepers before the next walk triggers another retreat.
         scoutHazardPositions: entities.filter(entity => entity.type === POLAR_BEAR
           || entity.type === 'minecraft:creeper').map(entity => entity.pos),
+        bedDye: craft && !mixed && !target && !lastSeen && !lastRetreat && !avoid
+          && here.timeOfDay < FIELD_CAMP_WORK_END && (meal || here.food > 12)
+          && { stock: inventory, tried: triedDyeSources },
         webSword: craft && !target && !lastSeen && !lastRetreat && !avoid && here.timeOfDay < FIELD_CAMP_WORK_END
           && SWORDS.find(id => inventory.slots.some(stack => stack.id === id && durability(stack) > 2)),
         needTorchCoal: (!target || (target === sheep && sheep.distance > NEARBY_FLOCK_RANGE))
