@@ -361,7 +361,7 @@ DEEP = """
 This rung is on a PLATEAU: its last {count} trials all failed, and per-trial fixes have not converged.
 Do a deep investigation, not another patch. Read EVERY one of these trials' contact sheets and postmortems:
 {trials}
-Also read the recent worker dispositions for this rung on #553 and the merged PRs that targeted it.
+Also read the recent worker dispositions for this rung in the public review thread #{issue} and the merged PRs that targeted it.
 Find the ONE shared root cause. Fix it at the root if you can. Otherwise file one issue titled
 "Plateau: {rung}: <root cause>" with "Part of #878." and a concrete plan, and stop.
 """
@@ -454,7 +454,7 @@ def worker_prompt(item, worktree: Path, harness='codex'):
                      'bot turn the way a person would: once, smoothly, and only when the target really changed.\n')
     else:
         deep_hint = ''
-    deep = deep_hint + DEEP.format(count=len(item['plateau']), trials='\n'.join(item['plateau']), rung=item['rung']) \
+    deep = deep_hint + DEEP.format(issue=review_issue(STATE), count=len(item['plateau']), trials='\n'.join(item['plateau']), rung=item['rung']) \
         if item.get('plateau') else deep_hint
     return f"""You are a tight-loop worker for the Mushroom QA project (epic #191, repo alicon/minecraft-mods).
 Operating stance: AGENTS.md "Operating mode for #191". Full authority in scope; fix, don't ask.
@@ -1178,6 +1178,55 @@ def out_of_usage(folder):
     return last if 'hit your' in last and 'limit' in last else None
 
 
+def review_issue(folder, default=2598):
+    path = folder / 'review-issue.json'
+    return json.loads(path.read_text())['issue'] if path.is_file() else default
+
+
+def next_review_issue(full, author):
+    """One successor even if several workers encounter the GitHub comment limit."""
+    with (STATE / 'review-issue.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = review_issue(STATE)
+        if current != full:
+            return current
+        title = f'Mushroom QA public trial reviews after #{full}'
+        # Recover an issue created just before an interrupted local save.
+        found = gh('api', f'repos/{PROJECT}/issues?creator={author}&state=all&per_page=100',
+                   '--jq', f'.[] | select(.title == "{title}" and (.pull_request | not)) | .number')
+        if found:
+            number = int(found.splitlines()[0])
+        else:
+            url = gh('issue', 'create', '-R', PROJECT, '--title', title, '--body',
+                     f'Part of #191. Continue the public #553 trial review record from #{full}.')
+            number = int(url.rsplit('/', 1)[-1])
+        save(STATE / 'review-issue.json', dict(issue=number))
+        return number
+
+
+def existing_review(folder, author, marker):
+    if not (folder / 'public.md').exists():
+        return None
+    # Before rollover all attempts went to #553. Check the actual destination of
+    # the last attempt even if another worker has since opened the next thread.
+    issue = review_issue(folder, 553)
+    urls = gh('api', '--paginate', f'repos/{PROJECT}/issues/{issue}/comments?per_page=100', '--jq',
+              f'.[] | select(.user.login == "{author}" and (.body | startswith("<!-- {marker} -->"))) | .html_url')
+    return urls.splitlines()[0] if urls else None
+
+
+def publish_review(body, author):
+    issue = review_issue(STATE)
+    for attempt in range(2):
+        save(body.parent / 'review-issue.json', dict(issue=issue))
+        try:
+            return gh('issue', 'comment', str(issue), '-R', PROJECT, '--body-file', str(body))
+        except subprocess.CalledProcessError as error:
+            if attempt or 'Commenting is disabled on issues with more than' not in (error.stderr or ''):
+                raise
+            issue = next_review_issue(issue, author)
+
+
 def worker(job, folder, lock_fd):
     timeout_s = job.get('timeout_s', WORKER_TIMEOUT_S)
     trial = Path(job['trial'])
@@ -1191,11 +1240,8 @@ def worker(job, folder, lock_fd):
         if fix := worker_rung_fix(job, folder):
             data['rung_fix'] = fix
         save(folder / 'receipt.json', data)
-    # List issue comments directly. Search indexing can lag an accepted write.
-    urls = gh('api', '--paginate', f'repos/{PROJECT}/issues/553/comments?per_page=100', '--jq',
-              f'.[] | select(.user.login == "{author}" and (.body | startswith("<!-- {marker} -->"))) | .html_url')
-    if urls:
-        receipt(urls.splitlines()[0])
+    if previous := existing_review(folder, author, marker):
+        receipt(previous)
         return
     answer = folder / 'answer.txt'
     tree = worker_checkout(job)
@@ -1374,8 +1420,7 @@ def worker(job, folder, lock_fd):
     body = folder / 'public.md'
     body.write_text(f"<!-- {marker} -->\n{harness_label} for {author} reviewed trial `{job['id']}` "
                     f"at `{job['revision'][:12]}` ({job['rung']}).\n\n{disposition}\n")
-    url = gh('issue', 'comment', '553', '-R', PROJECT, '--body-file', str(body))
-    receipt(url)
+    receipt(publish_review(body, author))
 
 
 if __name__ == '__main__':
