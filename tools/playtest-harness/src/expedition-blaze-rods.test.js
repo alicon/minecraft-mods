@@ -921,6 +921,34 @@ test('c7gDPx: check on Mushroom sooner without turning back toward the approachi
   }
 });
 
+test('0ryKum: take a short first walk after waiting for Mushroom, then resume a full stride', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const dog = { uuid: original, health: 9.7, distance: 8, pos: [68.5, 41, 6.5] };
+  const cells = Array.from({ length: 15 }, (_, i) => ({ x: 76 + i, y: 40, z: 6, b: 'minecraft:netherrack' }));
+  const walks = [];
+  let x = 76.5;
+  const done = new Error('walked together');
+  const action = async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      position: { x, y: 41, z: 6.5 }, gameTime: 500 };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:fireball' ? [] : [dog] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      walks.push(args.maxTicks);
+      if (walks.length === 2) throw done;
+      x += 4;
+      dog.pos = [x - 1, 41, 6.5];
+      return { arrived: false, position: [x, 41, 6.5], reason: 'timed out' };
+    }
+    assert.fail(name);
+  };
+  action.reportStationary = () => Object.assign(dog, { distance: 1.5, pos: [75, 41, 6.5] });
+  await assert.rejects(scoutNetherFortress(action, original, { landing: [76, 41, 6] }), e => e === done);
+  assert.deepEqual(walks, [18, 90]);
+});
+
 test('WryeRo: offer the wounded dog in reach a meal before retreating from distant fire', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   for (const [distance, clear, expected] of [[8.8, true, 1], [8.8, false, 0], [2, true, 0]]) {
