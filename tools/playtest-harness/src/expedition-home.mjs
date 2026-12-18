@@ -1740,11 +1740,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
     if (!pos) return false;
   }
-  // tc7x4V: when the only walk keeps taking us back, gain one checked stair toward daylight.
-  if (repeated && backtracking && !avoid && !stayNear && !exactTargets && rejectedClimbs
+  // tc7x4V, FUOoZO: when the walk repeats, cut a checked stair toward the goal or daylight.
+  if (repeated && (backtracking || (destination && retracing)) && !avoid && !stayNear && !exactTargets && rejectedClimbs
       && !volume.stats?.unloadedChunks && player.onGround && !player.inWater && !player.onFire) {
-    const step = uphillScoutingStep(volume.cells, center, center, rejectedClimbs, { allowCeiling: true });
-    if (step && (await action('get_inventory')).slots.some(readyReserveTool)
+    const step = uphillScoutingStep(volume.cells, center, destination ?? center, rejectedClimbs, { allowCeiling: true });
+    if (step && (!destination || distance(step.landing) < distance(center))
+        && (await action('get_inventory')).slots.some(readyReserveTool)
         && (await action('get_entities', { type: DOG, radius: 8 }))?.entities?.length === 0
         && await cutScoutingFoothold(action, player, {
           anchor: step.landing, landing: step.landing, allowCeiling: true, rejectedClimbs,
