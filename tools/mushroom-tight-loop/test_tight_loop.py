@@ -107,6 +107,54 @@ class ProgressReviewTests(unittest.TestCase):
         self.assertEqual(tl.worth_a_look('finished', review), 'stuck')
 
 
+class ReviewThreadTest(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        override = patch.object(tl, 'STATE', Path(state.name))
+        override.start()
+        self.addCleanup(override.stop)
+        self.folder = tl.STATE / 'worker'
+        self.folder.mkdir()
+        self.body = self.folder / 'public.md'
+        self.body.write_text('<!-- mushroom-review-abc -->')
+        self.full = subprocess.CalledProcessError(1, 'gh', stderr=
+            'GraphQL: Commenting is disabled on issues with more than 2500 comments (addComment)')
+
+    def test_full_thread_opens_one_successor_and_reuses_the_same_answer(self):
+        with patch.object(tl, 'gh', side_effect=[self.full, '', 'https://github.com/a/b/issues/3001',
+                                                'posted', 'also posted']) as gh:
+            self.assertEqual(tl.publish_review(self.body, 'tester'), 'posted')
+            self.assertEqual(tl.next_review_issue(2598, 'tester'), 3001)
+            self.assertEqual(tl.publish_review(self.body, 'tester'), 'also posted')
+        self.assertEqual([call.args[2] for call in gh.call_args_list if call.args[:2] == ('issue', 'comment')],
+                         ['2598', '3001', '3001'])
+        self.assertEqual(tl.review_issue(self.folder), 3001)
+
+    def test_retry_checks_original_destination_after_another_worker_rolls_over(self):
+        with patch.object(tl, 'gh', return_value='found') as gh:
+            for number in (553, 2598):
+                self.assertEqual(tl.existing_review(self.folder, 'tester', 'mushroom-review-abc'), 'found')
+                self.assertIn(f'/issues/{number}/comments?', gh.call_args.args[2])
+                self.assertIn('index("<!-- mushroom-review-abc -->")', gh.call_args.args[-1])
+                tl.save(self.folder / 'review-issue.json', dict(issue=2598))
+                tl.save(tl.STATE / 'review-issue.json', dict(issue=3001))
+
+    def test_recover_created_thread_without_creating_a_duplicate(self):
+        with patch.object(tl, 'gh', side_effect=[self.full, '3001', 'posted']) as gh:
+            self.assertEqual(tl.publish_review(self.body, 'tester'), 'posted')
+            self.assertEqual(gh.call_args.args[2], '3001')
+            self.assertEqual(gh.call_count, 3)
+
+    def test_unrelated_errors_never_create_an_issue_or_retry_a_write(self):
+        denied = subprocess.CalledProcessError(1, 'gh', stderr='rate limit exceeded')
+        with patch.object(tl, 'gh', side_effect=denied) as gh:
+            with self.assertRaises(subprocess.CalledProcessError):
+                tl.publish_review(self.body, 'tester')
+            self.assertEqual(gh.call_count, 1)
+            self.assertEqual(tl.review_issue(self.folder), 2598)
+
+
 class ReviewTest(unittest.TestCase):
     def test_reads_the_review_line(self):
         review = tl.parse_review(FAILED_LINE)
