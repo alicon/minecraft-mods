@@ -922,6 +922,14 @@ def import_gamedir_workspace(db, workspace):
     put(db, key, "run", at, platform, run, body, run, source, cover, meta)
 
 def import_benchmark_failure_sheets(db):
+    from trial_film import recent_replays
+
+    # Visual replay failures have a completed public claim but no scored benchmark receipt.
+    for report in recent_replays(QA):
+        if ((report / 'contact-sheet.png').is_file() and (report / 'visual-review.json').is_file()
+                and read(report / 'status', 64).strip() == 'failed'):
+            import_report(db, report, platform='Mac · Java')
+
     # Use the public postmortem index and keep sealed cohorts outside the asset importer.
     database = QA / "knowledge/knowledge.sqlite3"
     public_runs = (QA / "bench/runs").resolve()

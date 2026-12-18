@@ -1,4 +1,5 @@
 from pathlib import Path
+import hashlib
 import json
 import os
 import sqlite3
@@ -52,6 +53,37 @@ class TrialFilmTest(unittest.TestCase):
             self.assertIsNone(film.manifest(self.qa, self.run).get('cause'))
         path.write_text('{')
         self.assertTrue(film.manifest(self.qa, self.run)['frames'])
+
+    def test_public_mac_visual_replay_needs_completed_claim_and_live_privacy_check(self):
+        from unittest.mock import patch
+        import ingest
+        import audit
+        trial = self.qa / 'bench/runs' / ('a' * 40) / 'rung/seed/20261218T123721.384673Z-visual-dodge'/ self.run
+        trial.parent.mkdir(parents=True)
+        self.report.rename(trial)
+        with sqlite3.connect(self.db) as db:
+            db.execute('DELETE FROM run_postmortem')
+        claims = self.qa / 'tight-loop/claims'
+        claims.mkdir(parents=True)
+        key = hashlib.sha256(str(trial).encode()).hexdigest()[:24]
+        claim = claims / (key + '.json')
+        job = dict(claim=key, state='claimed', why='failed', trial=str(trial), revision='a'*40, rung='rung')
+        claim.write_text(json.dumps(job))
+        (trial/'status').write_text('failed')
+        (trial/'contact-sheet.png').write_bytes(self.png)
+        (trial/'playtest.log').write_text('Result | Run stopped.')
+        root = self.qa / 'multiverse'
+        (root / 'assets').mkdir(parents=True)
+        with sqlite3.connect(root / 'audit.sqlite3') as db, patch.object(ingest, 'QA', self.qa), patch.object(ingest, 'ROOT', root):
+            db.executescript(audit.SCHEMA)
+            ingest.import_benchmark_failure_sheets(db)
+            self.assertFalse(db.execute('SELECT count(*) FROM records').fetchone()[0])
+            claim.write_text(json.dumps(dict(job, state='done')))
+            ingest.import_benchmark_failure_sheets(db)
+            self.assertEqual(db.execute("SELECT platform FROM records WHERE kind='run'").fetchone(), ('Mac · Java',))
+        self.assertEqual(film.frame(self.qa, self.run, self.name), self.png)
+        (trial.parent / '.mushroom-private-benchmark').touch()
+        self.assertIsNone(film.frame(self.qa, self.run, self.name))
 
     def test_bad_notes_do_not_hide_playable_mac_frames(self):
         mac = self.report.parents[1] / self.run
