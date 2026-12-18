@@ -644,6 +644,32 @@ test('JUibPu: put the meal away and ready a sword before scouting past a hoglin'
   }
 });
 
+test('M65Bvy: block a second fireball during recovery with the shield still in hand', async () => {
+  const { restAtShelter } = await import('./expedition-blaze-rods.mjs');
+  const fireball = { id: 301, type: 'minecraft:fireball', distance: 12.42, pos: [15.51, 53.75, -7.28] };
+  let facing;
+  let blocked = false;
+  await restAtShelter(async (name, args) => {
+    if (name === 'set_reflexes') return {};
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:the_nether', onGround: true,
+      position: { x: 6.6, y: 50, z: 0.5 }, health: 18.7, onFire: !blocked, food: 20 };
+    if (name === 'get_entities') {
+      assert.equal(args.type, fireball.type, 'guard the incoming fireball before scanning for blazes');
+      return { entities: [fireball] };
+    }
+    if (name === 'get_inventory') return { selectedSlot: 2, slots: [
+      { id: 'minecraft:shield', maxDamage: 336, count: 1, slot: 2 },
+    ] };
+    if (name === 'look') { facing = args.entityId; return {}; }
+    assert.equal(name, 'use_item');
+    assert.equal(facing, fireball.id);
+    assert.ok(args.ticks >= 20);
+    blocked = true;
+    return { completed: true };
+  }, [6, 50, 0]);
+  assert.ok(blocked);
+});
+
 test('ddtsGb, 26z5Qm: watch for incoming fire across the whole ghast approach', async () => {
   const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
   for (const [nearby, distance] of [[true, 23.64], [false, 23.64], [false, 51.4], [true, 54]]) {
