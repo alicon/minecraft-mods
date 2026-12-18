@@ -1355,7 +1355,11 @@ test('pvQOfg can cut through a solid tuff brick wall on the way to the portal', 
   await checkTunnelBatch(false, false, 'minecraft:tuff_bricks');
 });
 
-async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:stone_bricks') {
+test('l6Mrtc: survey the same tunnel again when combat interrupts the first cut', async () => {
+  await checkTunnelBatch(false, false, 'minecraft:cracked_stone_bricks', 'interrupted: defending against minecraft:silverfish');
+});
+
+async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:stone_bricks', interruption) {
   const { recoverWalkRoute } = await import('./expedition-home.mjs');
   let player = { x: 0.5, y: 64, z: 0.5 };
   let crosshair;
@@ -1418,6 +1422,7 @@ async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:st
         crosshair = args.at && { pos: args.at, block: terrain.get(String(args.at))?.b };
         return { crosshair };
       case 'break_block':
+        if (interruption && surveys === 1) return { broken: false, reason: interruption };
         if (gravel) {
           const [x, y] = args.pos;
           const above = terrain.get(String([x, y + 1, 0]));
@@ -1440,10 +1445,17 @@ async function checkTunnelBatch(waterAhead, gravel = false, wall = 'minecraft:st
   };
   const lightChecks = [];
   action.lightAtWaypoint = () => lightChecks.push([player.x, broken.length]);
-  const ok = await recoverWalkRoute(action, [6, 64, 0], [], new Set(), 'stronghold');
+  const rejected = new Set();
+  const advance = () => recoverWalkRoute(action, [6, 64, 0], [], rejected, 'stronghold');
+  if (interruption) {
+    assert.equal(await advance(), false);
+    assert.equal(surveys, 1);
+    assert.deepEqual(lightChecks.splice(0), [[0.5, 0]], 'stop digging while fighting');
+  }
+  const ok = await advance();
   assert.deepEqual(lightChecks, [[0.5, 0]], 'check the light before the first cut in a tunnel batch');
   assert.equal(ok, true);
-  assert.equal(surveys, 1, 'Expected one area survey for the tunnel batch');
+  assert.equal(surveys, interruption ? 2 : 1, 'Expected one area survey per tunnel batch');
   assert.equal(Math.floor(player.x), waterAhead ? 2 : 3);
   if (gravel) assert.deepEqual(broken.slice(0, 6), [
     [1, 65, 0], [1, 65, 0], [1, 64, 0], [2, 65, 0], [2, 65, 0], [2, 64, 0],
