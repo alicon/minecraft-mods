@@ -39,6 +39,9 @@ class SkillHistory(unittest.TestCase):
                 (mailbox.root / folder).mkdir(parents=True)
             request = dict(name='eat', args={}, urgency=0.65)
             a = mailbox.call('start_skill', request, source='slow')
+            # Older controllers consume all queued requests in turn.
+            self.assertIn('error', mailbox.call('start_skill', request, source='fast'))
+            (mailbox.root / 'gate-v1').touch()
             b = mailbox.call('start_skill', request, source='fast')
             self.assertNotEqual(a['handle'], b['handle'])
             self.assertIn('error', mailbox.call('start_skill', request, source='fast'))
