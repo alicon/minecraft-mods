@@ -600,24 +600,26 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     const workArea = activity === 'cooking' ? [...bedside, anchor.map(Math.floor)] : bedside;
     // 0VaiJi: grass on a step beside the bed can block the first look at Mushroom at eye level.
     // HtPCO2: clear nearer grass first so it cannot block the next bedside target.
-    const grass = area.cells.filter(({ x, y, z, b }) => /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
-      // qnxvQu: use full Survival block reach for grass. The crosshair confirms a clear hit.
+    const plant = area.cells.filter(({ x, y, z, b }) => (/^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(b)
+      // ixoIyB: clear leaves directly in our line of sight at eye level during camp waits.
+      || (b.endsWith('_leaves') && y === origin[1] + 1 && String(pose.crosshair?.pos) === String([x, y, z])))
+      // qnxvQu: use full Survival block reach for vegetation. The crosshair confirms a clear hit.
       && inReach(x, y, z) && workArea.some(([bx, by, bz]) => y >= by && y <= by + 1
         && Math.abs(x - bx) <= 1 && Math.abs(z - bz) <= 1)
       && range(tileCenter([x, y, z]), anchor) <= leash && !tried.has(String([x, y, z])))
       .sort((a, b) => eyeDistance(a) - eyeDistance(b))[0];
-    if (grass) return clearGrass(grass);
-    async function clearGrass(grass) {
-      const tile = [grass.x, grass.y, grass.z];
+    if (plant) return clearPlant(plant);
+    async function clearPlant(plant) {
+      const tile = [plant.x, plant.y, plant.z];
       tried.add(String(tile));
       await action('look', { at: tile });
       const aimed = await action('observe');
       if (!safeIdleWork(aimed)) return;
       const hit = aimed.crosshair;
-      const broken = aimed.gameTime + 8 < due && hit?.block === grass.b && String(hit.pos) === String(tile)
+      const broken = aimed.gameTime + 8 < due && hit?.block === plant.b && String(hit.pos) === String(tile)
         && await action('break_block', { pos: tile, maxTicks: 8 });
       await action('look', { yaw: pose.yaw, pitch: pose.pitch });
-      return { job: 'clear-grass', block: grass.b, broken: broken?.broken === true };
+      return { job: plant.b.endsWith('_leaves') ? 'clear-leaves' : 'clear-grass', block: plant.b, broken: broken?.broken === true };
     }
     // eitNrd: give the next visit a source of wood. Keep the tree off both the bed and our stance.
     if (activity === 'before-bed' && bedside.length >= 3 && !tried.has('sapling') && pose.gameTime + 200 < due) {

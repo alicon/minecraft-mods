@@ -3223,3 +3223,24 @@ test('5bbjUq: bring timber back for an axe before hand-cutting the rest of the d
     due: 12542, tried: new Set(['look', 'sapling']), leash: 5 });
   assert.equal(job.logs, 3);
 });
+
+test('ixoIyB: clear only the leaves blocking the view while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const block = 'minecraft:oak_leaves';
+  const pos = [10, 79, 112];
+  const player = pose(5842, { position: { x: 9.345, y: 78, z: 112.62 },
+    crosshair: { type: 'block', block, pos } });
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [8, 10].map(x => ({ x, y: 79, z: 112, b: block })) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') return;
+    if (name === 'observe') return player;
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, pos);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [9.5, 77, 111.5],
+    due: 6265, tried: new Set(['look']) });
+  assert.equal(job?.broken, true);
+});
