@@ -7,7 +7,7 @@ import { breakVisible, hold, settleOnDryStep, usablePortalPickaxe } from './expe
 import { recallNearbySeatedCompanion, showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { NETHER, withCompanion } from './expedition-nether.mjs';
 import { dryStepKey, dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
-import { CASTING_GROUND_COVER, castingPark, portalSiteBlock } from './expedition-portal-site.mjs';
+import { CASTING_GROUND_COVER, castingPark, findPortalCastingSite, portalSiteBlock } from './expedition-portal-site.mjs';
 
 const WATER_BUCKET = 'minecraft:water_bucket';
 const LAVA_BUCKET = 'minecraft:lava_bucket';
@@ -414,6 +414,45 @@ async function dryCastingFootprint(action, pos, intakeTiles = new Set()) {
   }
   return !terrain.cells.some(cell => cell.b === 'minecraft:lava'
     && Math.hypot(cell.x + 0.5 - px, cell.z + 0.5 - pz) < 4);
+}
+
+// The prepared bank measures casting. A nearby ruin cannot stand in for the mold.
+export function verifyCastAtBank(view, site) {
+  assert.ok(view?.cells && !view.stats?.unloadedChunks, 'The cast frame survey was incomplete');
+  const cells = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const at = (column, layer) => portalSiteBlock(site, column, layer, 0);
+  for (const [layer, columns] of FRAME_ROWS.entries()) {
+    for (const column of columns) {
+      const pos = at(column, layer);
+      assert.equal(cells.get(String(pos)), OBSIDIAN, `Missing cast obsidian at ${pos}`);
+    }
+  }
+  for (const column of [0, 1]) {
+    for (const layer of [1, 2, 3]) {
+      const pos = at(column, layer);
+      const block = cells.get(String(pos));
+      assert.ok(!block || AIR.test(block), `The unlit frame opening is obstructed at ${pos}`);
+    }
+  }
+  return { position: at(0, 1), axis: site.front[0] ? 'z' : 'x' };
+}
+
+export async function castPreparedBank(action, companionUuid) {
+  assert.ok(companionUuid, 'Missing the original casting companion');
+  const player = await safeCastingPlayer(action);
+  assert.ok(hasPortalCastingSupplies(await action('get_inventory')), 'Missing supplies for the prepared mold');
+  const dogs = await action('get_entities', { type: DOG, radius: 32 });
+  const dog = dogs.entities.find(entity => entity.uuid === companionUuid);
+  const [x, y, z] = feet(player);
+  const terrain = await action('get_blocks', { center: [x, y + 2, z], size: [29, 13, 29], format: 'json' });
+  const site = findPortalCastingSite(terrain, player, dog?.health >= 9 && !dog.sitting ? dog.pos : undefined);
+  assert.ok(site, 'No safe casting site at the prepared lava bank');
+  const report = (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, evidence }));
+  report('portal_pool_site', { origin: site.origin, front: site.front, sources: site.sources.length });
+  const opening = await castPortalOnDryBank(action, site, { companionUuid, report });
+  assert.ok(opening, `Could not park Mushroom at the selected casting bank ${site.origin}`);
+  const view = await action('get_blocks', { center: opening, size: [9, 9, 9], format: 'json' });
+  return verifyCastAtBank(view, site);
 }
 
 export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {}, resume, onPrepared } = {}) {

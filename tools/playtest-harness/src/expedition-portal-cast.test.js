@@ -804,3 +804,25 @@ test('nDjnb2: solid ground under Mushroom does not prove that his body stayed dr
   };
   await assert.rejects(verifyCastingCampStay(action, 'original', [-152.48, 99, -259.55]), /dry footing/);
 });
+
+test('a prepared cast needs ten upright cells and an open unlit interior at the chosen bank', async () => {
+  const { verifyCastAtBank } = await import('./expedition-portal-cast.mjs');
+  const { portalSiteBlock } = await import('./expedition-portal-site.mjs');
+  for (const front of [[0, 1], [-1, 0], [0, -1], [1, 0]]) {
+    const site = { origin: [-150, 99, -253], front };
+    const at = (x, y) => portalSiteBlock(site, x, y, 0);
+    const blocks = [[0, 1], [-1, 2], [-1, 2], [-1, 2], [0, 1]]
+      .flatMap((columns, y) => columns.map(x => at(x, y)));
+    const cells = blocks.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:obsidian' }));
+    const view = { cells, stats: { unloadedChunks: 0 } };
+    assert.deepEqual(verifyCastAtBank(view, site), { position: at(0, 1), axis: front[0] ? 'z' : 'x' });
+    assert.throws(() => verifyCastAtBank({ ...view, stats: { unloadedChunks: 1 } }, site));
+    assert.throws(() => verifyCastAtBank(view, { origin: [-146, 99, -249], front }));
+    for (const b of ['minecraft:nether_portal', 'minecraft:cobblestone', 'minecraft:water']) {
+      const [x, y, z] = at(1, 3);
+      assert.throws(() => verifyCastAtBank({ cells: [...cells, { x, y, z, b }] }, site));
+    }
+    cells.pop();
+    assert.throws(() => verifyCastAtBank(view, site));
+  }
+});

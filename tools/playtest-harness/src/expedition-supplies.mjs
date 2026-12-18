@@ -77,7 +77,7 @@ import { runStripMining } from './expedition-strip-mining.mjs';
 import { smeltExpeditionIron } from './expedition-furnace.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
-import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
+import { castFixturePortal, castPreparedBank, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite, portalSiteBlock } from './expedition-portal-site.mjs';
 import { NETHER, OVERWORLD, collectPortalLoot, findPortalFrame, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
@@ -1160,9 +1160,8 @@ try {
       goal = { position: chest };
     } else {
       await narrate('Objective', 'Cast an unlit Nether portal frame from the lava bank.');
-      const { frame } = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });
-      assert.ok(!frame.lit && !frame.missing.length, 'Expected a complete cast frame before lighting it');
-      goal = { position: frame.opening, axis: frame.axis };
+      assert.equal(rung, 'cast-portal-frame');
+      goal = await withScentTargets([], () => castPreparedBank(action, companion));
     }
     await replaceFile(join(report, 'prepared-bank-goal.json'), JSON.stringify(goal));
   } else if (stage === 'prepared-nether-portal') {
