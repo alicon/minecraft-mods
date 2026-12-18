@@ -178,6 +178,35 @@ def sign_flip_p(differences, alternative='less'):
     return (hits + 1) / (PERMUTATION_SAMPLES + 1)
 
 
+def film_tags(runs):
+    """Summarize existing public evidence without running a reviewer or changing gate scores."""
+    counts = Counter()
+    for run in runs:
+        if (run.get('private') or run.get('sealed') or not str(run.get('outcome')).startswith('fail-')
+                or not isinstance(run.get('report'), str) or not run['report']):
+            continue
+        report = Path(run['report'])
+        try:
+            if report.is_symlink():
+                continue
+            report = report.resolve()
+            if 'held-out' in report.parts or any((d / name).exists() for d in (report, *report.parents)
+                                          for name in ('.mushroom-private-benchmark', '.mushroom-text-only')):
+                continue
+            tags = set()
+            for filename in ('postmortem.json', 'visual-review.json'):
+                path = report / filename
+                if not path.is_file() or path.is_symlink() or path.stat().st_size > 2_000_000:
+                    continue
+                data = json.loads(path.read_text())
+                values = data.get('verified_tags', {}) if filename == 'postmortem.json' else [data.get('class')]
+                tags.update(t for t in values if isinstance(t, str) and re.fullmatch(r'[a-z][a-z0-9:-]{0,63}', t))
+            counts.update(tags)
+        except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+            continue
+    return dict(sorted(counts.items()))
+
+
 def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False,
                    require_postmortem=False, claim_groups=None, max_ticks=None):
     if any(arm.get('observer_handoff', False) for arm in (base, candidate)):
@@ -250,6 +279,10 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                'base_idle_penalty': a['mean_idle_penalty'], 'candidate_idle_penalty': b['mean_idle_penalty'],
                'regression_p': None, 'improvement_p': None}
         rows[name] = row
+        if not private and not bedrock:
+            tags = {'base': film_tags(before), 'candidate': film_tags(after)}
+            if any(tags.values()):
+                row['film_tags'] = tags
         if not bedrock:
             mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
                           for side, runs in (('base', before), ('candidate', after))}
@@ -483,6 +516,9 @@ def cohort_table(decision):
         label = f'{name} (regression guard)' if segment.get('regression_guard') else name
         rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
+        for arm, tags in segment.get('film_tags', {}).items():
+            if tags:
+                rows.append(f'\n{name} {arm} film findings · ' + ', '.join(f'{k} ×{n}' for k, n in tags.items()))
         if rate := segment.get('dumb_seconds_per_hour'):
             if rate['complete']:
                 rows.append(f'\n{name} dumb-seconds per logged hour {rate["base"]:.1f} → {rate["candidate"]:.1f} '

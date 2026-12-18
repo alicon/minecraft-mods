@@ -71,3 +71,50 @@ class DeepRecordTests(unittest.TestCase):
                 frame.write_bytes(data)
                 deep_record.compact(frame)
                 self.assertEqual(frame.read_bytes(), data)
+
+
+class EventTests(unittest.TestCase):
+    def test_damage_death_dimension_and_plan_are_coalesced_without_repeating_partial_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            events = deep_record.Events(root)
+            path = root/'actions.jsonl'
+            path.write_text('{"action":"observe","observation":{"health":20,"dimension":"overworld"}}\n')
+            self.assertEqual(events.poll(),set())
+            with path.open('a') as f:
+                f.write('{"action":"observe","observation":{"health":16,"dimension":"nether"}}\n{"action":"observe",')
+            self.assertEqual(events.poll(),{'damage','dimension'})
+            with path.open('a') as f:
+                f.write('"observation":{"health":0,"dead":true}}\n')
+            (root/'avatar-plan.jsonl').write_text('{"plan":["wait"]}\n')
+            self.assertEqual(events.poll(),{'damage','death','decision'})
+            self.assertEqual(events.poll(),set())
+
+    def test_event_requests_a_frame_before_next_interval_and_preserves_outstanding_request(self):
+        import json
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            request = root/'campaign-progress-view'
+            status = root/'status'
+            actions = root/'actions.jsonl'
+            actions.write_text('{"action":"observe","observation":{"health":20}}\n')
+            request.write_text('existing')
+            ticks = []
+            def tick(seconds):
+                ticks.append(seconds)
+                if len(ticks) == 1:
+                    self.assertEqual(request.read_text(),'existing')
+                    request.unlink()
+                elif len(ticks) == 2:
+                    self.assertEqual(request.read_text().strip(),'95-deep-0000')
+                    request.unlink()
+                    with actions.open('a') as f:
+                        f.write('{"action":"observe","observation":{"health":6}}\n')
+                else:
+                    self.assertEqual(request.read_text().strip(),'95-deep-0001')
+                    status.write_text('finished')
+            with patch.object(deep_record,'PERIOD',12), patch.object(deep_record.time,'sleep',tick):
+                self.assertEqual(deep_record.record(root),2)
+            event = json.loads((root/'frame-events.jsonl').read_text())
+            self.assertEqual((event['label'], event['events']), ('95-deep-0001',['damage']))
