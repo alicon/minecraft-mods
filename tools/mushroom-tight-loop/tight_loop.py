@@ -123,7 +123,7 @@ if not (HERE / 'budget.py').is_file():
 import budget
 from results import normalize_category, mac_standing_verdict, review_with_verdict, startup_failure
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
-                           public_trial, recent_classes, validate, validate_measurement)
+                           public_trial, recent_classes, validate, validate_evidence, validate_measurement)
 from replay_receipts import REVISION, completed_time, discover_replays
 
 REPO = Path(os.environ.get('TIGHT_LOOP_REPO', HOME / '.mushroom/tight-loop/repo'))
@@ -536,6 +536,13 @@ def save(path, value):
 
 def attach_failure_note(job, review, cause):
     """Attach model evidence separately from server facts, without retrying paid work."""
+    standalone = isinstance(cause, dict)
+    if standalone:
+        # A reviewer can diagnose the failure without proposing a new behavior.
+        review = cause.copy()
+        cause = review.pop('cause', None)
+        if review.keys() != {'class', 'confidence', 'evidence_frames'}:
+            return
     if (job.get('why') != 'failed' or job.get('scope') == 'bedrock' or job.get('measurement')
             or not isinstance(cause, str) or not cause.strip() or len(cause) > 500 or len(cause.splitlines()) != 1):
         return
@@ -544,7 +551,10 @@ def attach_failure_note(job, review, cause):
     try:
         if not trial_allowed(job) or path.is_symlink() or not path.is_file():
             return
-        validate(review, trial)
+        if standalone:
+            validate_evidence(review, trial)
+        else:
+            validate(review, trial)
         before = path.stat()
         record = json.loads(path.read_bytes())
         if not isinstance(record, dict) or record.get('run') != trial.name:
@@ -1409,12 +1419,18 @@ def worker(job, folder, lock_fd):
                 attached_images.append(frame)
         if not target and job.get('why') == 'failed' and job.get('scope') != 'bedrock' and schema_path:
             schema = json.loads(schema_path.read_text())
+            fields = ANSWER_SCHEMA['properties']['visual_review']['anyOf'][0]['properties']
+            evidence = {key: fields[key] for key in ('class', 'confidence', 'evidence_frames')}
+            evidence['cause'] = fields['rule']
             schema['properties']['failure_cause'] = {'anyOf': [
-                {'type': 'string', 'minLength': 1, 'maxLength': 500}, {'type': 'null'}]}
+                {'type': 'object', 'additionalProperties': False, 'properties': evidence,
+                 'required': list(evidence)}, {'type': 'null'}]}
             schema['required'].append('failure_cause')
             save(schema_path, schema)
-            prompt += ("\nGive a one-line failure_cause supported by the cited frames and trace. "
-                       "Include the first visible mistake in evidence_frames. Use null for uncertain causes.")
+            prompt += ("\nDiagnose failure_cause independently even if visual_review is null. Give a one-line "
+                       "cause supported by the trace and inspected native frames. Cite the first visible mistake "
+                       "in its own evidence_frames and give the failure class and confidence. "
+                       "Use null for uncertain causes.")
         if not target and (folder / 'answer-schema.json').is_file():
             citations = ('Cite only the attached Bedrock frame names ' + ', '.join(f.name for f in attached_images)
                          if job.get('scope') == 'bedrock'
@@ -1522,6 +1538,9 @@ def worker(job, folder, lock_fd):
         disposition = response['disposition']
         if not isinstance(disposition, str) or not disposition.strip():
             raise ValueError('Missing public disposition')
+        cause = response.get('failure_cause')
+        if isinstance(cause, dict):
+            attach_failure_note(job, None, cause)
         if response['visual_review'] is not None:
             try:
                 if job.get('scope') == 'bedrock':
@@ -1534,7 +1553,8 @@ def worker(job, folder, lock_fd):
                 disposition += f'\n\nVisual evidence rejected: {error}.'
             else:
                 save(trial / 'visual-review.json', review)
-                attach_failure_note(job, review, response.get('failure_cause'))
+                if isinstance(cause, str):  # Already paid responses from the previous schema.
+                    attach_failure_note(job, review, cause)
                 disposition += '\n\n```json\n' + json.dumps(review, indent=2) + '\n```'
     body = folder / 'public.md'
     body.write_text(f"<!-- {marker} -->\n{harness_label} for {author} reviewed trial `{job['id']}` "

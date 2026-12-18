@@ -41,13 +41,18 @@ def public_trial(runs, trial):
 def validate(review, trial, *, native_frames=None):
     if not isinstance(review, dict) or review.keys() != FIELDS.keys():
         raise ValueError('Unexpected visual review fields')
-    slug = review['class']
-    if not isinstance(slug, str) or len(slug) > 64 or not re.fullmatch(SLUG, slug):
-        raise ValueError('Invalid behavior class')
     for name in ('player_would', 'rule'):
         value = review[name]
         if not isinstance(value, str) or not value.strip() or len(value) > 500 or len(value.splitlines()) != 1:
             raise ValueError('Expected a single line for ' + name)
+    return validate_evidence(review, trial, native_frames=native_frames)
+
+
+def validate_evidence(review, trial, *, native_frames=None):
+    """Check frame citations shared by coaching reviews and independent film notes."""
+    slug = review['class']
+    if not isinstance(slug, str) or len(slug) > 64 or not re.fullmatch(SLUG, slug):
+        raise ValueError('Invalid behavior class')
     confidence = review['confidence']
     if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
         raise ValueError('Invalid confidence')
