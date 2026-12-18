@@ -3131,7 +3131,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         ? cells.find(({ x, y, z, b }) => x === center[0] && z === center[2] && hasDrySupport(b)
           && y + (FRACTIONAL_ROUTE_SUPPORT.get(b) ?? 1) === player.position.y)?.y : undefined;
       const plan = (cells, options) => waterExitWaypoint(cells, center, center[1] + 6,
-        { ...options, skipEdge, hazards, wetFooting });
+        { ...options, skipEdge, hazards, wetFooting, seekAir: player.inWater && player.air < 270 });
       let route = cells && plan(cells,
         { fromShore, requireContinuation: leaveShelf, toward, bank, acceptBank });
       if (width === 63 && route?.bank) widerCells = cells;
@@ -3191,7 +3191,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         if (branch?.waypoint) route = branch;
       }
       if (route?.bank) bank = route.bank;
-      const waypoint = route?.waypoint && player.air >= 270 && player.position.y >= route.surface - 0.6
+      const waypoint = route?.waypoint && (route.seekAir || player.air >= 270 && player.position.y >= route.surface - 0.6)
         ? route.waypoint : null;
       if (waypoint) {
         const dx = waypoint[0] + 0.5 - player.position.x;
@@ -3210,7 +3210,14 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
           // pHWCkK: shorten strokes in water so the next stroke can turn from the right column.
           if (player.inWater && isWaterColumnBlock(target?.b)) ticks = Math.ceil(distanceToWaypoint * SWIM_TICKS_PER_BLOCK);
         }
-        await action('move', { yaw, forward: true, jump, ticks });
+        // The automatic vertical kick interrupts a sideways stroke under a ledge.
+        const restore = route.seekAir && (await action('set_reflexes', {}))?.escapeFluids;
+        if (restore) await action('set_reflexes', { escapeFluids: false });
+        try {
+          await action('move', { yaw, forward: true, jump, ticks });
+        } finally {
+          if (restore) await action('set_reflexes', { escapeFluids: true });
+        }
         const advanced = await action('observe');
         if (!advanced?.position) return false;
         // bKLgX1: bobbing at the same bank lip is not a successful stroke.
