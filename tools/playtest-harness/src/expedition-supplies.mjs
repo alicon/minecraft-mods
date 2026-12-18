@@ -663,6 +663,7 @@ async function rememberSurfaceScent(entities) {
 action.lightAtWaypoint = lightAtWaypoint;
 action.followMovingCompanion = followMoving;
 action.evade = emergencyPlayerAction;
+action.defendingCompanion = () => companionEmergency;
 action.idleCompanion = () => companion;
 action.idleObserve = idleHands.observe;
 action.idleRestart = idleHands.restart;

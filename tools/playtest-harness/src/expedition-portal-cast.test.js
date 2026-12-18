@@ -826,3 +826,44 @@ test('a prepared cast needs ten upright cells and an open unlit interior at the 
     assert.throws(() => verifyCastAtBank(view, site));
   }
 });
+
+test('2TFp23 finishes defending Mushroom before resuming the same casting approach', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [-150, 99, -260];
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+    position: { x: -151.14, y: 100, z: -258.3 },
+    threats: [{ id: 1424, type: 'minecraft:zombie', health: 0.97, distance: 2.1 }] };
+  let checks = 0;
+  const action = async (name, args, options) => {
+    if (name === 'observe') {
+      if (++checks === 2) {
+        assert.ok(options.deferAvatarSkill);
+        player.threats = [];
+      }
+      return player;
+    }
+    assert.equal(name, 'go_to');
+    assert.deepEqual(player.threats, []);
+    assert.deepEqual(args.pos, tile);
+    player.position = { x: -149.5, y: 99, z: -259.5 };
+    return { arrived: true };
+  };
+  action.defendingCompanion = () => true;
+  await walkToCastingTile(action, tile);
+});
+
+test('casting never walks past an unresolved threat or waits in lava', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  for (const inLava of [true, false]) {
+    let reads = 0;
+    const action = async name => {
+      assert.equal(name, 'observe');
+      reads++;
+      return { inWorld: true, dimension: 'minecraft:overworld', health: 20, inLava,
+        threats: [{ distance: 2 }] };
+    };
+    action.defendingCompanion = () => true;
+    await assert.rejects(walkToCastingTile(action, [0, 64, 0]), /unsafe/);
+    assert.equal(reads, inLava ? 1 : 4);
+  }
+});
