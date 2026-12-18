@@ -35,6 +35,7 @@ final class StructureScentGoal extends Goal {
 	private boolean completed;
 	private boolean rejoiningOwner;
 	private long togetherSince;
+	private double closestOwnerDistanceToScent;
 	private boolean waitingOnCloseLead;
 	private boolean deferSearchUntilOwnerIsClose;
 
@@ -144,6 +145,7 @@ final class StructureScentGoal extends Goal {
 		this.digCueTicks = 0;
 		this.trailConfidence.reset();
 		this.completed = false;
+		this.closestOwnerDistanceToScent = Double.POSITIVE_INFINITY;
 		this.waitingOnCloseLead = false;
 		this.yorkie.structureScent.update("leading", this.scent, null);
 		this.message("message.mushroom_yorkie.scent_start", true);
@@ -168,12 +170,16 @@ final class StructureScentGoal extends Goal {
 			return;
 		}
 
-		// Even on a surface trail, a dig cue is only useful while the owner stays to dig.
+		// Ki4PEO: if the player walks back down the trail, follow them instead of leading away.
+		double distance = Math.hypot(owner.getX() - this.scent.pos().getX() - 0.5D,
+				owner.getZ() - this.scent.pos().getZ() - 0.5D);
+		this.closestOwnerDistanceToScent = Math.min(this.closestOwnerDistanceToScent, distance);
+		boolean turnedBack = distance - this.closestOwnerDistanceToScent >= this.config.circleBackDistanceBlocks();
 		double ownerDistanceSqr = this.yorkie.distanceToSqr(owner);
-		boolean ownerLeftCloseLead = (this.digSpot != null || this.scent.target().keepsOwnerClose())
+		boolean ownerLeft = (turnedBack || this.digSpot != null || this.scent.target().keepsOwnerClose())
 				&& ownerDistanceSqr >= CLOSE_LEAD_RETURN_DISTANCE_SQR;
-		if (ownerLeftCloseLead || ownerDistanceSqr >= MushroomTrailFollowingGoal.SURVIVAL_WALK_RETURN_RANGE_SQR) {
-			this.deferSearchUntilOwnerIsClose |= ownerLeftCloseLead;
+		if (ownerLeft || ownerDistanceSqr >= MushroomTrailFollowingGoal.SURVIVAL_WALK_RETURN_RANGE_SQR) {
+			this.deferSearchUntilOwnerIsClose |= ownerLeft;
 			this.debugState("rejoining", "message.mushroom_yorkie.scent_debug_rejoining", true);
 			this.message("message.mushroom_yorkie.scent_rejoining", true);
 			this.completed = true;

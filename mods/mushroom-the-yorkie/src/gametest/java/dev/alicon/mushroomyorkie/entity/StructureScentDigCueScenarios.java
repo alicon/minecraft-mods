@@ -129,6 +129,40 @@ final class StructureScentDigCueScenarios {
 				});
 	}
 
+	static void rejoinsOwnerWhoTurnsBack(GameTestHelper helper) {
+		for (int x = 0; x < 24; x++) {
+			for (int z = 0; z < 8; z++) {
+				helper.setBlock(x, 0, z, Blocks.STONE);
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(10.5, 1, 4.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 11, 1, 4);
+		dog.claimFor(owner);
+		var ruins = helper.absolutePos(new BlockPos(-90, 1, 4));
+		dog.structureScentGoal.trackForTest(new StructureScent(StructureScentTarget.TRAIL_RUINS, ruins));
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue("leading".equals(dog.structureScent.state()),
+						"Mushroom never noticed the ruins"))
+				.thenExecute(() -> {
+					// A dog running ahead is normal while the owner keeps following.
+					dog.setPos(helper.absoluteVec(new Vec3(1.5, 1, 4.5)));
+					owner.setPos(helper.absoluteVec(new Vec3(9.5, 1, 4.5)));
+				})
+				.thenExecuteAfter(5, () -> {
+					helper.assertTrue("leading".equals(dog.structureScent.state()), "Mushroom abandoned a willing player");
+					// Ki4PEO: the player heads seven blocks back to camp instead.
+					owner.setPos(helper.absoluteVec(new Vec3(16.5, 1, 4.5)));
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.distanceTo(owner) <= 3.5,
+						"Mushroom kept leading away from camp: " + dog.distanceTo(owner)))
+				.thenExecute(() -> {
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	static void rejoinsStationaryOwnerAfterLosingScentLead(GameTestHelper helper) {
 		for (int x = 0; x < 32; x++) {
 			for (int z = 0; z < 8; z++) {
