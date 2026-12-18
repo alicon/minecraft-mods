@@ -156,6 +156,35 @@ class ReviewThreadTest(unittest.TestCase):
 
 
 class ReviewTest(unittest.TestCase):
+    def test_repeat_failure_keeps_rules_receipt_without_another_model_or_post(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            job = dict(why='failed', claim='test', id='abc', trial=directory, revision='b' * 40,
+                       public_only=True, rung='stone', review_line=FAILED_LINE)
+            with patch.object(tl, 'trial_allowed', return_value=True), patch.object(tl, 'gh'), \
+                    patch.object(tl, 'existing_review', return_value=None), patch.object(tl, 'worker_checkout', return_value=folder), \
+                    patch.object(tl, 'worker_prompt', return_value=''), patch.object(tl, 'worker_harness', return_value='codex'), \
+                    patch.object(tl.budget, 'reserve_review', return_value='repeat'), \
+                    patch.object(tl.subprocess, 'run') as run, patch.object(tl, 'publish_review') as post:
+                tl.worker(job, folder, 0)
+                self.assertEqual(json.loads((folder / 'receipt.json').read_text())['result'], 'Rules only (repeat)')
+                run.assert_not_called()
+                post.assert_not_called()
+
+    def test_patterns_keep_reason_drill_and_rule_evidence_but_ignore_coordinates(self):
+        job = dict(why='failed', public_only=True, rung='stone', review_line=FAILED_LINE.replace('unsafe', 'unsafe at 10'))
+        key = tl.review_pattern(job)
+        self.assertTrue(key)
+        self.assertEqual(tl.review_pattern(dict(job, review_line=job['review_line'].replace('at 10', 'at 99'))), key)
+        for line in (FAILED_LINE.replace('REVIEW ', 'REVIEW verified death:lava  '), FAILED_LINE.replace('unsafe','unsafe at 10').replace('REVIEW ', 'REVIEW verified death:lava  ')):
+            self.assertNotEqual(tl.review_pattern(dict(job, review_line=line)), key)
+        self.assertNotEqual(tl.review_pattern(dict(job, rung='log')), key)
+        self.assertIsNone(tl.review_pattern(dict(job, public_only=False)))
+        self.assertIsNone(tl.review_pattern(dict(job, why='class measurement')))
+        self.assertIsNone(tl.review_pattern(dict(job, why='sampled pass')))
+        self.assertIsNone(tl.review_pattern(dict(job, bug={'number': 1})))
+        self.assertTrue(tl.review_pattern(dict(job, why='bedrock-failed', scope='bedrock', review_line='Switch failed: lost 4')))
+
     def test_reads_the_review_line(self):
         review = tl.parse_review(FAILED_LINE)
         self.assertEqual((review['span'], review['trap'], review['circ']), (144, 42, 0))

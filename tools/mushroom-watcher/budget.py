@@ -88,6 +88,36 @@ def allows(kind):
     return mode == 'available' or (mode == 'looks-only' and kind in ESSENTIAL)
 
 
+def reserve_review(pattern, claim):
+    """Admit one subscription review per public failure pattern, including across restarts."""
+    if len(pattern) != 64 or any(c not in '0123456789abcdef' for c in pattern):
+        raise ValueError('Invalid review fingerprint')
+    path = qa_home() / 'tight-loop' / 'review-patterns' / pattern
+    # Only the existing worker may retry an interrupted launch. The worker folder
+    # lock serializes that claim and a saved answer always bypasses admission.
+    retry = path.is_file()
+    if retry and path.read_text().strip() != claim:
+        return 'repeat'
+    if not allows('review'):
+        return 'budget'
+    if retry:
+        record('subscription', 'review', {})
+        return 'reserved'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open('x') as marker:
+            marker.write(claim + '\n')
+    except FileExistsError:
+        return 'repeat'
+    # This is a launch reservation for an existing CLI worker. It uses no API tokens.
+    try:
+        record('subscription', 'review', {})
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    return 'reserved'
+
+
 def record(model, kind, usage):
     path = ledger()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -99,6 +129,8 @@ def record(model, kind, usage):
         except (OSError, ValueError):
             day = {'usd': 0.0, 'calls': {}, 'by_kind': {}}
         day['usd'] = round(day['usd'] + amount, 6)
+        day.setdefault('calls', {})
+        day.setdefault('by_kind', {})
         day['calls'][kind] = day['calls'].get(kind, 0) + 1
         day['by_kind'][kind] = round(day['by_kind'].get(kind, 0.0) + amount, 6)
         temporary = path.with_name('.' + path.name + '.tmp')

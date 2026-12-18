@@ -98,7 +98,10 @@ try:
     import live_telemetry
 except ImportError:
     live_telemetry = None
-from results import mac_standing_verdict, review_with_verdict, startup_failure
+if not (HERE / 'budget.py').is_file():
+    sys.path.insert(0, str(HERE.parent / 'mushroom-watcher'))
+import budget
+from results import normalize_category, mac_standing_verdict, review_with_verdict, startup_failure
 from visual_review import (ANSWER_SCHEMA, MEASUREMENT_SCHEMA, SLUG, measurement_claim, measurement_reference, opportunity,
                            public_trial, recent_classes, validate, validate_measurement)
 from replay_receipts import REVISION, completed_time, discover_replays
@@ -167,6 +170,22 @@ def parse_review(line: str):
     sheet = re.search(r'sheet: (.+)$', line)
     out['sheet'] = sheet.group(1).strip() if sheet and sheet.group(1).strip() != 'none' else ''
     return out
+
+
+def review_pattern(job):
+    """Limit optional paid reviews only. Never suppress fixes, bug claims or requested measurements."""
+    if (not job.get('public_only') or job.get('bug') or job.get('measurement') or job.get('plateau')
+            or job.get('why') not in ('failed', 'bedrock-failed')):
+        return None
+    line = job.get('review_line', '')
+    review = parse_review(line)
+    reason = line if job.get('scope') == 'bedrock' else review['error'] or ' '.join(review['findings'])
+    tags = re.match(r'^REVIEW verified ([a-z:-]+(?:, [a-z:-]+)*)  ', line)
+    rules = sorted(tags[1].split(', ')) if tags else []
+    if not reason and not rules:
+        return None
+    key = [job['rung'], normalize_category(reason), rules]
+    return hashlib.sha256(json.dumps(key, separators=(',', ':')).encode()).hexdigest()
 
 
 def worth_a_look(status: str, review: dict):
@@ -1328,6 +1347,15 @@ def worker(job, folder, lock_fd):
         env = dict(os.environ, PATH=f"{HOME / '.local/bin'}:{GH_DIR}:{NODE_DIR}:/opt/homebrew/bin:/usr/local/bin:{os.environ['PATH']}")
         # --image accepts multiple arguments. End its list before selecting stdin.
         if not answer.is_file() or not answer.stat().st_size:
+            if pattern := review_pattern(job):
+                admission = budget.reserve_review(pattern, job['claim'])
+                if admission != 'reserved':
+                    save(folder / 'receipt.json', dict(result=f'Rules only ({admission})', owner='tight-loop',
+                                                      evidence=job['trial'], review_pattern=pattern))
+                    return
+                prompt += ("\nGive a one-line cause and the first timestamp supporting it. Distinguish "
+                           "verified tags from hypotheses. Treat missing evidence as unknown. "
+                           "Use at most twelve frames in total.")
             role_name = 'measurement' if target else ('review' if job['public_only'] else 'worker')
             lane_name = 'Bedrock' if job.get('scope') == 'bedrock' else 'Java'
             if harness == 'agy':
