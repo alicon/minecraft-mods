@@ -97,13 +97,19 @@ export async function defendCavePassage(action, player) {
   }
 }
 
-export async function plugSideSpring(action, source) {
+export async function drainSpring(action, source, current) {
   const scan = await action('scan_blocks', { blocks: ['water'], radius: 3, max: 32, waterSourcesOnly: true });
-  if (!scan?.waterSourcesOnly || !scan.matches?.some(match => match.name === 'minecraft:water'
-      && match.positions.some(pos => sameTile(pos, source)))) return false;
-  if (!stockAmount(await action('get_inventory'), 'cobblestone')) return false;
+  const water = scan?.matches?.find(match => match.name === 'minecraft:water');
+  if (!scan?.waterSourcesOnly || water?.positions?.length !== 1 || !sameTile(water.positions[0], source)) return false;
+  const stock = await action('get_inventory');
+  const temporary = source[1] < current[1];
+  if (!stockAmount(stock, 'cobblestone') || (temporary && !stock.slots.some(s => s.id.endsWith('_pickaxe')))) return false;
   await hold(action, 'minecraft:cobblestone');
-  return (await action('place_block', { pos: source }))?.blockAtPos === 'minecraft:cobblestone';
+  if ((await action('place_block', { pos: source }))?.blockAtPos !== 'minecraft:cobblestone') return false;
+  await setTimeout(800);
+  // 5fylEL: leave a wall plug in place. Reopen a stair only at the stone we just placed.
+  return !temporary
+    || (await breakVisible(action, source, undefined, { expectedBlock: 'minecraft:cobblestone', requirePickaxe: true }))?.broken === true;
 }
 
 export async function runCaveExpedition(action, { camp, dog, targetY }, narrate, capture, record) {
@@ -258,10 +264,9 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         }
       }
       if (!next) {
-        const source = survey.sideSpring(current);
-        if (source && await plugSideSpring(action, source)) {
-          await narrate('Action', 'Blocked the spring in the side wall. Waiting for the steps to drain.');
-          await setTimeout(800);
+        const source = survey.stairSpring(current);
+        if (source && await drainSpring(action, source, current)) {
+          await narrate('Action', 'Blocked the spring. Checking the stairs before going down.');
           continue;
         }
       }
