@@ -8923,6 +8923,19 @@ test('an emergency dugout can use solid snow but rejects a powder snow wall', as
   assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
 });
 
+test('iB3Rv7: a sandy shaft still opens a solid stair in reach order', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const terrain = [];
+  for (const [x, z, top] of [[0, 0, 62], [0, -1, 62], [0, 1, 62], [-1, 0, 62],
+    [1, 0, 63], [2, 0, 64], [3, 0, 65]]) {
+    for (let y = 59; y <= top; y++) {
+      terrain.push(cell(x, y, z, x === 0 && z === 0 && y === 62 ? 'sand' : 'stone'));
+    }
+  }
+  const plan = planEmergencyDugout(terrain, [0, 63, 0], undefined, { allowSand: true });
+  assert.deepEqual(plan.exit[2].clear, [[2, 64, 0], [3, 63, 0], [3, 64, 0], [3, 65, 0]]);
+});
+
 test('ahncgQ: dig through supported desert sand and open each stair from the top', async () => {
   const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
   const sand = [];

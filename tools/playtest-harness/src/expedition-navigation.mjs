@@ -652,8 +652,8 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
       if (!supported(footprint[0])
           || footprint.slice(1).some(pos => !opened.has(String(pos)) && !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));
-      // Remove upper sand before its support. Never leave a falling block above an opened step.
-      if (allowSand) clear.sort((a, b) => b[1] - a[1]);
+      // iB3Rv7: clear the low ceiling before reaching higher. Only sand needs a top-down cut.
+      if (clear.some(pos => sand(block(pos)))) clear.sort((a, b) => b[1] - a[1]);
       if (clear.some((pos, index) => exposesHazard(pos, clear.slice(0, index)))) break;
       exit.push({ landing, clear });
       previous = landing;
