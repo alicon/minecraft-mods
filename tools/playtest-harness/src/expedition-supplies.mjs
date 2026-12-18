@@ -1147,16 +1147,19 @@ try {
     companion = (await readFile(join(dirname(statusFile), 'field-sleep-dog'), 'utf8')).trim();
     const { x, y, z } = start.position;
     const campsite = [x, y, z].map(Math.floor);
-    assert.ok(await forageExpeditionMeal(action, { nearbyCompanion: companion, minimum: 2 }),
-      'The player did not collect the nearby field meals with Mushroom');
-    const homeward = await action('go_to', { pos: campsite, stopDistance: 0.5, maxTicks: 50 });
-    assert.ok(homeward?.arrived && await settleOnDryStep(action, campsite),
-      'The player did not return to the camp workbench after gathering the rations');
-    assert.equal(await packFieldBed(action, craft, { bed: campsite }, companion), 'minecraft:white_bed');
-    await reportStatus('field-bed-crafted');
-    await awaitNativeProof('field-bed-clock', 'dusk', 'The spare-bed fixture did not confirm crafting and reach dusk');
-    await waitForDaylightRecovery(action, [Math.floor(x) + 18, Math.floor(y), Math.floor(z)],
-      message => narrate('Decision', message));
+    // ilg5jH, CaMjJ0: finish the camp errand before following Mushroom to a structure.
+    await withScentTargets([], async () => {
+      assert.ok(await forageExpeditionMeal(action, { nearbyCompanion: companion, minimum: 2 }),
+        'The player did not collect the nearby field meals with Mushroom');
+      const homeward = await action('go_to', { pos: campsite, stopDistance: 0.5, maxTicks: 50 });
+      assert.ok(homeward?.arrived && await settleOnDryStep(action, campsite),
+        'The player did not return to the camp workbench after gathering the rations');
+      assert.equal(await packFieldBed(action, craft, { bed: campsite }, companion), 'minecraft:white_bed');
+      await reportStatus('field-bed-crafted');
+      await awaitNativeProof('field-bed-clock', 'dusk', 'The spare-bed fixture did not confirm crafting and reach dusk');
+      await waitForDaylightRecovery(action, [Math.floor(x) + 18, Math.floor(y), Math.floor(z)],
+        message => narrate('Decision', message));
+    });
     await withCompanion(action, OVERWORLD, companion);
   }
   else if (stage === 'noelle-play') {
@@ -2336,7 +2339,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
       const after = dogMealCount(await action('get_inventory'));
       if (after > before) await narrate('Result', `Packed nearby food. Carrying ${after} meal portions for the trip.`);
     };
-    const prepareCampKit = async () => {
+    const prepareCampKit = () => withScentTargets([], async () => {
       if (await sleepNearby(action, await action('observe'))) {
         await narrate('Result', 'Slept until daylight before packing for the quarry.');
       }
@@ -2363,7 +2366,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
         await narrate('Result', 'Made and packed a spare bed for sleeping away from camp.');
       }
       await packNearbyMeals();
-    };
+    });
     let lastCompanionPosition;
     let reunionStairs = [...(checkpoint.quarry ?? [])];
     if (checkpoint.quarryLanding) reunionStairs.push(checkpoint.quarryLanding);

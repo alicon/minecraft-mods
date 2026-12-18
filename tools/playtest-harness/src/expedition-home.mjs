@@ -3349,7 +3349,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const emergencyFood = 'minecraft:rotten_flesh';
     // ewQ7hf: use the emergency ration when its four food points let a wounded scout regenerate.
     const canStartHealing = player.health <= 14 && player.food >= 14 && player.food < 18;
-    const meal = [...PREPARED_FOOD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
+    // Qi7svg: a healthy scout can save the last shared meal for Mushroom until starvation.
+    const reserveMeal = player.health >= (player.maxHealth ?? 20) && player.food > 0 && dogMealCount(inventory) === 1;
+    const meal = reserveMeal ? undefined : [...PREPARED_FOOD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
       ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
       ?? ((player.food <= 8 || canStartHealing) && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
     if ((player.food <= 16 || canStartHealing) && meal && safeToEat && await eatExpeditionMeal(action, player, meal)) {

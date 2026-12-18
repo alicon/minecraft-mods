@@ -1059,3 +1059,46 @@ test('LlKZU3 and pEmM2X: screen or sidestep a long shot, then face the ghast wit
     assert.deepEqual(placed, build ? [[7, 50, -1], [7, 51, -1]] : []);
   }
 });
+
+test('erk4Pu: guard and engage the open archer when the nearer shot hits the ledge or misses', async () => {
+  const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+  const threats = [[152, 6.6, 3], [151, 7.6, 20]].map(([id, distance, health]) =>
+    ({ id, distance, health, type: 'minecraft:skeleton', lineOfSight: true }));
+  const slots = ['iron_sword', 'shield', 'bow', 'arrow'].map((name, slot) =>
+    ({ id: 'minecraft:' + name, slot, count: 1 }));
+  slots[1].maxDamage = 336;
+  for (const blocked of [true, false]) {
+    const events = [];
+    let selectedSlot = 0;
+    const moving = new Error('both lines exhausted');
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 13.33, food: 20, gameTime: 703,
+        position: { x: 19.004, y: 47.875, z: -1.48 }, threats };
+      if (name === 'get_entities' && args.type === 'minecraft:fireball') return { entities: [] };
+      if (name === 'get_entities') return { entities: [{ uuid: original, health: 12, distance: 2, pos: [18, 48, -2] }] };
+      if (name === 'get_inventory') return { slots, selectedSlot };
+      if (name === 'select_slot') return { mainHand: slots[selectedSlot = args.slot] };
+      if (name === 'look') {
+        events.push(['guard', args.entityId]);
+        return { entityId: args.entityId };
+      }
+      if (name === 'can_reach') {
+        assert.equal(args.suggest, false);
+        events.push(['check', args.entityId]);
+        return blocked && args.entityId === 152
+          ? { ok: false, status: 'blocked', blockedAt: [20, 46, -2] } : { ok: true, status: 'ok' };
+      }
+      if (name === 'use_item') {
+        assert.equal(selectedSlot, args.entityId ? 2 : 1);
+        if (args.entityId) events.push(['shot', args.entityId]);
+        return { completed: true, health: 13.33 };
+      }
+      if (name === 'get_blocks') throw moving;
+      assert.fail(name);
+    };
+    await assert.rejects(scoutNetherFortress(action, original, { landing: camp }), error => error === moving);
+    assert.deepEqual(events, [['guard', 152], ['check', 152], ...(blocked ? [] : [['shot', 152]]),
+      ['guard', 151], ['check', 151], ['shot', 151]]);
+  }
+});
