@@ -195,3 +195,26 @@ test('z3eaox: stop lighting when the skeleton sees us before or during the torch
     assert.equal(reads, exposedAt);
   }
 });
+
+test('WtGZcT: light a narrow staircase from the adjacent tread', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const stack = { slot: 0, id: 'minecraft:torch', count: 8 };
+  const position = { x: -166.49997960664012, y: 81, z: -165.5507268770272 };
+  const cells = [
+    { x: -167, y: 80, z: -166, b: 'minecraft:stone' },
+    { x: -167, y: 79, z: -165, b: 'minecraft:stone' },
+  ];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { position, onGround: true };
+      case 'get_inventory':
+      case 'select_slot': return { selectedSlot: 0, mainHand: stack, slots: [stack] };
+      case 'get_blocks': return { cells };
+      case 'place_block':
+        assert.deepEqual(args.pos, [-167, 80, -165]);
+        return { placed: true, blockAtPos: stack.id };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, stack.id, { required: false }), [-167, 80, -165]);
+});

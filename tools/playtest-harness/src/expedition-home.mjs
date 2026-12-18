@@ -3870,7 +3870,8 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   let view;
   const inspect = async () => {
     view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
-    let spots = spotsAt(view.cells, player.position);
+    // WtGZcT: a torch can go on the adjacent step when it clears the player.
+    let spots = spotsAt(view.cells, player.position, item === 'minecraft:torch');
     if (table) {
       // QfFAIt, 7USm8o: put the table where we can stand to pick it back up.
       const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
