@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { fireAtTarget } from './expedition-target-reach.mjs';
-import { ARCHER, breakVisible, canPauseForHealingMeal, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, readySword,
+import { ARCHER, breakVisible, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hasHealingCover, hold, hunt, readySword,
   overlapsFootprint, routeFeet, selectShieldUseSlot, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
@@ -372,7 +372,15 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     }
     const meal = FOOD.find(item => hasItem(stock, item));
     // Hqz7OZ: keep defending until it is safe to put the shield away for a meal.
-    if (meal && player.health < 16 && canPauseForHealingMeal(player) && await eatExpeditionMeal(action, player, meal)) continue;
+    if (meal && player.health < 16 && hasHealingCover(player)) {
+      // YGukOG: stay behind cover while the last shot clears instead of stepping back into the volley.
+      if (player.lastRangedFire !== undefined) {
+        action.reportStationary?.('healing', player.gameTime);
+        await setTimeout(250);
+        continue;
+      }
+      if (await eatExpeditionMeal(action, player, meal)) continue;
+    }
     // VQ94dt: return fire from this footing. Keep shooting only while the target takes damage.
     // qa9luZ: a melee threat nine blocks away reached us during one 24-tick draw.
     const canShoot = threats.every(t => t.distance > 3 && (!t.lineOfSight || rangedThreat(t) || t.distance > 9))
