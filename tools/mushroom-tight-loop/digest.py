@@ -116,6 +116,43 @@ def review_coverage(home, rows, now):
     return dict(pending=pending, groups=sorted(groups.values(), key=lambda g: -len(g['reports'])))
 
 
+def owner_coverage(home, rows, now):
+    coverage = review_coverage(home, rows, now)
+    try:
+        wake = json.loads((home / 'chief-of-staff/trial-wake.json').read_bytes())
+        age = now.timestamp() - datetime.fromisoformat(str(wake['observed_at']).replace('Z', '+00:00')).timestamp()
+        count = wake['pending_public']
+        if 0 <= age <= 1200 and type(count) is int and count >= 0:
+            coverage['public'] = count
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    # Bedrock writes separate receipts and never appears in the Java trial ledger.
+    evidence = home / 'background-bedrock/evidence'
+    if evidence.is_dir():
+        total = passed = paired = 0
+        cutoff = now.timestamp() - 86400
+        earliest = datetime.fromtimestamp(cutoff, timezone.utc) - timedelta(days=1)
+        for directory in evidence.glob('bedrock-server-*'):
+            if directory.name < earliest.strftime('bedrock-server-%Y%m%d') or directory.is_symlink():
+                continue
+            path = directory / 'result.json'
+            try:
+                if path.is_symlink():
+                    continue
+                result = json.loads(path.read_bytes())
+                finished = datetime.fromisoformat(str(result['observed_at']).replace('Z', '+00:00')).timestamp()
+                if result['run'] != directory.name or not cutoff <= finished <= now.timestamp():
+                    continue
+                status = result['status']
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            total += 1
+            passed += status == 'passed'
+            paired += status == 'passed' and result.get('paired_rejoin_passed') is True
+        coverage['bedrock'] = (passed, total, paired)
+    return coverage
+
+
 def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now, snapshot=None, *, coverage=None):
     """Markdown digest from the tight-loop ledger rows (last 24 h) and GitHub lists of {number,title}."""
     trials = [r for r in rows if r.get('event') == 'trial']
@@ -148,6 +185,11 @@ def compose(rows, merged, bugs_opened, bugs_closed, plateaus, now, snapshot=None
             lines.append('- Standing review count unavailable or stale.')
         else:
             lines.append(f"- {sum(pending.values())} standing sheets await review · Mac {pending['mac']} · Linux {pending['linux']}.")
+        if 'public' in coverage:
+            lines.append(f"- {coverage['public']} additional public reports await review.")
+        if 'bedrock' in coverage:
+            passed, total, paired = coverage['bedrock']
+            lines.append(f"- Bedrock server · {passed}/{total} passed · {paired} paired rejoin passes.")
         repeats = [g for g in coverage['groups'] if len(g['reports']) > 1]
         sample = ', '.join(f"{g['rung']} ×{len(g['reports'])} on {g['revision'][:8]}" for g in repeats[:3])
         lines.append(f"- Public Java runs with sheets · {len(repeats)} repeated failure groups "

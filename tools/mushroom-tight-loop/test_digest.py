@@ -104,6 +104,15 @@ class ReviewCoverageTest(unittest.TestCase):
             chief.mkdir()
             (chief / 'standing-review-backlog.json').write_text(json.dumps(
                 dict(observed_at=now.isoformat(), pending=dict(mac=3, linux=4))))
+            (chief / 'trial-wake.json').write_text(json.dumps(
+                dict(observed_at=now.strftime('%Y-%m-%dT%H:%M:%SZ'), pending_public=2)))
+            for i, hours in enumerate([1, 3, 26]):
+                start = (now - timedelta(hours=hours)).strftime('bedrock-server-%Y%m%dT%H%M%S%fZ')
+                run = home / 'background-bedrock/evidence' / start
+                run.mkdir(parents=True)
+                (run / 'result.json').write_text(json.dumps(dict(
+                    run=start, observed_at=(now - timedelta(hours=hours)).isoformat(),
+                    status='passed' if i != 1 else 'blocked', paired_rejoin_passed=i == 0)))
             rev = 'b' * 40
             rows = []
             for ident, seed, reason in [('one', 10, 'stuck'), ('two', 10, 'stuck'), ('three', 10, 'hungry'),
@@ -119,10 +128,12 @@ class ReviewCoverageTest(unittest.TestCase):
             rows.append(rows[0])
             with patch('visual_review.opportunity', side_effect=lambda runs, p: None if
                        (p/'.mushroom-private-benchmark').exists() else dict(context={'policy':'rules'})):
-                summary = digest.review_coverage(home, rows, now)
+                summary = digest.owner_coverage(home, rows, now)
             self.assertEqual(summary['pending'], dict(mac=3, linux=4))
             self.assertEqual(sorted(len(group['reports']) for group in summary['groups']), [1, 1, 2])
             text = digest.compose(rows, [], [], [], [], now, coverage=summary)
+            self.assertIn('2 additional public', text)
+            self.assertIn('Bedrock server · 1/2 passed · 1 paired rejoin', text)
             self.assertIn('7 standing sheets', text)
             self.assertIn('1 repeated failure', text)
             self.assertNotIn(temp, text)
