@@ -114,6 +114,8 @@ SKILL_TOOLS = [
                {'name': {'type': 'string', 'enum': [
                    'go_to', 'eat', 'shoot_at', 'strike', 'flee_to_cover', 'pillar_up', 'bridge_across',
                    'mine_block', 'mine_vein', 'place_water', 'waterfall', 'escape_water', 'can_reach', 'throw']},
+                'urgency': {'type': 'number', 'minimum': 0, 'maximum': 1,
+                            'description': '0 can wait, 0.6 routine progress, 1 immediate need'},
                 'args': {'type': 'object', 'description': (
                     'x,y,z for go_to, mine_block, mine_vein, and the support for place_water and waterfall. '
                     'entity_id for shoot_at or strike. can_reach and throw accept entity_id or x,y,z and projectile item ID. '
@@ -128,8 +130,10 @@ SKILL_TOOL_NAMES = {tool['function']['name'] for tool in SKILL_TOOLS}
 
 
 class SkillMailbox:
-    def __init__(self, report):
+    def __init__(self, report, history=None):
+        self.history = history or {}
         self.root = report / 'skill-api'
+        self.pending = {}
         self.handle = None
         self.last_result = None
 
@@ -151,22 +155,32 @@ class SkillMailbox:
             state = 'queued' if pending else 'cancelled'
             return {'handle': handle, 'name': request['name'], 'state': state}
 
+    def active_requests(self):
+        states = {source: self.status(handle) for source, handle in self.pending.items()}
+        return {source: row for source, row in states.items() if row.get('state') in ('queued', 'running')}
+
     def context(self):
-        return {'current': self.status(self.handle) if self.handle else None, 'last_reply': self.last_result}
+        active = self.active_requests()
+        current = next((row for row in active.values() if row['state'] == 'running'), None)
+        current = current or next(iter(active.values()), None) or (self.status(self.handle) if self.handle else None)
+        return {'current': current, 'last_reply': self.last_result}
 
     def active(self):
-        return self.handle and self.status(self.handle).get('state') in ('queued', 'running')
+        return bool(self.active_requests())
 
-    def call(self, name, args, observed_at=None):
+    def call(self, name, args, observed_at=None, source="fast"):
         if name == 'start_skill':
-            if self.active():
+            pending = self.active_requests()
+            if source in pending or any(row['state'] == 'running' for row in pending.values()):
                 return {'error': 'A skill is already active', **self.context()}
             if not isinstance(args.get('name'), str) or not isinstance(args.get('args'), dict):
                 return {'error': 'Supply a skill name and arguments'}
             handle = uuid.uuid4().hex
             write_json(self.root / 'requests' / handle, {'at': int(time.time() * 1000),
-                                                         'observedAt': observed_at,
+                                                         'observedAt': observed_at, 'source': source,
+                                                         'urgency': args.get('urgency'), 'history': self.history,
                                                          'name': args['name'], 'args': args['args']})
+            self.pending[source] = handle
             self.handle = handle
             return {'handle': handle, 'name': args['name'], 'state': 'queued'}
         handle = args.get('handle')
@@ -177,7 +191,7 @@ class SkillMailbox:
                     'cancel_requested': True}
         return state
 
-    def apply(self, reply, observed_at=None):
+    def apply(self, reply, observed_at=None, source="fast"):
         used = False
         for tool in reply.pop('_skill_calls', []):
             name = tool['function']['name']
@@ -186,7 +200,7 @@ class SkillMailbox:
             try:
                 args = json.loads(tool['function'].get('arguments') or '{}')
                 if isinstance(args, dict):
-                    self.last_result = self.call(name, args, observed_at)
+                    self.last_result = self.call(name, args, observed_at, source)
             except (OSError, ValueError) as error:
                 self.last_result = {'error': str(error)[:160]}
             used = True

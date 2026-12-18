@@ -9,7 +9,7 @@ test('avatar queues a skill, observes its handle and cancels between body action
   const report = await mkdtemp(join(tmpdir(), 'mushroom-skills-'));
   t.after(() => rm(report, { recursive: true, force: true }));
   const events = [];
-  const boundary = await openSkillMailbox(report, (_, row) => events.push(row), {
+  const boundary = await openSkillMailbox(report, (action, row) => { if (action === 'avatar_skill') events.push(row); }, {
     async walk(action) {
       await action('observe');
       return action('go_to');
@@ -202,4 +202,35 @@ test('every registered skill predicts an outcome and a refused walk counts exact
   assert.equal(rows.at(-1).state, 'failed');
   assert.equal(predictions.shoot_at[1]({ released: true }), undefined);
   assert.equal(predictions.shoot_at[1]({ hit: false }), false);
+});
+
+test('one gate ranks concurrent plans, interrupts at danger and leaves the reflex in charge', async t => {
+  const { openSkillMailbox } = await import('./expedition-skills.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'skill-gate-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const events = [], calls = [];
+  let danger = false;
+  const run = await openSkillMailbox(report, (name, row) => events.push([name, row]), {
+    async go_to(action) { await action('observe'); await action('move'); },
+  });
+  const propose = (key, source, urgency, rate) =>
+    writeFile(join(report, 'skill-api/requests', key.repeat(32)), JSON.stringify({
+      at: Date.now(), name: 'go_to', source, urgency, history: { [source]: rate }, args: {},
+    }));
+  await propose('a', 'fast', 0.6, 0.1);
+  await propose('b', 'slow', 0.6, 0.9);
+  const cycle = () => run(async name => { calls.push(name); danger = true; }, 0, () => ({ danger }));
+  await cycle();
+  assert.deepEqual(calls, ['observe']);
+  const decisions = () => events.filter(([name]) => name === 'skill_gate').map(([, row]) => row.winner);
+  assert.deepEqual(decisions(), ['slow', 'reflex']);
+  assert.equal(events.at(-1)[1].state, 'cancelled');
+  await propose('c', 'fast', 1, 1);
+  await cycle();
+  assert.equal(decisions().at(-1), 'reflex');
+  danger = false;
+  await propose('d', 'slow', 0.1, 1);
+  await cycle();
+  assert.equal(decisions().at(-1), 'rules');
+  assert.deepEqual(calls, ['observe']);
 });

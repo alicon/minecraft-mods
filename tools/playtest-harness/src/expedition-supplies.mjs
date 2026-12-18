@@ -473,7 +473,12 @@ async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnl
   if (avatarSkillBoundary) await avatarSkillBoundary;
   if (!deferAvatarSkill && runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
       && !lastPlayer.dead && !lastPlayer.screen) {
-    avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action, lastRulesArrival));
+    avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action, lastRulesArrival, () => ({
+      rung: process.env.MUSHROOM_EXPEDITION_STAGE,
+      danger: companionEmergency || lastPlayer?.onFire || lastPlayer?.dead || lastPlayer?.air < 80
+        || lastPlayer?.threats?.some(t => t.distance <= 3 || (lastPlayer.health <= 10 && t.distance <= 8)),
+      urgent: lastPlayer?.threats?.some(t => t.distance <= 8),
+    })));
     try {
       await avatarSkillBoundary;
     } finally {
@@ -1566,7 +1571,13 @@ try {
         const handle = randomUUID().replaceAll('-', '');
         const request = { name: 'go_to', at: Date.now(), args: { x: x + distance, y, z } };
         await writeFile(join(report, 'skill-api', 'requests', handle), JSON.stringify(request));
+        const other = randomUUID().replaceAll('-', '');
+        await writeFile(join(report, 'skill-api', 'requests', other), JSON.stringify({
+          ...request, source: 'slow', urgency: 0.2, args: { x, y, z },
+        }));
         assert.ok(await mailbox(playerAction));
+        const loser = JSON.parse(await readFile(join(report, 'skill-api', 'statuses', other), 'utf8'));
+        assert.equal(loser.state, 'cancelled');
         const status = JSON.parse(await readFile(join(report, 'skill-api', 'statuses', handle), 'utf8'));
         assert.equal(status.state, distance ? 'failed' : 'succeeded');
         if (distance) assert.match(status.error, /closer dry waypoint/);
