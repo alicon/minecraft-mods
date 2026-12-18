@@ -9352,6 +9352,13 @@ test('aoBWoq: a slow night still leaves time for the dugout exit to clear at daw
   await waitForSafeDugoutExit([...beforeDawn, 24_018, 24_043, 24_075, 24_096, 24_121], () => 5.4);
 });
 
+test('Qv3zAM: count the guarded dawn toward the wait for a distant husk', async () => {
+  const distances = new Map([[23_964, 3.3], [24_014, 3.3], [24_366, 5.3], [24_617, 5], [24_668, 9.1]]);
+  const husk = tick => ({ id: 4625, type: 'minecraft:husk', hostile: true,
+    distance: distances.get(tick), lineOfSight: false, pos: [45.78, 71, 4.27] });
+  await verifyDugoutOpening([...distances.keys()], tick => [husk(tick)], tick => [husk(tick)]);
+});
+
 test('55IkYb waits safely when the last hidden mob is already moving away at the dawn deadline', async () => {
   await waitForSafeDugoutExit([23_956, 24_005, 24_347, 24_396, 24_443, 24_510],
     tick => tick >= 24_396 ? 4.7 : 3);

@@ -8383,8 +8383,9 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     // hGD09R: a husk and a camel-husk parched stood 19 blocks off, beyond the 16-block threat list. The
     // player dug out at dawn, scouted into them and died in six seconds. Sun does not burn those
     // mobs, so look a little farther before opening the roof. The wait is bounded and never fails the run.
+    // Qv3zAM: time spent waiting for a guarded stair also gives the distant mobs time to leave.
+    if (daylight) farWaitUntil ??= hidden.gameTime + clearanceTicks;
     if (daylight && !nearby.length) {
-      farWaitUntil ??= hidden.gameTime + clearanceTicks;
       if (!Number.isFinite(hidden.gameTime)) return { health: coveredHealth, plan };
       if (hidden.gameTime >= farWaitUntil) {
         const view = await action('get_entities', { radius: 24, max: 96 });
