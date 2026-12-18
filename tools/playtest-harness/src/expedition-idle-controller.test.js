@@ -1452,7 +1452,21 @@ test('hlIMKt: a player waiting for bed walks down to coal showing near camp and 
   player = pose(7600, { timeOfDay: 7600, position: { x: -37.5, y: 72, z: -52.6 } });
   assert.deepEqual(await pulse(), { job: 'mine-coal', mined: 1 });
   assert.deepEqual(broken, ['-33,69,-51']);
-  assert.equal(walks.at(-1)[1], 69, 'ends on the floor beside the coal');
+  assert.equal(walks[0][1], 69, 'reaches the floor beside the coal');
+
+  // SAdMCH: the coal shelf was ten blocks below the wait by the brown bed.
+  cells.length = walks.length = 0;
+  cells.push({ x: 10, y: 127, z: -34, b: 'minecraft:brown_bed' },
+    { x: -4, y: 119, z: -41, b: 'minecraft:coal_ore' });
+  for (let x = -5; x <= 10; x++) {
+    cells.push({ x, y: Math.max(116, Math.min(126, x + 118)), z: -32, b: 'minecraft:grass_block' });
+  }
+  for (let z = -33; z >= -42; z--) cells.push({ x: -5, y: 116, z, b: 'minecraft:stone' });
+  player = pose(5715, { timeOfDay: 5715, position: { x: 9.5, y: 127, z: -31.42 } });
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [10, 127, -34],
+    due: 11500, tried: new Set(['look', 'sapling']), leash: 5 });
+  assert.equal(job?.mined, 1);
+  assert.deepEqual(walks.at(-1), [9, 127, -32]);
 });
 
 test('PQKyLg: take exposed iron within reach during the wait for bedtime', async () => {
@@ -2034,6 +2048,10 @@ test('rCnY2Z: finish the last step down before mining camp coal', async () => {
     if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 8 };
     if (name === 'select_slot') return { mainHand: pick };
     if (name === 'go_to') {
+      if (falling) {
+        assert.deepEqual(args.pos, [-471, 71, 25]);
+        return { arrived: true };
+      }
       assert.deepEqual(args.pos, [-471, 70, 26]);
       falling = [70.9216, 70.7664];
       return { arrived: true, position: [-470.5, 71, 26.38] };
@@ -2461,6 +2479,10 @@ test('jgL8ko: a repeated high arrival can still land and mine before returning t
     if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 8 };
     if (name === 'select_slot') return { mainHand: pick };
     if (name === 'go_to') {
+      if (falling) {
+        assert.deepEqual(args.pos, [-17, 104, 47]);
+        return { arrived: true };
+      }
       assert.deepEqual(args.pos, [-18, 103, 47]);
       falling = [103.7664];
       return checkStepArrival(new Map([['-18,103,47', 4]]), args, { arrived: true, position: [-17.3, 104, 47.6] });
@@ -3112,6 +3134,10 @@ test('i2Kzwj: take needed stone on the same visit when the coal is obscured', as
     if (name === 'look') return;
     if (name === 'get_entities') return { entities: [] };
     if (name === 'go_to') {
+      if (player.position.z > 59) {
+        assert.deepEqual(args.pos, [32, 111, 50]);
+        return { arrived: true };
+      }
       assert.deepEqual(args.pos, [32, 111, 59]);
       player = { ...player, position: { x: 32.27, y: 111, z: 59.41 } };
       return { arrived: true };
