@@ -99,7 +99,7 @@ final class ExpeditionScoutedTrailClientScenario {
 					completed++;
 					Files.writeString(status.resolveSibling("scouted-trail-leg-" + completed), fixture.dog().toString());
 				}
-				String phase = Files.readString(status);
+				String phase = ExpeditionClientLifecycle.fixtureStatus(context, status);
 				if ("finished".equals(phase) && completed == fixture.legs().size()) {
 					context.takeScreenshot("expedition-survival-scouted-trail");
 					System.out.printf("Expedition native scouted trail passed: dog=%s care=%s checkpoints=%d start=%s%n",

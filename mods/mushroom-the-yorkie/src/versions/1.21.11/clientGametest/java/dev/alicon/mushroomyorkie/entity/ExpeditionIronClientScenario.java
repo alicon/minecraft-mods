@@ -158,7 +158,7 @@ final class ExpeditionIronClientScenario {
 		Files.writeString(status, "ready");
 		try {
 			for (int tick = 0; tick < 1_200; tick += 2) {
-				boolean finished = "finished".equals(Files.readString(status));
+				boolean finished = "finished".equals(ExpeditionClientLifecycle.fixtureStatus(context, status));
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
 					if (!(minecraft.overworld().getEntity(fixture.dog()) instanceof MushroomYorkieEntity dog)
@@ -229,7 +229,7 @@ final class ExpeditionIronClientScenario {
 				"{\"dog\":\"%s\",\"stairs\":[%s]}".formatted(fixture.dog(), stairs));
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 600; tick += 2) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if ("finished".equals(result)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -303,7 +303,7 @@ final class ExpeditionIronClientScenario {
 		Files.writeString(status, "ready");
 		boolean descended = false;
 		for (int tick = 0; tick < 3_600; tick += 5) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			descended |= server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).getY() < fixture.start().getY());
 			if ("finished".equals(result)) {
 				if (!descended) throw new AssertionError("The native player never descended below camp");

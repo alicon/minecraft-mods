@@ -65,7 +65,7 @@ final class ExpeditionReunionClientScenario {
 			Path status, float previousHealth, AtomicReference<String> death) throws IOException {
 		boolean observedDaylight = false;
 		for (int tick = 0; tick < 17_000; tick += 10) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if (death.get() != null) throw new AssertionError("The original Mushroom died before reunion: " + death.get());
 			if ("failed".equals(result)) break;
 			if ("reunion-daylight".equals(result) && !observedDaylight) {

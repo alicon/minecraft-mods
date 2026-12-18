@@ -36,6 +36,7 @@ def prepared_case(home, host, rung):
 
 # Opt in separately from launcher smoke. These run real assisted gameplay until termination.
 RECORDINGS = {
+    'feeding-recording': ('companion-feed', 4641236226323606131, None),
     'portal-recording': ('creative-portal-round-trip', 5234523512475297202, None),
     'fire-recording': ('creative-forest-fire-creep', -8452510662035336543, 0),
     'mine-recording': ('strip-mining-deep-ores', 2049094004319605882, 1),
@@ -52,6 +53,8 @@ def scenario(home, host, mode, revision=None):
         segment['work_type'] = 'exploration'
         segment['environment'].update(MUSHROOM_DEEP_DIVE='1', MUSHROOM_DEEP_DIVE_PERIOD='2',
                                       MUSHROOM_EXPEDITION_POLICY='rules', MUSHROOM_EXPEDITION_WATCHER='0')
+        if mode == 'feeding-recording':
+            segment['environment']['MUSHROOM_DEEP_DIVE_PERIOD'] = '0.5'
         return segment, (f'seed-{seed}', seed, None), True
 
     visible = mode != 'gate'

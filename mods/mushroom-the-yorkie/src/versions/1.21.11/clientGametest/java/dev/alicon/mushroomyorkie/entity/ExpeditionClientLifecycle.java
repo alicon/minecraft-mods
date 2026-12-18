@@ -38,6 +38,14 @@ final class ExpeditionClientLifecycle {
 		return enabled;
 	}
 
+	/** Dedicated fixtures poll here instead of running the campaign's progress loop. */
+	static String fixtureStatus(ClientGameTestContext context, Path status) throws IOException {
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW"))) {
+			ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+		}
+		return Files.readString(status);
+	}
+
 	static void verifyFrameRequest(ClientGameTestContext context, Path status) throws IOException {
 		if (!"1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW_SMOKE"))) return;
 		Path report = status.getParent();

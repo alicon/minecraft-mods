@@ -80,7 +80,7 @@ final class ExpeditionCampReturnClientScenario {
 				});
 				arrivedAlone |= progress.separatedAtCamp();
 				returnedForDog |= progress.rejoined();
-				String result = Files.readString(status);
+				String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 				if ("finished".equals(result)) {
 					if (!arrivedAlone || !returnedForDog || !progress.togetherAtCamp()) {
 						throw new AssertionError("Expected the player to arrive alone, go back for Mushroom, and return together");

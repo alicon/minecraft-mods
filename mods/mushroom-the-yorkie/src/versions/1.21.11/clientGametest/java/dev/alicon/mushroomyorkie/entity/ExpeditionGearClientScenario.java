@@ -52,7 +52,7 @@ final class ExpeditionGearClientScenario {
 		Files.writeString(status, "ready");
 		boolean sawStay = false;
 		for (int tick = 0; tick < 1_600; tick += 3) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			sawStay |= server.computeOnServer(minecraft ->
 					((MushroomYorkieEntity) minecraft.overworld().getEntity(fixture.dogId())).isOrderedToSit());
 			if ("finished".equals(result)) {

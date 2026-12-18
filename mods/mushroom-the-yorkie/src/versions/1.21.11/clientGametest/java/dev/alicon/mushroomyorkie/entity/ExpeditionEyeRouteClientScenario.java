@@ -68,7 +68,7 @@ final class ExpeditionEyeRouteClientScenario {
 		Files.writeString(status.resolveSibling("eye-companion"), fixture.dogId().toString());
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < (locate ? Math.max(5_000, 34 * distance) : 1_600); tick += 5) {
-			String result = Files.readString(status);
+			String result = ExpeditionClientLifecycle.fixtureStatus(context, status);
 			if ("finished".equals(result)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
