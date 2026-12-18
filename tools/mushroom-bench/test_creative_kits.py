@@ -11,6 +11,21 @@ from results import record_creative_kit
 
 
 class CreativeKitTest(unittest.TestCase):
+    def test_persona_is_explicit_and_scoped_to_noelle(self):
+        with TemporaryDirectory() as directory:
+            plan = dict(revision='a'*40, seed=10)
+            scenario = 'noelle-circle-run'
+            plain = CreativeRotation(Path(directory), plan)
+            key = 'MUSHROOM_NOELLE_PERSONA'
+            self.assertNotIn(key, plain.definition('noelle-play', scenario)['environment'])
+            plan.update(noelle_persona='builder', noelle_noise_seed=0)
+            practice = CreativeRotation(Path(directory), plan)
+            env = practice.definition('noelle-play', scenario)['environment']
+            self.assertEqual((env[key], env['MUSHROOM_NOELLE_NOISE_SEED']), ('builder', '0'))
+            self.assertNotIn(key, practice.definition('feeding')['environment'])
+            with self.assertRaises(ValueError):
+                CreativeRotation(Path(directory), dict(plan, noelle_noise_seed=-1))
+
     def test_native_launcher_accepts_every_creative_stage(self):
         launcher = Path(__file__).resolve().parents[2] / 'scripts/run-mushroom-java-survival.sh'
         with TemporaryDirectory() as directory:

@@ -1726,3 +1726,21 @@ test('tpfUBw: walk around a visible archer only with a wide dry path on the same
     }
   }
 });
+
+test('persona receipts can replay the games and exits for one dog', async () => {
+  const { playLikeNoelle } = await load();
+  const { playStyle } = await import('./expedition-persona.mjs');
+  async function outing(seed) {
+    const { action, helpers } = world();
+    const { rand } = playStyle({ MUSHROOM_NOELLE_PERSONA:'explorer', MUSHROOM_NOELLE_NOISE_SEED:seed });
+    const itinerary = [];
+    await playLikeNoelle(action, UUID, [0,64,0], 'day-out', {
+      ...helpers, rand, onGames: games => itinerary.push(games), onExit: (game,pos) => itinerary.push({game,pos}),
+    });
+    assert.equal(itinerary[0].length, 6);
+    assert.ok(itinerary.length > 1);
+    return itinerary;
+  }
+  assert.deepEqual(await outing('470'), await outing('470'));
+  assert.notDeepEqual((await outing('470'))[0], (await outing('1000'))[0]);
+});

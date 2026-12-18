@@ -29,6 +29,13 @@ class CreativeRotation:
         self.selection_path = qa / 'meta-supervisor/creative-scout.json'
         self.revision = plan['revision']
         self.seed = plan['seed']
+        self.play_style = {}
+        if 'noelle_persona' in plan or 'noelle_noise_seed' in plan:
+            persona, seed = plan.get('noelle_persona'), plan.get('noelle_noise_seed')
+            if persona not in ('cautious', 'explorer', 'builder', 'chaotic-kid', 'speedrunner') or (
+                    type(seed) is not int or not 0 <= seed < 2**32):
+                raise ValueError('Choose a Noelle practice persona and an unsigned 32-bit noise seed')
+            self.play_style = {'MUSHROOM_NOELLE_PERSONA': persona, 'MUSHROOM_NOELLE_NOISE_SEED': str(seed)}
         if not isinstance(self.revision, str) or not re.fullmatch(r'[a-f0-9]{40}', self.revision):
             raise ValueError('The creative scout needs an exact commit')
         if type(self.seed) is not int or not -(2**63) <= self.seed < 2**63:
@@ -100,6 +107,7 @@ class CreativeRotation:
         if stage == 'cave-expedition':
             environment['MUSHROOM_EXPEDITION_CAVE_PROFILE'] = self.variants[scenario]
         if stage == 'noelle-play':
+            environment.update(self.play_style)
             environment['MUSHROOM_EXPEDITION_NOELLE_PROFILE'] = self.variants[scenario]
         if stage == 'strip-mining':
             environment['MUSHROOM_EXPEDITION_STRIP_PROFILE'] = self.variants[scenario]

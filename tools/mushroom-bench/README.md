@@ -484,3 +484,17 @@ Review artifacts stay under `knowledge/convergence/<request-id>/`. Add
 `--bet NUMBER` options to select proposals on the first publication. A retry
 uses the saved selection and checks GitHub receipts before repeating writes.
 Published experiments appear before failure categories in `kb.py brief`.
+
+### Noelle practice
+
+For an opt-in public CreativeRotation plan, include both `"noelle_persona": "chaotic-kid"` and
+`"noelle_noise_seed": 470` alongside the revision and world seed. Choose cautious, explorer,
+builder, chaotic-kid or speedrunner and an unsigned 32-bit noise seed. Only noelle-play
+segments receive these options. Leave both out for ordinary runs and paired evaluations.
+
+Keep the world seed, scenario, starting kit, controller revision and play-style inputs together.
+The report's play-style.json records game order on day-outs, exits when drawn and movement
+noise (pause in milliseconds, missed or extra press and yaw offset in degrees). The two random
+streams are independent. Equal inputs reproduce draws, though world timing can change which
+moves are safe enough to perturb. The Avatar announces the style in watcher-narration.jsonl
+even when model calls are off.

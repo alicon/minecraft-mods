@@ -1172,7 +1172,11 @@ try {
     }
     try {
       await playLikeNoelle(playAction, companion, home, profile, {
-        ...(style ? {rand:style.rand} : {}),
+        ...(style ? {
+          rand: style.rand,
+          onGames: games => { style.games = games; },
+          onExit: (game, pos) => { (style.exits ??= []).push({ game, pos }); },
+        } : {}),
         pet: ({ inPlace = true, confirmSitChange = false } = {}) =>
           useEmptyHandOnCompanion(action, companion, { inPlace, confirmSitChange }).catch(() => false),
         stay: () => askCompanionToStay(action, companion),

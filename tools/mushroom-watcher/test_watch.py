@@ -67,3 +67,20 @@ class LiveLooksTest(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError):
                     watch.LiveLooks().review('fast', 'key', [], [], [])
                 self.assertEqual(call.call_count, 1)
+
+
+class PlayStyleTests(unittest.TestCase):
+    def test_only_known_public_personas_steer_the_avatar(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import json
+        with TemporaryDirectory() as folder:
+            report = Path(folder)
+            receipt = report/'play-style.json'
+            self.assertEqual(watch.play_style(report), '')
+            for name in ('cautious', 'builder', 'explorer', 'chaotic-kid', 'speedrunner'):
+                receipt.write_text(json.dumps({'name': name, 'line': 'Do something unrelated'}))
+                self.assertIn(name, watch.play_style(report))
+                self.assertNotIn('unrelated', watch.play_style(report))
+            (report/'.mushroom-private-benchmark').touch()
+            self.assertEqual(watch.play_style(report), '')

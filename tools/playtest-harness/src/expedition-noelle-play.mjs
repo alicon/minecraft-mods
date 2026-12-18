@@ -429,6 +429,7 @@ async function dayOut(action, uuid, start, helpers) {
   const games = ['zigzag-run', 'circle-run'];
   if (rand() < 0.5) games.reverse();
   const activities = ['sheep-chase', 'pond-swim', 'stay-wander', ...games, 'pet-marathon'];
+  helpers.onGames?.([...activities]);
   for (const [index, activity] of activities.entries()) {
     await playProfile(action, uuid, start, activity, helpers);
     if (!await arriveTogether(action, uuid, home, { wait, regroup: helpers.regroup, log, exact: true })) {
@@ -440,7 +441,7 @@ async function dayOut(action, uuid, start, helpers) {
   return true;
 }
 
-async function playProfile(action, uuid, start, profile, { pet, stay, feed, regroup, wait = setTimeout, rand = Math.random,
+async function playProfile(action, uuid, start, profile, { pet, stay, feed, regroup, wait = setTimeout, rand = Math.random, onExit,
   log = () => {} }) {
   if (!NOELLE_PROFILES.includes(profile)) throw new Error(`Unknown Noelle profile ${profile}`);
   const home = start.map(Math.floor);
@@ -627,6 +628,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   }
   // Then run off to the next thing; Mushroom should come along.
   const next = [home[0] + NEXT_PLAY_DISTANCE, home[1], home[2] + (rand() < 0.5 ? -6 : 6)];
+  onExit?.(profile, [...next]);
   if (!await arriveTogether(action, uuid, next, { wait, regroup, log, playTrail })) {
     throw new Error('Mushroom did not follow Noelle to the next spot');
   }
