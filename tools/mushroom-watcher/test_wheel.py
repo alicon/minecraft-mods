@@ -529,6 +529,30 @@ class WheelTests(unittest.TestCase):
 
 
 class NavigationHandoffTests(unittest.TestCase):
+    def test_scoped_drive_refuses_a_batch_before_its_first_step_and_uses_the_observed_goal(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, patch('wheel.brainstem'), \
+                patch('wheel.ask_for_wheel') as ask, patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            grant = {'id': 'current', 'contract': {'goals': [[10, 64, 0]], 'best': 10}}
+            (report / wheel.GRANT).write_text(json.dumps(grant))
+            ask.return_value.award = grant
+            healthy = {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:overworld'}}
+            bridge = connection.return_value
+            bridge.call.side_effect = [healthy, healthy, {'tools': [{'name': 'go_to'}, {'name': 'batch'}]},
+                                       {'structuredContent': {'slots': []}}]
+            chat.return_value = {'tool_calls': [{'id': 'puzzle', 'function': {
+                'name': 'batch', 'arguments': json.dumps({'steps': [{'tool': 'place_block'}]})}}]}
+            reason = wheel.drive(report, 'key', 'm', 'make a button', lambda: None, print,
+                                 plan=['craft a button'])
+            self.assertEqual(reason, 'outside surveyed approach')
+            self.assertEqual(bridge.call.call_count, 4)
+            system = chat.call_args.args[2][0]['content']
+            self.assertIn('[10, 64, 0]', system)
+            self.assertNotIn('craft a button', system)
+            self.assertNotIn('batch', [t['function']['name'] for t in chat.call_args.args[3]])
+
+
     def test_door_puzzle_from_a_walk_is_rejected_before_it_reaches_the_bridge(self):
         def call(name, _args):
             self.fail(f'Off-route tool reached the bridge: {name}')
