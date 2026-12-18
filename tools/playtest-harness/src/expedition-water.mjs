@@ -195,8 +195,16 @@ async function voyage(action, start, route, material, companion, observe, report
   // TxBbzh: aiming through the first water block clips the boat into the bank.
   const [x, y, z] = route.launch;
   const yaw = route.yaw * Math.PI / 180;
-  const aim = [x + 0.5 - Math.sin(yaw), y + 0.88, z + 0.5 + Math.cos(yaw)];
+  let aim = [x + 0.5 - Math.sin(yaw), y + 0.88, z + 0.5 + Math.cos(yaw)];
   const from = feet(await action('observe'));
+  if (companion) {
+    const dog = await findOriginalDog(action, companion);
+    if (!dog || dog.recentlyHurt || dog.health < 9 || dog.distance > 6) return false;
+    // An unoccupied boat can pick up a swimmer. Leave the hull just beside the dog.
+    const [dx, , dz] = dog.pos;
+    const next = [dx - Math.sin(yaw) * 0.75, aim[1], dz + Math.cos(yaw) * 0.75];
+    if (range(next, from) < 4 && range(next, from) > 1.4 && await companionWaterAtFeet(action, dog.pos)) aim = next;
+  }
   const pitch = Math.atan2(from[1] + 1.62 - aim[1], range(from, aim)) * 180 / Math.PI;
   if (!await action('look', { yaw: bearing(from, aim), pitch })) return false;
   if (!(await action('use_item'))?.success) return false;
@@ -210,10 +218,18 @@ async function voyage(action, start, route, material, companion, observe, report
   if (companion) {
     // Swim alongside the unoccupied boat so vanilla pickup can seat the following dog.
     const boarded = async () => (await observe(boat.id)).passengers?.includes(companion);
-    for (let wait = 0; wait < 5 && !await boarded(); wait++) {
+    for (let wait = 0; wait < 20 && !await boarded(); wait++) {
       const player = await action('observe');
-      if (!safe(player)) break;
-      await action('move', { yaw: route.yaw, forward: true, jump: player.inWater, ticks: 3 });
+      const dog = await findOriginalDog(action, companion);
+      const view = await observe(boat.id);
+      if (!safe(player) || player.air < 230 || !dog || dog.recentlyHurt || dog.health < 9
+          || dog.distance > 7 || view.boat !== boat.uuid) break;
+      const hull = [view.x, y, view.z];
+      const angle = bearing(dog.pos, hull) * Math.PI / 180;
+      const past = [view.x - 2.8 * Math.sin(angle), y, view.z + 2.8 * Math.cos(angle)];
+      if (range(past, feet(start)) > 7) break;
+      await action('move', { yaw: bearing(feet(player), past), forward: range(feet(player), past) > 0.6,
+        jump: player.inWater, ticks: 5 });
     }
     if (!await boarded()) {
       const player = await action('observe');
