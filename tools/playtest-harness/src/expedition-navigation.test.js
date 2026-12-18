@@ -26729,6 +26729,7 @@ test('q4um43: follow the rim to a sheep one block lower across a ravine', async 
   const sheep = { id: 17, type: 'minecraft:sheep', pos: [116.9, 60, 146.16], distance: 4.92 };
   const position = { x: 113.714, y: 61, z: 142.546 };
   const cells = [
+    cell(112, 60, 141), cell(113, 59, 141), cell(114, 57, 141), cell(112, 61, 142),
     cell(113, 60, 142), cell(114, 58, 142), cell(113, 61, 143), cell(114, 60, 143),
     cell(114, 61, 144), cell(115, 57, 144), cell(115, 61, 145), cell(116, 59, 146),
   ];
@@ -26748,5 +26749,5 @@ test('q4um43: follow the rim to a sheep one block lower across a ravine', async 
     }
   };
   await hunt(action, sheep, () => false, () => !step);
-  assert.deepEqual(step, [113, 62, 143]);
+  assert.deepEqual(step, [113, 60, 141]);
 });
