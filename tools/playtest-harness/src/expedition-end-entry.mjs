@@ -528,12 +528,17 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     let needsRecovery = Boolean(movementGoals && (takeStalledHandoff() || measured?.trapped));
     if (needsRecovery && !goals && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold')) continue;
     const onProgress = () => { spent = 0; };
-    const advance = async pos => {
+    const advance = async (pos, openedDoor = false) => {
       const walk = await walkTowardGoal(action, { pos, stopDistance: 0.3, maxTicks: 45 },
         rejected, player.position, movementGoals);
       recordStrongholdDrop(rejected, here, walk);
       if (goals && walk?.goalProgress?.gained) onProgress();
+      if (openedDoor) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+        method: 'open', from: here, toward: pos, traversed: Boolean(walk?.arrived) }));
       if (walk?.arrived) return true;
+      // v8T26e: an interruption can move us across lava. Replan from there before trying any fallback.
+      if (walk?.reason?.startsWith('interrupted:') && Array.isArray(walk.position)
+          && String(walk.position.map(Math.floor)) !== String(here)) return true;
       rejected.add(dryStepKey(here, pos));
       const stalled = takeStalledHandoff() || walk?.trapped;
       if (goals) {
@@ -595,11 +600,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       rejectedWalls.add(String(passage.wall));
       if (passage.open) {
         if (await advance(passage.far)) continue;
-        if (await useShelterDoor(action, passage.open)) {
-          const traversed = await advance(passage.far);
-          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
-            method: 'open', from: here, toward: passage.far, traversed }));
-        }
+        if (await useShelterDoor(action, passage.open)) await advance(passage.far, true);
         continue;
       }
       let opened = true;

@@ -816,7 +816,9 @@ export function quarryStep(cells, [x, y, z], bed, walked,
 
 export function quarryLandingIsClear(cells, [x, y, z], masonry = false) {
   const at = (by) => cells.find(cell => cell.x === x && cell.y === by && cell.z === z)?.b;
-  return quarryBlock(at(y - 1), masonry) && gap(at(y)) && gap(at(y + 1))
+  // dNPPDw: a snow layer can cover a solid step. It cannot support the player.
+  const feet = at(y);
+  return quarryBlock(at(y - 1), masonry) && (gap(feet) || feet === 'minecraft:snow') && gap(at(y + 1))
     && !cells.some(cell => cell.y >= y - 1 && isQuarryHazard(cell.b));
 }
 
