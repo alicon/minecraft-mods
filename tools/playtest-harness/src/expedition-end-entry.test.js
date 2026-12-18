@@ -210,6 +210,30 @@ test('a player on fresh bridge footing extends it across the gap before stepping
   assert.equal(stack.count, 0);
 });
 
+test('v8T26e: survey from the reunion before trying a second route around lava', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const cells = [...frame, ...[3, 4, 5, 6, 7, 8].flatMap(z =>
+    [cell(0, 63, z, 'stone_bricks'), cell(1, 63, z, 'stone_bricks')]),
+  cell(1, 64, 5, 'stone_bricks'), cell(1, 65, 5, 'stone_bricks'), cell(3, 64, 8, 'lava')];
+  const surveyed = new Error('surveyed from the new bank');
+  let x = 0.5;
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: { x, y: 64, z: 8.5 }, inWorld: true, onGround: true,
+      dimension: 'minecraft:overworld', health: 20, gameTime: 100 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 3 }] };
+    if (name === 'get_blocks') {
+      if (x === 0.5) return { cells };
+      assert.deepEqual(args.center, [6, 64, 8]);
+      throw surveyed;
+    }
+    assert.equal(name, 'go_to');
+    assert.equal(x, 0.5, 'the previous fallback is now across lava');
+    x = 6.5;
+    return { arrived: false, position: [x, 64, 8.5], reason: 'interrupted: regrouped with Mushroom' };
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), surveyed);
+});
+
 test('SkLlIx: take the stairs across a lower room even when the portal is level with the ledge', async () => {
   const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
   const cells = [...frame, cell(0, 64, 11, 'cobblestone'),
