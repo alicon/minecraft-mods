@@ -5901,7 +5901,12 @@ async function useNativeBed(action, bed, onMissing) {
   const other = halves[0];
   const position = standing.position;
   if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) > BED_REACH) return false;
-  const retry = await action('interact_block', { pos: [other.x, y, other.z] });
+  const pos = [other.x, y, other.z];
+  let retry = await action('interact_block', { pos });
+  // NWGb8i: when terrain blocks both halves, clear the sightline before trying again.
+  if (use?.status === 'blocked' && retry?.status === 'blocked' && await clearBlockSightline(action, pos)) {
+    retry = await action('interact_block', { pos });
+  }
   if (retry?.screenOpened === 'InBedChatScreen') return true;
   await setTimeout(350);
   return (await action('observe'))?.screen === 'InBedChatScreen';
@@ -7297,13 +7302,13 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
   }
 }
 
-async function clearTableSightline(action, table) {
+async function clearBlockSightline(action, target) {
   let cleared = false;
   for (let cut = 0; cut < 3; cut++) {
-    const reach = await action('can_reach', { pos: table, operation: 'block', suggest: true });
+    const reach = await action('can_reach', { pos: target, operation: 'block', suggest: true });
     if (reach?.status !== 'blocked' || !Array.isArray(reach.blockedAt)) break;
     const blocker = reach.blockedAt;
-    if (String(blocker) === String(table)) break;
+    if (String(blocker) === String(target)) break;
     const player = await action('observe');
     if (!player?.inWorld || !player.onGround || player.dead || player.health < 8
         || blocker[1] < Math.floor(player.position.y) || isBelowFootprint(player.position, ...blocker)) break;
@@ -7336,7 +7341,7 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
       }
       // nRpzvT: the table sat inside a hillside and a stone corner hid it from the
       // player's eyes. A player digs out whatever stands in the line, then clicks again.
-      if (await clearTableSightline(action, table) && await openWorkbench(action, table)) return true;
+      if (await clearBlockSightline(action, table) && await openWorkbench(action, table)) return true;
     }
     // bvJmr6: only charge a detour if we did not reach a new block closer to the table.
     const remaining = Math.floor(distance);

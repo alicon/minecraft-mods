@@ -25903,3 +25903,34 @@ test('CZCgii: clear a double fence post beside an open mineshaft passage', async
     assert.deepEqual(removed, ceiling === 'cave_air' ? [head, start] : []);
   }
 });
+
+test('NWGb8i: clear the snow blocking both bed clicks before retrying sleep', async () => {
+  const { sleepNearby } = await import('./expedition-home.mjs');
+  const bed = [-141, 68, 547], foot = [-142, 68, 547], roof = [-141, 70, 547];
+  const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+    timeOfDay: 12568, position: { x: -140.481572, y: 70, z: 546.559937 } };
+  let cleared = false, slept = false;
+  const clicks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return slept ? { ...player, timeOfDay: 20 } : player;
+      case 'get_blocks': return { cells: args.size[0] === 1 ? [cell(...roof, 'snow_block')]
+        : [cell(...bed, 'red_bed'), cell(...foot, 'red_bed')] };
+      case 'interact_block':
+        clicks.push(args.pos);
+        if (!cleared) return { status: 'blocked', blockedAt: clicks.length === 1 ? [-141, 70, 546] : roof };
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      case 'can_reach':
+        assert.deepEqual(args.pos, foot);
+        return cleared ? { status: 'reachable' } : { status: 'blocked', blockedAt: roof };
+      case 'break_block':
+        assert.deepEqual(args.pos, roof);
+        cleared = true;
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await sleepNearby(action, player), true);
+  assert.deepEqual(clicks, [bed, foot, foot]);
+});
