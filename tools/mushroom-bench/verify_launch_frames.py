@@ -1,5 +1,6 @@
 """Exercise the native frame mailbox across the Mac and Linux Java launcher modes."""
 
+import json
 from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -68,6 +69,12 @@ def scenario(home, host, mode, revision=None):
         env = dict(MUSHROOM_EXPEDITION_POLICY='rules', MUSHROOM_EXPEDITION_WATCHER='0',
                    MUSHROOM_EXPEDITION_LIVE_VIEW='1', MUSHROOM_DEEP_DIVE='1',
                    MUSHROOM_DEEP_DIVE_PERIOD='0.5' if name in ('equipment', 'defense', 'quarry-tools', 'evade') else '2')
+        if name == 'scouted-trail':
+            # Both the native builder and the controller need the same trail.
+            env['MUSHROOM_EXPEDITION_TRAIL'] = json.dumps({
+                'stage': name, 'seed': '14721', 'care': 'meal', 'offset': [0, 0],
+                'route': [{'kind': kind, 'length': 6, 'side': 1} for kind in ('bridge', 'steps', 'turn')],
+            })
         if name == 'evade':
             env['MUSHROOM_EXPEDITION_DEFENSE_CREEPER_EVADE'] = '1'
         return {
