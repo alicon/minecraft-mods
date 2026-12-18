@@ -139,8 +139,11 @@ const WOOL_DYES = {
   white: { 'minecraft:lily_of_the_valley': 1, 'minecraft:bone_meal': 1 },
   black: { [INK_SAC]: 1 },
   // Bm6nvI: two tall flowers of the same kind yield enough dye for all three bed wool blocks.
-  magenta: { 'minecraft:lilac': 2 },
-  pink: { 'minecraft:peony': 2 },
+  magenta: { 'minecraft:lilac': 2, 'minecraft:allium': 1 },
+  pink: { 'minecraft:peony': 2, 'minecraft:pink_tulip': 1, 'minecraft:pink_petals': 1 },
+  blue: { 'minecraft:cornflower': 1 },
+  light_blue: { 'minecraft:blue_orchid': 1 },
+  orange: { 'minecraft:orange_tulip': 1 },
   // zP6czl: use nearby wildflowers to match bed wool before chasing another sheep.
   yellow: { 'minecraft:dandelion': 1, 'minecraft:sunflower': 2, 'minecraft:wildflowers': 1 },
   red: { 'minecraft:poppy': 1, 'minecraft:red_tulip': 1, 'minecraft:rose_bush': 2 },
