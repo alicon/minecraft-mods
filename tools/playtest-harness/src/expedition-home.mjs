@@ -5157,10 +5157,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
 
 export async function forageExpeditionMeal(action, {
   camp, toward, minimum = 1, regroup, restUntilDaylight, companionUuid, nearbyCompanion, minimumCompanionHealth = 9,
-  maxAttempts = Infinity, daylightRecovery = false, explorationSector,
+  maxAttempts = Infinity, daylightRecovery = false, explorationSector, visited = [],
 } = {}) {
   if (daylightRecovery) return gatherDaylightFood(action);
-  const visited = [];
   const rejectedSteps = new Set();
   const attempts = forageAttempts();
   let returning = Boolean(camp);
@@ -6162,6 +6161,8 @@ export async function adoptAtNight(action, camp, craft,
   const idleJobs = new Set();
   let shelterWorkInterrupted = false;
   let mealTrips = 0;
+  // ZZpzuB: a new bearing can still lead to the same hillside. Remember the first search.
+  const pastureTrail = [];
   const bedApproach = [];
   const rejectedBedSteps = new Set();
   const triedBedDrops = new Set();
@@ -6345,7 +6346,7 @@ export async function adoptAtNight(action, camp, craft,
         const canSearch = !mealTrips || (mealTrips === 1 && daylight + roundTrip < FIELD_CAMP_WORK_END);
         if (!door && !fallen && !priorDog && daylight < FIELD_CAMP_WORK_END && canSearch
             && !dogMealCount(await action('get_inventory'))) {
-          await forageExpeditionMeal(action, { camp: bed, maxAttempts, explorationSector: mealTrips || undefined });
+          await forageExpeditionMeal(action, { camp: bed, maxAttempts, visited: pastureTrail, explorationSector: mealTrips || undefined });
           mealTrips++;
           continue;
         }
