@@ -508,6 +508,29 @@ test('defense intercepts the zombie pursuing a three-health Mushroom before the 
   }, owner, original.uuid), false);
 });
 
+test('weD1cQ: stay behind cover while a healthy Mushroom is hitting a hidden archer', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const healthy = { ...dog, health: 12, recentlyHurt: false, pos: [32.38, 39.88, -10.61], distance: 4.48 };
+  const archer = { ...spider, id: 139, type: 'minecraft:skeleton', pos: [34.13, 40.62, -10.64],
+    distance: 6.22, recentlyHurt: true, health: 13 };
+  for (const [companion, lineOfSight, intervene] of [
+    [healthy, false, false], [healthy, true, true],
+    [{ ...healthy, recentlyHurt: true }, false, true], [{ ...healthy, health: 9 }, false, true],
+  ]) {
+    const owner = { ...player, position: { x: 28.1, y: 40, z: -11.8 }, health: 12, threats: [{ ...archer, lineOfSight }] };
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [companion, archer] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'stop') return {};
+      if (name === 'go_to') { moves.push(args.entityId); return { arrived: false }; }
+      assert.fail(name);
+    };
+    assert.equal(await defendCompanion(action, owner, dog.uuid), intervene);
+    assert.deepEqual(moves, intervene ? [139] : []);
+  }
+});
+
 test('d6H4x1: step into a fight beside Mushroom before he takes the first hit', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const healthy = { ...dog, health: 12, recentlyHurt: false, pos: [24.08, 44, -15.38], distance: 5.1 };
