@@ -264,6 +264,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   let blocked = 0;
   let regroupChecks = 0;
   let lastDogPosition;
+  const guarded = new Set();
   const shotAt = new Map();
   for (let attempt = 0; attempt < 120; attempt++) {
     const player = await action('observe');
@@ -325,6 +326,14 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
         && !threats.some(near => near.id === t.id));
     }
     if (canShoot && shooter && (!shotAt.has(shooter.id) || shooter.health < shotAt.get(shooter.id))) {
+      // 4yHA6o: when wounded, block the opening arrow before committing to a bow draw.
+      if (player.health <= 14 && ARCHER.test(shooter.type) && !guarded.has(shooter.id)
+          && hasItem(stock, 'minecraft:shield') && await selectShieldUseSlot(action)
+          && await action('look', { entityId: shooter.id, fastAim: true })) {
+        guarded.add(shooter.id);
+        await action('use_item', { ticks: 30 });
+        continue;
+      }
       const shot = await fireAtTarget(action, { entityId: shooter.id }, BOW, { allowStep: false });
       if (shot?.completed) {
         shotAt.set(shooter.id, shooter.health);
