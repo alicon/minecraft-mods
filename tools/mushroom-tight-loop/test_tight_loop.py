@@ -172,6 +172,15 @@ class ReviewTest(unittest.TestCase):
             native = dict(run=trial.name, verified_tags={'death:lava': {'line': 322}})
             tl.save(path, native)
             with patch.object(tl, 'trial_allowed', return_value=True):
+                citation = {'cause': 'Doorway blocked.', 'class': 'blocked-door',
+                            'confidence': 0.8, 'evidence_frames': ['95-deep-0004.png']}
+                tl.attach_failure_note(job, None, dict(citation, evidence_frames=['95-deep-0999.png']))
+                self.assertEqual(json.loads(path.read_text()), native)
+                tl.attach_failure_note(job, None, citation)
+                note = json.loads(path.read_text())['film_review']
+                self.assertEqual((note['tag'], note['seconds_from_first_frame']), ('blocked-door', 4))
+                self.assertFalse((trial / 'visual-review.json').exists())
+                tl.save(path, native)
                 tl.attach_failure_note(job, review, 'two\nlines')
                 self.assertEqual(json.loads(path.read_text()), native)
                 tl.attach_failure_note(job, review, 'The player turned into lava.')
