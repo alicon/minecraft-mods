@@ -5,6 +5,21 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('64c0UR: leave room for knockback when backing toward a cliff under fire', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [7, 50, 1];
+  const floor = Array.from({ length: 5 }, (_, i) => cell(3 + i, 49, 1, 'netherrack'));
+  const archer = [19.3, 46.88, -3.44];
+  const walk = (threat, extra = [], origin = [-1, 46, -7]) => dryWaypoint([...floor, ...extra], start, [start],
+    undefined, undefined, new Set(), threat, undefined,
+    { hazardsUseBlockCenters: true, survey: { origin, size: [17, 9, 17] } });
+  assert.deepEqual(walk([archer]), [4, 50, 1]);
+  assert.deepEqual(walk(), [3, 50, 1]);
+  assert.deepEqual(walk([archer], [cell(2, 46, 1)]), [3, 50, 1]);
+  assert.deepEqual(walk([archer], [cell(2, 50, 1), cell(2, 51, 1)]), [3, 50, 1]);
+  assert.deepEqual(walk([archer], [], [3, 46, -7]), [3, 50, 1]);
+});
+
 test('ORJ0LN: walk down the stone steps through glow lichen on the way back to shelter', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [58, 97, 47];
