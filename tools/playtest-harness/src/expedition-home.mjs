@@ -2242,8 +2242,10 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         && WOOD_LOGS.includes(block?.replace(/^minecraft:/, ''));
       // GnOwTz: clear wooden cover beside the player only when it leaves solid footing.
       const wood = /^minecraft:(\w+)_(?:stairs|slab|planks)$/.exec(block)?.[1];
-      const woodenCover = WOOD_TYPES.includes(wood) && safeCompanionWait(player)
-        && !at(1) && hasDrySupport(at(-1)) && !overlapsFootprint(player.position, blocker[0], blocker[2]);
+      // Tj3WYw: a supported root can block the swing too. More canopy above it will stay up.
+      const woodenCover = (WOOD_TYPES.includes(wood) || block === 'minecraft:mangrove_roots')
+        && safeCompanionWait(player) && (!at(1) || canopyBlock(at(1))) && hasDrySupport(at(-1))
+        && !overlapsFootprint(player.position, blocker[0], blocker[2]);
       // MD3SfA: keep clearing vegetation along the swing while each cut reveals a new blocker.
       // Retain the four-cut limit for slower wooden cover (54KtTg).
       const clearable = !clearedCover.has(blockerKey) && (SOFT_VEGETATION.test(block)
