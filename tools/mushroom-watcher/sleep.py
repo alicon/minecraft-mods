@@ -130,6 +130,10 @@ def digest(report):
     if plans:
         out['slow_brain'] = [p.get('diagnosis', '') for p in plans[-3:]]
     actions = rows(report / 'actions.jsonl')
+    misses = Counter(r['name'] for r in actions if r.get('action') == 'prediction_error'
+                     and r.get('mismatch') is True and isinstance(r.get('name'), str))
+    if misses:
+        out['skill_misses'] = dict(misses.most_common(5))
     felt = Counter(r['felt'] for r in actions if r.get('felt'))
     if felt:
         out['felt'] = [f'{what} (x{count})' for what, count in felt.most_common(3)]

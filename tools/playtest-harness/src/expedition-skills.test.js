@@ -185,3 +185,21 @@ test('o8oEDS discards queued walking directions after reaching a new viewpoint',
   assert.equal((await send('go_to', arrival + 500, 187)).state, 'succeeded');
   assert.deepEqual(calls, ['eat', 187]);
 });
+
+test('every registered skill predicts an outcome and a refused walk counts exactly once', async t => {
+  const { openSkillMailbox, expeditionSkills, predictions } = await import('./expedition-skills.mjs');
+  assert.deepEqual(Object.keys(predictions).sort(), Object.keys(expeditionSkills).sort());
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-predict-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const rows = [];
+  const run = await openSkillMailbox(report, (action, row) => rows.push({ action, ...row }));
+  for (const x of [0, 99]) {
+    await writeFile(join(report, 'skill-api', 'requests', String(x).padStart(32, '0')),
+      JSON.stringify({ at: Date.now(), name: 'go_to', args: { x, y: 64, z: 0 } }));
+    await run(async () => ({ inWorld: true, position: { x: 0, y: 64, z: 0 }, onGround: true, health: 20 }));
+  }
+  assert.deepEqual(rows.filter(r => r.action === 'prediction_error').map(r => r.mismatch), [false, true]);
+  assert.equal(rows.at(-1).state, 'failed');
+  assert.equal(predictions.shoot_at[1]({ released: true }), undefined);
+  assert.equal(predictions.shoot_at[1]({ hit: false }), false);
+});

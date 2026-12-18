@@ -1558,6 +1558,20 @@ try {
   } else if (stage === 'quarry-tools') {
     const targets = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-tool-targets'), 'utf8'));
     assert.ok(targets.length === 2 && targets.every(blockPosition));
+    if (process.env.MUSHROOM_SKILL_CHECK === '1' && !watchRun) {
+      const report = dirname(statusFile);
+      const mailbox = await openSkillMailbox(report, recordPath);
+      const { x, y, z } = start.position;
+      for (const distance of [0, 80]) {
+        const handle = randomUUID().replaceAll('-', '');
+        const request = { name: 'go_to', at: Date.now(), args: { x: x + distance, y, z } };
+        await writeFile(join(report, 'skill-api', 'requests', handle), JSON.stringify(request));
+        assert.ok(await mailbox(playerAction));
+        const status = JSON.parse(await readFile(join(report, 'skill-api', 'statuses', handle), 'utf8'));
+        assert.equal(status.state, distance ? 'failed' : 'succeeded');
+        if (distance) assert.match(status.error, /closer dry waypoint/);
+      }
+    }
     if (process.env.MUSHROOM_MOB_PATH_CHECK === '1') {
       const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
       const [x, y, z] = feet(start);

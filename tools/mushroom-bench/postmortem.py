@@ -43,7 +43,7 @@ PACING_SECONDS = 30
 PACING_BOX_SPAN = 18.0
 PACING_MIN_PATH = 24.0
 PACING_MIN_WALKS = 8
-VERSION = 11
+VERSION = 12
 
 
 def instant(value):
@@ -597,7 +597,14 @@ def review(path):
     jobs = [row for row in rows if row['action'] == 'idle_work']
     gathered = sum(row['gathered'] for row in jobs if type(row.get('gathered')) is int and row['gathered'] > 0)
     notices = sum(row['action'] == 'noticed' and row.get('kind') in ('idle', 'long_idle', 'long-idle') for row in rows)
-    return {'version': VERSION, 'run': actions.parent.name, 'actions': len(rows),
+    predictions = {}
+    for row in rows:
+        if (row['action'] == 'prediction_error' and type(row.get('mismatch')) is bool
+                and isinstance(row.get('name'), str)):
+            counts = predictions.setdefault(row['name'], [0, 0])
+            counts[0] += int(row['mismatch'])
+            counts[1] += 1
+    return {'version': VERSION, 'skill_predictions': predictions, 'run': actions.parent.name, 'actions': len(rows),
             'idle_seconds': round(sum(f['seconds'] for section in ordinary for f in idle_stretches(section, IDLE_WORK_SECONDS, productive=True)), 1),
             'idle_work_jobs': len(jobs), 'idle_work_items': gathered, 'idle_notices': notices,
             'span_seconds': round(rows[-1]['t'] - rows[0]['t'], 1) if rows else 0,

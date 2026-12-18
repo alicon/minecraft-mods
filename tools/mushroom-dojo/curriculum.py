@@ -111,8 +111,51 @@ def recommend(db, as_of, *, ratings=(), pins=(), limit=6):
             weakness = 1 - (known['rate'] if known.get('rate') is not None and known.get('n', 0) >= MINIMUM else 0)
             points[drill] += count * max(weakness, 0.1) / len(drills)
             contributors[drill][category] = count
+    rates = defaultdict(dict)
+    for name, rate in prediction_rates(db, since, as_of.isoformat(), pins, revisions).items():
+        drill = SKILL_DRILLS[name]
+        rates[drill][name] = rate
+    for drill, observed in rates.items():
+        # At most one additional vote per drill, even for repeated failures.
+        if max(observed.values()):
+            points[drill] += max(observed.values())
     ranking = sorted(points, key=lambda drill: (-points[drill], drill))
     return [{'drill': key, 'level': items.get(key, {}).get('level', 1),
              'pressure': round(points[key], 2),
+             **({'skill_error_rates': rates[key]} if rates[key] else {}),
              'failure_kinds': [kind for kind, _ in sorted(contributors[key].items(), key=lambda item: (-item[1], item[0]))[:3]]}
             for key in ranking[:limit]]
+
+
+SKILL_DRILLS = {
+    'can_reach': 'reach-log', 'throw': 'skeleton', 'go_to': 'walk', 'eat': 'eat',
+    'shoot_at': 'skeleton', 'strike': 'zombie', 'flee_to_cover': 'retreat', 'pillar_up': 'climb',
+    'bridge_across': 'gap', 'mine_block': 'tunnel', 'mine_vein': 'vein', 'place_water': 'clutch',
+    'waterfall': 'clutch', 'escape_water': 'swim',
+}
+
+
+def prediction_rates(db, since, until, pins, revisions):
+    """Read bounded summaries, keeping skill learning separate from terminal failure votes."""
+    if not any(column[1] == 'report' for column in db.execute('PRAGMA table_info(run)')):
+        return {}
+    paths = db.execute("""SELECT DISTINCT report FROM run
+        WHERE source IN ('bench','bench-linux') AND segment GLOB 'S[0-8]-*'
+          AND outcome IN ('pass','fail-bot','fail-mushroom','timeout') AND report IS NOT NULL
+          AND julianday(finished_at) BETWEEN julianday(?) AND julianday(?) AND (? OR revision IN (?,?))
+        ORDER BY finished_at DESC LIMIT 64""", (since, until, not pins, *revisions))
+    misses, attempts = Counter(), Counter()
+    for path, in paths:
+        try:
+            summary = json.loads((Path(path) / 'postmortem.json').read_text())
+        except (OSError, ValueError, TypeError):
+            continue
+        values = summary.get('skill_predictions') if isinstance(summary, dict) else None
+        if not isinstance(values, dict):
+            continue
+        for name, pair in values.items():
+            if (name in SKILL_DRILLS and isinstance(pair, list) and len(pair) == 2
+                    and all(type(v) is int for v in pair) and 0 <= pair[0] <= pair[1] and pair[1]):
+                misses[name] += pair[0]
+                attempts[name] += pair[1]
+    return {name: round(misses[name] / n, 4) for name, n in attempts.items()}
