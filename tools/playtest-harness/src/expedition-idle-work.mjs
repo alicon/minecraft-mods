@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, hold, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 
@@ -507,7 +507,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const stock = await action('get_inventory');
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
         .reduce((sum, item) => sum + item.count, 0);
-      return { ...visit, legs, view, short: carried < woodReserve };
+      return { ...visit, legs, view, logLimit: logsUntilCampAxe(stock), short: carried < woodReserve };
     }
     tried.add('no-tree');
   }
@@ -518,7 +518,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         && range([c.x + 0.5, c.y + 0.5, c.z + 0.5], eye) <= 4.5)
       .sort((a, c) => a.y - c.y || range([a.x, a.z], [x, z]) - range([c.x, c.z], [x, z]));
   }
-  async function fellTree({ log: { x, y, z, b }, foot, legs, view, targets }) {
+  async function fellTree({ log: { x, y, z, b }, foot, legs, view, targets, logLimit }) {
     tried.add(String([x, y, z]));
     if (!await selectBreakingTool(action, b)) return;
     const walked = [origin];
@@ -537,7 +537,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (arrived && safeIdleWork(await observeAfterLanding(action))) {
       const columns = new Map();
       const cuts = targets.map(({ x, y, z }) => [x, y, z]);
-      while (cuts.length) {
+      while (cuts.length && removed.size < logLimit) {
         const aimed = await aimAtLog(cuts[0]);
         if (!safeIdleWork(aimed) || aimed.gameTime + logTicks >= due) break;
         // dwgoAb: if another planned log hides this one, cut it first and look again.
