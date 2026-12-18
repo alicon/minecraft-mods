@@ -877,3 +877,16 @@ test('casting never walks past an unresolved threat or waits in lava', async () 
     assert.equal(reads, inLava ? 1 : 4);
   }
 });
+
+test('OvAuyU keeps the bank when a seated paw touches only spare intake routes', async () => {
+  const { clearCastingIntakes } = await import('./expedition-portal-cast.mjs');
+  const sources = Array.from({ length: 28 }, (_, i) => ({
+    pos: [-147 + i, 98, -258], path: [[i < 3 ? -152 : -150, 99, -260]],
+  }));
+  const site = { sources };
+  const dog = [-152.37, 99, -259.83];
+  assert.deepEqual(clearCastingIntakes(site, dog).sources, sources.slice(3));
+  assert.equal(site.sources.length, 28);
+  assert.equal(clearCastingIntakes({ sources: sources.slice(0, 12) }, dog), null);
+  assert.equal(clearCastingIntakes(site, [-152.51, 99, -259.56]), site);
+});
