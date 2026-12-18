@@ -382,6 +382,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
   function outboundLegs(view, stance) {
+    if (tried.has(`blocked:${stance}`)) return;
     const legs = walkLegs(view, origin, stance);
     if (legs && !legs.some(leg => tried.has(`blocked:${leg}`))) return legs;
   }
@@ -444,7 +445,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       await hold(action, pickaxe.id);
       let result = await mineFrom(stance, protectedGround, errand);
       // i2Kzwj: if coal is out of reach, take needed stone here before walking home.
-      if (!result.mined && errand === coalErrand && !tried.has(stoneErrand.tag) && needed(stoneErrand) > 0) {
+      if (!result.mined && errand === coalErrand && !tried.has(`blocked:${stance}`)
+          && !tried.has(stoneErrand.tag) && needed(stoneErrand) > 0) {
         const stone = await mineFrom(stance, protectedGround, stoneErrand);
         if (stone.mined) result = stone;
       }
@@ -473,7 +475,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
           if (!await settleOnDryStep(action, stance, undefined, false, 14, undefined, { allowNudge: false })) break;
           here = await action('observe');
         }
-        if (!safeIdleWork(here) || here.gameTime + 200 >= due) break;
+        // 9QaK4C: a ledge too dangerous to mine is a blocked approach for every supply trip.
+        if (!safeIdleWork(here)) {
+          if (!swing) {
+            tried.add(`blocked:${stance}`);
+            tried.delete(tag);
+          }
+          break;
+        }
+        if (here.gameTime + 200 >= due) break;
         const before = mined.size;
         await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
           new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']), protectedGround, { triedDrops: tried });
