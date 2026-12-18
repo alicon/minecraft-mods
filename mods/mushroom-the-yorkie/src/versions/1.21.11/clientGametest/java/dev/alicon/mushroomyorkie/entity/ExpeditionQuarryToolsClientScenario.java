@@ -50,15 +50,26 @@ final class ExpeditionQuarryToolsClientScenario {
 		Files.writeString(status.resolveSibling("quarry-tool-targets"),
 				"[[%d,%d,%d],[%d,%d,%d]]".formatted(dirt.getX(), dirt.getY(), dirt.getZ(), stone.getX(), stone.getY(), stone.getZ()));
 		Files.writeString(status, "ready");
-		for (int tick = 0; tick < 1_600; tick += 5) {
+		boolean crossed = false;
+		boolean returned = false;
+		int interval = PATH_CHECK ? 1 : 5;
+		for (int tick = 0; tick < 1_600; tick += interval) {
+			if (PATH_CHECK && !returned) {
+				var feet = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition());
+				if (feet.equals(origin.south(4))) {
+					if (!crossed) context.takeScreenshot("mob-path-crossing");
+					crossed = true;
+				}
+				returned = crossed && feet.equals(origin);
+			}
 			String result = Files.readString(status);
 			if ("finished".equals(result)) {
+				if (PATH_CHECK && !returned) throw new AssertionError("Missing round trip through iron bars");
 				server.runOnServer(minecraft -> {
 					var inventory = minecraft.getPlayerList().getPlayer(ownerId).getInventory();
 					var level = minecraft.overworld();
 					if (PATH_CHECK) {
-						if (!minecraft.getPlayerList().getPlayer(ownerId).blockPosition().equals(origin)
-								|| !level.getBlockState(origin.south(2)).is(Blocks.OAK_DOOR)
+						if (!level.getBlockState(origin.south(2)).is(Blocks.OAK_DOOR)
 								|| !level.getBlockState(origin.south(2)).getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
 							throw new AssertionError("Expected return through intact open door");
 						}
@@ -83,7 +94,7 @@ final class ExpeditionQuarryToolsClientScenario {
 				return;
 			}
 			if ("failed".equals(result)) break;
-			context.waitTicks(5);
+			context.waitTicks(interval);
 		}
 		throw new AssertionError("The controller did not finish the native quarry tool replay");
 	}
