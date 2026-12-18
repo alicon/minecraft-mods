@@ -2656,7 +2656,11 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   if (!retraced && !repeatedWalk && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
     // A longer loop can still revisit the same small patch while each short walk looks different.
     const loop = trail.slice(-16);
-    if (loop.length < 16 || loop.some(([, y]) => Math.abs(y - origin[1]) > 2)) return null;
+    if (loop.length < 16) return null;
+    // i2nKWr: a lap returning to the foot of the hill is still a lap. Allow a switchback to gain height.
+    const returned = Math.hypot(loop[0][0] - origin[0], loop[0][2] - origin[2]) <= SCOUT_GROUND_RANGE
+      && Math.abs(loop[0][1] - origin[1]) <= 2;
+    if (!returned && loop.some(([, y]) => Math.abs(y - origin[1]) > 2)) return null;
     const repeatsFooting = new Set(loop.map(String)).size <= 10
       && loop.every(([x, , z]) => Math.hypot(x - origin[0], z - origin[2]) <= 8);
     if (!repeatsFooting) {
