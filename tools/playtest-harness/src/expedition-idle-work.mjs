@@ -323,11 +323,15 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   // DDVTRN: use an axe or a free hand for camp timber, sparing the tool left in hand.
   if (tree && await selectBreakingTool(action, tree.b)) {
-    const tile = [tree.x, tree.y, tree.z];
+    let tile = [tree.x, tree.y, tree.z];
     const fresh = await action('observe');
     if (!safeIdleWork(fresh)) return;
-    tried.add(String(tile));
     let aimed = await aimAtLog(tile);
+    // e7fCPg: cut the same trunk's exposed log first when it hides the base.
+    const hit = aimed?.crosshair;
+    if (hit?.block === tree.b && String(hit.pos) === String([tree.x, tree.y + 1, tree.z])
+        && !tried.has(String(hit.pos))) tile = hit.pos;
+    tried.add(String(tile));
     // YYeOFH: if another block hides the log, take one dry step beside it and aim again.
     if (safeIdleWork(aimed) && aimed.gameTime + pickupTicks + logTicks < due
         && aimed.crosshair?.type === 'block' && String(aimed.crosshair.pos) !== String(tile)) {

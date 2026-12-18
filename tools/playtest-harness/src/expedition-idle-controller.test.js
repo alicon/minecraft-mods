@@ -3417,3 +3417,29 @@ test('kwKXAd: take the short walk to the near face of the dark oak', async () =>
     due: 12542, tried: new Set(['look', 'sapling', 'coal']) });
   assert.deepEqual(firstAim, [90, 102, -144]);
 });
+
+test('e7fCPg: cut the exposed birch above the base while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4145, { timeOfDay: 4145, position: { x: -65.3, y: 64, z: -23.23628 } });
+  const cells = [
+    [-66, 63, 'grass_block'], [-65, 63, 'dirt'], [-65, 64, 'birch_log'],
+    [-65, 65, 'birch_log'], [-65, 67, 'birch_log'], [-66, 67, 'birch_leaves'],
+  ].map(([x, y, block]) => ({ x, y, z: -24, b: 'minecraft:' + block }));
+  for (const x of [-65, -66]) cells.push({ x, y: 63, z: -23, b: 'minecraft:grass_block' });
+  const crosshair = { type: 'block', pos: [-65, 65, -24], block: 'minecraft:birch_log' };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { ...player, crosshair };
+    if (name === 'look') return assert.deepEqual(args.at, [-65, 64, -24]);
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, crosshair.pos);
+    return { broken: true };
+  };
+  const tried = new Set(['look']);
+  const job = await doIdleWork(action, player, { activity: 'cooking', anchor: [-66.5, 64, -23.5],
+    due: 4046 + 600, tried });
+  assert.equal(job?.broken, true);
+  assert.equal(tried.has('-65,64,-24'), false);
+});

@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import wheel
+from walk_handoff import WalkHandoff
 
 
 class FakeBridge(BaseHTTPRequestHandler):
@@ -506,7 +507,7 @@ class WheelTests(unittest.TestCase):
                 (report / wheel.GRANT).touch()
                 return lambda: None
 
-            def detect_cloud(report, finished, actions, hand_back):
+            def detect_cloud(report, finished, actions, hand_back, active):
                 if began_chat.wait(2):
                     hand_back('player in a lingering cloud')
                     returned.set()
@@ -525,6 +526,69 @@ class WheelTests(unittest.TestCase):
             result = wheel.drive(report, 'key', 'm', 'take the next shot', lambda: None, print)
             self.assertEqual('player in a lingering cloud', result)
             self.assertEqual(3, bridge.call.call_count)
+
+
+class NavigationHandoffTests(unittest.TestCase):
+    def test_scoped_drive_refuses_a_batch_before_its_first_step_and_uses_the_observed_goal(self):
+        with TemporaryDirectory() as folder, patch('wheel.Bridge') as connection, patch('wheel.brainstem'), \
+                patch('wheel.ask_for_wheel') as ask, patch('wheel.chat') as chat:
+            report = Path(folder)
+            (report / wheel.BRIDGE).touch()
+            grant = {'id': 'current', 'contract': {'goals': [[10, 64, 0]], 'best': 10}}
+            (report / wheel.GRANT).write_text(json.dumps(grant))
+            ask.return_value.award = grant
+            healthy = {'structuredContent': {'inWorld': True, 'dimension': 'minecraft:overworld'}}
+            bridge = connection.return_value
+            bridge.call.side_effect = [healthy, healthy, {'tools': [{'name': 'go_to'}, {'name': 'batch'}]},
+                                       {'structuredContent': {'slots': []}}]
+            chat.return_value = {'tool_calls': [{'id': 'puzzle', 'function': {
+                'name': 'batch', 'arguments': json.dumps({'steps': [{'tool': 'place_block'}]})}}]}
+            reason = wheel.drive(report, 'key', 'm', 'make a button', lambda: None, print,
+                                 plan=['craft a button'])
+            self.assertEqual(reason, 'outside surveyed approach')
+            self.assertEqual(bridge.call.call_count, 4)
+            system = chat.call_args.args[2][0]['content']
+            self.assertIn('[10, 64, 0]', system)
+            self.assertNotIn('craft a button', system)
+            self.assertNotIn('batch', [t['function']['name'] for t in chat.call_args.args[3]])
+
+
+    def test_door_puzzle_from_a_walk_is_rejected_before_it_reaches_the_bridge(self):
+        def call(name, _args):
+            self.fail(f'Off-route tool reached the bridge: {name}')
+
+        route = WalkHandoff({'goals': [[10, 64, 0]]}, call, wheel.where)
+        for name in ('place_block', 'interact_block', 'craft', 'use_item', 'batch'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Leave other actions'):
+                route.prepare(name, {'item': 'minecraft:stone_button'})
+
+    def test_mining_requires_the_live_obstruction_and_a_real_pickaxe(self):
+        item = {'slot': 2, 'id': 'minecraft:iron_pickaxe', 'count': 1}
+        inventory = {'slots': [], 'mainHand': {}}
+        world = {'cells': [{'x': 2, 'y': 64, 'z': 0, 'b': 'minecraft:stone_bricks'}]}
+        picked = []
+
+        def call(name, args):
+            if name == 'select_slot':
+                picked.append(args['slot'])
+                inventory['mainHand'] = item
+                return {}
+            return {'structuredContent': {'observe': {'position': [1.5, 64, 0.5]},
+                                          'get_blocks': world, 'get_inventory': inventory}[name]}
+
+        route = WalkHandoff({'goals': [[10, 64, 0]]}, call, wheel.where)
+        route.observed('go_to', {'reason': 'blocked by minecraft:stone_bricks at 2,64,0 (feet)'})
+        with self.assertRaisesRegex(ValueError, 'no usable pickaxe'):
+            route.prepare('break_block', {'pos': [2, 64, 0]})
+        inventory['slots'].append(item)
+        world['cells'][0]['b'] = 'minecraft:air'
+        with self.assertRaisesRegex(ValueError, 'target changed'):
+            route.prepare('break_block', {'pos': [2, 64, 0]})
+        self.assertEqual(picked, [])
+        world['cells'][0]['b'] = 'minecraft:stone_bricks'
+        self.assertEqual(route.prepare('break_block', {'pos': [2, 64, 0], 'maxTicks': 200}),
+                         {'pos': [2, 64, 0], 'maxTicks': 30})
+        self.assertEqual(picked, [2])
 
 
 class BrainstemTests(unittest.TestCase):

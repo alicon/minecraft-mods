@@ -904,6 +904,14 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       const opened = [];
       for (let height = ty; height <= Math.max(fy, ty) + 1; height++) opened.push([tx, height, tz]);
       if (ty > fy) opened.push([fx, fy + 2, fz]);
+      // KHMMtE: a cut under gravel opens the whole column, right up to the water above it.
+      for (const [ox, oy, oz] of [...opened]) {
+        if (air(blocks.get(String([ox, oy, oz])))) continue;
+        for (let h = oy + 1; falling(blocks.get(String([ox, h, oz]))); h++) {
+          if (h >= y + verticalRadius) return true; // The cap is outside the survey.
+          opened.push([ox, h, oz]);
+        }
+      }
       const exposed = [[tx, ty - 1, tz], ...(repair ? [[tx, ty - 2, tz]] : [])];
       return hazardCells.some(([hx, hy, hz]) => exposed.some(([ex, ey, ez]) => hx === ex && hy === ey && hz === ez)
         || opened.some(([ox, oy, oz]) => Math.abs(hx - ox) + Math.abs(hy - oy) + Math.abs(hz - oz) <= 1));
@@ -1171,28 +1179,38 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
       }
     }
     if (masonry && allowReposition) {
-      // 8F8yO5: go around a blocked face if the next column leads forward. Prefer an open side.
-      const stance = inspectLandings(sides).sort((a, b) => a.clear.length - b.clear.length)
-        .find(side => !rejected.has(`flank:${center}>${side.landing}`) && usableCut(side)
-          && inspectLandings(adjacent(side.landing)).some(exit => distance(exit.landing) < distance(center)
-            && usableCut(exit)));
-      if (stance) {
-        // The walk guard may have rejected this safe tile as an aimless revisit.
-        // Try it once as part of the newly verified route around the obstruction.
-        rejected.add(`flank:${center}>${stance.landing}`);
-        if (stance.clear.length ? await traverseCut(stance, center) : await walkOpening(stance.landing)) {
-          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
-            method: 'reposition', from: center, toward: stance.landing, traversed: true }));
-          const back = dryStepKey(stance.landing, center);
-          const wasRejected = rejected.has(back);
-          rejected.add(back);
-          let advanced = false;
-          try {
-            advanced = Boolean(await recoverWalkRoute(action, goal, visited, rejected, preferredGround, false));
-          } finally {
-            if (advanced && !wasRejected) rejected.delete(back);
+      // 8F8yO5, fTvTT0: follow the wall to the nearest surveyed turn that gains ground.
+      const routes = [];
+      for (const [sx, , sz] of sides) {
+        const path = [];
+        for (let step = 1; step <= 3; step++) {
+          const pos = [x + (sx - x) * step, y, z + (sz - z) * step];
+          const [side] = inspectLandings([pos]);
+          if (!side || !usableCut(side) || rejected.has(`flank:${path.at(-1)?.landing ?? center}>${pos}`)) break;
+          path.push(side);
+          const exit = inspectLandings(adjacent(pos).filter(next => surveyedCut(next, pos)
+            && (sx === x ? next[0] !== x : next[2] !== z) && distance(next) < distance(center))).find(usableCut);
+          if (exit) {
+            routes.push([...path, exit]);
+            break;
           }
-          return advanced;
+        }
+      }
+      routes.sort((a, b) => a.length - b.length || a[0].clear.length - b[0].clear.length);
+      const route = routes[0];
+      if (route) {
+        let from = center;
+        for (const step of route) {
+          rejected.add(`flank:${from}>${step.landing}`);
+          const moved = step.clear.length ? await traverseCut(step, from) : await walkOpening(step.landing, from);
+          if (moved === false) return false;
+          if (!moved) break;
+          from = step.landing;
+        }
+        if (from !== center) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'walk_recovery',
+            method: 'reposition', from: center, toward: from, traversed: true }));
+          return true;
         }
       }
     }
