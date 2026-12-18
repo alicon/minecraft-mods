@@ -143,11 +143,18 @@ export async function catchEndFall(action, player) {
   // within item reach for only a few ticks. Sample across the whole fall.
   const deadline = performance.now() + 8_000;
   while (performance.now() < deadline) {
-    const landing = await action('observe');
+    let landing = await action('observe');
     if (!landing?.inWorld || landing.dead) return false;
+    if (nativeLanding && landing.events?.includes('placed water beneath a dangerous fall')) placedWater = true;
+    // iBEjdX: native water contact can precede solid footing by one tick.
+    if (nativeLanding && placedWater && landing.inWater && !landing.onGround && fullBuckets.length) {
+      await setTimeout(50);
+      landing = await action('observe');
+      if (!landing?.inWorld || landing.dead) return false;
+    }
     if (landing.inWater) {
       // MDL7Os: once grounded, recover the spent landing source before it can flood Mushroom's shelter.
-      if (landing.onGround && fullBuckets.length) {
+      if (landing.onGround && fullBuckets.length && !landing.threats?.some(t => t.distance <= 8)) {
         const stock = await action('get_inventory');
         if (stock.slots.filter(stack => stack.id === WATER_BUCKET).length < fullBuckets.length) {
           await refillEndBucket(action, stock, undefined, { fillAdditional: true });
