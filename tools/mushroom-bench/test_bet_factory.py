@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import bet_queue
-from bet_factory import assign, claims
+from bet_factory import assign, claims, focused_tests
 from bet_selection import confirmed_pass, private_roster
 from fixtures import sha256, write_json
 from gate_transfer import publish_transfer
@@ -48,6 +48,12 @@ class BetFactoryTests(unittest.TestCase):
             rows = assign(db, {'mac': BASE}, {'mac': 8}, held_out_ready=set())
             self.assertEqual([(row['issue'], row['state']) for row in rows],
                              [(1, 'passed'), (2, 'queued'), (3, 'building')])
+
+    def test_dojo_builder_cannot_edit_the_server_report(self):
+        path = 'mods/mushroom-the-yorkie/ExpeditionDojoLessonProgress.java'
+        with patch('bet_factory.git', side_effect=['', path]):
+            with self.assertRaisesRegex(ValueError, 'measurement path'):
+                focused_tests(Path('.'), Path('.'))
 
     def test_dojo_offer_uses_one_paired_improvement_claim(self):
         row = {'offer_scope': '["reach-portal-room"]', 'offer_claim': 'reach-portal-room'}
