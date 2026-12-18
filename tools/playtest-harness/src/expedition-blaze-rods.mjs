@@ -400,10 +400,11 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     }
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
     visited.push(here);
-    // c7gDPx: check on Mushroom at escort pace when a nearby mob can see us.
+    // c7gDPx, euMmJh: give approaching mobs room and check on Mushroom at escort pace.
     const closeThreat = threats.some(t => t.lineOfSight && t.distance <= 8);
     if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
-      undefined, rejected, undefined, undefined, closeThreat ? ESCORT_TICKS : 90)) blocked = 0;
+      undefined, rejected, undefined, undefined, closeThreat ? ESCORT_TICKS : 90,
+      { avoidNearbyMobs: closeThreat })) blocked = 0;
     else if (++blocked >= 4) break;
   }
   throw new Error('No dry route reached a covered camp near observed fortress blocks');
