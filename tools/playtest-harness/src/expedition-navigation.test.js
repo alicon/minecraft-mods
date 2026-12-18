@@ -17467,6 +17467,20 @@ test('Qnvjhi: a wounded scout waits until the skeleton loses its shot to eat', a
   assert.equal(canPauseForHealingMeal({ ...player, threats: [{ type: 'minecraft:zombie', distance: 6 }] }), false);
 });
 
+test('XydjfY: get clear of a charge before stopping for a healing meal', async () => {
+  const { canPauseForHealingMeal } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 14, food: 17 };
+  const canEat = (type, distance, lineOfSight) => canPauseForHealingMeal({
+    ...player, threats: [{ type, distance, lineOfSight }],
+  });
+  for (const threat of ['minecraft:hoglin', 'minecraft:ravager', 'minecraft:zombie_horse']) {
+    assert.equal(canEat(threat, 8.1, true), false);
+    assert.equal(canEat(threat, 8.1, false), true);
+    assert.equal(canEat(threat, 5, false), false);
+    assert.equal(canEat(threat, 12.2, true), true);
+  }
+});
+
 test('3LYBBj: a brief break in the line of fire is too short for a healing meal', async () => {
   const { canPauseForHealingMeal, withRecentRangedFire } = await import('./expedition-home.mjs');
   const skeleton = { id: 125, type: 'minecraft:skeleton', distance: 9.7, lineOfSight: false };
