@@ -14080,6 +14080,44 @@ test('OXzo9w: a wool hunt clears head-level leaves on the approach to higher gro
   assert.ok(cleared);
 });
 
+test('KpYE3m: clear leaves hiding nearby prey from a safe landing, then aim again', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 965, type: 'minecraft:sheep', pos: [189.51, 93, 143.05], distance: 2.71, health: 4 };
+  for (const danger of [false, true]) {
+    let cleared = false;
+    const sight = { type: 'block', block: 'minecraft:oak_leaves', pos: [190, 93, 143] };
+    const stop = new Error('next decision');
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: [sheep] };
+        case 'observe': return {
+          inWorld: true, onGround: true, health: 20, position: { x: 190.5, y: 91, z: 144.34 },
+          threats: danger ? [{ type: 'minecraft:zombie', distance: 4 }] : [],
+          crosshair: cleared ? { type: 'entity', id: sheep.id } : sight,
+        };
+        case 'look': return {};
+        case 'go_to': return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+        case 'break_block':
+          assert.equal(danger, false);
+          assert.deepEqual(args.pos, sight.pos);
+          cleared = true;
+          return { broken: true };
+        case 'attack_entity':
+          assert.equal(args.entityId, sheep.id);
+          assert.ok(cleared);
+          throw stop;
+        case 'get_blocks':
+          assert.ok(danger, 'Clear the leaf in the sightline before looking for a detour');
+          throw stop;
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(hunt(action, sheep, () => true), error => error === stop);
+    assert.equal(cleared, !danger);
+  }
+});
+
 test('a wool hunt leaves a flock across a drop when surveyed footing cannot reach it', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 7, type: 'minecraft:sheep', pos: [-37.12, 73, -66.28] };

@@ -615,7 +615,8 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const directChase = !lowerGround && !useSurveyedRoute;
     // xES9fS: aim before closing the last step. Moving prey can get away during the walk.
     // bdXdSj: the near side can be in reach while the center is still half a block farther away.
-    const aimFirst = directChase && before && present.distance <= 3.5;
+    const nearby = present.distance <= 3.5;
+    const aimFirst = directChase && before && nearby;
     let aimed = aimFirst ? await aimAtEntity(action, animal.id) : null;
     const movement = directChase && aimed?.crosshair?.id !== animal.id
       ? await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 }) : null;
@@ -635,9 +636,9 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
         useSurveyedRoute = true;
       }
       const hit = player.crosshair;
-      // OXzo9w: clear verified headroom above our footing even when the animal is uphill.
+      // OXzo9w, KpYE3m: leaves above our feet can block the walk or the final swing uphill.
       const leavesBlockHead = livestock && present.pos && hit?.pos && /_leaves$/.test(hit.block)
-        && movement?.reason?.includes(`blocked by ${hit.block} at ${hit.pos} (head)`)
+        && (nearby || movement?.reason?.includes(`blocked by ${hit.block} at ${hit.pos} (head)`))
         && hit.pos[1] > Math.floor(player.position.y) && !player.threats?.some(threat => threat.distance <= 6);
       // 4tleO7: clear the snow layer in our own feet cell before detouring around nearby prey.
       const snowAtFeet = hit?.block === 'minecraft:snow' && present.distance <= approachRange
