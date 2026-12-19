@@ -1017,6 +1017,19 @@ test('e20hIA: take a log within reach before scouting for a taller trunk', { tim
   assert.deepEqual(next, { break: [126, 94, -64] });
 });
 
+test('YpY5CC: chop the mangrove overhead instead of pacing between two mud blocks', { timeout: 25_000 }, async t => {
+  const positions = [[8, 67, -18], [8, 68, -18], [8, 69, -18]];
+  const next = await firstStarterScoutStep(t, {
+    position: { x: 9.499, y: 63.875, z: -16.353 }, yaw: 180, food: 20, stage: 'stone', recordCut: true,
+    timber: [{ name: 'minecraft:mangrove_log', positions }],
+    cells: [
+      ...positions.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:mangrove_log' })),
+      ...[8, 9].map(x => ({ x, y: 63, z: -17, b: 'minecraft:mud' })),
+    ],
+  });
+  assert.deepEqual(next, { break: [8, 67, -18] });
+});
+
 test('6Oa7ck: cross the crown before chopping logs below our feet', { timeout: 25_000 }, async t => {
   const positions = [114, 115, 116, 117].map(y => [13, y, 32]);
   const next = await firstStarterScoutStep(t, {

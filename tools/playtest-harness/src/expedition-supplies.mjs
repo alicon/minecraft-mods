@@ -913,7 +913,8 @@ function nearbyTrunk(matches, position, rejectedTrunks, interruptedLog, producti
         return { name, logs: [interruptedLog], distance };
       }
       // Le5VUc, e20hIA: chop what we can reach from here before moving for a fuller harvest.
-      const reachable = reach.filter(pos => canReachStarterWood(position, pos));
+      // YpY5CC: measure overhead branches from the player's eyes, even on a partial block.
+      const reachable = column.filter(pos => canReachStarterWood(position, pos));
       const worthApproaching = reach.length >= 3 || (distance <= 6 && location === productiveColumn);
       const logs = (reachable.length || !worthApproaching ? reachable : reach).slice(0, 3);
       if (logs.length) trunks.push({ name, logs, base: column.slice(0, 3), distance });
