@@ -2289,7 +2289,9 @@ export async function chooseDistantStarterLog(action, positions, player, surveye
       // Kamdyu: a post under a flooded deck is as inaccessible from shore as a buried one.
       const covered = overhead.cells.some(cell => cell.y > top && (isWaterColumnBlock(cell.b)
         || (hasDrySupport(cell.b) && !/(_planks|_log|_fence|rail)$/.test(cell.b))));
-      post = /^minecraft:\w+_planks$/.test(column.get(top + 1) ?? '') && (covered ? 'buried' : 'open');
+      // 1b7Ogm: skip distant trunks topped by water even without a plank deck.
+      const cap = column.get(top + 1) ?? '';
+      post = (isWaterColumnBlock(cap) || /^minecraft:\w+_planks$/.test(cap)) && (covered ? 'buried' : 'open');
       for (let height = logY; height <= top; height++) {
         surveyedCaps.set(String([logX, height, logZ]), post);
       }

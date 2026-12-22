@@ -27468,3 +27468,16 @@ test('sCVsZA seals the cut stair and roof before waiting for the pillagers to le
   assert.ok(cleared);
   assert.deepEqual(at, last);
 });
+
+test('1b7Ogm: skip submerged oak without a deck unless already in reach', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const logs = [55, 56].map(y => [524, y, -497]);
+  const action = async () => ({
+    cells: [...logs.map(p => cell(...p, 'oak_log')),
+      ...[57, 58, 59, 60, 61, 62].map(y => cell(524, y, -497, 'water'))],
+    stats: { unloadedChunks: 0 },
+  });
+  const cache = new Map();
+  assert.equal(await chooseDistantStarterLog(action, logs, { x: 526, y: 64, z: -501 }, cache), undefined);
+  assert.deepEqual(await chooseDistantStarterLog(action, [logs[1]], { x: 525, y: 56, z: -497 }, cache), logs[1]);
+});
