@@ -127,6 +127,7 @@ def verified_play(log, case, seed):
     goals = MIXED_CASES if case == MIXED else {case}
     summaries = {}
     last_tick = -1
+    gap_ticks = 0
     # Count distinct setup/result pairs. A monotonically numbered series of observations
     # alone cannot prove the fixture reset the pair and accepted a fresh interaction.
     events = records[1:-1]
@@ -144,6 +145,8 @@ def verified_play(log, case, seed):
                 or not isinstance(name, str) or name not in goals or name != setup.get("case")
                 or not verified_observation(name, observation)):
             return None
+        if last_tick >= 0:
+            gap_ticks += begin - last_tick
         last_tick = tick
         summary = summaries.setdefault(name, {"rounds": 0})
         summary["rounds"] += 1
@@ -169,7 +172,8 @@ def verified_play(log, case, seed):
         return None
     if case == MIXED and "bystander" not in summaries["guest-walk"]["sample"]["observation"]:
         return None
-    return {"observed_seconds": float(elapsed[1]), "rounds": rounds, "cases": summaries}
+    timing = {"first_setup_tick": events[0][1]["tick"], "last_result_tick": last_tick, "gap_ticks": gap_ticks}
+    return {"observed_seconds": float(elapsed[1]), "rounds": rounds, "cases": summaries, "timing": timing}
 
 
 def play_reason(proof):
@@ -195,7 +199,14 @@ def play_reason(proof):
         if "bystander" in observation:
             outcome += ", bystander stayed seated and unhurt"
         summaries.append(f"{PLAY_TITLES[name]} ({rounds}) showed {outcome}")
-    return f"Verified {proof['rounds']} gameplay rounds over {proof['observed_seconds']:g}s. " + ". ".join(summaries) + "."
+    timing = proof["timing"]
+    first, last = timing["first_setup_tick"], timing["last_result_tick"]
+    clock = f"Server play spanned {last - first} ticks from {first} to {last}"
+    if proof["rounds"] > 1:
+        gap = timing["gap_ticks"]
+        clock += f" with {gap} ticks between rounds" if gap else " and each new setup began on the preceding result tick"
+    return (f"Verified {proof['rounds']} gameplay rounds over {proof['observed_seconds']:g}s. "
+            f"{clock}. Startup and shutdown are outside the play timer. " + ". ".join(summaries) + ".")
 
 
 def run_remote(home, bundle, case, seed, log):
