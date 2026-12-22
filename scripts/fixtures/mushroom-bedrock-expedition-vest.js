@@ -27,14 +27,20 @@ function seesDog(player, dog) {
   return player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity.id === dog.id;
 }
 
-async function aim(player, dog, item, obstruction) {
-  player.stopInteracting();
-  const offset = player.name === "VestOwner" ? -1.5 : 1.5;
-  player.teleport({ ...dog.location, z: dog.location.z + offset });
-  player.selectedSlotIndex = 0;
-  inventory(player).setItem(0, typeof item === "string" ? new ItemStack(item) : item);
+function offset(player) {
+  return player.name === "VestOwner" ? -1.5 : 1.5;
+}
+
+async function aim(players, dog, item, obstruction) {
+  for (const player of players) {
+    player.stopInteracting();
+    player.teleport({ ...dog.location, z: dog.location.z + offset(player) });
+    player.selectedSlotIndex = 0;
+    inventory(player).setItem(0, typeof item === "string" ? new ItemStack(item) : item);
+  }
   await system.waitTicks(3);
   if (obstruction) {
+    const [player] = players;
     // Reproduce #1621 during the solo repair, after testing both players' same-tick input.
     function lineUp(axis) {
       const start = dog.location;
@@ -68,34 +74,46 @@ async function aim(player, dog, item, obstruction) {
       first: first.typeId, held: inventory(player).getItem(0)?.typeId, dog: dog.id,
     }));
   }
-  await acquireDog(player, dog, offset);
-  return offset;
+  await acquireDog(players, dog);
 }
 
-async function acquireDog(player, dog, offset) {
-  // Keep the eight-tick aim budget. Sample both sides of the dog on each axis.
-  const approaches = [[0, offset], [offset, 0], [0, -offset], [-offset, 0]];
-  for (const [dx, dz] of approaches) {
+async function acquireDog(players, dog) {
+  // Track the moving dog together. Re-aiming only the second player leaves the first ray stale.
+  for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
     const current = dog.location;
-    player.teleport({ ...current, x: current.x + dx, z: current.z + dz });
-    // A clear first ray can still be from the move. Track the dog for both ticks before using the item.
+    for (const player of players) {
+      const distance = offset(player);
+      player.teleport({ ...current, x: current.x + dx * distance, z: current.z + dz * distance });
+    }
     for (let tick = 0; tick < 2; tick++) {
-      lookAtDog(player, dog);
+      for (const player of players) lookAtDog(player, dog);
       await system.waitTicks(1);
     }
-    if (seesDog(player, dog)) {
-      if (dx || dz !== offset) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + player.name);
+    if (players.every(player => seesDog(player, dog))) {
+      if (dz !== 1) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + players.map(p => p.name).join(","));
       return;
     }
   }
   throw new Error("The player's crosshair missed the dog: " + JSON.stringify({
-    actor: player.location, dog: dog.location,
-    viewHits: player.getEntitiesFromViewDirection({ maxDistance: 3 }).map(({ entity }) => entity.typeId),
+    dog: dog.location,
+    actors: players.map(player => ({
+      name: player.name, at: player.location,
+      viewHits: player.getEntitiesFromViewDirection({ maxDistance: 3 }).map(({ entity }) => entity.typeId),
+    })),
   }));
 }
 
+async function offerTogether(owner, guest, dog) {
+  await aim([owner, guest], dog, PADDED);
+  expect(seesDog(owner, dog) && seesDog(guest, dog), "Both crosshairs must reach the dog in the same tick");
+  const tick = system.currentTick;
+  const guestUsed = guest.interact();
+  const ownerUsed = owner.interact();
+  return { tick, guestUsed, ownerUsed };
+}
+
 async function use(player, dog, item, obstruction) {
-  const offset = await aim(player, dog, item, obstruction);
+  await aim([player], dog, item, obstruction);
   const offered = inventory(player).getItem(0);
   let used;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -110,7 +128,7 @@ async function use(player, dog, item, obstruction) {
     expect(player.selectedSlotIndex === 0 && held && held.typeId === offered?.typeId && held.amount === offered.amount,
       "A missed vest input changed the held item");
     console.warn("MUSHROOM_EXPEDITION_VEST_REAIM " + held.typeId);
-    await acquireDog(player, dog, offset);
+    await acquireDog([player], dog);
   }
   console.warn("MUSHROOM_EXPEDITION_VEST_USE " + JSON.stringify({
     used, held: inventory(player).getItem(0)?.typeId, vest: dog.getProperty(KIND),
@@ -205,15 +223,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await use(guest, dog, PADDED);
     expect(inventory(guest).getItem(0)?.typeId === PADDED && dog.getProperty(KIND) === "none",
       "The guest equipped the owner's dog");
-    await aim(owner, dog, PADDED);
-    await aim(guest, dog, PADDED);
-    // Aiming the second player takes several ticks, during which the dog can move.
-    lookAtDog(owner, dog);
-    lookAtDog(guest, dog);
-    expect(seesDog(owner, dog) && seesDog(guest, dog), "Both crosshairs must reach the dog in the same tick");
-    const tick = system.currentTick;
-    const guestUsed = guest.interact();
-    const ownerUsed = owner.interact();
+    const { tick, guestUsed, ownerUsed } = await offerTogether(owner, guest, dog);
     await system.waitTicks(6);
     owner.stopInteracting();
     guest.stopInteracting();
