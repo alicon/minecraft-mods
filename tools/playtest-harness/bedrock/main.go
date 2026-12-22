@@ -12,6 +12,7 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/google/uuid"
+	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
@@ -31,11 +32,12 @@ func run() error {
 	sessionOwnerID := flag.String("session-owner-id", "", "Bedrock login UUID of the session owner")
 	sessionProbe := flag.String("session-probe", "", "drive an independent owner-first, owner-return, or bystander test client")
 	sessionSeconds := flag.Int("session-seconds", 900, "maximum disposable session time, 30 to 1200 seconds")
+	sessionRakNet := flag.Bool("session-raknet", false, "use RakNet inside the private interactive session network")
 	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
-	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != ""
+	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionRakNet
 	var ownerUUID uuid.UUID
 	if interactive {
 		var err error
@@ -108,7 +110,19 @@ func run() error {
 			d.IdentityData = login.IdentityData{DisplayName: "CloverVisitor", Identity: "c56a237c-159c-4a2c-a6b2-054db9ec1155"}
 			d.ClientData.SelfSignedID = "f8c4fafc-b7d1-41ed-b3fb-c0222eaa4019"
 		}
-		conn, err = d.DialContextNetwork(ctx, minecraft.NetherNet{Dialer: nethernet.Dialer{AllowIdentitylessServer: true}}, fmt.Sprintf("http://127.0.0.1:%d", *port))
+		if *sessionRakNet {
+			route = "loopback RakNet"
+			conn, err = d.DialContextNetwork(ctx, minecraft.RakNet{}, fmt.Sprintf("127.0.0.1:%d", *port))
+		} else {
+			native := nethernet.Dialer{AllowIdentitylessServer: true}
+			if interactive {
+				var local webrtc.SettingEngine
+				local.SetIncludeLoopbackCandidate(true)
+				local.SetIPFilter(net.IP.IsLoopback)
+				native.API = webrtc.NewAPI(webrtc.WithSettingEngine(local))
+			}
+			conn, err = d.DialContextNetwork(ctx, minecraft.NetherNet{Dialer: native}, fmt.Sprintf("http://127.0.0.1:%d", *port))
+		}
 		if err != nil {
 			return fmt.Errorf("loopback BDS join: %w", err)
 		}
