@@ -21,7 +21,7 @@ final class ExpeditionHillsideRescueFixture {
 	private static final long SEED = 2503847965108370924L;
 	private static final UUID DOG = UUID.fromString("370c743d-bd57-472c-aa91-d1b5668d18bb");
 	private static final BlockPos STEP = new BlockPos(-1589, 78, 266);
-	private static final double PURSUER_Z = 264.15;
+	private static final double PURSUER_Z = 264.87;
 
 	private ExpeditionHillsideRescueFixture() {
 	}
@@ -48,10 +48,19 @@ final class ExpeditionHillsideRescueFixture {
 			zombie.setPos(-1588.58, 79, PURSUER_Z);
 			zombie.setPersistenceRequired();
 			level.addFreshEntity(zombie);
-			// Give the native retaliation goal a dog target. After staging, the normal mob AI acts on its own.
-			zombie.hurtServer(level, level.damageSources().mobAttack(dog), 1);
-			zombie.setTarget(dog);
 			return zombie.getUUID();
+		});
+		// Set the retaliation memory after a tick so the native goal sees a new target timestamp.
+		// Damaging the zombie during setup knocks it downhill and changes the route under test.
+		context.waitTicks(1);
+		server.runOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			if (!(level.getEntity(DOG) instanceof MushroomYorkieEntity dog)
+					|| !(level.getEntity(zombieId) instanceof Zombie zombie)) {
+				throw new AssertionError("The staged hillside actors were missing before pursuit");
+			}
+			zombie.setLastHurtByMob(dog);
+			zombie.setTarget(dog);
 		});
 		for (int tick = 0; tick < 40; tick++) {
 			var witness = server.computeOnServer(minecraft -> {

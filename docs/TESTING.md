@@ -916,8 +916,8 @@ launch with the pinned Baritone walker. The client test verifies the original
 Mushroom and dirt step before staging the owner, dog, and a mobile zombie on
 the disposable copy. Mushroom holds the ledge during setup. Once the server
 observes the zombie targeting and advancing toward him, the fixture releases
-Mushroom and the normal controller. The staged attack on the zombie gives
-its native AI a reason to retaliate.
+Mushroom and the normal controller. The fixture sets the zombie's retaliation
+target before leaving pursuit and damage to native game behavior.
 
 Run `node tools/playtest-harness/src/expedition-hillside-rescue.mjs "$REPORT"`
 to check the same pursuer, timely travel stop, above-step landed strike, and
