@@ -1,6 +1,8 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { hold } from './expedition-home.mjs';
 import { bowAim } from './expedition-ballistics.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
+import { STALL_MS } from './walk-progress.mjs';
 
 const PROJECTILE_DRAW = new Map([
   ['minecraft:bow', 24],
@@ -41,6 +43,27 @@ export function bridgeActionObservation(name, result, observation) {
     return { arrived: false, bridgeTimeout: true, reason: `Native bridge movement unavailable: ${observation.error}` };
   }
   return !result.isError || (name === 'can_reach' && missingReach(observation)) ? observation : null;
+}
+
+// N1tiiE: the bridge can stop waiting while the player is still walking. Let that input finish
+// and require a fresh landing at the original waypoint before continuing.
+export async function finishPendingWalk({ pos: [tx, ty, tz], stopDistance = 1.5 }, timeout, observe, wait = sleep) {
+  const deadline = performance.now() + STALL_MS;
+  while (performance.now() < deadline) {
+    const player = await observe();
+    if (!player?.inWorld || player.dead || !player.agent || !player.position) break;
+    if (!player.agent.goTo) {
+      const { x, y, z } = player.position;
+      if (player.agent.moveTicksLeft === 0 && player.onGround && Math.floor(y + 0.01) === ty
+          && Math.hypot(x - tx - 0.5, z - tz - 0.5) <= stopDistance) {
+        const position = [x, y, z];
+        return { arrived: true, position, player: { ...player, position } };
+      }
+      break;
+    }
+    await wait(500);
+  }
+  throw new Error(timeout.reason);
 }
 
 export function feltTarget(result) {
