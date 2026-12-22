@@ -49,7 +49,6 @@ def recent_replays(home):
 def public_report(home, run):
     if not isinstance(run, str) or not re.fullmatch(r'expedition-survival\.[a-zA-Z0-9_-]{1,80}', run):
         return None
-    root = home.resolve() / 'bench/runs'
     database = home / 'knowledge/knowledge.sqlite3'
     try:
         with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
@@ -64,9 +63,31 @@ def public_report(home, run):
                 return None
             key = hashlib.sha256(rows[0][0].encode()).hexdigest()[:24]
             return reviewed_replay(home, home / 'tight-loop/claims' / (key + '.json'))
-        return checked_report(root, Path(rows[0][0])) if len(rows) == 1 else None
+        return indexed_report(home, rows[0][0]) if len(rows) == 1 else None
     except (sqlite3.Error, OSError, ValueError, RuntimeError, TypeError):
         return None
+
+
+def indexed_report(home, raw):
+    """Apply the same public path and privacy rules at import and playback."""
+    bench = home.resolve() / 'bench'
+    if not isinstance(raw, str):
+        return None
+    report = Path(raw)
+    # macOS can spell the QA home through /var. Never resolve a link below that root.
+    if report.is_relative_to(home):
+        report = home.resolve() / report.relative_to(home)
+    if bench.is_symlink() or not re.fullmatch(r'expedition-survival\.[a-zA-Z0-9_-]{1,80}', report.name):
+        return None
+    creative = bench / 'creative'
+    if report.is_relative_to(creative):
+        parts = report.relative_to(creative).parts
+        if (len(parts) not in (5, 6) or not re.fullmatch(r'[0-9a-f]{40}', parts[0])
+                or not re.fullmatch(r'seed--?\d+', parts[2])
+                or not re.fullmatch(r'\d{8}T\d{6}\.\d{6}Z-standing-' + ('mac' if len(parts) == 5 else 'linux'), parts[3])):
+            return None
+        return checked_report(creative, report)
+    return checked_report(bench / 'runs', report)
 
 
 def checked_report(root, report):
@@ -75,7 +96,8 @@ def checked_report(root, report):
             return None
         relative = report.relative_to(root)
         parts = relative.parts
-        linux = len(parts) == 6 and parts[3].endswith('-standing-linux') and parts[4] == 'reports'
+        linux = (len(parts) == 6 and parts[4] == 'reports'
+                 and (parts[3].endswith('-standing-linux') or re.fullmatch(r'\d{8}T\d{6}\.\d{6}Z', parts[3])))
         if (len(parts) != 5 and not linux) or 'held-out' in parts or '..' in parts:
             return None
         if report.resolve(strict=True) != root.resolve() / relative:
