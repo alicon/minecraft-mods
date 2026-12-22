@@ -359,6 +359,8 @@ async function avoidCreeper(action, player, creeper, record) {
   // is in melee reach. Leave cooldown and line of sight to the native tool.
   if (!player.screen && creeper.distance <= 3 && player.attackStrength >= 0.88) {
     await equipSword(action);
+    // VX6oD4: the native sprint can start during the survey. Aiming back reverses it.
+    if (movementHeld(await action('observe'))) return true;
     if (await action('look', { entityId: creeper.id })) {
       const strike = await action('attack_entity', { entityId: creeper.id });
       if (Number.isFinite(strike?.attackStrength)) {
