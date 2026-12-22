@@ -1104,6 +1104,8 @@ class Loop:
                     self.put(job, state='escalated', reason=reason, owner='Chief of staff', lease_until=None)
                     self.log(event='bug-escalated' if job.get('bug') else 'worker-escalated', claim=job['claim'],
                              issue=(job.get('bug') or {}).get('number'), reason=reason)
+                    # The worker lock is held and the evidence lives outside the checkout.
+                    reclaim_completed_checkout(WORKTREES / job['claim'], refresh_main=False, keep_ignored=True)
                     return
             if now < job.get('retry_after', 0):
                 return
