@@ -5415,9 +5415,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
     .sort((a, b) => compareLivestockApproach(a, b, player.position.y))[0];
   let animal = reachableAnimal(nearby?.entities);
+  const untriedFish = entity => RAW_FISH.includes(entity.type) && inForageRange(entity) && !attempts.hunts.has(entity.id);
   if (!looseMeal && !animal && safeCompanionWait(player)) {
-    const fish = nearby?.entities.find(entity => RAW_FISH.includes(entity.type) && entity.distance <= 3
-      && inForageRange(entity) && safeAround(entity.pos) && !attempts.hunts.has(entity.id));
+    const fish = nearby?.entities.find(entity => untriedFish(entity) && entity.distance <= 3 && safeAround(entity.pos));
     if (fish) {
       attempts.hunts.set(fish.id, [fish.pos]);
       await fishFromBank(action, fish);
@@ -5448,7 +5448,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     // guide movement but cannot authorize an attack.
     const remembered = sighting?.stepsLeft > 0 && safeAround(sighting.pos) ? sighting : undefined;
     const visibleFood = looseMeal || animal;
-    const destination = visibleFood?.pos ?? remembered?.pos ?? toward;
+    let destination = visibleFood?.pos ?? remembered?.pos ?? toward;
     const here = feet(player);
     visited.push(here);
     if (destination && player.onGround && player.health >= 14 && !isBedtime(player)
@@ -5460,6 +5460,17 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       }
       // A failed crossing may still have moved the player. Re-observe before walking.
       return remembered;
+    }
+    // JTheb6: follow shallow fish only while dry steps bring us closer to a spot beside them.
+    if (!destination && safeCompanionWait(player)) {
+      const fish = daylightMeal(nearby?.entities.filter(entity =>
+        untriedFish(entity) && Math.abs(heightGap(entity)) <= 2), 32);
+      if (fish) {
+        const [x, , z] = fish.pos.map(Math.floor);
+        const range = ([tx, , tz], [px, , pz] = here) => Math.hypot(tx - px, tz - pz);
+        const [bank] = pickupNeighbors([x, here[1], z], fish.pos).sort((a, b) => range(a) - range(b));
+        if (visited.slice(0, -1).every(tile => range(bank, tile) > range(bank))) destination = bank;
+      }
     }
     let ground = destination ? 'surface' : player.position.y >= 96 ? 'downhill' : 'grass';
     // EHQxSY: as with wool, follow the surface until height matters on the approach.
