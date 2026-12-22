@@ -725,7 +725,9 @@ export function planCoveredExit(cells, [x, startY, z], hazards, passagesDug = 0)
   const block = pos => blocks.get(String(pos));
   const solid = (x, y, z) => isShelterBlock(block([x, y, z]));
   const wall = (x, y, z) => solid(x, y, z) || supportedWall(block, x, y, z);
-  const clear = ([x, , z]) => hazards.every(pos => Math.hypot(x + 0.5 - pos[0], z + 0.5 - pos[2]) > 7);
+  // joB9Ti: keep guards above the tunnel, but ignore a cave beyond threat range under two solid layers.
+  const clear = ([x, y, z]) => hazards.every(([tx, ty, tz]) => Math.hypot(x + 0.5 - tx, z + 0.5 - tz) > 7
+    || (y - ty > 16 && solid(x, y - 1, z) && solid(x, y - 2, z)));
   // MgbwrA: if the hillside falls away, take one step down to stay under a solid roof.
   for (const y of [startY, startY - 1]) {
     // 5tnyGn: look for the shortest covered passage, including a turn around the guarded opening.
