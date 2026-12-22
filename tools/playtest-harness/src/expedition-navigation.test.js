@@ -27477,3 +27477,38 @@ test('sCVsZA seals the cut stair and roof before waiting for the pillagers to le
   assert.ok(cleared);
   assert.deepEqual(at, last);
 });
+
+test('lokXUX: use the shelter approach when the direct workbench return stalls', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [106, 80, 97], entrance = [105, 80, 96];
+  const player = { inWorld: true, onGround: true, health: 20, food: 12, timeOfDay: 5970,
+    position: { x: 116.5, y: 92, z: 106.5 } };
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:cobblestone', count: 24 }, { id: 'minecraft:stick', count: 5 },
+    ] };
+    if (name === 'get_blocks') {
+      if (args.size[1] < 19) return undefined;
+      return { cells: Array.from({ length: 22 }, (_, i) =>
+        cell(116 - Math.min(i, 11), 91 - Math.min(i, 12), 106 - Math.max(0, i - 11))) };
+    }
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true, position: Object.values(player.position) };
+    }
+    if (name === 'look') { player.crosshair = { pos: args.at, block: 'minecraft:crafting_table' }; return {}; }
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, table);
+      assert.equal(player.position.z, 96.5);
+      return { screenOpened: 'CraftingScreen' };
+    }
+    if (name === 'stop') return {};
+    assert.fail(name);
+  };
+  await earnStoneKit(action, async item => crafts.push(item), { table, entrance, bed: [105, 81, 92] },
+    { beforeNight: true, returnPoint: entrance });
+  assert.deepEqual(crafts.slice(0, 2), ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+});

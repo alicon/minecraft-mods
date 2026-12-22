@@ -7696,7 +7696,7 @@ async function clearBlockSightline(action, target) {
   return cleared;
 }
 
-async function openCampTable(action, table, visited, { allowMissing = false } = {}) {
+async function openCampTable(action, table, visited, { entrance, allowMissing = false } = {}) {
   const rejectedSteps = new Set();
   const rejectedClimbs = new Set();
   let closest = Infinity;
@@ -7720,7 +7720,15 @@ async function openCampTable(action, table, visited, { allowMissing = false } = 
     // bvJmr6: only charge a detour if we did not reach a new block closer to the table.
     const remaining = Math.floor(distance);
     if (remaining < closest) closest = remaining;
-    else if (++detours >= 24) break;
+    else if (++detours >= 24) {
+      // lokXUX: use the shelter route once if its doorstep puts the table in reach.
+      if (!entrance) break;
+      const [x, y, z] = entrance;
+      if (blockReachDistance({ x: x + 0.5, y, z: z + 0.5 }, table) > BLOCK_REACH) break;
+      await walkBackToShelterEntrance(action, entrance);
+      entrance = undefined;
+      continue;
+    }
     visited.push(feet(player));
     // xR5LDh: When the walk back to the workbench repeats, cut a surveyed stair out.
     await stepBackTo(action, player, visited, table, 3, false, rejectedSteps, { rejectedClimbs, allowTwoBlockDrop: true });
@@ -9811,7 +9819,7 @@ async function quarryStoneKit(playerAction, craft, camp,
       }
     }
     // NxVtJy: Replace a workbench confirmed missing before walking back toward it again.
-    if (!nearbyTable && !await openCampTable(action, fieldTable ?? table, visited, { allowMissing: true })) {
+    if (!nearbyTable && !await openCampTable(action, fieldTable ?? table, visited, { allowMissing: true, entrance: camp.entrance })) {
       if (!count(await action('get_inventory'), 'minecraft:crafting_table')) {
         await ensurePlanks(action, craft, 4, timberSite);
         await craft('minecraft:crafting_table', 1);
