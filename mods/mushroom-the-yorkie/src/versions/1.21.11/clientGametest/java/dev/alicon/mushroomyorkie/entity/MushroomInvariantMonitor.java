@@ -111,9 +111,10 @@ final class MushroomInvariantMonitor {
 	private enum CombatDamage { DEALT, FROM_MOBS }
 	private record PriorCombatHit(DamageSource source, float healthBefore) {}
 
-	private final Map<LivingEntity, PriorCombatHit> priorCombatHit = new WeakHashMap<>();
+	private final Map<LivingEntity, PriorCombatHit> priorCombatHit;
 	private final UUID ownerId;
 	private final Supplier<UUID> expeditionDog;
+	private final boolean dojoLayout;
 	private final MushroomViolationReport evidence;
 	private final PlayerVitalMonitor playerVitals;
 	private UUID originalId;
@@ -140,13 +141,50 @@ final class MushroomInvariantMonitor {
 	private MushroomInvariantMonitor(UUID ownerId, Supplier<UUID> expeditionDog, Path report) {
 		this.ownerId = ownerId;
 		this.expeditionDog = expeditionDog;
+		this.dojoLayout = false;
+		this.priorCombatHit = new WeakHashMap<>();
 		this.evidence = new MushroomViolationReport(report);
 		this.evidence.recordCombatDamage(0, 0);
 		this.playerVitals = new PlayerVitalMonitor(report);
 	}
 
+	private MushroomInvariantMonitor(MushroomInvariantMonitor previous, MushroomYorkieEntity companion) {
+		this.ownerId = previous.ownerId;
+		this.expeditionDog = previous.expeditionDog;
+		this.dojoLayout = companion != null;
+		this.priorCombatHit = previous.priorCombatHit;
+		this.evidence = previous.evidence;
+		this.playerVitals = previous.playerVitals;
+		this.nextSample = previous.nextSample;
+		this.originalId = companion == null ? null : companion.getUUID();
+		this.lastDog = companion;
+	}
+
 	static void install(TestServerContext server, UUID ownerId, Supplier<UUID> expeditionDog, Path report) {
 		server.runOnServer(minecraft -> ACTIVE.put(minecraft, new MushroomInvariantMonitor(ownerId, expeditionDog, report)));
+	}
+
+	static void beginDojoLayout(MinecraftServer server, MushroomYorkieEntity companion) {
+		if (companion == null) return;
+		var monitor = ACTIVE.get(server);
+		if (monitor == null || monitor.originalId != null || !companion.isAlive()) {
+			throw new AssertionError("Expected a live companion at the start of a fresh Dojo layout");
+		}
+		ACTIVE.put(server, new MushroomInvariantMonitor(monitor, companion));
+	}
+
+	static void finishDojoLayout(MinecraftServer server, MushroomYorkieEntity companion) {
+		if (companion == null) return;
+		var monitor = ACTIVE.get(server);
+		if (monitor == null || !monitor.dojoLayout || !companion.getUUID().equals(monitor.originalId)) {
+			throw new AssertionError("Dojo cleanup must retire the current layout's companion");
+		}
+		// Capture any observations from the last active ticks before the fixture discards this dog.
+		monitor.reportPendingCompanionViolations(server, monitor.owner(server));
+		if (!companion.isAlive() && !monitor.deathRecorded) {
+			throw new AssertionError("The original Dojo companion was already missing before cleanup");
+		}
+		ACTIVE.put(server, new MushroomInvariantMonitor(monitor, null));
 	}
 
 	static void logExpeditionDamage(Supplier<UUID> originalDog) {
@@ -266,6 +304,12 @@ final class MushroomInvariantMonitor {
 			checkStay(server, owner, dog);
 			checkNeglect(server, owner, dog, tick);
 		}
+		reportPendingCompanionViolations(server, owner);
+		checkPortal(server, owner, dog, tick);
+		evidence.finishSample();
+	}
+
+	private void reportPendingCompanionViolations(MinecraftServer server, ServerPlayer owner) {
 		if (friendlyFireVictim != null) {
 			report(server, "M8-friendly-fire", "Companion hurt a pet or a person", lastDog, owner,
 					Map.of("victim", friendlyFireVictim));
@@ -276,8 +320,6 @@ final class MushroomInvariantMonitor {
 					Map.of("hunger", hungerAtUnexpectedDamage, "starving_at", PetNeeds.MAX_VALUE));
 			hungerAtUnexpectedDamage = null;
 		}
-		checkPortal(server, owner, dog, tick);
-		evidence.finishSample();
 	}
 
 	private void checkFollow(MinecraftServer server, ServerPlayer owner, MushroomYorkieEntity dog, long tick) {
