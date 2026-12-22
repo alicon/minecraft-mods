@@ -13919,6 +13919,65 @@ test('the miner takes reachable iron at the actual crosshair when it lands on a 
   assert.deepEqual([...mined], [String(ore)]);
 });
 
+test('KyUpMg: leave buried ore alone until a cut exposes a face', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [2, 64, 0];
+  const cells = [cell(...ore, 'iron_ore'), cell(2, 65, 0, 'dirt'), cell(2, 63, 0),
+    cell(3, 64, 0, 'coal_ore'), cell(2, 64, -1), cell(2, 64, 1), cell(1, 64, 0)];
+  const looks = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'look') { looks.push(args.at); return {}; }
+    assert.fail(name);
+  };
+  const mined = new Set();
+  const mine = () => mineVisible(action, [16, 64, 0], mined, new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron']));
+  assert.equal(await mine(), false);
+  assert.deepEqual(looks, []);
+  cells.pop();
+  assert.equal(await mine(), false);
+  assert.deepEqual(looks, [ore]);
+  assert.equal(mined.size, 0, 'Seeing a face alone earns no ore');
+});
+
+test('KyUpMg: aim at the exposed coal face above the stair lip', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [-176, 63, 32];
+  const support = [-176, 62, 32];
+  const position = { x: -175.3457, y: 61, z: 33.3 };
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 1, count: 1, maxDamage: 131 };
+  let hit;
+  let collected = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position, crosshair: hit };
+    if (name === 'get_blocks') return { cells: [cell(...ore, 'coal_ore'), cell(...support)] };
+    if (name === 'get_inventory') return { mainHand: pick, slots: collected ? [pick, { id: 'minecraft:coal', count: 1 }] : [pick] };
+    if (name === 'look') {
+      hit = { pos: support, block: 'minecraft:stone' };
+      if (!args.at) {
+        const yaw = args.yaw * Math.PI / 180;
+        const toFace = (ore[2] + 1 - position.z) / Math.cos(yaw);
+        const x = position.x - Math.sin(yaw) * toFace;
+        const y = position.y + 1.62 - Math.tan(args.pitch * Math.PI / 180) * toFace;
+        if (x > ore[0] && x < ore[0] + 1 && y > ore[1] && y < ore[1] + 1) hit = { pos: ore, block: 'minecraft:coal_ore' };
+      }
+      return {};
+    }
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, ore);
+      collected = true;
+      return { broken: true };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    assert.fail(name);
+  };
+  assert.equal(await mineVisible(action, [-118, 67, 14], new Set(), new Set(['minecraft:coal_ore']),
+    new Set(['minecraft:coal']), new Set([String(support)])), true);
+  assert.equal(collected, true);
+});
+
 test('the miner aims at the exposed side of ore under an overhang', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const ore = [5, 73, -3];
