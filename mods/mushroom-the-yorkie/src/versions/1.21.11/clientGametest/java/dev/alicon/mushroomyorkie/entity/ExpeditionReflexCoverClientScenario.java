@@ -86,9 +86,11 @@ final class ExpeditionReflexCoverClientScenario {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 			var origin = owner.blockPosition().above(7);
 			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
-			for (var pos : BlockPos.betweenClosed(origin.offset(-14, -1, -4), origin.offset(8, 3, 4))) {
+			for (var pos : BlockPos.betweenClosed(origin.offset(-14, -5, -4), origin.offset(8, 3, 4))) {
 				// This floor is solid in Minecraft. The conservative Rules terrain survey excludes quartz.
-				level.setBlockAndUpdate(pos, (pos.getY() < origin.getY() ? Blocks.QUARTZ_BLOCK : Blocks.AIR).defaultBlockState());
+				// 1Ckvcr: leave enough ground to escape, but end it before the sprint runs out.
+				boolean floor = pos.getY() == origin.getY() - 1 && pos.getX() >= origin.getX() - 5;
+				level.setBlockAndUpdate(pos, (floor ? Blocks.QUARTZ_BLOCK : Blocks.AIR).defaultBlockState());
 			}
 			owner.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
 			owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
@@ -117,13 +119,16 @@ final class ExpeditionReflexCoverClientScenario {
 		for (int tick = 0; tick <= 100; tick += 2) {
 			var survived = server.computeOnServer(minecraft -> {
 				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+				if (owner.getY() < start.origin().getY()) {
+					throw new AssertionError("The creeper escape ran off the ledge at " + owner.position());
+				}
 				if (!owner.isAlive() || owner.getHealth() < 18) {
 					throw new AssertionError("The player did not preserve the escape from the ignited creeper");
 				}
 				var creeper = minecraft.overworld().getEntity(targetId);
 				return (creeper == null || !creeper.isAlive()) && owner.getX() < start.origin().getX() - 3;
 			});
-			if (survived) {
+			if (survived && tick >= 44) {
 				Files.writeString(status.resolveSibling("creeper-evade-verified"), "survived");
 				await(context, status, "finished");
 				System.out.println("Expedition native live creeper evade passed");
