@@ -120,6 +120,60 @@ class IncidentsTest(unittest.TestCase):
             incident = state['incidents'][identifier]
             self.assertEqual((incident['state'], incident['verification']['run']), ('resolved', 'third'))
 
+    def test_same_coverage_deadline_tracks_the_actual_blocker_without_counting_new_attempts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            receipts = home / 'incident-receipts'
+            receipts.mkdir()
+            stale = 'Waiting for a fresh runner observation'
+            lane = {'state': 'stale', 'reason': stale}
+            def poll(state, after):
+                return update_incidents(home, state, {MAC: lane}, NOW + after, reports=[], java={})
+            state = poll(poll({}, 0), 601)
+            incident, = state['incidents'].values()
+            key = incident['id']
+            write_json(receipts / (key + '.json'), {'state': 'candidate_ready', 'retry_at': NOW + 900,
+                                                     'next_action': 'Stage the recorded candidate.'})
+            for after, reason, action in [
+                (602, 'The Mac desktop is locked.', 'Unlock'),
+                (607, 'Enable Screen & System Audio Recording for the Mushroom Mac QA helper.', 'Screen'),
+                (608, 'Enable Accessibility for the Mushroom Mac QA helper.', 'Accessibility'),
+                (8100, 'Enable Accessibility for the Mushroom Mac QA helper.', 'Accessibility'),
+            ]:
+                lane.update(state='blocked', reason=reason)
+                state = poll(json.loads(json.dumps(state)), after)
+                row, = incident_summary(state, receipts)
+                self.assertEqual(row['id'], key)
+                self.assertEqual(row['state'], 'operator_needed')
+                self.assertEqual(row['reason'], reason)
+                self.assertIn(action, row['next_action'])
+                self.assertNotIn('next_check_at', row)
+                self.assertEqual(row['attempts'], 1)
+                self.assertEqual(row['history'][0]['reason'], stale)
+            lane.update(state='starting', reason='Opening the disposable save.')
+            state = poll(state, 8101)
+            row, = incident_summary(state, receipts)
+            self.assertEqual(row['state'], 'candidate_ready')
+            self.assertEqual(row['next_action'], 'Stage the recorded candidate.')
+            self.assertEqual(row['attempts'], 1)
+            # Reporting a fresh status is not proof of play.
+            lane.update(gameplay={'state': 'active', 'run': 'verified'})
+            row, = incident_summary(poll(state, 8102), receipts)
+            self.assertEqual((row['state'], row['proof_run']), ('resolved', 'verified'))
+
+    def test_short_lock_can_clear_without_a_ticket_and_a_permission_wait_ends_on_the_next_poll(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            lane = {'state': 'blocked', 'reason': 'The Mac desktop is locked.', 'waiting_for': 'Mac desktop unlock'}
+            state = update_incidents(home, {}, {MAC: lane}, NOW, reports=[], java={})
+            self.assertFalse(state['incidents'])
+            lane = {'state': 'blocked', 'reason': 'Enable Accessibility for the Mushroom Mac QA helper.'}
+            state = update_incidents(home, state, {MAC: lane}, NOW + 30, reports=[], java={})
+            self.assertEqual(incident_summary(state, home)[0]['state'], 'operator_needed')
+            lane = {'state': 'starting', 'reason': 'Opening the disposable save.'}
+            state = update_incidents(home, state, {MAC: lane}, NOW + 60, reports=[], java={})
+            self.assertEqual(incident_summary(state, home)[0]['state'], 'queued')
+
     def test_completed_rotation_does_not_age_into_a_coverage_stall(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
