@@ -607,6 +607,24 @@ decision visible in `kb.py brief --full`. Conflicting evidence for a reply is
 rejected. The command only records receipts. It cannot authenticate a reply,
 send a message, grant promotion or change a production pin.
 
+### Treeless island in fresh Survival
+
+Replay #1333 with the native Java client on a disposable world.
+
+```sh
+python3 tools/mushroom-bench/verify_launch_frames.py --revision HEAD --hosts linux --modes treeless-coast
+```
+
+On seed `3014697072908130049`, public runs `raUEJ2` and `M76mdQ` searched
+the coast and finished with full health and no wood. Look for the departure
+from searched ground, the first recovered log and the starter tools in the
+frames and action trace. An unfinished search leaves the route to wood unproven.
+
+This uses an exploration slot with the natural `S1-stone` start, Rules and
+the installed walking profile. The host receipt requires both recorded frames
+and a native Survival pass, including reopening with the same dog. The replay
+does not change the benchmark rosters or default launcher checks.
+
 ### Camp restocking during a mineshaft scent
 
 Run the opt-in Linux Java replay for #217 and #475 from the repository root.

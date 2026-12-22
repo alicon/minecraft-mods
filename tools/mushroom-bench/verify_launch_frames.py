@@ -9,7 +9,7 @@ from subprocess import SubprocessError
 from tempfile import TemporaryDirectory
 from threading import Event
 
-from bench import DEFAULT_QA_HOME, git, installed_walk_profile, native_bridge, production_pin
+from bench import DEFAULT_QA_HOME, DEFINITIONS, git, installed_walk_profile, native_bridge, production_pin
 from bench_mix import request_work
 from contact_sheet import frame_data
 from fixtures import read_json, write_json
@@ -19,6 +19,8 @@ from worker import admit_workers, clean_source_build, launch_trial, queue_gate_t
 
 
 MODES = ('prepared', 'standing', 'rung', 'gate', 'dojo')
+# Public natural starts kept for replay only. Leave the measured rosters alone.
+SURVIVAL = {'treeless-coast': ('S1-stone', 3014697072908130049)}
 PNG = b'\x89PNG\r\n\x1a\n'
 PNG_END = b'IEND\xaeB\x60\x82'
 
@@ -84,6 +86,17 @@ def scenario(home, host, mode, revision=None):
             'start': {'origin': 'assisted'}, 'max_ticks': 6000, 'work_type': 'exploration', 'environment': env,
             'pass': {'native_markers': [marker], 'log_markers': ['Benchmark native | ' + marker], 'status': 'finished'},
         }, ('seed-14721', 14721, None), True
+
+    if mode in SURVIVAL:
+        name, seed = SURVIVAL[mode]
+        segment = next(row for row in read_json(DEFINITIONS) if row['id'] == name)
+        segment.pop('held_out', None)
+        segment['start']['seeds'] = [seed]
+        segment['work_type'] = 'exploration'
+        segment.setdefault('environment', {}).update(
+            MUSHROOM_DEEP_DIVE='1', MUSHROOM_DEEP_DIVE_PERIOD='12',
+            MUSHROOM_EXPEDITION_POLICY='rules', MUSHROOM_EXPEDITION_WATCHER='0')
+        return segment, (f'seed-{seed}', seed, None), True
 
     if mode in RECORDINGS:
         from creative_rotation import CreativeRotation
@@ -158,7 +171,7 @@ def check_frame(report, mode, revision, walking_digest):
         raise ValueError('The frame report lacks the exact native source witness')
     if not (report / 'live-view-enabled').is_file():
         raise ValueError('The launcher did not write the native live view marker')
-    if mode in RECORDINGS or mode in DEDICATED_MODES:
+    if mode in RECORDINGS or mode in DEDICATED_MODES or mode in SURVIVAL:
         check_recording(report)
         return
     frame = (report / 'progress-screenshots' / '00-launcher-frame-smoke.png').read_bytes()
@@ -264,7 +277,7 @@ def main():
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--hosts', nargs='+', choices=('mac', 'linux'), default=['mac', 'linux'])
-    parser.add_argument('--modes', nargs='+', choices=(*MODES, *RECORDINGS, *DEDICATED_MODES), default=list(MODES))
+    parser.add_argument('--modes', nargs='+', choices=(*MODES, *RECORDINGS, *DEDICATED_MODES, *SURVIVAL), default=list(MODES))
     args = parser.parse_args()
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
     clock = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
@@ -281,6 +294,8 @@ def main():
 def probe_passed(mode, result):
     if result['frame'] != 'pass':
         return False
+    if mode in SURVIVAL:
+        return result['trial_outcome'] == 'pass'
     if mode == 'camp-recording':
         return result['trial_outcome'] == 'pass' and result['mineshaft_during_chest'] is True
     return True
