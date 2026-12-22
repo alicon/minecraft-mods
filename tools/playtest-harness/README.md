@@ -301,6 +301,14 @@ The matrix's 490 defined cases are not a claim that a full sweep has passed.
 node tools/playtest-harness/src/bridge-cli.js yorkie-matrix --expected-save "<copied save>" --group native-shore --report-file build/playtest-reports/native-shore.json
 ```
 
+Use `--group native-hull` to compare the hungry nighttime shore case with and
+without Mushroom. Both cases verify that the owner starts the 80 forward ticks
+dry and standing on the original hull, then reaches the low bank. The companion
+case also checks that the same dog reaches shore. For independent fresh worlds,
+run `--case native-hull-18000-90-follow-owner-only` and
+`--case native-hull-18000-90-follow` in separate disposable saves. Reports retain
+the client input frames and the server's position and collision samples.
+
 ```shell
 node tools/playtest-harness/src/bridge-cli.js yorkie-matrix --expected-save "<copied save>" --group terrain --report-file build/playtest-reports/terrain.json
 ```

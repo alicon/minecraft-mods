@@ -61,7 +61,7 @@ async function executeMatrix(baseUrl, args) {
   const use = (body) => request('/use-entity', { type: TYPE, radius: 24, ...body });
   const advance = (ticks = 100) => require('./yorkie-clock').advanceWorldTicks(command, state, ticks, 'sprint');
   let lastFixtureUuid;
-  async function prepare(inputs) {
+  async function prepare(inputs, { companion = true } = {}) {
     const ownerMode = inputs.ownerMode || (inputs.flying ? 'creative' : 'survival');
     check(['survival', 'creative'].includes(ownerMode) && (!inputs.flying || ownerMode === 'creative'), 'Invalid owner mode/flight fixture');
     // Check identity before each destructive fixture reset, not only at startup.
@@ -101,10 +101,12 @@ async function executeMatrix(baseUrl, args) {
     }
     await command(`time set ${inputs.time}`);
     await command(`tp ${player} ${base.x - 1.5} ${base.y} ${base.z + 0.5}`);
-    await command(`summon ${TYPE} ${base.x + 0.5} ${base.y} ${base.z + 0.5} {Tags:["matrix_yorkie"],PersistenceRequired:1b}`);
-    const tamed = await use({ item: 'mushroom_yorkie:yorkie_treat', count: 2 });
-    check(tamed.target.tameable.ownedByPlayer, 'Fresh fixture did not tame to the test player');
-    await merge(`{Hunger:${inputs.hunger},Potty:10,Mood:80,Energy:80,Health:12.0f,NightWakeTicks:0,Sitting:${inputs.sitting ? '1b' : '0b'}}`);
+    if (companion) {
+      await command(`summon ${TYPE} ${base.x + 0.5} ${base.y} ${base.z + 0.5} {Tags:["matrix_yorkie"],PersistenceRequired:1b}`);
+      const tamed = await use({ item: 'mushroom_yorkie:yorkie_treat', count: 2 });
+      check(tamed.target.tameable.ownedByPlayer, 'Fresh fixture did not tame to the test player');
+      await merge(`{Hunger:${inputs.hunger},Potty:10,Mood:80,Energy:80,Health:12.0f,NightWakeTicks:0,Sitting:${inputs.sitting ? '1b' : '0b'}}`);
+    }
     await command(`item replace entity ${player} weapon.mainhand with minecraft:air`);
     if (inputs.flying) {
       await request('/player-abilities', { player, flying: true, mayfly: true });
@@ -119,8 +121,9 @@ async function executeMatrix(baseUrl, args) {
     const pitch = (await command(`data get entity ${player} Rotation[1]`)).result;
     check(yaw === 0 && pitch === 0, 'Fixture owner view was not reset after earlier camera movement');
     snapshot.fixtureAudit = { upperAirVolume: sky, ownerMode, flying: Boolean(inputs.flying), ownerView: { yaw, pitch }, buildFocusResetTicks: 1801 };
-    check(entity(snapshot), 'Fresh fixture is not observable');
-    lastFixtureUuid = entity(snapshot).uuid;
+    const pet = entity(snapshot);
+    check(Boolean(pet) === companion, 'Fresh fixture has the wrong companion presence');
+    lastFixtureUuid = pet?.uuid;
     check(snapshot.players[0].abilities.creative === (ownerMode === 'creative')
       && snapshot.players[0].abilities.flying === Boolean(inputs.flying), 'Owner mode/flight fixture did not take effect');
     return snapshot;
@@ -157,6 +160,13 @@ async function executeMatrix(baseUrl, args) {
   });
   const context = { prepare, command, request, state, entity, advance, base, player, expectedSave: args.expectedSave, playerUuid: initial.players[0].uuid, selector: SELECTOR, check };
   const groups = { base: cases, transitions: [...require('./yorkie-transitions').transitionCases(context), ...require('./yorkie-flight-transitions').flightTransitionCases(context)], terrain: require('./yorkie-terrain').terrainCases(context), outdoors: require('./yorkie-outdoor').outdoorCases(context), water: require('./yorkie-water-rest').waterRestCases(context), rest: require('./yorkie-sleep-spots').sleepSpotCases(context), vehicles: require('./yorkie-vehicles').vehicleCases(context), 'native-shore': require('./yorkie-native-shore').nativeShoreCases(context), journeys: require('./yorkie-vehicle-journeys').journeyCases(context) };
+  if (args.group === 'native-hull') {
+    const { nativeShoreCases } = require('./yorkie-native-shore');
+    groups['native-hull'] = [
+      ...nativeShoreCases(context, { auditHull: true, ownerOnly: true }),
+      ...nativeShoreCases(context, { auditHull: true })
+    ];
+  }
   const { cases: plannedCases, plan } = selectionFor(selectCases(groups, args), args);
   const investigation = investigateCases(plannedCases, investigate);
   const selected = investigation.cases;
