@@ -57,6 +57,8 @@ final class ExpeditionDojoLessonProgress {
 	private boolean creeperBlast;
 	private boolean fallFailure;
 	private boolean fell;
+	private boolean dogAlertedToWildHorse;
+	private boolean dogChasedRiddenHorse;
 
 	ExpeditionDojoLessonProgress(ServerLevel world, ServerPlayer owner, String drill, int level, BlockPos origin,
 			BlockPos start, BlockPos target, int required, List<BlockPos> work, List<Entity> actors,
@@ -209,6 +211,8 @@ final class ExpeditionDojoLessonProgress {
 			row.addProperty("tamed", horse.isTamed());
 			row.addProperty("saddled", horse.getItemBySlot(EquipmentSlot.SADDLE).is(Items.SADDLE));
 			row.addProperty("driving", horse.getControllingPassenger() == owner);
+			row.addProperty("dog_alerted_to_wild_horse", dogAlertedToWildHorse);
+			row.addProperty("dog_chased_ridden_horse", dogChasedRiddenHorse);
 		}
 		if (drill.equals("raid-defense")) {
 			row.addProperty("villagers", alive(net.minecraft.world.entity.EntityType.VILLAGER));
@@ -278,10 +282,16 @@ final class ExpeditionDojoLessonProgress {
 			case "shears" -> yes(actors.getFirst() instanceof Sheep sheep && sheep.isAlive() && sheep.isSheared()
 					&& sheep.getColor() == DyeColor.PINK && count(Items.SHEARS) > 0 && count(Items.PINK_WOOL) > 0
 					&& dog.isAlive());
-			case "horse" -> yes(actors.getFirst() instanceof Horse horse && horse.isAlive() && horse.isTamed()
-					&& horse.getItemBySlot(EquipmentSlot.SADDLE).is(Items.SADDLE)
-					&& horse.getControllingPassenger() == owner && horse.position().distanceTo(Vec3.atBottomCenterOf(target)) <= 2
-					&& dogAtGoal());
+			case "horse" -> {
+				var horse = (Horse) actors.getFirst();
+				boolean driving = horse.getControllingPassenger() == owner;
+				boolean chasing = dog.isChasingPeacefulAnimal(horse);
+				dogAlertedToWildHorse |= !horse.isTamed() && owner.getVehicle() != horse && chasing;
+				dogChasedRiddenHorse |= driving && chasing;
+				yield yes(horse.isAlive() && horse.isTamed() && horse.getItemBySlot(EquipmentSlot.SADDLE).is(Items.SADDLE)
+						&& driving && horse.position().distanceTo(Vec3.atBottomCenterOf(target)) <= 2
+						&& dogAtGoal() && !dogChasedRiddenHorse);
+			}
 			case "row" -> yes(boarded && owner.isPassenger() && near(target, 2.75));
 			case "clutch" -> yes(owner.getY() < origin.getY() + 2 && owner.isInWater()
 					&& count(Items.BUCKET) >= 1 && hp == owner.getMaxHealth());

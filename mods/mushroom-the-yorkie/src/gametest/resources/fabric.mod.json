@@ -26,6 +26,7 @@
 			"dev.alicon.mushroomyorkie.entity.VehicleWaterRestGameTests",
 			"dev.alicon.mushroomyorkie.entity.NightRecoveryGameTests",
 			"dev.alicon.mushroomyorkie.entity.DomesticCareGameTests",
+			"dev.alicon.mushroomyorkie.entity.MountedAnimalReactionGameTests",
 			"dev.alicon.mushroomyorkie.entity.SquirrelApproachGameTests"
 		]
 	},

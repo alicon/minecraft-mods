@@ -40,8 +40,10 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 
 	@Override
 	public boolean canContinueToUse() {
+		LivingEntity owner = this.yorkie.getOwner();
 		if (!(this.yorkie.level() instanceof ServerLevel level)
-				|| !this.canChase(level, this.yorkie.getOwner())
+				|| !this.canChase(level, owner)
+				|| this.target == null || this.target == owner.getVehicle()
 				|| !(this.target instanceof SquirrelEntity) && this.yorkie.peacefulMobBarkingMuted(level)) {
 			return false;
 		}
@@ -52,7 +54,11 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 			return false;
 		}
 
-		return this.target != null && this.target.isAlive() && this.yorkie.distanceToSqr(this.target) < 196.0D;
+		return this.target.isAlive() && this.yorkie.distanceToSqr(this.target) < 196.0D;
+	}
+
+	boolean isChasing(Animal animal) {
+		return this.target == animal;
 	}
 
 	@Override
@@ -131,8 +137,7 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 
 	private Animal findTarget(ServerLevel level, LivingEntity owner) {
 		// Do not restart the same chase while following the owner away from the animal.
-		if (this.nextSearchTick-- > 0 && this.target != null && this.target.isAlive()
-				&& this.target.distanceToSqr(owner) <= CHASE_OWNER_RANGE_SQR) {
+		if (this.nextSearchTick-- > 0 && this.target != null && this.isNearbyTarget(this.target, owner)) {
 			return this.target;
 		}
 
@@ -141,7 +146,7 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		List<Animal> animals = level.getEntitiesOfClass(
 				Animal.class,
 				area,
-				animal -> animal != this.yorkie && animal.isAlive() && animal.distanceToSqr(owner) <= CHASE_OWNER_RANGE_SQR
+				animal -> this.isNearbyTarget(animal, owner)
 						&& !this.yorkie.peacefulMobMemory.remembers(animal)
 		);
 		Animal closest = null;
@@ -161,6 +166,11 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		}
 
 		return closestSquirrel == null ? closest : closestSquirrel;
+	}
+
+	private boolean isNearbyTarget(Animal animal, LivingEntity owner) {
+		return animal != this.yorkie && animal != owner.getVehicle() && animal.isAlive()
+				&& animal.distanceToSqr(owner) <= CHASE_OWNER_RANGE_SQR;
 	}
 
 	private boolean shouldGiveUpSquirrel(SquirrelEntity squirrel) {

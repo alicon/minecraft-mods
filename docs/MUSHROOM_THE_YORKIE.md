@@ -167,6 +167,8 @@ Squirrels spawn naturally anywhere the biome already supports rabbits, foxes, wo
 
 Potty warnings happen at most until one outdoor relief per Minecraft day. If Mushroom is indoors and needs outside, he first looks for a reachable sky-visible outdoor block; a closed cave door naturally leaves him circling the door, while an open path lets him keep searching toward outside. Once outside, he waits long enough to finish before following an indoor owner back home. An already-started trip continues if ordinary need decay lowers the warning meter; sit orders and flight/sleep priorities still cancel movement. After a few seconds under the sky he resets his potty need and emits a debug `potty_relieved` state when diagnostics are enabled. Calming peaceful-mob barking with a treat remembers nearby passive animals so Mushroom does not immediately restart barking at the same axolotls, sheep, cows, or other friends.
 
+On Java, Mushroom can bark when he meets an unfamiliar horse. When you mount it, he gives up the chase and can follow you on foot. Other unfamiliar animals can still catch his attention.
+
 - `structureScentingEnabled`: turns the behavior on or off.
 - `structureScentMessages`: shows actionbar prompts such as `Follow Mushroom!`; keep this on for younger players.
 - `structureScentDebugMessages`: legacy scent-only debug flag. New configs should use top-level `debugMessages`; this field is still read for compatibility.
