@@ -36,3 +36,31 @@ test('rejected tick commands cannot be passed by an otherwise advancing world', 
   async () => { throw Error('Must not read completion state'); }, 1, 'step'), /tick request failed/);
   assert.equal(queries, 1);
 });
+
+test('a build-focus reset can take 1801 ticks at normal speed on an integrated client', async t => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  const queries = [[0, 100], [25_000, 600], [90_050, 1901]];
+  const command = async text => {
+    if (text === 'tick sprint 1801t') return { success: true };
+    assert.equal(text, 'time query gametime');
+    const [time, result] = queries.shift();
+    now = time;
+    return { success: true, result };
+  };
+  const result = await advanceWorldTicks(command, async () => ({}), 1801, 'sprint', { pollIntervalMs: 0 });
+  assert.equal(result.tickAudit.elapsedTicks, 1801);
+});
+
+test('a long sprint still observes a shorter caller timeout and requires actual progress', async t => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  let reads = 0;
+  const command = async text => {
+    if (text.startsWith('time')) { reads++; now += 5000; }
+    return { success: true, result: 100 };
+  };
+  await assert.rejects(advanceWorldTicks(command, async () => assert.fail('stalled'), 1801, 'sprint',
+    { timeoutMs: 5000, pollIntervalMs: 0 }), /did not complete/);
+  assert.equal(reads, 2);
+});

@@ -17,13 +17,15 @@ async function readWorldTime(command) {
   return reply.result;
 }
 
-async function advanceWorldTicks(command, state, ticks, mode, { timeoutMs = 20000, pollIntervalMs = 25 } = {}) {
+async function advanceWorldTicks(command, state, ticks, mode, { timeoutMs, pollIntervalMs = 25 } = {}) {
   assert(['step', 'sprint'].includes(mode), 'Invalid native tick mode');
   assert(Number.isInteger(ticks) && ticks > 0 && ticks < GAME_TIME_MODULUS, 'Invalid native tick count');
   const before = await readWorldTime(command);
   const requested = await command(`tick ${mode} ${ticks}t`);
   assert(requested.success === true, 'Native tick request failed');
-  const started = Date.now(), deadline = started + timeoutMs;
+  // An integrated client's sprint can run near 20 TPS. Budget for 15 TPS on long resets.
+  const budget = mode === 'sprint' ? Math.max(20_000, Math.ceil(ticks * 1000 / 15)) : 20_000;
+  const deadline = Date.now() + (timeoutMs ?? budget);
   do {
     const after = await readWorldTime(command);
     const elapsed = elapsedWorldTicks(before, after);
