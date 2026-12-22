@@ -8242,8 +8242,10 @@ async function waitAtShelterForDaylight(action, bed, report, {
       // The dry-route check still limits each individual descent to one block.
       if (await takeCover(action, hazards, { maxDrop: 3 })) {
         await report?.('Found cover while waiting for a daylight route to Mushroom.');
-        continue;
       }
+      // AWKuBd: even a failed search can move us while we defend Mushroom.
+      // Check on him and plan any retreat from where we are now.
+      continue;
     }
     if (await retreatFromNearbyMob(action, player, visited, rejected, 7, 16, 16)) continue;
     if (lightShelter && player.gameTime >= nextLighting) {
