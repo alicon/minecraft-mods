@@ -1699,8 +1699,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // RrrkDl: when surface scouting offers no uphill walk, build up to a surveyed exit.
   if (preferPasture && !destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
       && pos && pos[1] <= y && !scoutHazardPositions.length
-      && volume.cells.some(c => c.y > y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1 && hasDrySupport(c.b))
-      && await climbWithEarth(action, player)) return true;
+      && volume.cells.some(c => c.y > y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1 && hasDrySupport(c.b))) {
+    if (await climbWithEarth(action, player)) return true;
+    // UzQBXL: borrow the exposed block while this exit is still beside us on a repeat visit.
+    if (salvagePlanks && visited.slice(0, -1).some(tile => String(tile) === String(center))
+        && await digForPillar(action, player, volume, { exposedOnly: true })) return true;
+  }
   // U5FcCv: try a supported stair before descending farther from an uphill goal.
   const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
   const walkingAway = destination && pos && distance(pos) > distance(center);
@@ -3049,15 +3053,16 @@ export async function climbWithEarth(action, player) {
   return true;
 }
 
-async function digForPillar(action, player, survey) {
+async function digForPillar(action, player, survey, { exposedOnly = false } = {}) {
+  if (!safeCompanionWait(player)) return false;
   const start = feet(player);
   if (!survey.origin || !survey.size || !survey.cells.some(({ x, y, z, b }) =>
     x === start[0] && y === start[1] - 1 && z === start[2] && (SCOUTING_ROCK.test(b) || DIGGABLE.test(b)))) return false;
   const stock = await action('get_inventory');
   if (stock.slots.some(isReserveTool)) return false;
   const dirt = count(stock, 'minecraft:dirt');
-  const ready = dirt && scoutingPillarExit(survey, start, dirt);
-  const plan = !ready && pillarDirtSteps(survey, start, dirt);
+  const ready = !exposedOnly && dirt && scoutingPillarExit(survey, start, dirt);
+  const plan = !exposedOnly && !ready && pillarDirtSteps(survey, start, dirt);
   const exposed = !ready && !plan && exposedPillarDirt(survey, start, dirt);
   if (!ready && !plan && !exposed) return false;
   const dogs = await action('get_entities', { type: DOG, radius: 8 });

@@ -1702,9 +1702,9 @@ test('a timber scout borrows exposed dirt and returns to a verified pillar exit'
       default: assert.fail(name);
     }
   };
-  const visits = [start, [-1, 60, 0], start, [0, 60, 1], start];
+  const visits = [start, [-1, 60, 0], [0, 60, 1], start];
   await stepOut(action, player(), visits, undefined, 'timber', new Set(), undefined, undefined, 90,
-    { rejectedClimbs: new Set() });
+    { rejectedClimbs: new Set(), preferPasture: true, salvagePlanks: true });
   assert.deepEqual(broken, [dirtFace]);
   assert.deepEqual(placed, [start]);
   assert.deepEqual(position, [1, 62, 0]);
