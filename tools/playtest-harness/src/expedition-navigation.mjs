@@ -58,6 +58,13 @@ export function createScoutingBearing() {
   };
 }
 
+export function isFreshTimberBank([bx, , bz], trail, scanRadius, target) {
+  // Znjyqd: when scouting beyond the current timber scan, don't swim back into an earlier one.
+  const distance = ([x, , z]) => Math.hypot(bx - x, bz - z);
+  const clearance = !target && trail.length && distance(trail.at(-1)) > scanRadius ? scanRadius : 8;
+  return trail.every(stop => distance(stop) >= clearance);
+}
+
 function failedZonePenalty([tx, , tz], radius = 76, weight = 16) {
   if (!explorationState?.failedZones.length) return 0;
   let penalty = 0;

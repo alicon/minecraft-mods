@@ -33,7 +33,7 @@ import {
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
   canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
+import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, isFreshTimberBank, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES,
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
@@ -3990,9 +3990,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     const trees = alternatives.flatMap(match => match.positions)
       .filter(pos => !rejectedTrunks.has(trunkColumn(pos)));
     if (target) trees.push(target);
-    return leaveSearchedShore(action, player, ([bx, , bz]) => {
-      if (visited.some(([x, , z]) => Math.hypot(bx - x, bz - z) < 8)) return false;
-      const landing = { x: bx + 0.5, z: bz + 0.5 };
+    return leaveSearchedShore(action, player, bank => {
+      if (!isFreshTimberBank(bank, visited, scanArgs.radius, target)) return false;
+      const landing = { x: bank[0] + 0.5, z: bank[2] + 0.5 };
       return !target || trees.some(tree => trunkRange(tree, landing) < trunkRange(tree, player.position));
     }, target, survey);
   }

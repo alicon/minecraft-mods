@@ -22892,6 +22892,17 @@ test('a resource scout holds its bearing across new ground and turns after a loo
   assert.equal(scout.sector, 1);
 });
 
+test('Znjyqd: a long swim for wood should land outside earlier searches', async () => {
+  const { isFreshTimberBank } = await import('./expedition-navigation.mjs');
+  const trail = [[-553, 64, 23], [-543, 67, 33], [-543, 68, 43], [-543, 72, 53], [-546, 73, 57]];
+  const back = [-560, 63, 29];
+  assert.equal(isFreshTimberBank(back, trail, 16), false, 'Only 9.2 blocks from the earlier stop');
+  assert.equal(isFreshTimberBank([-539, 63, 92], trail, 16), true);
+  assert.equal(isFreshTimberBank(back, trail, 16, [-560, 64, 26]), true, 'A known tree justifies returning');
+  assert.equal(isFreshTimberBank([-554, 63, 57], trail, 16), true, 'A short crossing still needs only eight blocks');
+  assert.equal(isFreshTimberBank([-553, 63, 55], trail, 16), false);
+});
+
 test('xdxkdl: step down toward timber on a leaf covering dry ground with a way out', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 108, -3];
