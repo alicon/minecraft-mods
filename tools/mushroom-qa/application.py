@@ -247,8 +247,16 @@ def run(home):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
-    parser.add_argument('action', choices=('run', 'enable', 'disable'), default='run', nargs='?')
-    args = parser.parse_args()
+    parser.add_argument('action', choices=('run', 'enable', 'disable', 'teammate'), default='run', nargs='?')
+    args, arguments = parser.parse_known_args()
+    if args.action == 'teammate':
+        if not Path(__file__).with_name('teammate.py').is_file():
+            parser.error('The private Bedrock teammate command runs from the QA source checkout.')
+        import teammate
+        teammate.main(['--qa-home', str(args.qa_home), *arguments])
+        return
+    if arguments:
+        parser.error('Only teammate accepts additional arguments.')
     if args.action == 'run':
         run(args.qa_home)
     else:

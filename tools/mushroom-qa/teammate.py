@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Control one opted-in private Bedrock QA session from the Mac."""
+
+import argparse
+from concurrent.futures import CancelledError
+from contextlib import ExitStack, contextmanager
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from zipfile import ZIP_DEFLATED, ZipFile
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'tools/mushroom-bench'))
+sys.path.insert(0, str(REPO / 'scripts'))
+from bedrock_smoke import PINNED_BDS_ARCHIVE, PINNED_BDS_SHA256
+from bench_mix import request_work
+from fixtures import read_json, write_json
+from worker import LinuxBenchmark, admit_workers
+
+QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
+SOURCES = ('scripts/bedrock_smoke.py', 'scripts/smoke-bedrock-headless.py', 'scripts/run-bedrock-teammate.py',
+           'scripts/run-bedrock-teammate-job.sh', 'scripts/fixtures/mushroom-bedrock-interactive-teammate.js')
+ACTIVE = {'starting', 'ready', 'stopping', 'helper finished'}
+OWNER = re.compile(r'[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?')
+
+REMOTE = r'''
+set -eu
+umask 077
+scratch=$1
+unit=$2
+server=$3
+server_sha=$4
+bundle_sha=$5
+runtime=$6
+shift 6
+mkdir -- "$scratch"
+trap 'rm -rf -- "$scratch"' EXIT
+cat > "$scratch/input.zip"
+printf '%s  %s\n' "$bundle_sha" "$scratch/input.zip" "$server_sha" "$server" | sha256sum --check --status
+python3 -m zipfile -e "$scratch/input.zip" "$scratch"
+chmod u+x "$scratch/bedrock-visit"
+rc=0
+sudo -n systemd-run --quiet --wait --pipe --collect --unit="$unit" --working-directory="$scratch" \
+    --property=PrivateNetwork=yes --property=NoNewPrivileges=yes --property=KillMode=mixed \
+    --property="RuntimeMaxSec=$runtime" --property=TimeoutStopSec=35s \
+    /bin/sh scripts/run-bedrock-teammate-job.sh "$(id -u)" "$(id -g)" "$server" "$scratch/mushroom.mcaddon" \
+    --helper-bin "$scratch/bedrock-visit" --artifacts-dir "$scratch/artifacts" "$@" >&2 || rc=$?
+if test -f "$scratch/artifacts/status.json"; then cat "$scratch/artifacts/status.json"; fi
+exit "$rc"
+'''
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def worker_for(home):
+    return LinuxBenchmark(read_json(home / 'dads-beast/pool-config.json')['linux_benchmark'])
+
+
+def session_paths(run):
+    if not isinstance(run, str) or not re.fullmatch('[a-f0-9]{32}', run):
+        raise ValueError('Invalid private Bedrock session identity')
+    return PurePosixPath(f'/tmp/mushroom-teammate-{run}'), f'mushroom-qa-teammate-{run}.service'
+
+
+def paused(home):
+    if (home / 'meta-supervisor/application-paused').exists():
+        return True
+    try:
+        marker = (home / 'background-bedrock/paused').read_text().partition('\n')[0]
+    except FileNotFoundError:
+        return False
+    return marker != 'mushroom-qa-steward'
+
+
+@contextmanager
+def one_session(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (directory / 'session.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('A private Bedrock teammate session already owns the job') from error
+        yield lock
+
+
+@contextmanager
+def bedrock_lane(home, cancelled, seconds):
+    with (home / 'background-bedrock/runner.lock').open('a') as lock:
+        deadline = time.monotonic() + seconds
+        while not cancelled():
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('The Background Bedrock runner did not become free')
+                time.sleep(0.5)
+            else:
+                yield lock
+                return
+        raise CancelledError('The operator stopped or paused the session before admission')
+
+
+@contextmanager
+def admit_session(home, publish, cancelled):
+    pool = home / 'dads-beast'
+    deadline = time.monotonic() + 180
+    while not cancelled():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('No ordinary Linux seat admitted the private Bedrock session')
+        with ExitStack() as stack:
+            try:
+                lane = stack.enter_context(bedrock_lane(home, cancelled, min(5, remaining)))
+                with request_work(pool, 'linux', 'exploration'):
+                    (_, seat), = admit_workers(pool, 1, min(8, remaining), 'linux', defer_to_gate=True,
+                                               work_type='exploration', cancelled=cancelled)
+                stack.enter_context(seat)
+            except TimeoutError as error:
+                publish('starting', str(error))
+            else:
+                yield lane, seat
+                return
+        time.sleep(2)
+    raise CancelledError('The operator stopped or paused the session before admission')
+
+
+def remote_state(worker, run):
+    scratch, _ = session_paths(run)
+    data = worker.command('/bin/sh', '-c', 'if test -f "$1"; then cat "$1"; fi', 'teammate-status',
+                          scratch / 'artifacts/status.json', timeout=6)
+    return json.loads(data) if data else {}
+
+
+def remote_active(worker, run):
+    _, unit = session_paths(run)
+    state = worker.command('systemctl', 'show', '--property=ActiveState', '--value', unit, timeout=6).decode().strip()
+    return state in {'activating', 'active', 'reloading', 'deactivating'}
+
+
+def stop_remote(worker, run):
+    _, unit = session_paths(run)
+    if remote_active(worker, run):
+        worker.command('sudo', '-n', 'systemctl', 'kill', '--signal=SIGTERM', '--kill-whom=main', unit, timeout=8)
+        return True
+    return False
+
+
+def make_bundle(path, helper, addon):
+    with ZipFile(path, 'w', compression=ZIP_DEFLATED) as archive:
+        for source in SOURCES:
+            archive.write(REPO / source, source)
+        archive.write(helper, 'bedrock-visit')
+        archive.write(addon, 'mushroom.mcaddon')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_remote(worker, base, args, evidence, locks, publish, cancelled):
+    scratch, unit = session_paths(base['run'])
+    bundle = evidence / 'input.zip'
+    digest = make_bundle(bundle, args.helper, args.addon)
+    archive = worker.root / 'bedrock-rejoin' / PINNED_BDS_ARCHIVE
+    remote = ['bash', '-c', REMOTE, 'private-bedrock-teammate', scratch, unit, archive, PINNED_BDS_SHA256, digest,
+              args.seconds + 60, '--owner', args.owner, '--owner-id', args.owner_id, '--seconds', args.seconds]
+    if args.lumber:
+        remote.append('--lumber')
+    receipt = evidence / 'native-status.json'
+    with bundle.open('rb') as payload, receipt.open('wb') as output, (evidence / 'server.log').open('wb') as log:
+        if cancelled() or paused(args.qa_home):
+            raise CancelledError('The operator stopped or paused the session before launch')
+        with subprocess.Popen([*worker.ssh, shlex.join(map(str, remote))], stdin=payload, stdout=output, stderr=log,
+                              pass_fds=tuple(lock.fileno() for lock in locks)) as process:
+            signalled = False
+            while process.poll() is None:
+                try:
+                    native = remote_state(worker, base['run'])
+                    if cancelled() and not signalled:
+                        publish('stopping', 'Waiting for the private Bedrock server to stop')
+                        if native and native.get('owner_uuid') == base['owner_uuid']:
+                            signalled = stop_remote(worker, base['run'])
+                    if (not cancelled() and native.get('status') in ACTIVE and native.get('owner_uuid') == base['owner_uuid']
+                            and native.get('owner') == base['owner']):
+                        publish(native['status'], native['reason'], port=native.get('port'))
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    # SSH can briefly fail while the bounded worker unit still owns its network.
+                    pass
+                time.sleep(1)
+    native = read_json(receipt) if receipt.stat().st_size else {}
+    if process.returncode == 0 and native.get('status') == 'stopped' and 'Quit correctly' in (evidence / 'server.log').read_text(errors='replace'):
+        return publish('stopped', native['reason'], port=native['port'])
+    raise RuntimeError(f"The private worker did not verify clean shutdown. See {evidence / 'server.log'}")
+
+
+def start(args, directory):
+    home = args.qa_home
+    coordinator = home / 'bedrock-teammate'
+    if paused(home):
+        raise RuntimeError('Resume the paused QA loop or Background Bedrock runner before starting')
+    worker = worker_for(home)
+    with one_session(coordinator) as session_lock:
+        previous = status(coordinator)
+        if previous.get('status') in ACTIVE | {'failed'} and remote_active(worker, previous['run']):
+            raise RuntimeError('The previous private Bedrock session is still active. Stop it first')
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        run = uuid.uuid4().hex
+        evidence = directory / run
+        evidence.mkdir(mode=0o700)
+        base = {'run': run, 'owner': args.owner, 'owner_uuid': str(args.owner_id), 'lumber': args.lumber,
+                'pid': os.getpid(), 'evidence': str(evidence), 'started_at': now()}
+        interrupted = threading.Event()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: interrupted.set())
+
+        def cancelled():
+            return interrupted.is_set() or (evidence / 'stop').exists()
+
+        def publish(state, reason, **details):
+            value = {**base, 'status': state, 'reason': reason, 'observed_at': now(), **details}
+            write_json(coordinator / 'status.json', value)
+            if directory != coordinator:
+                write_json(directory / 'status.json', value)
+            return value
+
+        publish('starting', 'Waiting for the Background Bedrock runner')
+        if sys.platform == 'darwin':
+            subprocess.Popen(['/usr/bin/caffeinate', '-is', '-w', str(os.getpid())])
+        try:
+            with admit_session(home, publish, lambda: cancelled() or paused(home)) as (lane, seat):
+                try:
+                    return run_remote(worker, base, args, evidence, (session_lock, lane, seat), publish, cancelled)
+                finally:
+                    (evidence / 'input.zip').unlink(missing_ok=True)
+        except CancelledError as error:
+            return publish('stopped', str(error))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            publish('failed', str(error))
+            raise
+
+
+def status(directory):
+    path = directory / 'status.json'
+    return read_json(path) if path.is_file() else {'status': 'idle'}
+
+
+def stop(home, directory):
+    current = status(directory)
+    if current['status'] not in ACTIVE | {'failed'} or 'run' not in current:
+        return current
+    session_paths(current['run'])
+    if status(home / 'bedrock-teammate').get('run') != current['run']:
+        raise RuntimeError('The selected receipt does not own the active Bedrock session')
+    evidence = Path(current['evidence'])
+    if evidence.name != current['run'] or type(current['pid']) is not int or current['pid'] <= 1:
+        raise ValueError('Invalid private Bedrock session receipt')
+    if current['status'] == 'failed' and not remote_active(worker_for(home), current['run']):
+        return current
+    (evidence / 'stop').touch()
+    try:
+        os.kill(current['pid'], 0)
+    except ProcessLookupError:
+        # The exact run receipt identifies the transient job even after its Mac supervisor exited.
+        stop_remote(worker_for(home), current['run'])
+    return {**current, 'status': 'stopping', 'reason': 'Cancellation requested for the private Bedrock session'}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--qa-home', type=Path, default=QA_HOME)
+    parser.add_argument('--session-dir', type=Path, help='Artifact and status directory for this Mac')
+    actions = parser.add_subparsers(dest='action', required=True)
+    launch = actions.add_parser('start', help='hold one admitted private session until it stops')
+    launch.add_argument('--owner', required=True)
+    launch.add_argument('--owner-id', type=uuid.UUID, required=True)
+    launch.add_argument('--helper', type=Path, required=True, help='Linux bedrock-visit built from this source')
+    launch.add_argument('--addon', type=Path, required=True)
+    launch.add_argument('--lumber', action='store_true')
+    launch.add_argument('--seconds', type=int, default=900)
+    actions.add_parser('status')
+    actions.add_parser('stop')
+    args = parser.parse_args(argv)
+    args.qa_home = args.qa_home.resolve()
+    directory = args.session_dir.resolve() if args.session_dir else args.qa_home / 'bedrock-teammate'
+    try:
+        if args.action == 'start':
+            if (not OWNER.fullmatch(args.owner) or args.owner.casefold() == 'picklesbot' or not args.owner_id.int
+                    or not 30 <= args.seconds <= 1200 or not args.helper.is_file() or not args.addon.is_file()):
+                parser.error('Supply a distinct QA owner and UUID, the Linux client and add-on files, and 30–1200 seconds')
+            result = start(args, directory)
+        elif args.action == 'stop':
+            result = stop(args.qa_home, directory)
+        else:
+            result = status(directory)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        parser.exit(1, f'{error}\n')
+    print(json.dumps(result))
+
+
+if __name__ == '__main__':
+    main()

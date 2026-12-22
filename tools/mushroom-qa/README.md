@@ -22,6 +22,20 @@ The web controls start and stop the LAN server, Access origin, and tunnel togeth
 
 To connect a new native runner, add a named entry to `config.json` under `adapters`. Specify its LaunchAgent `job`, a `status_file` relative to MushroomQA, and optionally `pause_file` and `stale_seconds`. The adapter publishes `status`, `reason`, and `observed_at` as an ISO timestamp, with optional `run` and `scenario`. The adapter owns its clients and disposable saves. A stale heartbeat triggers a bounded wake-up of the adapter, and an already running device adapter keeps its lease. Add a unique lowercase `control_id` and a `pause_file` named `paused` within MushroomQA to include the adapter in the operator API. Its runner should check that marker before starting a test.
 
+## Private Bedrock teammate sessions
+
+From a source checkout on the Mac, start an explicit QA session using a Linux `bedrock-visit` built from that checkout and a Mushroom add-on. Set the owner to the offline test profile that will join the private job. The foreground command holds the ordinary Linux and Background Bedrock leases and waits behind release work. Use a second terminal or the coordinator's subprocess API to read status and stop.
+
+```sh
+python3 tools/mushroom-qa/application.py teammate start --owner PoppyGuest \
+  --owner-id 47a9ed12-565a-47d7-8750-11d7c8283936 --helper /path/to/linux-bedrock-visit \
+  --addon /path/to/mushroom.mcaddon --seconds 900 --lumber
+python3 tools/mushroom-qa/application.py teammate status
+python3 tools/mushroom-qa/application.py teammate stop
+```
+
+The Mac coordinator admits one launch at a time. An operator pause on the application or Background Bedrock holds pending starts. The temporary worker unit hosts one fresh private world and ends on an operator stop or its time limit. Status and native shutdown evidence are under `MushroomQA/bedrock-teammate`. Each separately controlled owner client must join from the private job's network.
+
 ## Mac retail Bedrock
 
 Run `python3 tools/mushroom-qa/mac-bedrock/install.py --help` for the fixture, profile, and build arguments. Use a disposable `.mcworld` with both embedded mod packs and select the matching signed-in QA profile and release build in Blockintosh. The installer creates a local world named **Mushroom Mac QA** and uses Zig to build the Windows keyboard helper. Zig 0.15.2 is the tested version. Set `--inventory-key` to match the QA profile's keyboard layout. For managed adoption and companion trails, use distinct C and E bindings for Inventory and Use in that profile. Full Keyboard Gameplay provides C for Inventory and E for Use by default. Grant **Mushroom Mac QA.app** Accessibility and Screen & System Audio Recording in macOS Privacy & Security. The helper captures only the verified Minecraft window. Its checks do not record audio.
