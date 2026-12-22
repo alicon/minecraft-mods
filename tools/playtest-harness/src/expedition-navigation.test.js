@@ -27706,3 +27706,38 @@ test('lokXUX: use the shelter approach when the direct workbench return stalls',
     { beforeNight: true, returnPoint: entrance });
   assert.deepEqual(crafts.slice(0, 2), ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
+
+test('uaX77u: after a fruitless coastal search, swim past the same shore to new land', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const bank = 90;
+  const coast = [cell(0, 62, 0, 'grass_block'), cell(-1, 62, 0, 'dirt'),
+    ...Array.from({ length: bank - 1 }, (_, i) => cell(i + 1, 62, 0, 'water')),
+    cell(bank, 62, 0, 'grass_block'), cell(bank + 1, 62, 0, 'dirt')];
+  let x = 0.5;
+  const observe = () => ({ inWorld: true, health: 20, food: 19, air: 300, timeOfDay: 2400,
+    onGround: x < 1 || x >= bank, inWater: x >= 1 && x < bank,
+    position: { x, y: x >= 1 && x < bank ? 62.5 : 63, z: 0.5 } });
+  let overhead = true;
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_blocks') {
+      const cells = overhead ? [...coast, cell(24, 63, 0, 'stone')] : coast;
+      return { cells: cells.filter(c => [c.x, c.y, c.z].every((v, i) =>
+        Math.abs(v - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    }
+    assert.equal(name, 'move');
+    assert.equal(args.forward, true);
+    assert.equal(args.yaw, -90);
+    x += 3;
+    return {};
+  };
+  const cross = (openSea, extra) => leaveSearchedShore(action, { ...observe(), ...extra },
+    ([bx]) => bx >= 8, undefined, undefined, { openSea });
+  assert.equal(await cross(true), false, 'skip a blocked surface lane');
+  overhead = false;
+  assert.equal(await cross(false), false, 'a normal river search still needs a surveyed bank');
+  assert.equal(await cross(true, { threats: [{ distance: 4 }] }), false);
+  assert.equal(x, 0.5);
+  assert.equal(await cross(true), true);
+  assert.equal(Math.floor(x), bank);
+});

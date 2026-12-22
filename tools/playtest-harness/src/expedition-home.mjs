@@ -3274,7 +3274,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
             chartOrigin = center;
           }
           const chart = plan(widerCells, { toward, bank, acceptBank });
-          if (acceptBank && !chart?.waypoint) return false;
+          if (acceptBank && !crossing && !chart?.waypoint) return false;
           route = chart?.waypoint || crossing ? chart ?? route : plan(widerCells) ?? route;
         }
       }
@@ -3368,7 +3368,7 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
   }
 }
 
-export async function leaveSearchedShore(action, player, acceptBank, toward, survey) {
+export async function leaveSearchedShore(action, player, acceptBank, toward, survey, { openSea = false } = {}) {
   // HXnLYp: look down the full hillside on land. A swimmer's view can miss the water entirely from a ridge.
   const shoreWidth = 35;
   const terrain = survey ?? await action('get_blocks', { center: feet(player), size: [shoreWidth, 39, shoreWidth], format: 'json' });
@@ -3418,6 +3418,25 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
   }
   const edge = approach.length ? await action('observe') : player;
   if (!edge?.onGround || edge.inWater || edge.air < 270 || edge.health < 12) return false;
+  // uaX77u: after circling a treeless coast, hold a clear surface bearing past the bank we just searched.
+  if (openSea && safeCompanionWait(edge) && edge.food > 6 && edge.timeOfDay < CAMP_DEPARTURE_CUTOFF) {
+    const [x, y, z] = feet(edge);
+    const radius = 31;
+    const sea = await action('get_blocks', { center: [x, y, z], size: [63, 5, 63], format: 'json' });
+    if (sea?.cells && !sea.stats?.unloadedChunks) {
+      const blocks = new Map(sea.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const at = (step, height) => blocks.get(String([x + step * dx, height, z + step * dz]));
+        if (!Array.from({ length: radius }, (_, i) => i + 1).every(step =>
+          isWaterColumnBlock(at(step, y - 1)) && gap(at(step, y)) && gap(at(step, y + 1)))) continue;
+        const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+        await action('move', { yaw, forward: true, ticks: SWIM_STROKE_TICKS });
+        return swimToDryGround(action, await action('observe'), false, undefined, {
+          openWaterYaw: yaw, acceptBank: ([bx, , bz]) => Math.hypot(bx - x, bz - z) > radius,
+        });
+      }
+    }
+  }
   // A9tnqS: the nearest water can be a dead end. Use the wider chart once to find a connected shore.
   const tryOtherShore = survey ? undefined : async (here, cells) => {
     // jOf2Rx: the wider chart can reveal a dry walk to fresh pasture across the ice.
