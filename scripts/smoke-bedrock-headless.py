@@ -1,7 +1,8 @@
 """Run headless Bedrock client smoke tests on a fresh NetherNet BDS world on Linux."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -166,7 +167,94 @@ def verify_carry(server_dir, settings, artifacts):
     return visits
 
 
-def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired=False, carry=False):
+def teammate_movement(samples):
+    def window(start, end):
+        points = [sample for sample in samples if start <= sample["tick"] <= end]
+        if len(points) < 3:
+            raise RuntimeError(f"Missing server samples for teammate ticks {start}–{end}")
+        return points
+
+    def distance(first, second):
+        start, end = ([point[axis] for axis in "xyz"] for point in (first, second))
+        if not all(math.isfinite(value) for value in (*start, *end)):
+            raise RuntimeError("Teammate movement samples must have finite positions")
+        return math.dist(start, end)
+
+    def spread(points):
+        return max(distance(points[0]["helper"], row["helper"]) for row in points)
+
+    moving = window(33, 60)
+    displacement = {role: distance(moving[0][role], moving[-1][role]) for role in ("owner", "helper")}
+    simultaneous = sum(all(distance(before[role], after[role]) >= 0.15 for role in ("owner", "helper"))
+                       for before, after in zip(moving, moving[1:]))
+    separation = [distance(row["owner"], row["helper"]) for row in moving]
+    walkedBeforeTimeout = spread(window(95, 150))
+    resumed = spread(window(184, 207))
+    owner_exit = next((row["tick"] for row in samples if row["owner"] is None), None)
+    if owner_exit is None or any(row["owner"] is not None for row in samples if row["tick"] >= owner_exit):
+        raise RuntimeError("The original owner did not exit while the helper stayed connected")
+    idle = {
+        "unauthorized": spread(window(3, 27)),
+        "stopped": spread(window(72, 86)),
+        "expired": spread(window(165, 180)),
+        "ownerDeparted": spread(window(owner_exit + 3, 243)),
+    }
+    if min(displacement.values()) < 2 or simultaneous < 3 or min(separation) >= 4 or min(walkedBeforeTimeout, resumed) < 1:
+        raise RuntimeError(f"Expected the owner and helper to move together: {displacement}, {simultaneous=}, "
+                           f"{walkedBeforeTimeout=}, {resumed=}")
+    if max(idle.values()) > 0.35:
+        raise RuntimeError(f"Helper moved without permission: {idle}")
+    return {"walked": displacement, "sameTickWindows": simultaneous, "closestGap": min(separation),
+            "walkedBeforeTimeout": walkedBeforeTimeout, "resumedBeforeOwnerLeft": resumed,
+            "ownerExitTick": owner_exit, "idleDisplacement": idle}
+
+
+def verify_teammate(server_dir, settings, artifacts):
+    port = configure_loopback_port(server_dir, settings)
+    command = [os.environ["BEDROCK_VISIT_BIN"], "-bds-port", str(port), "-teammate-role"]
+    names = {"owner": "PoppyGuest", "helper": "PicklesBot", "bystander": "CloverVisitor"}
+    output = artifacts / "teammate.json"
+    with running_server(server_dir) as lines, ExitStack() as processes:
+        expect_line(lines, "TEAMMATE_READY", startup_timeout=45)
+        clients = {role: processes.enter_context(subprocess.Popen([*command, role], stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True)) for role in names}
+        receipts = {}
+        try:
+            for role, client in clients.items():
+                stdout, errors = client.communicate(timeout=45)
+                if client.returncode:
+                    raise RuntimeError(f"Bedrock teammate {role} exited: {errors.strip()}")
+                receipts[role] = json.loads(stdout)
+                output.write_text(json.dumps({"clients": receipts}, indent=2) + "\n")
+            marker = "TEAMMATE_VISIT "
+            server = json.loads(expect_line(lines, marker, startup_timeout=15).split(marker, 1)[1])
+        finally:
+            for client in clients.values():
+                if client.poll() is None:
+                    client.kill()
+    report = {"clients": receipts, "server": server}
+    output.write_text(json.dumps(report, indent=2) + "\n")
+    if any(receipt["role"] != role or receipt["route"] != "loopback NetherNet" or receipt["dog"] != server["dog"]
+           or receipt["world"] != receipts["owner"]["world"] for role, receipt in receipts.items()):
+        raise RuntimeError("Clients did not report the same disposable BDS world and original dog")
+    identities = server["identities"]
+    if set(identities) != set(names) or len(set(identities.values()) | {server["dog"]}) != 4 or server["dogOwner"] != identities["owner"]:
+        raise RuntimeError("Expected three distinct players and the original dog belonging to the owner")
+    helper_messages = [line["message"] for line in receipts["owner"]["transcript"] if line["sender"] == names["helper"]]
+    if helper_messages != ["I'll follow you.", "I'll wait here.", "I'll follow you.",
+                           "I'll stay here until you ask again.", "I'll follow you."]:
+        raise RuntimeError(f"Owner did not receive the expected helper chat: {helper_messages}")
+    requests = [(line["sender"], line["message"]) for line in receipts["helper"]["transcript"]
+                if line["sender"] in (names["owner"], names["bystander"])]
+    if requests != [(names["bystander"], "Pickles, follow me"), (names["owner"], "Pickles, follow me"),
+                    (names["owner"], "Pickles, stop"), (names["owner"], "Pickles, follow me"),
+                    (names["owner"], "Pickles, follow me")]:
+        raise RuntimeError(f"Helper did not receive owner and bystander chat as native player messages: {requests}")
+    report["movement"] = teammate_movement(server["samples"])
+    output.write_text(json.dumps(report, indent=2) + "\n")
+
+
+def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired=False, carry=False, teammate=False):
     root = Path(__file__).resolve().parents[1]
     artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="bedrock-rejoin-") as temporary:
@@ -182,6 +270,9 @@ def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired
             settings += "level-type=FLAT\n"
         if companion_travel_addon:
             install_addon(companion_travel_addon, server_dir, world)
+            if teammate:
+                install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-teammate.js")
+                return verify_teammate(server_dir, settings + "level-type=FLAT\n", artifacts)
             if carry:
                 install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-carry-rejoin.js")
                 return verify_carry(server_dir, settings + "level-type=FLAT\n", artifacts)
@@ -212,11 +303,12 @@ if __name__ == "__main__":
     modes.add_argument("--avatar-walk", action="store_true")
     modes.add_argument("--companion-travel-addon", type=Path, help="cross a native portal and rejoin with the same dog")
     modes.add_argument("--paired-addon", type=Path, help="two independent local clients rejoin the original dog")
+    modes.add_argument("--teammate-addon", type=Path, help="exercise native teammate chat and follow on a disposable loopback BDS")
     args = parser.parse_args()
     artifacts = args.artifacts_dir.resolve()
     visits = smoke(args.archive, artifacts, walk=args.avatar_walk,
-                   companion_travel_addon=args.companion_travel_addon or args.paired_addon,
-                   paired=bool(args.paired_addon))
+                   companion_travel_addon=args.companion_travel_addon or args.paired_addon or args.teammate_addon,
+                   paired=bool(args.paired_addon), teammate=bool(args.teammate_addon))
     if args.paired_addon:
         # Keep the existing guest walks and Follow checks. Give carry its own fresh world.
         carries = smoke(args.archive, artifacts, companion_travel_addon=args.paired_addon, carry=True)
