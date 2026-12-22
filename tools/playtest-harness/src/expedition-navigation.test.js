@@ -23766,6 +23766,41 @@ test('E9M71G: bring the eleven stone back and finish both recipes before handing
   assert.equal(controllerWheelReason(), undefined);
 });
 
+test('pAkKTs: pack the furnace beside the player before quarrying for a duplicate', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const furnace = [97, 64, 180];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 4, count: 1, damage: 0, maxDamage: 131 };
+  const slots = [pick, { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage: 3, maxDamage: 59 },
+    { id: 'minecraft:spruce_planks', count: 2 }, { id: 'minecraft:stick', count: 5 }];
+  let mainHand, aimed, broken;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { mainHand, slots };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 14,
+        position: { x: 98.49, y: 64, z: 180.59 },
+        crosshair: aimed && { pos: furnace, block: 'minecraft:furnace', face: 'east' } };
+      case 'scan_blocks':
+        assert.deepEqual(args.blocks, ['furnace'], 'Check for a furnace before packing quarry supplies');
+        return { matches: [{ name: 'minecraft:furnace', positions: [furnace] }] };
+      case 'look': assert.deepEqual(args.at, furnace); aimed = true; return {};
+      case 'select_slot': mainHand = slots.find(item => item.slot === args.slot); return { mainHand };
+      case 'break_block':
+        assert.deepEqual(args.pos, furnace);
+        assert.equal(mainHand, pick);
+        broken = true;
+        return { broken };
+      case 'go_to':
+        assert.ok(broken);
+        assert.deepEqual(args.pos, furnace);
+        slots.push({ id: 'minecraft:furnace', count: 1 });
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, assert.fail, { table: [98, 64, 178], bed: [99, 64, 179] });
+  assert.equal(slots.filter(item => item.id === 'minecraft:furnace').length, 1);
+});
+
 test('a carried stone pickaxe leaves only the eight-block furnace recipe (2d0Uoy)', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const pickaxe = { id: 'minecraft:stone_pickaxe', count: 1, damage: 8, maxDamage: 131 };
