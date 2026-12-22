@@ -120,6 +120,28 @@ class IncidentsTest(unittest.TestCase):
             incident = state['incidents'][identifier]
             self.assertEqual((incident['state'], incident['verification']['run']), ('resolved', 'third'))
 
+    def test_completed_rotation_does_not_age_into_a_coverage_stall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            label = 'Windows · Bedrock server'
+            key = f'{label}|no-native-play'
+            lanes = {label: {'state': 'coverage_complete'}}
+            reports = [outcome(label, 'bedrock-server-last', NOW, proof=True)]
+            state = {'progress': {key: NOW}}
+            state = update_incidents(home, state, lanes, NOW + 601, reports=reports, java={})
+            self.assertFalse(state['incidents'])
+            self.assertNotIn(key, state['progress'])
+
+            # Old receipts are still visible when the next probe becomes due.
+            lanes[label] = {'state': 'stale'}
+            state = update_incidents(home, state, lanes, NOW + 900, reports=reports, java={})
+            self.assertFalse(state['incidents'])
+            self.assertEqual(state['progress'][key], NOW + 900)
+            state = update_incidents(home, state, lanes, NOW + 1501, reports=reports, java={})
+            incident, = state['incidents'].values()
+            self.assertEqual(incident['scope'], 'lane')
+            self.assertEqual(incident['state'], 'open')
+
     def test_enabled_java_lane_and_specific_run_have_progress_deadlines(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

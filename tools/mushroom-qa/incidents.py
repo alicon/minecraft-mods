@@ -398,7 +398,8 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None, bedroc
     active = {f'{label}|{lane["run"]}' for label, lane in running.items()} | live.keys()
     for label in (*RUNNERS, 'Mac · Java', 'Windows · Java'):
         lane = lanes.get(label, {})
-        if lane.get('state') in {None, 'unmanaged', 'paused', 'held', 'waiting_for_idle', 'capacity_limited'}:
+        if lane.get('state') in {None, 'unmanaged', 'paused', 'held', 'waiting_for_idle',
+                                 'capacity_limited', 'coverage_complete'}:
             continue
         key = f'{label}|no-native-play'
         active.add(key)
@@ -408,8 +409,9 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None, bedroc
         passed = max((event['at'] for event in events if event['platform'] == label and event.get('proof')), default=0)
         if java_play or java_wait or native_play:
             progress[key] = now
-        elif passed:
-            progress[key] = max(progress.get(key, 0), passed)
+        elif passed and key in progress:
+            # A receipt from before a pause or completed rotation cannot backdate a new deadline.
+            progress[key] = max(progress[key], passed)
         since = progress.setdefault(key, now)
         manual = operator_step(lane.get('reason') or '')
         if lane.get('retry_guard'):
