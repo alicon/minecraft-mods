@@ -51,8 +51,10 @@ def signature(reason):
 def operator_step(reason):
     if reason.startswith('Minecraft is on a death screen in an unverified world.'):
         return 'Return the Switch to Minecraft Worlds when the console is free'
-    if reason.startswith('Enable Accessibility and Screen & System Audio Recording'):
-        return 'Enable Accessibility and Screen Recording for Mushroom Mac QA in System Settings'
+    if reason == 'The Mac desktop is locked.':
+        return 'Unlock the QA Mac. The runner retries automatically.'
+    if reason.startswith(('Enable Accessibility', 'Enable Screen & System Audio Recording')) and 'Mushroom Mac QA' in reason:
+        return f'Open System Settings → Privacy & Security. {reason}'
     return ''
 
 
@@ -413,19 +415,32 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None, bedroc
             # A receipt from before a pause or completed rotation cannot backdate a new deadline.
             progress[key] = max(progress[key], passed)
         since = progress.setdefault(key, now)
-        manual = operator_step(lane.get('reason') or '')
+        reason = lane.get('reason') or ''
+        manual = operator_step(reason)
         if lane.get('retry_guard'):
             continue
+        deadline = f'{key}|{since}'
+        if not (native_play or java_play):
+            # Keep the original failure in history. A new heartbeat updates the current
+            # blocker without creating another attempt after the seen-key window expires.
+            current = next((item for item in incidents.values() if item['state'] != 'resolved'
+                            and item['latest'].get('key') == deadline), None)
+            if current:
+                if label in RUNNERS and reason:
+                    current['latest'] = dict(current['latest'], reason=reason, operator_step=manual)
+                continue
+        # A brief desktop lock is normal between sessions. Allow the usual grace period.
+        urgent = manual and lane.get('waiting_for') != 'Mac desktop unlock'
         if java_play or native_play:
             events.append({'key': f'{key}|verified|{int(now)}', 'platform': label, 'at': now,
                            'run': lane.get('run') or (lane.get('gameplay') or {}).get('run', 'Java native activity'),
                            'scenario': 'Verified native play', 'proof': True, 'lane_proof': True,
                            'status': 'passed', 'reason': 'Native action observed'})
-        elif (manual or now - since >= NO_PROGRESS_TIMEOUT) and (label in RUNNERS or not any(
+        elif (urgent or now - since >= NO_PROGRESS_TIMEOUT) and (label in RUNNERS or not any(
             item['platform'] == label and item['state'] != 'resolved' and item['scope'] != 'lane'
             for item in incidents.values()
         )):
-            events.append({'key': f'{key}|{since}', 'platform': label, 'at': now,
+            events.append({'key': deadline, 'platform': label, 'at': now,
                            'run': lane.get('run') or label, 'scenario': 'Verified native play',
                            'status': 'blocked', 'scope': 'lane', 'kind': 'Gameplay coverage',
                            'reason': (lane.get('reason') if manual or label in RUNNERS else '')
