@@ -93,7 +93,7 @@ def available(path):
             and 0 < path.stat().st_size <= MAX_BYTES)
 
 
-def reviewed_cause(report, notes, tag):
+def reviewed_cause(report, frames, notes, coaching_tag):
     path = report / 'postmortem.json'
     try:
         if not available(path):
@@ -102,10 +102,20 @@ def reviewed_cause(report, notes, tag):
         if not isinstance(record, dict) or record.get('run') != report.name:
             return None
         item = record.get('film_review')
-        if not isinstance(item, dict) or not isinstance(tag, str) or item.get('tag') != tag:
+        if not isinstance(item, dict):
             return None
-        name, cause = item.get('first_frame'), item.get('cause')
-        if not isinstance(name, str) or name not in notes or not isinstance(cause, str) or not cause.strip():
+        name, cause, tag = item.get('first_frame'), item.get('cause'), item.get('tag')
+        if (not isinstance(name, str) or name not in frames or not name.startswith('95-deep-')
+                or not isinstance(tag, str) or len(tag) > 64 or not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', tag)
+                or not isinstance(cause, str) or not cause.strip() or len(cause.splitlines()) != 1):
+            return None
+        # Independent findings carry their own confidence and frame citation.
+        # Older notes need a matching coaching review to establish the source.
+        if 'confidence' in item:
+            confidence = item['confidence']
+            if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+                return None
+        elif name not in notes or tag != coaching_tag:
             return None
         result = dict(first_frame=name, cause=cause[:500], tag=tag[:100])
         seconds = item.get('seconds_from_first_frame')
@@ -137,6 +147,7 @@ def manifest(home, run):
         elapsed = [round(t - stamps[0]) for t in stamps] if (stamps == sorted(stamps)
                    and 0 < stamps[-1] - stamps[0] < 86400) else []
         notes = {}
+        coaching_tag = None
         review = report / 'visual-review.json'
         if available(review) and review.stat().st_size < 16384:
             try:
@@ -144,10 +155,11 @@ def manifest(home, run):
             except (ValueError, OSError):
                 data = None
             if isinstance(data, dict) and isinstance(data.get('rule'), str) and isinstance(data.get('evidence_frames'), list):
+                coaching_tag = data.get('class')
                 notes = {name: data['rule'][:500] for name in data['evidence_frames'][:12]
                          if isinstance(name, str) and name in frames}
         result = {'frames': frames, 'notes': notes, 'elapsed': elapsed}
-        if notes and (cause := reviewed_cause(report, notes, data.get('class'))):
+        if cause := reviewed_cause(report, frames, notes, coaching_tag):
             result['cause'] = cause
         return result
     except (OSError, ValueError):

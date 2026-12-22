@@ -54,6 +54,24 @@ class TrialFilmTest(unittest.TestCase):
         path.write_text('{')
         self.assertTrue(film.manifest(self.qa, self.run)['frames'])
 
+    def test_finding_can_have_its_own_frame_without_a_coaching_suggestion(self):
+        path = self.report / 'postmortem.json'
+        note = dict(first_frame='95-deep-0010.png', cause='The ceiling blocked the stairs.',
+                    tag='blocked-headroom', confidence=0.88, seconds_from_first_frame=12)
+        path.write_text(json.dumps(dict(run=self.run, film_review=note)))
+        # A suggestion on an earlier frame is separate evidence.
+        view = film.manifest(self.qa, self.run)
+        self.assertEqual(view['cause']['first_frame'], note['first_frame'])
+        self.assertEqual(view['notes'], {self.name: 'Use the torch.'})
+        (self.report / 'visual-review.json').unlink()
+        view = film.manifest(self.qa, self.run)
+        self.assertEqual(view['cause']['cause'], note['cause'])
+        self.assertEqual(view['notes'], {})
+        for change in (dict(confidence=True), dict(confidence=-1), dict(tag='not a class'),
+                       dict(first_frame='95-deep-0009.png'), dict(cause='two\nlines')):
+            path.write_text(json.dumps(dict(run=self.run, film_review={**note, **change})))
+            self.assertNotIn('cause', film.manifest(self.qa, self.run))
+
     def test_public_mac_visual_replay_needs_completed_claim_and_live_privacy_check(self):
         from unittest.mock import patch
         import ingest
