@@ -994,6 +994,38 @@ test('holding a block never pushes the pickaxe off the hotbar', async () => {
   assert.deepEqual(swaps, [2]);
 });
 
+test('zzrWbH: draw the axe over the wooden pick and keep the stone pick ready for the quarry', async () => {
+  const { selectBreakingTool } = await import('./expedition-home.mjs');
+  const slots = ['torch', 'furnace', 'black_wool', 'dirt', 'cooked_mutton', 'wooden_sword',
+    'wooden_pickaxe', 'stick', 'stone_pickaxe'].map((item, slot) => ({ slot, id: `minecraft:${item}` }));
+  Object.assign(slots[6], { damage: 11, maxDamage: 59 });
+  Object.assign(slots[8], { damage: 4, maxDamage: 131 });
+  slots.push({ slot: 33, id: 'minecraft:wooden_axe', damage: 0, maxDamage: 59 });
+  const at = slot => slots.find(entry => entry.slot === slot);
+  let selectedSlot = 8;
+  const swaps = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots, selectedSlot, mainHand: at(selectedSlot) };
+    if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 33, slot: 33 }] };
+    if (name === 'click_slot') {
+      swaps.push(args);
+      const packed = at(args.slot);
+      at(args.hotbar).slot = args.slot;
+      packed.slot = args.hotbar;
+      return {};
+    }
+    if (name === 'select_slot') {
+      selectedSlot = args.slot;
+      return { mainHand: at(selectedSlot) };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await selectBreakingTool(action, 'minecraft:oak_log'), true);
+  assert.equal(await selectBreakingTool(action, 'minecraft:stone'), true);
+  assert.deepEqual(swaps, [{ slot: 33, action: 'swap', hotbar: 6 }]);
+  assert.equal(selectedSlot, 8);
+});
+
 test('drawing the shovel leaves a weapon ready for a zombie behind the gravel (G5VuR0)', async () => {
   const { hold } = await import('./expedition-home.mjs');
   const slots = ['torch', 'iron_sword', 'shield', 'water_bucket', 'cobblestone', 'stick', 'oak_boat', 'coal', 'iron_pickaxe']

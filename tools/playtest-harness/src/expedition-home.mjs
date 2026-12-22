@@ -374,6 +374,14 @@ export async function hold(action, item, { allowConsumed = false } = {}) {
     slot = priority(item) >= priority(taken.get(inventory.selectedSlot)) ? inventory.selectedSlot
       : hotbar.find(index => !taken.has(index)) ?? hotbar.find(index => !priority(taken.get(index)))
         ?? hotbar.find(index => priority(taken.get(index)) < 2) ?? inventory.selectedSlot;
+    // zzrWbH: if a tool has to leave the hotbar, stow the weakest copy of its kind.
+    const [, material, kind] = /^minecraft:(\w+)_(sword|axe|pickaxe|shovel|hoe)$/.exec(taken.get(slot)) ?? [];
+    const rank = TOOL_TIERS.indexOf(material);
+    if (rank >= 0) {
+      for (const tier of TOOL_TIERS.slice(rank + 1)) {
+        slot = hotbar.find(index => taken.get(index) === `minecraft:${tier}_${kind}`) ?? slot;
+      }
+    }
     await action('click_slot', { slot: carried.slot, action: 'swap', hotbar: slot });
   }
   let selected = await action('select_slot', { slot });
@@ -4204,7 +4212,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   const allowed = ({ pos }) => !doors.some(({ x, y, z }) =>
     y === pos[1] && Math.abs(x - pos[0]) + Math.abs(z - pos[2]) === 1)
     && !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
-    && (!placementAllowed || placementAllowed(pos));
+    && (!placementAllowed || placementAllowed(pos, view.cells));
   const spotsAt = (cells, position, allowAdjacent = false) => {
     const spots = nearbyBuildingSpots(cells, position, bed, allowAdjacent).map(pos => ({ pos, clear: [] }));
     if (bed || table) spots.push(...buildingSpotsWithGroundCover(cells, position, bed, allowAdjacent));
@@ -6085,6 +6093,9 @@ export async function placeCampWorkbench(action, { bed, door, entrance }, requir
   const aroundEntrance = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
   return placeBeside(action, 'minecraft:crafting_table', {
     avoidColumns: [bed, door, entrance, threshold, inside, ...aroundEntrance], required,
+    // 3KFJsw: leave room beside both bed halves to walk out of the house after waking.
+    placementAllowed: ([tx, ty, tz], cells) => !cells.some(({ x, y, z, b }) =>
+      y === ty && Math.abs(tx - x) + Math.abs(tz - z) === 1 && VANILLA_BED.test(b)),
   });
 }
 
