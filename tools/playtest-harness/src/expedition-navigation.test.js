@@ -7385,6 +7385,37 @@ test('K78JEA: clear the approach to an uphill step before turning back along a r
   assert.deepEqual(cuts, [[155, 64, 45], [155, 64, 46], [155, 65, 46]]);
 });
 
+test('OARmnF: cut a step toward a level flock before doubling back along the bank', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const trail = [[146, 63, -247], [151, 64, -247]];
+  const flock = [174.24, 64, -316.81];
+  const player = { inWorld: true, onGround: true, health: 20, food: 10, air: 300,
+    position: { x: 151.584, y: 64, z: -246.503 } };
+  const lip = [151, 65, -248];
+  const cells = [cell(146, 62, -247, 'sand'), cell(147, 62, -247, 'sand'),
+    ...[148, 149, 150, 151].map(x => cell(x, 63, -247)), cell(152, 62, -247),
+    cell(151, 64, -248, 'dirt'), cell(...lip), cell(150, 65, -248), cell(150, 66, -249)];
+  const actions = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') return player;
+    if (name === 'look') {
+      player.crosshair = { pos: args.at, block: 'minecraft:grass_block' };
+      return {};
+    }
+    actions.push([name, args.pos]);
+    if (name === 'break_block') return { broken: true };
+    assert.equal(name, 'go_to');
+    const [x, y, z] = args.pos;
+    player.position = { x: x + 0.5, y, z: z + 0.5 };
+    return { arrived: true, position: Object.values(player.position), player: { onGround: true } };
+  };
+  assert.ok(await stepOut(action, player, trail, flock, undefined, new Set(), undefined, undefined, 90,
+    { maxDrop: 3, checkDropExit: true, rejectedClimbs: new Set() }));
+  assert.deepEqual(actions, [['break_block', lip], ['go_to', lip]]);
+});
+
 test('the wool scout cuts a step before retracing a level ledge toward higher sheep (qDPykT)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const trail = [[4, 96, -11], [4, 96, -16]];

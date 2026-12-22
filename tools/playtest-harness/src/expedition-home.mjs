@@ -1712,8 +1712,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
   const walkingAway = destination && pos && distance(pos) > distance(center);
   const uphill = destination?.[1] > y + 1;
-  // FUOoZO: cut a closer step before walking away from the goal again, even if the goal is lower.
-  if (rejectedClimbs && !player.onFire && (walkingAway && repeatedAt(center)
+  // OARmnF, FUOoZO: try a closer step before doubling back away from a goal, even if it isn't uphill.
+  if (rejectedClimbs && !player.onFire && (walkingAway && (repeatedAt(center) || turnsBack && !avoid)
       || uphill && (returningToLedge || walkingAway && pos[1] < y))) {
     if (await cutScoutingFoothold(action, player, {
       // dgPjnn: clear safe headroom for the next uphill step before retracing the climb.
