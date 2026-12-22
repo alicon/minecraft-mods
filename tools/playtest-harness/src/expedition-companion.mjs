@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises';
 import { hold, selectShieldUseSlot } from './expedition-home.mjs';
-import { fireAtTarget } from './expedition-target-reach.mjs';
+import { askReach, fireAtTarget } from './expedition-target-reach.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -248,7 +248,22 @@ async function faceWithShield(action, entityId, ticks) {
 async function aimAtAttacker(action, entityId) {
   if (!await action('look', { entityId })) return null;
   await setTimeout(110);
-  return action('observe');
+  const aimed = await action('observe');
+  // u3Yk7u: overhead leaves hid the center of the zombie after the climb.
+  // Check the reachable edge of the hitbox from this footing before detouring.
+  if (!aimed?.onGround || aimed.inWater || !aimed.position || !/_leaves$/.test(aimed.crosshair?.block ?? '')) return aimed;
+  const reach = await askReach(action, { entityId, operation: 'melee', suggest: false });
+  const point = reach?.targetPoint;
+  if (!reach?.ok || !Array.isArray(point) || point.length !== 3 || !point.every(Number.isFinite)) return aimed;
+  const [x, y, z] = point;
+  const dx = x - aimed.position.x;
+  const dz = z - aimed.position.z;
+  const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+  const pitch = -Math.atan2(y - aimed.position.y - 1.62, Math.hypot(dx, dz)) * 180 / Math.PI;
+  if (!await action('look', { yaw, pitch, fastAim: true })) return aimed;
+  await setTimeout(110);
+  const adjusted = await action('observe');
+  return adjusted?.crosshair?.type === 'entity' && adjusted.crosshair.id === entityId ? adjusted : aimed;
 }
 
 async function approach(action, attacker, dogPosition, player) {

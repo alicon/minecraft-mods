@@ -622,6 +622,50 @@ test('QrzjsQ: take the surveyed uphill step toward the pursuer when the first ai
   assert.deepEqual(hits, [zombie.id]);
 });
 
+test('u3Yk7u: aim below overhead leaves at the same pursuer on verified footing', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const owner = { ...player, onGround: true, position: { x: -1587.48, y: 78, z: 265.53 } };
+  const original = { ...dog, health: 9.9, recentlyHurt: false, pos: [-1588.36, 80, 267.79], distance: 3.2 };
+  const zombie = { ...spider, id: 160, type: 'minecraft:zombie', health: 20,
+    pos: [-1588.15, 80, 267.39], distance: 2.85 };
+  const otherHostile = { ...spider, id: 161, pos: [-1588, 79, 266.75], distance: 1.68 };
+  const leaves = { type: 'block', block: 'minecraft:birch_leaves', pos: [-1588, 80, 266] };
+  const targetPoint = [-1588.02, 80.11, 267.39];
+  for (const outcome of ['clear', 'blocked', 'target moved']) {
+    const hits = [];
+    let lookedBelow = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [original, zombie, otherHostile] };
+        case 'get_inventory': return { slots: [{ id: 'minecraft:iron_sword', slot: 0 }], selectedSlot: 0 };
+        case 'stop': return {};
+        case 'look':
+          if (args.yaw !== undefined) {
+            assert.equal(args.fastAim, true);
+            assert.ok(args.yaw > 16 && args.yaw < 17);
+            assert.ok(args.pitch < -14 && args.pitch > -15);
+            lookedBelow = true;
+          }
+          return {};
+        case 'can_reach':
+          assert.deepEqual(args, { entityId: zombie.id, operation: 'melee', suggest: false });
+          return outcome === 'blocked' ? { ok: false, status: 'blocked' } : { ok: true, targetPoint };
+        case 'observe': {
+          let crosshair = leaves;
+          if (lookedBelow) crosshair = { type: 'entity', id: outcome === 'clear' ? zombie.id : otherHostile.id };
+          return { ...owner, crosshair };
+        }
+        case 'get_blocks': return { cells: [] };
+        case 'attack_entity': hits.push(args.entityId); return { targetAlive: false };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, original.uuid), true);
+    assert.equal(lookedBelow, outcome !== 'blocked');
+    assert.deepEqual(hits, outcome === 'clear' ? [zombie.id] : []);
+  }
+});
+
 test('a blocked defense approach follows dry footing around the wall toward Mushroom', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const hurtDog = { ...dog, pos: [4.5, 64, 0.5], distance: 4, recentlyHurt: true };
