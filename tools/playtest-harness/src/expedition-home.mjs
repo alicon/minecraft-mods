@@ -1672,10 +1672,27 @@ export async function stepOut(action, player, visited, destination, preferredGro
     routeFooting = { ...footing, avoidOverheadCover: false };
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, routeFooting);
   }
+  const distance = tile => Math.hypot(...tile.map((value, axis) => value - destination[axis]));
+  // dCwE3t: an open walk can lead back down while a roofed route continues the climb toward timber.
+  if (salvagePlanks && avoidOverheadCover && destination?.[1] > y + 1 && pos?.[1] < y
+      && player.onGround && !player.inWater && !player.onFire && !volume.stats?.unloadedChunks
+      && !avoid && !exactTargets && !stayNear && !chooseRoute && !scoutHazardPositions.length) {
+    // uZYYcM: a climb on this side of the valley can gain height while taking us farther from the trees.
+    const timberRange = ([x, , z]) => Math.hypot(x - destination[0], z - destination[2]);
+    const startRange = timberRange(center);
+    const ascent = { ...footing, avoidOverheadCover: false,
+      acceptEndpoint: (tile, route) => tile[1] > y && distance(tile) < distance(center)
+        && timberRange(tile) < startRange && route.every(step => step[1] >= y) };
+    const climb = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps,
+      undefined, undefined, ascent);
+    if (climb) {
+      pos = climb;
+      routeFooting = ascent;
+    }
+  }
   // qDPykT, OGtQJr: before retracing a ledge, cut a supported step closer to the uphill goal.
   const previous = avoidReversal ?? visited.at(-2);
   const turnsBack = pos && previous && dryStepKey(center, pos) === dryStepKey(center, previous);
-  const distance = tile => Math.hypot(...tile.map((value, axis) => value - destination[axis]));
   // AA40uI: before doubling back on a pursuit, swim to a surveyed bank closer to the goal.
   if (turnsBack && destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
       && player.onGround && !player.inWater && player.air >= 270 && player.health >= 12 && player.food > 6
