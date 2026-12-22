@@ -141,6 +141,37 @@ final class MushroomViolationReport {
 		return append("mushroom-deaths.jsonl", event);
 	}
 
+	void recordCompanionDamage(MinecraftServer server, MushroomYorkieEntity dog, ServerPlayer owner,
+			DamageSource source, float baseDamage, float damage) {
+		var event = new JsonObject();
+		event.addProperty("tick", server.overworld().getGameTime());
+		event.addProperty("dog_uuid", dog.getUUID().toString());
+		event.addProperty("dimension", dog.level().dimension().identifier().toString());
+		event.addProperty("source", source.getMsgId());
+		event.addProperty("attacker", entityType(source.getEntity()));
+		event.addProperty("direct_entity", entityType(source.getDirectEntity()));
+		event.addProperty("base_damage", baseDamage);
+		event.addProperty("damage", damage);
+		event.addProperty("health_after", dog.getHealth());
+		event.add("dog_pos", position(dog));
+		event.addProperty("dog_air", dog.getAirSupply());
+		event.addProperty("dog_fall_distance", dog.fallDistance);
+		event.addProperty("dog_in_water", dog.isInWater());
+		event.addProperty("dog_underwater", dog.isUnderWater());
+		event.addProperty("dog_grounded", dog.onGround());
+		event.addProperty("dog_vehicle", entityType(dog.getVehicle()));
+		if (owner != null && owner.level() == dog.level()) {
+			event.add("owner_pos", position(owner));
+			event.addProperty("owner_vehicle", entityType(owner.getVehicle()));
+			if (owner.getVehicle() != null) event.add("owner_vehicle_pos", position(owner.getVehicle()));
+		}
+		append("mushroom-damage.jsonl", event);
+	}
+
+	private static String entityType(Entity entity) {
+		return entity == null ? null : entity.getType().builtInRegistryHolder().key().identifier().toString();
+	}
+
 	void recordCombatDamage(float dealt, float fromMobs) {
 		var event = new JsonObject();
 		event.addProperty("damage_dealt", dealt);
