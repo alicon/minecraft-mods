@@ -2053,6 +2053,19 @@ test('jc8jUy: an open mineshaft is wood when no tree is in the survey', async ()
   assert.equal(await chooseDistantStarterLog(action, [buried], player, new Map()), undefined);
 });
 
+test('1b7Ogm: skip submerged oak without a deck unless already in reach', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const logs = [55, 56].map(y => [524, y, -497]);
+  const action = async () => ({
+    cells: [...logs.map(p => cell(...p, 'oak_log')),
+      ...[57, 58, 59, 60, 61, 62].map(y => cell(524, y, -497, 'water'))],
+    stats: { unloadedChunks: 0 },
+  });
+  const cache = new Map();
+  assert.equal(await chooseDistantStarterLog(action, logs, { x: 526, y: 64, z: -501 }, cache), undefined);
+  assert.deepEqual(await chooseDistantStarterLog(action, [logs[1]], { x: 525, y: 56, z: -497 }, cache), logs[1]);
+});
+
 test('Kamdyu: pass over a flooded timber post when scouting from shore', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const player = { x: 222.5, y: 63, z: 178.5 };
@@ -3772,9 +3785,18 @@ for (const [type, start, landing, base = type, top = type] of [
   const scouting = { anchor: landing, allowCeiling: true, handCutBareRock: true };
   assert.equal(await cutScoutingFoothold(action, state(), { ...scouting, rejectedClimbs: new Set() }), true);
   at = start;
+  // lEHITW: the only safe stair out of a ravine led away from the trees above it.
+  const [sx, sy, sz] = start;
+  const tree = [sx - (x - sx) * 31, sy + 28, sz - (z - sz) * 31];
+  assert.equal(await cutScoutingFoothold(action, state(), {
+    ...scouting, anchor: tree, rejectedClimbs: new Set(),
+    maxAnchorDistance: Math.hypot(sx + 0.5 - tree[0], sy - tree[1], sz + 0.5 - tree[2]),
+  }), true);
+  assert.deepEqual(cut.slice(4), [[x, y + 1, z], landing]);
+  at = start;
   cells.push(cell(start[0], y, start[2] - 1, 'dirt'));
   assert.equal(await cutScoutingFoothold(action, state(), { ...scouting, rejectedClimbs: new Set() }), false);
-  assert.equal(cut.length, 4);
+  assert.equal(cut.length, 6);
 });
 
 test('a planned portal stair clears the lower face that hides the higher cut', async () => {
@@ -27469,15 +27491,37 @@ test('sCVsZA seals the cut stair and roof before waiting for the pillagers to le
   assert.deepEqual(at, last);
 });
 
-test('1b7Ogm: skip submerged oak without a deck unless already in reach', async () => {
-  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
-  const logs = [55, 56].map(y => [524, y, -497]);
-  const action = async () => ({
-    cells: [...logs.map(p => cell(...p, 'oak_log')),
-      ...[57, 58, 59, 60, 61, 62].map(y => cell(524, y, -497, 'water'))],
-    stats: { unloadedChunks: 0 },
-  });
-  const cache = new Map();
-  assert.equal(await chooseDistantStarterLog(action, logs, { x: 526, y: 64, z: -501 }, cache), undefined);
-  assert.deepEqual(await chooseDistantStarterLog(action, [logs[1]], { x: 525, y: 56, z: -497 }, cache), logs[1]);
+test('lokXUX: use the shelter approach when the direct workbench return stalls', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [106, 80, 97], entrance = [105, 80, 96];
+  const player = { inWorld: true, onGround: true, health: 20, food: 12, timeOfDay: 5970,
+    position: { x: 116.5, y: 92, z: 106.5 } };
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:cobblestone', count: 24 }, { id: 'minecraft:stick', count: 5 },
+    ] };
+    if (name === 'get_blocks') {
+      if (args.size[1] < 19) return undefined;
+      return { cells: Array.from({ length: 22 }, (_, i) =>
+        cell(116 - Math.min(i, 11), 91 - Math.min(i, 12), 106 - Math.max(0, i - 11))) };
+    }
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true, position: Object.values(player.position) };
+    }
+    if (name === 'look') { player.crosshair = { pos: args.at, block: 'minecraft:crafting_table' }; return {}; }
+    if (name === 'interact_block') {
+      assert.deepEqual(args.pos, table);
+      assert.equal(player.position.z, 96.5);
+      return { screenOpened: 'CraftingScreen' };
+    }
+    if (name === 'stop') return {};
+    assert.fail(name);
+  };
+  await earnStoneKit(action, async item => crafts.push(item), { table, entrance, bed: [105, 81, 92] },
+    { beforeNight: true, returnPoint: entrance });
+  assert.deepEqual(crafts.slice(0, 2), ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
