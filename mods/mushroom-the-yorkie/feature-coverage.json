@@ -1,0 +1,117 @@
+{
+  "adoption": {
+    "scenarios": ["S0-adopt"],
+    "monitors": ["M1-exists", "M2-identity"],
+    "files": ["*MushroomWakeUpSpawner.java", "*MushroomLostRecoveryPolicy.java", "*MushroomYorkiePersistence.java"]
+  },
+  "following": {
+    "scenarios": ["noelle-circle-run", "noelle-zigzag-run", "noelle-day-out"],
+    "monitors": ["M3-follow", "M5-stuck"],
+    "files": ["*MushroomTrailFollowingGoal.java", "*MushroomMovement*.java", "*MushroomYorkieGoals.java"]
+  },
+  "stay-commands": {
+    "scenarios": ["companion-stay", "noelle-command-spam", "noelle-stay-wander"],
+    "monitors": ["M7-stay"],
+    "files": ["*MushroomSittingPose.java", "*MushroomTrainingWaitGoal.java"]
+  },
+  "care": {
+    "scenarios": ["companion-feed", "noelle-feed-spam", "creative-quarry-care"],
+    "monitors": ["M6-care", "M9-hurt-neglected"],
+    "files": ["*MushroomFeedingInteractions.java", "*MushroomFoodStatus.java", "*PetNeeds*.java"]
+  },
+  "petting": {
+    "scenarios": ["noelle-pet-marathon"],
+    "monitors": [],
+    "files": ["*MushroomTrustState.java"]
+  },
+  "peaceful-mobs": {
+    "scenarios": ["noelle-sheep-chase"],
+    "monitors": ["M8-friendly-fire"],
+    "files": ["*BarkAtPeacefulMobsGoal.java", "*MushroomPeacefulMobMemory.java"]
+  },
+  "combat": {
+    "scenarios": ["creative-threat-interrupt", "creative-mobs-nearby"],
+    "monitors": ["M8-friendly-fire", "M9-hurt-neglected"],
+    "files": ["*MushroomHostileCombat.java", "*MushroomCampRetreatGoal.java"]
+  },
+  "water": {
+    "scenarios": ["noelle-pond-swim", "creative-river-crossing", "creative-deep-dive-currents"],
+    "monitors": ["M3-follow", "M5-stuck"],
+    "files": ["*MushroomNearBankGoal.java"]
+  },
+  "boats": {
+    "scenarios": ["creative-archipelago-equipped"],
+    "monitors": ["M2-identity", "M5-stuck"],
+    "files": ["*Boat*.java"]
+  },
+  "fire": {
+    "scenarios": ["creative-forest-fire-front", "creative-forest-fire-ring", "creative-forest-fire-creep"],
+    "monitors": ["M5-stuck"],
+    "files": ["*MushroomFireEscapeGoal.java"]
+  },
+  "rough-ground": {
+    "scenarios": ["creative-ravine-expedition", "creative-mountain-climb", "creative-stony-peaks"],
+    "monitors": ["M3-follow", "M5-stuck"],
+    "files": ["*MushroomExpeditionFooting.java", "*MushroomClearAscent.java"]
+  },
+  "portal": {
+    "scenarios": ["creative-portal-round-trip"],
+    "monitors": ["M2-identity", "M4-dimension"],
+    "files": ["*MushroomOwnerTravel*.java"]
+  },
+  "camp-and-sleep": {
+    "scenarios": ["creative-field-sleep", "creative-camp-return"],
+    "monitors": ["M2-identity", "M3-follow"],
+    "files": ["*MushroomCampInteractions.java", "*MushroomCampState.java", "*MushroomSleep*.java", "*MushroomNightBehavior.java"]
+  },
+  "domestic-care": {
+    "scenarios": [],
+    "monitors": ["M6-care"],
+    "files": ["*DomesticCare*.java", "*MushroomDomestic*.java", "*MushroomReliefHandler.java"]
+  },
+  "structure-scent": {
+    "scenarios": [],
+    "monitors": [],
+    "files": ["*StructureScent*.java", "*MushroomStructureScentConfig.java"]
+  },
+  "carry": {
+    "scenarios": [],
+    "monitors": ["M2-identity"],
+    "files": ["*MushroomCarry.java"]
+  },
+  "fetch": {
+    "scenarios": [],
+    "monitors": [],
+    "files": ["*Fetch*.java", "*MushroomToyInteractions.java"]
+  },
+  "bedrock-ownership": {
+    "scenarios": ["owner-walk", "guest-walk", "bedrock-adopt"],
+    "monitors": [],
+    "files": ["bedrock/*/ownership.js", "bedrock/*/stay-walk.js"]
+  },
+  "bedrock-feeding": {
+    "scenarios": ["survival-feed"],
+    "monitors": [],
+    "files": ["bedrock/*/player-food.js"]
+  },
+  "bedrock-fetch": {
+    "scenarios": ["fetch", "bedrock-domestic-care"],
+    "monitors": [],
+    "files": ["bedrock/*/fetch*.js"]
+  },
+  "bedrock-expedition-trail": {
+    "scenarios": ["bedrock-terrain-vehicles"],
+    "monitors": [],
+    "files": ["bedrock/*/expedition-trail.js", "bedrock/*/expedition-footing.js", "bedrock/*/boat-follow.js"]
+  },
+  "bedrock-camp": {
+    "scenarios": ["bedrock-camp-vest"],
+    "monitors": [],
+    "files": ["bedrock/*/expedition-camp.js", "bedrock/*/expedition-vest.js"]
+  },
+  "bedrock-dimension-travel": {
+    "scenarios": ["bedrock-nether-travel", "bedrock-portal-rejoin"],
+    "monitors": [],
+    "files": ["bedrock/*/expedition-travel.js", "bedrock/*/minecart-exit.js"]
+  }
+}

@@ -98,3 +98,18 @@ Bug workers use public reports and checked release content. A stale pending expe
 ### A replay missed the failure condition
 
 Leave the issue open. For a reviewed public pilot or active invariant with an existing plan, use the installed verdict tool with a local coverage packet. Include the issue number, current GitHub updated_at, public run ID, exact 40-character revision, trigger, observation in evidence, next experiment and a deliberate fault that should fail the detector. Set action to "coverage", public and reviewed to true and exposed to false. Use the same --home, --repo and --apply flags as a verdict. This action updates the local experiment, preserves prior evidence and advances its review time. It sends no GitHub comment. Hold, stale inventory, active checkout, open PR and specialist protections still apply. The next worker gets the new test under the ordinary spending limit. Confirm the fault fails and its control passes. An instrumented control alone cannot resolve the underlying gameplay issue.
+
+## Seven-day coverage and worker outcomes
+
+Run the read-only digest from a checkout at the revision you want to assess.
+
+```sh
+python3 tools/mushroom-tight-loop/meta_digest.py --as-of 2026-12-22T22:50:00Z
+```
+
+Omit `--as-of` for the current time. Use `--home PATH` to select a different QA home on the same host. The digest reads the existing knowledge database in read-only mode, the tight-loop ledger, public evidence, and the checkout's Git history. A missing database is an error. It never starts a worker or posts a comment. Preserve those inputs to replay an exact report. Ledger rows without offsets use the QA host's local time.
+
+- Worker counts cover the last 25 public results with accessible evidence through the requested time. A review comment URL alone has unknown disposition. A reported PR without a merge at worker completion counts as a fix that did not land in that run. The digest does not query GitHub for later merges. Recurring stalls use the diagnosed failure class or the affected rung. Receiptless escalations have their own seven-day count.
+- The feature map in `mods/mushroom-the-yorkie/feature-coverage.json` links production paths to scenarios and applicable invariant IDs. An empty scenario list means we have no direct scenario mapped. Monitor names describe available checks and confer no coverage. A run means a scenario was exercised, including gameplay failures. The database and ledger overlap, so combined counts use distinct public report paths. Unmapped changes need review. A zero says no qualifying evidence was found in these sources. Separate GameTest or manual runs can exist.
+- Play counts come from the seven-day trial ledger. A failed trial with a recorded action span below 15 seconds or a setup error contributes to the setup fraction of all trials. Short passes and failures of unknown duration are separate.
+- Only live observer scores and scored watcher alerts qualify. A severe trial needs a score of at least two. A detector gap requires a readable empty violation log and an empty postmortem findings list. Missing or malformed evidence is unverified. Compare the sampling counts with the number of trials before interpreting zero gaps.
