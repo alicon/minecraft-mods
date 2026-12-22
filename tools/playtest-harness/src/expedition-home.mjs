@@ -117,18 +117,19 @@ const nearShelter = (pos, entrance) =>
   Math.hypot(...pos.map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
 const SWEET_BERRIES = 'minecraft:sweet_berries';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
-const FRUIT = ['minecraft:apple', SWEET_BERRIES, MELON_SLICE];
-const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, ...FRUIT];
+const VEGETABLES = ['minecraft:potato', 'minecraft:carrot', 'minecraft:beetroot'];
+const PRODUCE = ['minecraft:apple', SWEET_BERRIES, MELON_SLICE, ...VEGETABLES];
+const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, ...PRODUCE];
 const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
-const PREPARED_FOOD = [...COOKED_FOOD, BREAD];
+const PREPARED_FOOD = [...COOKED_FOOD, BREAD, 'minecraft:baked_potato'];
 // Y7KxBN: the last ready meal may be a spare in the pack, including food for the player alone.
-export const PREPARED_PLAYER_FOOD = [...PREPARED_FOOD, GOLDEN_CARROT, 'minecraft:baked_potato'];
+export const PREPARED_PLAYER_FOOD = [...PREPARED_FOOD, GOLDEN_CARROT];
 const PLAYER_FOOD = [
   MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT,
-  BREAD, SWEET_BERRIES, MELON_SLICE,
+  BREAD, SWEET_BERRIES, MELON_SLICE, ...VEGETABLES, 'minecraft:baked_potato',
 ];
 // Feed Mushroom the portion the player does not use for their own recovery first.
 const DOG_FOOD = ['minecraft:rotten_flesh', ...PLAYER_FOOD];
@@ -1467,7 +1468,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, plannedRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks, webSword,
-    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, pursuers, preferShelter, needTorchCoal, bedDye,
+    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, pursuers, preferShelter, needTorchCoal, bedDye, firstMeal,
   } = {}) {
   const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
@@ -1508,6 +1509,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // NbJZyL: get out of powder snow before choosing the next walking direction.
   if (volume.cells?.some(cell => cell.b === 'minecraft:powder_snow' && cell.x === x && cell.z === z
       && (cell.y === y || cell.y === y + 1))) return escapePowderSnow(action, player);
+  // YKQSrc: pack a first meal for Mushroom when the wool route passes a garden.
+  if (firstMeal && !scoutHazardPositions.length && await forageBlocks(action, player, visited, rejectedSteps,
+      firstMeal, { withinReach: volume })) return true;
   if (bedDye && player.onGround && !player.inWater) {
     const source = bedDyePatch(player, volume.cells, bedDye.stock, bedDye.tried);
     if (source) {
@@ -3539,7 +3543,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const rejectedSteps = new Set();
   const rejectedClimbs = new Set();
   const triedAnimals = new Map();
-  const triedWool = new Set();
+  const triedDrops = new Set();
   const triedDyeSources = new Set();
   const triedNearbyFood = new Set();
   const blockedShelters = new Set();
@@ -3845,11 +3849,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       continue;
     }
     // OmbL2l: a wolf can leave the missing wool on the ground. Take it before hunting again.
-    const loose = entities.filter(e => e.type === 'minecraft:item' && WOOL.test(e.item?.id)
-      && e.pos && e.distance <= 24 && !triedWool.has(e.id))
+    const needMeal = !dogMealCount(inventory) && player.timeOfDay < FIELD_CAMP_WORK_END;
+    const loose = entities.filter(e => e.type === 'minecraft:item' && e.pos && !triedDrops.has(e.id)
+      && (WOOL.test(e.item?.id) && e.distance <= 24
+        || needMeal && e.distance <= 6 && DOG_FOOD.includes(e.item?.id)))
       .sort((a, b) => count(inventory, b.item.id) - count(inventory, a.item.id) || a.distance - b.distance)[0];
     if (loose && safeCompanionWait(player)) {
-      triedWool.add(loose.id);
+      triedDrops.add(loose.id);
       await collectItemOnFoot(action, loose, undefined, 65, { safeToCollect: safeCompanionWait, solo: true,
         radius: Math.max(8, Math.ceil(loose.distance)) });
       continue;
@@ -4149,6 +4155,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         // OOgxqt, 6mPyC3: steer around bears and creepers before the next walk triggers another retreat.
         scoutHazardPositions: entities.filter(entity => entity.type === POLAR_BEAR
           || entity.type === 'minecraft:creeper').map(entity => entity.pos),
+        firstMeal: needMeal && !target && !lastSeen && !lastRetreat && !avoid && triedNearbyFood,
         bedDye: craft && !mixed && !target && !lastSeen && !lastRetreat && !avoid
           && here.timeOfDay < FIELD_CAMP_WORK_END && (meal || here.food > 12)
           && { stock: inventory, tried: triedDyeSources },
@@ -5280,13 +5287,15 @@ function atShelterEntrance(player, [x, y, z]) {
 }
 
 async function forageBlocks(action, player, visited, rejectedSteps, attempted,
-  { stayNearby, keepCompanion, shelterEntrance, hayForFood, safeChest, safeToHarvest = safeCompanionWait }) {
+  { stayNearby, keepCompanion, shelterEntrance, hayForFood, safeChest, safeToHarvest = safeCompanionWait, withinReach }) {
   if (player.dimension !== 'minecraft:overworld' || !safeToHarvest(player)) return false;
   const here = feet(player);
   const width = shelterEntrance ? 2 * SHELTER_PROVISION_RADIUS + 1 : 25;
-  const volume = await action('get_blocks', { center: here, size: [width, 11, width], format: 'json' });
+  const volume = withinReach ?? await action('get_blocks', { center: here, size: [width, 11, width], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const targets = volume.cells.filter(({ b, x, y, z }) => b === 'minecraft:sweet_berry_bush'
+    // Even a young carrot or potato plant drops an edible root. Young beets drop only seeds.
+    || b === 'minecraft:carrots' || b === 'minecraft:potatoes'
     || b === 'minecraft:chest' && shelterEntrance && safeChest?.([x, y, z])
     || (b === 'minecraft:melon' || hayForFood && b === HAY_BALE) && (x !== here[0] || z !== here[2] || y !== here[1] - 1))
     .map(({ x, y, z, b }) => ({
@@ -5295,7 +5304,7 @@ async function forageBlocks(action, player, visited, rejectedSteps, attempted,
     }))
     .filter(({ pos, distance }) => !attempted.has(String(pos)) && (shelterEntrance
       ? nearShelter(pos, shelterEntrance)
-      : distance <= (stayNearby ? 4 : 12)))
+      : distance <= (stayNearby || withinReach ? 4 : 12)))
     .sort((a, b) => Number(a.cell.b === 'minecraft:chest') - Number(b.cell.b === 'minecraft:chest') || a.distance - b.distance);
   for (const target of targets) {
     // kX14Hq: check the next house for a meal before wandering away from the village.
@@ -6630,7 +6639,7 @@ export async function adoptAtNight(action, camp, craft,
           idleJobs.add('meal');
           // GuBVgw: eat spare ready-to-eat food, including fruit, before waiting for bed.
           const campMeal = stock => dogMealCount(stock) > 1
-            && [...PREPARED_FOOD, ...FRUIT, GOLDEN_CARROT, MUTTON].find(item => count(stock, item));
+            && [...PREPARED_FOOD, ...PRODUCE, GOLDEN_CARROT, MUTTON].find(item => count(stock, item));
           let meal = campMeal(await action('get_inventory'));
           // qFgEbl: cook a spare raw meal with carried supplies before waiting hungry at the bed.
           if (meal === MUTTON && craft && !fallen) {
