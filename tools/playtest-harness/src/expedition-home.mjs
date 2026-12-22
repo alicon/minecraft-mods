@@ -2119,6 +2119,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let exposedToRangedThreat;
   let pursuers;
   let allowRetreatGap;
+  let creeperInRange;
   // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
   const threats = [...(player.threats ?? [])].sort((a, b) => Number(isCloseCreeper(b)) - Number(isCloseCreeper(a)));
   const fled = fledArchers.get(visited) ?? new Set();
@@ -2162,7 +2163,10 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const group = nearby.entities.filter(isHazard);
     hazards = group.map(entity => entity.pos);
     pursuers = group.filter(entity => threats.some(t => t.id === entity.id && t.lineOfSight)).map(entity => entity.pos);
-    allowRetreatGap = !creeper && !nearby.entities.some(entity => entity.type === 'minecraft:creeper');
+    const creepers = nearby.entities.filter(entity => entity.type === 'minecraft:creeper');
+    allowRetreatGap = !creeper && !creepers.length;
+    // 7op4to: a creeper beyond warning range can block a running lane, but not a shaft under our feet.
+    creeperInRange = creeper || creepers.some(entity => !(entity.distance > creeperWarning));
     break;
   }
   if (!danger) return false;
@@ -2210,7 +2214,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const bearing = !stalled && saferHazardStep(hazards, blockCenter(here), blockCenter(away)) ? away : undefined;
     // z794Xz: when the wall breaks sight, use that cover to dig before stepping back into the same archer's view.
     const underFire = exposedToRangedThreat || (wounded && fled.has(danger.id)) || needsRangedCover(player);
-    const preferShelter = underFire && allowRetreatGap && threats.every(t => t.distance > 7);
+    const preferShelter = underFire && !creeperInRange && threats.every(t => t.distance > 7);
     const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, gaps,
       pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, pursuers, preferShelter, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.

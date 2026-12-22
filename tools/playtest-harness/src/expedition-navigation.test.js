@@ -18270,6 +18270,36 @@ test('IKQBsu: a wounded scout can break sight before sprinting past a safe dugou
   await assert.rejects(retreat(), /keep running/);
 });
 
+test('7op4to: a creeper beyond warning range cannot veto digging cover from crossfire', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const archers = [12.4, 14.7].map((distance, id) => ({ id, type: 'minecraft:pillager',
+    pos: [54.5, 95, 34.5 + distance], distance, hostile: true, lineOfSight: true }));
+  const scout = { inWorld: true, onGround: true, health: 11.33, food: 16, timeOfDay: 1300,
+    position: { x: 54.5, y: 95, z: 34.5 }, threats: archers };
+  const cells = [];
+  for (let x = 50; x <= 58; x++) for (let z = 30; z <= 38; z++) {
+    for (let y = 91; y < 95; y++) cells.push(cell(x, y, z, y === 94 ? 'grass_block' : 'dirt'));
+  }
+  const firstMove = distance => {
+    const creeper = { id: 615, type: 'minecraft:creeper', hostile: true, distance, pos: [54.5 + distance, 95, 34.5] };
+    return retreatFromNearbyMob(async (name, args) => {
+      if (name === 'get_entities') return { entities: [...archers, creeper] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'set_reflexes') return {};
+      if (name === 'observe') return scout;
+      if (name === 'look') {
+        assert.deepEqual(args.at, [54, 94, 34]);
+        throw Error('dig here');
+      }
+      assert.equal(name, 'go_to');
+      throw Error('keep running');
+    }, scout, [], new Set());
+  };
+  await assert.rejects(firstMove(19.15), /dig here/);
+  await assert.rejects(firstMove(15), /keep running/);
+});
+
 test('6nmOeJ: a wounded scout takes cover when a visible archer pins the retreat', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const { dryStepKey } = await import('./expedition-navigation.mjs');
