@@ -57,14 +57,34 @@ class DedicatedFrames(unittest.TestCase):
         self.assertEqual(segment['stage'], 'field-sleep')
         self.assertEqual(segment['environment']['MUSHROOM_DEEP_DIVE_PERIOD'], '0.5')
 
-    def test_linux_uses_bridge_from_prepared_runtime_not_the_mac_cache(self):
+    def run_equipment(self, outcome, check):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
             with patch.multiple(probe, installed_walk_profile=lambda *_: {}, native_bridge=lambda *_: None,
                                 prepare_linux_revisions=lambda *_: None, production_pin=lambda *_: 'main',
                                 snapshot=lambda *_: ('archive', 'digest'), read_json=lambda *_: {},
                                 request_work=lambda *_: nullcontext(), admit_workers=lambda *_, **kw: [(1, nullcontext())],
-                                check_frame=lambda *_: None), patch.object(probe, 'launch_linux_trial') as launch:
-                launch.return_value = {'report': str(home / 'linux-equipment-recording/report'), 'outcome': 'pass'}
-                probe.run_lane(home, home, 'linux', 'a' * 40, ['equipment-recording'])
-                self.assertIsNone(launch.call_args.args[2])
+                                check_frame=check), patch.object(probe, 'launch_linux_trial') as launch:
+                launch.return_value = {'report': str(home / 'linux-equipment-recording/report'), 'outcome': outcome}
+                results = probe.run_lane(home, home, 'linux', 'a' * 40, ['equipment-recording'])
+                return results['equipment-recording'], launch.call_args.args[2]
+
+    def test_linux_uses_bridge_from_prepared_runtime_not_the_mac_cache(self):
+        _, bridge = self.run_equipment('pass', lambda *_: None)
+        self.assertIsNone(bridge)
+
+    def test_report_the_native_result_even_if_recording_fails(self):
+        def missed(*_):
+            raise ValueError('Missing second frame')
+
+        result, _ = self.run_equipment('fail-harness', missed)
+        self.assertEqual(result['frame'], 'fail')
+        self.assertIn('Missing second frame', result['error'])
+        self.assertEqual(result['trial_outcome'], 'fail-harness')
+        self.assertEqual(Path(result['report']).name, 'report')
+
+    def test_a_recorded_loss_displays_both_results(self):
+        with patch('builtins.print') as output:
+            result, _ = self.run_equipment('fail-bot', lambda *_: None)
+        self.assertTrue(probe.probe_passed('equipment-recording', result))
+        output.assert_called_with('linux', 'equipment-recording', 'frame=pass', 'trial=fail-bot', flush=True)

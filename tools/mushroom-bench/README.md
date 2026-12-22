@@ -654,6 +654,8 @@ Each mode starts a disposable world on seed 14721. Short scenarios request a
 frame every half second. Longer scenarios request one every two seconds.
 The recording check requires the source and walking witness, a live-view
 marker, at least two progress frames and successful decoding of every frame.
-Read `trial_outcome` separately to see whether gameplay succeeded. A recorded
-failure is useful evidence for the reviewer. The default launcher checks and
+The command shows the recording and the native result separately. For example,
+`frame=pass trial=fail-harness` means the recording worked and the native test
+failed. Once a trial returns a report, the receipt keeps its path and
+`trial_outcome` even if a frame is missing. The default launcher checks and
 the held-out gate do not include these assisted starts.
