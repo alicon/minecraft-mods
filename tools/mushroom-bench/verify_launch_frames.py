@@ -235,6 +235,7 @@ def run_lane(home, output, host, revision, modes):
     results = {}
     for mode in modes:
         root = output / f'{host}-{mode}'
+        receipt = {'frame': 'fail'}
         try:
             segment, case, visible = scenario(home, host, mode, revision)
             stop = Event()
@@ -259,16 +260,18 @@ def run_lane(home, output, host, revision, modes):
                         result = launch_trial(home / 'mac-runtime', bridge, revision, source, root, segment,
                                               case, slot, lease, 20, stop)
             report = native_report(root, Path(result['report']))
+            receipt.update(report=str(report), trial_outcome=result['outcome'])
             check_frame(report, mode, revision, walking_digest)
             if mode == 'marked-stair-return':
                 check_marked_return(report, result['outcome'])
-            results[mode] = {'frame': 'pass', 'report': str(report), 'trial_outcome': result['outcome']}
             if mode == 'camp-recording':
-                results[mode]['mineshaft_during_chest'] = camp_interrupted(report)
+                receipt['mineshaft_during_chest'] = camp_interrupted(report)
+            receipt['frame'] = 'pass'
         except (OSError, RuntimeError, SubprocessError, ValueError) as error:
-            results[mode] = {'frame': 'fail', 'error': str(error)}
+            receipt['error'] = str(error)
+        results[mode] = receipt
         write_json(output / f'{host}.json', results)
-        print(host, mode, results[mode]['frame'], flush=True)
+        print(host, mode, f"frame={receipt['frame']}", f"trial={receipt.get('trial_outcome', 'unavailable')}", flush=True)
     return results
 
 
