@@ -27162,16 +27162,18 @@ test('Rx0kdU, uN8gT9: clear headroom and step on the trunk before cutting down t
   }
 });
 
-test('dT43MO: cut the leaf over the nearby birch before walking uphill to a taller oak', async () => {
+test('dT43MO, AuRB1Z: clear the adjacent trunk before a longer walk to another tree', async () => {
   const { descendStarterTrunk } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: -190.5, y: 73, z: 127.5 } };
   const oak = { positions: [[-188, 72, 127], [-188, 73, 127]] };
   const birch = { positions: [[-191, 71, 126], [-191, 72, 126]] };
   const step = [-191, 73, 126];
-  for (const trees of [[oak, birch], [birch, oak]]) {
+  for (const trees of [[oak, birch], [birch, oak]]) for (const open of [false, true]) {
     let cells = [cell(-191, 72, 127, 'birch_leaves'), cell(-190, 72, 127, 'oak_leaves'),
       cell(-189, 73, 127, 'oak_leaves'), cell(-188, 74, 127, 'oak_leaves'), cell(...step, 'birch_leaves'),
       ...oak.positions.map(pos => cell(...pos, 'oak_log')), ...birch.positions.map(pos => cell(...pos, 'birch_log'))];
+    // AuRB1Z: the open path to a different trunk turned the scout back down the branch 54 times.
+    if (open) cells = cells.filter(c => c.x !== -188 || c.y !== 74);
     const events = [];
     let aim;
     const action = async (name, args) => {
