@@ -30,6 +30,20 @@ class ControlTest(unittest.TestCase):
         self.assertIn('did not show', retry['problem'])
         self.assertIn('automatically', retry['next_action'])
 
+    def test_retail_setup_describes_the_current_blocker_and_automatic_retry(self):
+        from control import describe_lane
+        for grant in ('Accessibility', 'Screen & System Audio Recording',
+                      'Accessibility and Screen & System Audio Recording'):
+            reason = f'Enable {grant} for the Mushroom Mac QA helper.'
+            row = describe_lane('mac-bedrock', {'state': 'blocked', 'reason': reason})
+            self.assertIn('Privacy & Security', row['next_action'])
+            self.assertIn(reason, row['next_action'])
+            self.assertNotIn('both permissions', row['next_action'])
+        locked = describe_lane('mac-bedrock', {'state': 'blocked', 'reason': 'The Mac desktop is locked.',
+                                               'waiting_for': 'Mac desktop unlock'})
+        self.assertIn('Unlock', locked['next_action'])
+        self.assertIn('automatically', locked['next_action'])
+
     def setUp(self):
         root = TemporaryDirectory()
         self.addCleanup(root.cleanup)
