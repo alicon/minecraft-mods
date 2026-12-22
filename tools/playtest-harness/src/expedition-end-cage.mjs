@@ -313,6 +313,7 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
   }
   await hold(action, blocks);
   let opened = false;
+  let cutBars = false;
   player = await pillarUp(action, player, plan.top,
     pose => pose.health < 16 || closeDragon(pose) || dangerous());
   if (player.onGround && Math.floor(player.position.y) === plan.top && player.health >= 16
@@ -328,6 +329,7 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
         opened = false;
         break;
       }
+      cutBars = true;
     }
   }
   player = await action('observe');
@@ -347,5 +349,6 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
       }
     }
   }
-  return returned && opened ? { line, heights } : null;
+  if (returned && opened) return { line, heights };
+  return cutBars ? { cutBars } : null;
 }

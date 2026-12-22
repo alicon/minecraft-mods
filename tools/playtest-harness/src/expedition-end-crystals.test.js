@@ -51,6 +51,39 @@ test('an already open firing window needs no climb kit', async () => {
   assert.ok(firing.heights.length > 0);
 });
 
+test('an interrupted cage attempt gives the other visible cage a turn', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:the_end', position: { x: 0.5, y: 60, z: 0.5 },
+    onGround: true, health: 20, food: 20, gameTime: 0 };
+  const dog = { uuid: 'original', health: 12, pos: [0.5, 60, 26.5] };
+  const crystals = [{ uuid: 'near', pos: [24.5, 83, 0.5] }, { uuid: 'far', pos: [-40.5, 80, 0.5] }];
+  const surveys = [];
+  const finished = new Error('Observed both alternatives and the retry');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        player.gameTime += 401;
+        return player;
+      case 'set_reflexes': return {};
+      case 'get_entities': return { entities: ({
+        'minecraft:end_crystal': crystals,
+        'mushroom_yorkie:mushroom_yorkie': [dog],
+      })[args.type] ?? [] };
+      case 'get_blocks': {
+        const [x, y, z] = args.center;
+        if (args.size[0] === 5) return { cells: [{ x: x + 2, y, z, b: 'minecraft:iron_bars' }] };
+        assert.equal(args.size[0], 15);
+        surveys.push(x);
+        if (surveys.length === 3) throw finished;
+        return { cells: [] };
+      }
+      default: assert.fail(`Unexpected cage action ${name}`);
+    }
+  };
+  await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => {}, { cageOnly: true }), error => error === finished);
+  assert.deepEqual(surveys, [24, -41, 24]);
+});
+
 test('a full draw crosses the target height between flight ticks', async () => {
   const { bowAim } = await import('./expedition-ballistics.mjs');
   const player = { position: { x: 0.5, y: 60, z: 0.5 } };
