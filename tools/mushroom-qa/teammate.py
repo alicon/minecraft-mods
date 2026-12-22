@@ -158,19 +158,29 @@ def stop_remote(worker, run):
     return False
 
 
-def make_bundle(path, helper, addon):
+def approved_asset(archive, source, name, expected):
+    digest = hashlib.sha256()
+    with source.open('rb') as incoming, archive.open(name, 'w') as outgoing:
+        for block in iter(lambda: incoming.read(1024 * 1024), b''):
+            outgoing.write(block)
+            digest.update(block)
+    if expected is not None and digest.hexdigest() != expected:
+        raise RuntimeError(f'The approved {name} changed before it was packaged. Review and approve it again.')
+
+
+def make_bundle(path, helper, addon, helper_sha=None, addon_sha=None):
     with ZipFile(path, 'w', compression=ZIP_DEFLATED) as archive:
         for source in SOURCES:
             archive.write(REPO / source, source)
-        archive.write(helper, 'bedrock-visit')
-        archive.write(addon, 'mushroom.mcaddon')
+        approved_asset(archive, helper, 'bedrock-visit', helper_sha)
+        approved_asset(archive, addon, 'mushroom.mcaddon', addon_sha)
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_remote(worker, base, args, evidence, locks, publish, cancelled):
     scratch, unit = session_paths(base['run'])
     bundle = evidence / 'input.zip'
-    digest = make_bundle(bundle, args.helper, args.addon)
+    digest = make_bundle(bundle, args.helper, args.addon, args.helper_sha256, args.addon_sha256)
     archive = worker.root / 'bedrock-rejoin' / PINNED_BDS_ARCHIVE
     remote = ['bash', '-c', REMOTE, 'private-bedrock-teammate', scratch, unit, archive, PINNED_BDS_SHA256, digest,
               args.seconds + 60, '--owner', args.owner, '--owner-id', args.owner_id, '--seconds', args.seconds]
@@ -254,8 +264,12 @@ def status(directory):
     return read_json(path) if path.is_file() else {'status': 'idle'}
 
 
-def stop(home, directory):
+def stop(home, directory, expected_run=None):
     current = status(directory)
+    if expected_run is not None:
+        session_paths(expected_run)
+        if current.get('run') != expected_run:
+            raise RuntimeError('The private Bedrock run changed. Refresh before stopping it.')
     if current['status'] not in ACTIVE | {'failed'} or 'run' not in current:
         return current
     session_paths(current['run'])
@@ -285,10 +299,12 @@ def main(argv=None):
     launch.add_argument('--owner-id', type=uuid.UUID, required=True)
     launch.add_argument('--helper', type=Path, required=True, help='Linux bedrock-visit built from this source')
     launch.add_argument('--addon', type=Path, required=True)
+    launch.add_argument('--helper-sha256', help='SHA-256 of the approved Linux helper')
+    launch.add_argument('--addon-sha256', help='SHA-256 of the approved add-on')
     launch.add_argument('--lumber', action='store_true')
     launch.add_argument('--seconds', type=int, default=900)
     actions.add_parser('status')
-    actions.add_parser('stop')
+    actions.add_parser('stop').add_argument('--run', help='Stop only this private session receipt')
     args = parser.parse_args(argv)
     args.qa_home = args.qa_home.resolve()
     directory = args.session_dir.resolve() if args.session_dir else args.qa_home / 'bedrock-teammate'
@@ -297,9 +313,14 @@ def main(argv=None):
             if (not OWNER.fullmatch(args.owner) or args.owner.casefold() == 'picklesbot' or not args.owner_id.int
                     or not 30 <= args.seconds <= 1200 or not args.helper.is_file() or not args.addon.is_file()):
                 parser.error('Supply a distinct QA owner and UUID, the Linux client and add-on files, and 30–1200 seconds')
+            digests = (args.helper_sha256, args.addon_sha256)
+            if any(digest is not None for digest in digests) and any(
+                not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest) for digest in digests
+            ):
+                parser.error('Provide both approved asset SHA-256 digests together')
             result = start(args, directory)
         elif args.action == 'stop':
-            result = stop(args.qa_home, directory)
+            result = stop(args.qa_home, directory, args.run)
         else:
             result = status(directory)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

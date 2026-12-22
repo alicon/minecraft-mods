@@ -1,3 +1,4 @@
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -66,3 +67,33 @@ class PrivateTeammateControl(unittest.TestCase):
             teammate.session_paths('ssh.service')
         _scratch, unit = teammate.session_paths('f' * 32)
         self.assertEqual(unit, f"mushroom-qa-teammate-{'f' * 32}.service")
+
+    def test_payload_rechecks_both_approved_assets(self):
+        helper, addon, bundle = (self.home / name for name in ('bedrock-visit', 'fixture.mcaddon', 'bundle.zip'))
+        assets = (helper, addon)
+        for asset in assets:
+            asset.write_bytes(asset.name.encode())
+        digests = [hashlib.sha256(asset.read_bytes()).hexdigest() for asset in assets]
+        self.assertEqual(len(teammate.make_bundle(bundle, helper, addon, *digests)), 64)
+        for asset in assets:
+            with self.subTest(asset=asset.name):
+                initial = asset.read_bytes()
+                asset.write_bytes(b'replaced after confirmation')
+                with self.assertRaisesRegex(RuntimeError, 'changed before it was packaged'):
+                    teammate.make_bundle(bundle, helper, addon, *digests)
+                asset.write_bytes(initial)
+
+    def test_expected_run_cannot_stop_a_new_session_at_same_path(self):
+        self.control.mkdir()
+        stale, current = ('1' * 32, '2' * 32)
+        evidence = self.control / current
+        evidence.mkdir()
+        teammate.write_json(self.control / 'status.json', {'run': current, 'pid': os.getpid(),
+                            'evidence': str(evidence), 'status': 'ready'})
+        with patch.object(teammate, 'worker_for') as worker:
+            with self.assertRaisesRegex(RuntimeError, 'run changed'):
+                teammate.stop(self.home, self.control, stale)
+            self.assertFalse((evidence / 'stop').exists())
+            self.assertEqual(teammate.stop(self.home, self.control, current)['status'], 'stopping')
+            self.assertTrue((evidence / 'stop').exists())
+            worker.assert_not_called()
