@@ -5195,6 +5195,54 @@ test('7HcYml: a hungry wool scout harvests and eats reachable berries before wal
   assert.equal(await gatherWool(action, async () => false), 'white');
 });
 
+test('YKQSrc: pick one root in passing for Mushroom even while the wool scout is full', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  for (const stocked of [false, true]) {
+    const potato = { id: 'minecraft:potato', count: 1, slot: 2 };
+    const crop = [2, 64, 0];
+    const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+      position: { x: 0.5, y: 64, z: 0.5 }, health: 20, food: 20, timeOfDay: 2039, threats: [] };
+    let harvested = 0;
+    let walked = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: walked ? [{ id: 'minecraft:white_wool', count: 3 }]
+          : stocked || harvested ? [potato] : [] };
+        case 'observe': return player;
+        case 'get_entities': return { entities: [] };
+        case 'get_blocks': return { cells: [cell(...crop, 'potatoes'), cell(3, 64, 0, 'carrots'),
+          ...Array.from({ length: 7 }, (_, i) => cell(0, 63, i))], stats: { unloadedChunks: 0 } };
+        case 'look':
+          if (args.at) player.crosshair = { pos: args.at, block: 'minecraft:potatoes' };
+          return {};
+        case 'break_block':
+          assert.deepEqual(args.pos, crop);
+          assert.deepEqual(player.crosshair.pos, crop);
+          harvested++;
+          return { broken: true };
+        case 'go_to':
+          assert.equal(harvested, stocked ? 0 : 1);
+          walked = true;
+          return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await gatherWool(action, async () => false), 'white');
+    assert.equal(harvested, stocked ? 0 : 1);
+  }
+});
+
+test('YKQSrc: edible roots count as food, never as a meat recall cue', async () => {
+  const { dogMealCount, expeditionPlayerMeal, companionRecallFood } = await import('./expedition-home.mjs');
+  for (const food of ['carrot', 'potato', 'beetroot', 'baked_potato']) {
+    const meal = { id: 'minecraft:' + food, count: 1 };
+    const pack = { slots: [{ id: 'minecraft:poisonous_potato', count: 5 }, meal] };
+    assert.equal(dogMealCount(pack), 1);
+    assert.equal(expeditionPlayerMeal(pack), meal.id);
+    assert.equal(companionRecallFood(pack), undefined);
+  }
+});
+
 test('QPnnrX: a wounded wool scout collects and eats the adjacent melon before following the sheep', async () => {
   const { gatherWool, canRecoverDaylightFood } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 699,
