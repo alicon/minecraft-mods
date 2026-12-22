@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/go-gl/mathgl/mgl32"
+	"github.com/google/uuid"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -15,42 +16,71 @@ const (
 	deliveryOffer       = "I gathered a log. Ask me to bring it when you're ready."
 	deliveryReply       = "I'll bring the log to you."
 	deliveryStopReply   = "I'll keep the log for now."
+	deliveryWaitReply   = "I'll wait until there's room to hand over the oak log."
 	deliveryDoneReply   = "You picked up the oak log."
 	deliveryEndTick     = 382
 	deliveryDropRequest = -1
 )
 
 type deliveryTask struct {
-	scenario           string
-	role               string
-	oakLogID           int32
-	peers              map[uint64]mgl32.Vec3
-	bystanderID        uint64
-	until              uint64
-	blockedTicks       int
-	requestedInventory bool
-	slot               *protocol.StackRequestSlotInfo
-	dropRequested      bool
-	response           *byte
-	item               *packet.AddItemActor
-	pickedUpByOwner    bool
-	acknowledged       bool
+	scenario            string
+	role                string
+	oakLogID            int32
+	peers               map[uint64]mgl32.Vec3
+	peerActors          map[int64]uint64
+	peerLogins          map[uuid.UUID]uint64
+	bystanderID         uint64
+	until               uint64
+	blockedTicks        int
+	waitingForClearance bool
+	requestedInventory  bool
+	slot                *protocol.StackRequestSlotInfo
+	dropRequested       bool
+	releaseAt           mgl32.Vec3
+	response            *byte
+	item                *packet.AddItemActor
+	pickedUpByOwner     bool
+	acknowledged        bool
 }
 
 func newDeliveryTask(scenario, role string, oakLogID int32) *deliveryTask {
-	return &deliveryTask{scenario: scenario, role: role, oakLogID: oakLogID, peers: make(map[uint64]mgl32.Vec3)}
+	return &deliveryTask{scenario: scenario, role: role, oakLogID: oakLogID, peers: make(map[uint64]mgl32.Vec3),
+		peerActors: make(map[int64]uint64), peerLogins: make(map[uuid.UUID]uint64)}
 }
 
 func (d *deliveryTask) observe(pk packet.Packet, s *teammateSession) {
 	switch data := pk.(type) {
 	case *packet.AddPlayer:
 		d.peers[data.EntityRuntimeID] = data.Position
+		if id := data.AbilityData.EntityUniqueID; id != 0 {
+			d.peerActors[id] = data.EntityRuntimeID
+		}
+		if d.scenario == "interactive" {
+			if previous := d.peerLogins[data.UUID]; previous != data.EntityRuntimeID {
+				delete(d.peers, previous)
+			}
+			d.peerLogins[data.UUID] = data.EntityRuntimeID
+		}
 		if teammateChatSender(data.Username) == teammateBystander {
 			d.bystanderID = data.EntityRuntimeID
 		}
 	case *packet.MovePlayer:
 		if _, known := d.peers[data.EntityRuntimeID]; known {
 			d.peers[data.EntityRuntimeID] = data.Position
+		}
+	case *packet.RemoveActor:
+		if d.scenario == "interactive" {
+			delete(d.peers, d.peerActors[data.EntityUniqueID])
+			delete(d.peerActors, data.EntityUniqueID)
+		}
+	case *packet.PlayerList:
+		if d.scenario == "interactive" {
+			for _, entry := range data.Entries {
+				if entry.ActionType == protocol.PlayerListActionRemove {
+					delete(d.peers, d.peerLogins[entry.UUID])
+					delete(d.peerLogins, entry.UUID)
+				}
+			}
 		}
 	case *packet.InventoryContent:
 		if d.requestedInventory && data.WindowID == protocol.WindowIDInventory {
@@ -75,9 +105,13 @@ func (d *deliveryTask) observe(pk packet.Packet, s *teammateSession) {
 			}
 		}
 	case *packet.AddItemActor:
-		// The original log spawned by the harvest is across the meadow from the delivery.
+		matchesRelease := data.Position[0] < 62
+		if d.scenario == "interactive" {
+			matchesRelease = d.dropRequested && data.Position.Sub(d.releaseAt).Len() < 2 ||
+				d.role == "owner" && data.Position.Sub(s.position).Len() < 3 && data.Position.Sub(gatherCenter).Len() > 3
+		}
 		if (d.role != "helper" || d.dropRequested) && data.Item.Stack.NetworkID == d.oakLogID &&
-			data.Item.Stack.Count == 1 && data.Position[0] < 62 {
+			data.Item.Stack.Count == 1 && matchesRelease && (d.item == nil || d.scenario != "interactive") {
 			d.item = data
 		}
 	case *packet.MoveActorAbsolute:
@@ -107,15 +141,27 @@ func (d *deliveryTask) command(ownerPresent bool, sender, message string, tick u
 	if !ownerPresent || sender != teammateOwner || d.dropRequested {
 		return ""
 	}
-	switch teammateRequest(message) {
+	return d.ownerCommand(teammateRequest(message), tick)
+}
+
+func (d *deliveryTask) ownerCommand(request string, tick uint64) string {
+	switch request {
 	case "bring me the log":
 		d.until = tick + 100
+		d.waitingForClearance = false
 		return deliveryReply
 	case "stop":
-		d.until = 0
+		d.stop()
 		return deliveryStopReply
 	}
 	return ""
+}
+
+func (d *deliveryTask) stop() {
+	d.until = 0
+	if d.scenario == "interactive" && !d.dropRequested {
+		d.slot, d.requestedInventory = nil, false
+	}
 }
 
 func horizontalDistance(first, second mgl32.Vec3) float64 {
@@ -123,12 +169,16 @@ func horizontalDistance(first, second mgl32.Vec3) float64 {
 }
 
 func (d *deliveryTask) closeAndClear(s *teammateSession) bool {
-	if d.bystanderID == 0 || horizontalDistance(s.ownerPosition, s.position) > 1.25 {
+	if (d.scenario != "interactive" && d.bystanderID == 0) || horizontalDistance(s.ownerPosition, s.position) > 1.25 {
 		return false
+	}
+	clearance := 3.0
+	if d.scenario == "interactive" {
+		clearance = 4.0
 	}
 	for id, pos := range d.peers {
 		if id != s.ownerRuntimeID && id != s.runtimeID &&
-			(horizontalDistance(s.ownerPosition, pos) < 3 || horizontalDistance(s.position, pos) < 3) {
+			(horizontalDistance(s.ownerPosition, pos) < clearance || horizontalDistance(s.position, pos) < clearance) {
 			return false
 		}
 	}
@@ -153,7 +203,7 @@ func (d *deliveryTask) step(conn *minecraft.Conn, s *teammateSession, input *pac
 		return deliveryDoneReply, nil
 	}
 	if !s.policy.ownerPresent || d.until == 0 || tick >= d.until || d.dropRequested {
-		d.until = 0
+		d.stop()
 		return "", nil
 	}
 	if math.Abs(float64(s.ownerPosition[1]-s.position[1])) > 1 || horizontalDistance(s.ownerPosition, s.position) > 10 {
@@ -165,9 +215,17 @@ func (d *deliveryTask) step(conn *minecraft.Conn, s *teammateSession, input *pac
 	}
 	if !d.closeAndClear(s) {
 		d.blockedTicks++
+		if d.scenario == "interactive" && !d.waitingForClearance {
+			d.waitingForClearance = true
+			return deliveryWaitReply, nil
+		}
 		return "", nil
 	}
-	aimGatherInput(input, s.ownerPosition.Sub(s.position))
+	direction := s.ownerPosition.Sub(s.position)
+	if direction.Len() < 0.2 {
+		return "", nil
+	}
+	aimGatherInput(input, direction)
 	if !d.requestedInventory {
 		d.requestedInventory = true
 		if err := conn.WritePacket(&packet.Interact{ActionType: packet.InteractActionOpenInventory}); err != nil {
@@ -179,7 +237,7 @@ func (d *deliveryTask) step(conn *minecraft.Conn, s *teammateSession, input *pac
 	if d.slot == nil {
 		return "", nil
 	}
-	d.dropRequested = true
+	d.dropRequested, d.releaseAt = true, s.position
 	return "", conn.WritePacket(&packet.ItemStackRequest{Requests: []protocol.ItemStackRequest{{RequestID: deliveryDropRequest,
 		Actions: []protocol.StackRequestAction{&protocol.DropStackRequestAction{Count: 1, Source: *d.slot}}}}})
 }

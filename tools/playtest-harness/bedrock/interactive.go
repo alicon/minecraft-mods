@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	interactiveWorld = "Headless teammate session"
-	interactiveReady = "Mushroom QA interactive teammate ready"
-	dismissRequest   = "Pickles, dismiss"
-	dismissReply     = "I'll head out."
+	interactiveWorld       = "Headless teammate session"
+	interactiveLumberWorld = "Headless teammate lumber session"
+	interactiveReady       = "Mushroom QA interactive teammate ready"
+	dismissRequest         = "Pickles, dismiss"
+	dismissReply           = "I'll head out."
 )
 
 var ownerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?$`)
@@ -33,8 +34,8 @@ func validSessionProbe(role, ownerName string, ownerUUID uuid.UUID) bool {
 		(role == "owner-first" || role == "owner-return" || role == "bystander"))
 }
 
-func requireInteractiveWorld(data minecraft.GameData) error {
-	if data.WorldName != interactiveWorld || data.Dimension != 0 || data.WorldGameMode != 0 ||
+func requireInteractiveWorld(data minecraft.GameData, world string) error {
+	if data.WorldName != world || data.Dimension != 0 || data.WorldGameMode != 0 ||
 		(data.PlayerGameMode != 0 && data.PlayerGameMode != 5) {
 		return errors.New("interactive teammate requires its dedicated loopback Survival world")
 	}
@@ -71,9 +72,16 @@ func (s *teammateSession) interactiveCommand(sender, message string, tick uint64
 	if !s.ready || !s.policy.ownerPresent || sender != s.ownerName {
 		return "", false
 	}
-	if teammateRequest(message) == "dismiss" {
+	request := teammateRequest(message)
+	if request == "dismiss" {
 		s.policy.until = 0
+		s.cancelLumber()
 		return dismissReply, true
+	}
+	if s.gather != nil {
+		if reply := s.lumberCommand(request, tick); reply != "" {
+			return reply, false
+		}
 	}
 	return s.policy.ownerCommand(message, tick), false
 }
@@ -137,6 +145,11 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 				}
 				if dismiss {
 					evidence["reason"] = "owner dismissed helper"
+					if s.delivery != nil {
+						evidence["delivery"] = s.delivery.receipt()
+						evidence["startBreak"] = s.gather.startCount
+						evidence["abortBreak"] = s.gather.abortCount
+					}
 					return conn.Flush()
 				}
 			}
@@ -149,15 +162,18 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 					if elapsed == 1 {
 						fmt.Fprintln(os.Stderr, "PICKLES_SESSION_READY")
 					}
-					follow, reply := s.policy.step(elapsed)
-					if follow && inInteractiveMeadow(s.position) && inInteractiveMeadow(s.ownerPosition) {
-						s.walkTowardOwner(input)
+					reply, err := s.interactiveStep(conn, input, elapsed)
+					if err != nil {
+						return err
 					}
 					if err := sendTeammateChat(conn, reply); err != nil {
 						return err
 					}
 				} else {
 					walk, message, done := interactiveProbeInput(probe, elapsed)
+					if s.gather != nil {
+						walk, message, done = s.lumberProbeInput(probe, elapsed, input)
+					}
 					if walk {
 						moveForward(input)
 						s.position = s.position.Add(input.Delta)
@@ -167,6 +183,9 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 					}
 					if done {
 						evidence["role"], evidence["transcript"], evidence["dog"] = probe, s.transcript, fmt.Sprint(s.dogEntityID)
+						if s.delivery != nil {
+							evidence["delivery"] = s.delivery.receipt()
+						}
 						return conn.Flush()
 					}
 				}

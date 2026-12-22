@@ -28,6 +28,7 @@ var gatherCenter = mgl32.Vec3{64.5, 101.5, 60.5}
 
 type gatherTask struct {
 	oakLogID                              int32
+	interactive                           bool
 	helperRuntimeID                       uint64
 	markerID                              uint64
 	markerUniqueID                        int64
@@ -43,13 +44,15 @@ type gatherTask struct {
 }
 
 func newGatherTask(data minecraft.GameData) (*gatherTask, error) {
-	if (data.WorldName != gatherWorld && data.WorldName != deliveryWorld) || data.Dimension != 0 || data.WorldGameMode != 0 ||
+	if (data.WorldName != gatherWorld && data.WorldName != deliveryWorld && data.WorldName != interactiveLumberWorld) ||
+		data.Dimension != 0 || data.WorldGameMode != 0 ||
 		(data.PlayerGameMode != 0 && data.PlayerGameMode != 5) {
 		return nil, errors.New("teammate gathering requires the dedicated Survival test world")
 	}
 	for _, item := range data.Items {
 		if item.Name == "minecraft:oak_log" {
-			return &gatherTask{oakLogID: int32(item.RuntimeID), helperRuntimeID: data.EntityRuntimeID}, nil
+			return &gatherTask{oakLogID: int32(item.RuntimeID), helperRuntimeID: data.EntityRuntimeID,
+				interactive: data.WorldName == interactiveLumberWorld}, nil
 		}
 	}
 	return nil, errors.New("the native item registry did not contain minecraft:oak_log")
@@ -79,8 +82,8 @@ func (g *gatherTask) observe(pk packet.Packet) {
 			g.markerSeen = false
 		}
 	case *packet.SetActorData:
-		if g.markerID != 0 && data.EntityRuntimeID == g.markerID && data.EntityMetadata[protocol.EntityDataKeyName] == gatherMarker {
-			g.markerSeen = true
+		if name, present := data.EntityMetadata[protocol.EntityDataKeyName]; g.markerID != 0 && data.EntityRuntimeID == g.markerID && present {
+			g.markerSeen = name == gatherMarker
 		}
 	case *packet.UpdateBlock:
 		if data.Layer == 0 {
@@ -95,7 +98,7 @@ func (g *gatherTask) observe(pk packet.Packet) {
 			g.crackEvents++
 		}
 	case *packet.AddItemActor:
-		if data.Item.Stack.NetworkID == g.oakLogID && data.Position.Sub(gatherCenter).Len() < 2 {
+		if (!g.interactive || (g.breaking && g.drop == nil)) && data.Item.Stack.NetworkID == g.oakLogID && data.Position.Sub(gatherCenter).Len() < 2 {
 			g.drop = data
 		}
 	case *packet.TakeItemActor:
@@ -109,7 +112,11 @@ func (g *gatherTask) command(ownerPresent bool, sender, message string, tick uin
 	if !ownerPresent || sender != teammateOwner {
 		return ""
 	}
-	switch teammateRequest(message) {
+	return g.ownerCommand(teammateRequest(message), tick)
+}
+
+func (g *gatherTask) ownerCommand(request string, tick uint64) string {
+	switch request {
 	case "gather a log":
 		if g.until == 0 && !g.breaking && !g.collected && g.markerSeen && g.targetSeen && !g.targetChanged {
 			g.until = tick + gatherLimit
@@ -162,7 +169,7 @@ func (g *gatherTask) step(input *packet.PlayerAuthInput, tick uint64, ownerPrese
 		return ""
 	}
 	direction := gatherCenter.Sub(*position)
-	if !g.targetSeen || direction.Len() > 3 || direction[2] < 0.5 || math.Abs(float64(direction[0])) > 0.4 {
+	if !g.targetSeen || !inGatherReach(direction) {
 		return ""
 	}
 	aimGatherInput(input, direction)
@@ -174,6 +181,10 @@ func (g *gatherTask) step(input *packet.PlayerAuthInput, tick uint64, ownerPrese
 		gatherBlockAction(input, protocol.PlayerActionContinueDestroyBlock)
 	}
 	return ""
+}
+
+func inGatherReach(direction mgl32.Vec3) bool {
+	return direction.Len() <= 3 && direction[2] >= 0.5 && math.Abs(float64(direction[0])) <= 0.4
 }
 
 func fixtureGatherInput(role string, tick uint64) string {
