@@ -18,7 +18,7 @@ import {
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { campCookingFuel, charcoalFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, openFurnace, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
-import { canOpenPassage, chestDoor, enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
+import { canOpenPassage, chestDoor, enterShelter, findShelteredBed, leaveShelter, SHELTER_BED_SCAN_RADIUS, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
 import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalkRecovery } from './walk-progress.mjs';
@@ -3485,6 +3485,19 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
   let finishingFlock;
+  const scanShelter = (player, round, center) => findShelteredBed(action, player, blockedShelters, {
+    allowOpen: true, center,
+    onSighted: ({ entrance }) => {
+      // An observed bed stays the destination while dry walking gains ground toward its entrance.
+      const key = String(entrance);
+      if (!seenBeds.has(key)) {
+        seenBeds.set(key, { bed: true, pos: entrance,
+          best: Math.hypot(...feet(player).map((value, axis) => value - entrance[axis])),
+          expires: round + WOOL_SCOUT_FINISH_FLOCK_ROUNDS });
+      }
+      if (!(bedGoal?.expires >= round)) bedGoal = seenBeds.get(key);
+    },
+  });
   const leaveCanopy = async player => {
     if (!await descendFromCanopy(player)) return false;
     detour = undefined;
@@ -3643,17 +3656,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         if (sighting.village) checkedVillages.push({ pos: sighting.pos });
         sighting = undefined;
       }
-      // HirNWY: a sheltered bed in sight stays the destination, even before a dry walk reaches its door.
-      shelter = await findShelteredBed(action, player, blockedShelters, { allowOpen: true,
-        onSighted: ({ entrance }) => {
-          const key = String(entrance);
-          if (!seenBeds.has(key)) {
-            seenBeds.set(key, { bed: true, pos: entrance,
-              best: Math.hypot(...feet(player).map((value, axis) => value - entrance[axis])),
-              expires: round + WOOL_SCOUT_FINISH_FLOCK_ROUNDS });
-          }
-          if (!(bedGoal?.expires >= round)) bedGoal = seenBeds.get(key);
-        } });
+      shelter = await scanShelter(player, round);
       shelterSteps = 0;
     }
     // VKGxPg: even hungry, take a reachable sheltered bed before spending more food scouting for wool.
@@ -3985,7 +3988,17 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           && (!from || Math.hypot(tile[0] - from[0], tile[2] - from[2]) < SHELTER_SCOUT_RADIUS)));
       if (village) {
         checkedVillages.push({ pos: village.pos, from: tile });
-        sighting = { village: true, pos: village.pos, best: village.distance, expires: round + SCOUT_SIGHTING_ROUNDS };
+        const center = village.pos.map(Math.floor);
+        // A live villager can point to a furnished shelter outside the player-centered block scan.
+        if (center.some((value, axis) => Math.abs(value - tile[axis]) > SHELTER_BED_SCAN_RADIUS)) {
+          shelter = await scanShelter(here, round, center);
+          if (shelter) {
+            shelterSteps = 0;
+            continue;
+          }
+        }
+        sighting = bedGoal?.expires >= round ? bedGoal
+          : { village: true, pos: village.pos, best: village.distance, expires: round + SCOUT_SIGHTING_ROUNDS };
       }
     }
     const lastSeen = !target && sighting?.expires >= round

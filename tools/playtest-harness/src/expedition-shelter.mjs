@@ -3,6 +3,7 @@ import { dryWaypoint, gap, hasDrySupport, hasPlacedBed, isQuarryHazard } from '.
 
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
+export const SHELTER_BED_SCAN_RADIUS = 32;
 const DOOR = /^minecraft:(?:oak|birch|spruce|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo)_door$/;
 const OPENABLE_PASSAGE = /^minecraft:[a-z0-9_]+_(?:door|fence_gate|trapdoor)$/;
 export const canOpenPassage = block => OPENABLE_PASSAGE.test(block ?? '')
@@ -86,15 +87,22 @@ export function shelteredBed(cells, bed, { allowOpen = false } = {}) {
 }
 
 export async function findShelteredBed(action, player, excluded, options) {
-  const scan = await action('scan_blocks', { blocks: BEDS, radius: 32, max: 8 });
+  const scan = await action('scan_blocks', { blocks: BEDS, radius: SHELTER_BED_SCAN_RADIUS, max: 8,
+    ...(options?.center && { center: options.center }) });
   const here = feet(player);
   const beds = scan?.matches.flatMap(match => match.positions).filter(pos => !excluded.has(String(pos))) ?? [];
   for (const bed of beds.sort((a, b) => distance(a, here) - distance(b, here)).slice(0, 4)) {
     const area = await action('get_blocks', { center: bed, size: [11, 13, 11], format: 'json' });
-    const site = area?.cells && !area.stats?.unloadedChunks && shelteredBed(area.cells, bed, options);
+    if (!area?.cells || area.stats?.unloadedChunks) continue;
+    const site = shelteredBed(area.cells, bed, options);
     if (site) {
       const entrance = site.entrance;
       if (distance(entrance, here) <= 8 && Math.abs(entrance[1] - here[1]) <= 3) return site;
+      // A distant sighting guides local walking until a bounded approach survey can cover the route.
+      if (options?.center && distance(entrance, here) > SHELTER_BED_SCAN_RADIUS) {
+        options.onSighted?.(site);
+        continue;
+      }
       // A porch can be level with the scout while the route to it winds around a ridge.
       const center = here.map((value, axis) => Math.floor((value + entrance[axis]) / 2));
       const size = here.map((value, axis) => Math.abs(value - entrance[axis]) + (axis === 1 ? 21 : 27));
