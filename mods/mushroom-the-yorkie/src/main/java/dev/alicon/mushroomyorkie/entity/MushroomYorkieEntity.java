@@ -140,6 +140,11 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 				&& wrapped.getGoal() instanceof BarkAtPeacefulMobsGoal barking && barking.isChasing(animal));
 	}
 
+	boolean pursuedOwnersMount(Animal animal) {
+		return this.goalSelector.getAvailableGoals().stream().anyMatch(wrapped ->
+				wrapped.getGoal() instanceof BarkAtPeacefulMobsGoal barking && barking.pursuedOwnersMount(animal));
+	}
+
 	@Override
 	public boolean isFood(ItemStack stack) {
 		return MushroomFoodPolicy.isYorkieTreat(stack);
