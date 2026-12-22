@@ -7312,6 +7312,41 @@ test('the wool scout clears one block when a repeated ledge has no other dry exi
     error => error === reachedStep);
 });
 
+for (const climbs of [true, false]) test(climbs
+  ? 'a timber scout takes a covered ascent before walking back downhill'
+  : 'a level covered detour does not replace the timber scout descent', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [0, 60, 0];
+  const previous = [0, 59, 1];
+  const cells = [cell(0, 59, 0)];
+  for (let z = 1; z <= 5; z++) {
+    for (const x of [-1, 0, 1]) cells.push(cell(x, 58, z));
+  }
+  for (let z = -1; z >= -6; z--) {
+    cells.push(cell(0, climbs && z <= -3 ? 60 : 59, z), cell(0, 64, z));
+  }
+  const volume = { origin: [-6, 54, -8], size: [13, 21, 17], cells };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 20,
+    position: { x: 0.5, y: 60, z: 0.5 } };
+  let next;
+  const moved = new Error('Observed dry walk');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return volume;
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [] };
+      case 'observe': return player;
+      case 'look': return {};
+      case 'go_to': next = args.pos; throw moved;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(stepOut(action, player, [previous, start], [0, 66, -8], 'elevation', new Set(),
+    undefined, undefined, 90, { avoidOverheadCover: true, checkDropExit: true, salvagePlanks: true,
+      rejectedClimbs: new Set() }), error => error === moved);
+  assert.deepEqual(next, climbs ? [0, 61, -6] : previous);
+});
+
 test('K78JEA: clear the approach to an uphill step before turning back along a ravine', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [154, 63, 45];
