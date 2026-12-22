@@ -2,6 +2,7 @@ package dev.alicon.mushroomyorkie.entity;
 
 import java.util.EnumSet;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
@@ -13,6 +14,7 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 
 	private final MushroomYorkieEntity yorkie;
 	private Animal target;
+	private UUID lastPursuedOwnerMount;
 	private int nextSearchTick;
 	private int squirrelChaseTicks;
 
@@ -61,6 +63,10 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		return this.target == animal;
 	}
 
+	boolean pursuedOwnersMount(Animal animal) {
+		return animal.getUUID().equals(this.lastPursuedOwnerMount);
+	}
+
 	@Override
 	public boolean requiresUpdateEveryTick() {
 		return true;
@@ -78,8 +84,9 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 
 	@Override
 	public void stop() {
+		if (this.target == null) return;
 		LivingEntity owner = this.yorkie.getOwner();
-		if (this.target != null && owner != null && this.yorkie.distanceToSqr(owner) > CHASE_OWNER_RANGE_SQR) {
+		if (owner != null && this.yorkie.distanceToSqr(owner) > CHASE_OWNER_RANGE_SQR) {
 			MushroomOwnerNotice.send(this.yorkie, "message.mushroom_yorkie.notice_peaceful_return", MushroomOwnerNotice.MEDIUM_COOLDOWN_TICKS);
 			MushroomBehaviorDebugger.debug(this.yorkie, "peaceful_mob_owner_far", "peaceful mob: returning because owner walked away", false);
 		}
@@ -94,12 +101,17 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		if (this.target == null) {
 			return;
 		}
+		LivingEntity owner = this.yorkie.getOwner();
+		// Minecraft can tick this running goal before it rechecks canContinueToUse.
+		if (owner != null && this.target == owner.getVehicle()) {
+			this.stop();
+			return;
+		}
 		if (this.target instanceof SquirrelEntity squirrel) {
 			this.squirrelChaseTicks++;
 			this.yorkie.leaveItTraining.chasing(squirrel);
 		}
 
-		LivingEntity owner = this.yorkie.getOwner();
 		if (owner == null) {
 			return;
 		}
@@ -116,8 +128,14 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 			return;
 		}
 
-		this.yorkie.getLookControl().setLookAt(this.target, 10.0F, this.yorkie.getMaxHeadXRot());
-		this.yorkie.getNavigation().moveTo(this.target, 1.15D);
+		this.pursue(this.target, owner);
+	}
+
+	private void pursue(Animal animal, LivingEntity owner) {
+		this.yorkie.getLookControl().setLookAt(animal, 10.0F, this.yorkie.getMaxHeadXRot());
+		this.yorkie.getNavigation().moveTo(animal, 1.15D);
+		// The drill observes pursuit commands, including a single bad tick between its samples.
+		if (animal == owner.getVehicle()) this.lastPursuedOwnerMount = animal.getUUID();
 		MushroomBehaviorDebugger.debug(this.yorkie, "peaceful_mob_bark", "peaceful mob: barking at " + this.targetName(), false);
 		if (this.yorkie.tickCount % MushroomYorkieEntity.BARK_INTERVAL_TICKS == 0) {
 			MushroomYorkieSounds.bark(this.yorkie);
