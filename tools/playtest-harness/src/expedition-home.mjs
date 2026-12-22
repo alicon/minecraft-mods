@@ -7205,6 +7205,14 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   // BkjUbo: Leave blocks holding back water intact so the current can't sweep through the pickup route.
   const exposure = volume.cells.filter(({ b }) => isWaterColumnBlock(b)
     || (guardExposures && /:(?:gravel|sand|red_sand)$/.test(b)));
+  // KyUpMg: ore inside a solid vein has no face to aim at. Recheck after each cut.
+  let solid;
+  const buried = (x, y, z) => {
+    solid ??= new Set(volume.cells.filter(c => solidRock.test(c.b) || c.b.endsWith('_ore'))
+      .map(c => String([c.x, c.y, c.z])));
+    return [-1, 1].every(d => solid.has(String([x + d, y, z])) && solid.has(String([x, y + d, z]))
+      && solid.has(String([x, y, z + d])));
+  };
   const targets = volume.cells.flatMap(({ x, y, z, b }) => {
     const pos = [x, y, z];
     const key = pos.join(',');
@@ -7213,6 +7221,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     // surface spots and left the one cobblestone it broke in the hole.
     if (!withinPickupDepth(py, y)) return [];
     if (!wanted.has(b) || alreadyMined.has(key) || protectedGround.has(key)
+        || b.endsWith('_ore') && buried(x, y, z)
         || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
           || isWaterColumnBlock(hazard.b) && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
             + Math.abs(hazard.z - z) <= 1)
@@ -7235,17 +7244,16 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   }
   for (const { pos, block } of attempts) {
     const [x, y, z] = pos;
-    const supportAbove = `${x},${y + 1},${z}`;
     const hit = await aimAtBlock(action, { at: pos });
     let minedAt = hit?.pos;
     let result;
     if (wanted.has(hit?.block) && safeOre.has(String(minedAt)) && await selectBreakingTool(action, hit.block)) {
       result = await action('break_block', { pos: minedAt, maxTicks: 115 });
     }
-    if (!result && player.onGround && String(hit?.pos) === supportAbove) {
+    if (!result && player.onGround && hit?.pos?.[0] === x && hit.pos[2] === z && Math.abs(hit.pos[1] - y) === 1) {
       const view = await action('observe');
-      if (view?.onGround && String(feet(view)) === `${px},${py},${pz}` && String(view.crosshair?.pos) === supportAbove) {
-        // The block above can hide the center while a side face is in reach.
+      if (view?.onGround && String(feet(view)) === `${px},${py},${pz}` && String(view.crosshair?.pos) === String(hit.pos)) {
+        // The block above or below can hide the center while a side face is in reach.
         // Aim just inside the nearest side and require the native hit to match.
         const dx = Math.max(x + 0.02, Math.min(x + 0.98, view.position.x)) - view.position.x;
         const dz = Math.max(z + 0.02, Math.min(z + 0.98, view.position.z)) - view.position.z;
