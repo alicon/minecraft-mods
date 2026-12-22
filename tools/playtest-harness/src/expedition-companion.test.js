@@ -1044,17 +1044,22 @@ test('three missing normal retreat steps escalate to a surveyed emergency sprint
   assert.deepEqual(attempts, [{ yaw: 90, forward: true, sprint: true, ticks: 6 }]);
 });
 
-test('a cornered player without an ongoing evade can knock back a creeper in melee reach', async () => {
+test('VX6oD4: knock back a close creeper only if the native escape has not started', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const creeper = { ...spider, type: 'minecraft:creeper', pos: [2, 64, 0], distance: 2 };
   const calls = [];
+  let moveTicksLeft = 22;
   const action = async (name, args) => {
     if (name === 'get_entities') return { entities: [dog, creeper] };
     if (name === 'get_blocks') return { cells: [] };
     if (name === 'get_inventory') return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:iron_sword' }] };
+    if (name === 'observe') return { ...player, agent: { moveTicksLeft } };
     calls.push([name, args.entityId]);
     return { attackStrength: 1 };
   };
+  assert.equal(await defendCompanion(action, { ...player, onGround: true }, dog.uuid), true);
+  assert.deepEqual(calls, []);
+  moveTicksLeft = 0;
   assert.equal(await defendCompanion(action, { ...player, onGround: true }, dog.uuid), true);
   assert.deepEqual(calls, [['look', creeper.id], ['attack_entity', creeper.id]]);
 });
