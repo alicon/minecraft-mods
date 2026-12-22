@@ -37,7 +37,14 @@ type teammatePolicy struct {
 }
 
 func (p *teammatePolicy) command(sender, message string, tick uint64) string {
-	if !p.ownerPresent || sender != teammateOwner {
+	if sender != teammateOwner {
+		return ""
+	}
+	return p.ownerCommand(message, tick)
+}
+
+func (p *teammatePolicy) ownerCommand(message string, tick uint64) string {
+	if !p.ownerPresent {
 		return ""
 	}
 	switch teammateRequest(message) {
@@ -90,6 +97,14 @@ type teammateSession struct {
 	transcript                []teammateChat
 	gather                    *gatherTask
 	delivery                  *deliveryTask
+	ownerName                 string
+	ownerUUID                 uuid.UUID
+	interactive               bool
+	captureChat               bool
+}
+
+func newTeammateSession(data minecraft.GameData, ownerName string, ownerUUID uuid.UUID) teammateSession {
+	return teammateSession{runtimeID: data.EntityRuntimeID, position: data.PlayerPosition, ownerName: ownerName, ownerUUID: ownerUUID}
 }
 
 func validTeammateRole(role string) bool {
@@ -107,7 +122,7 @@ func (s *teammateSession) observe(pk packet.Packet) {
 	}
 	switch data := pk.(type) {
 	case *packet.AddPlayer:
-		if data.UUID == teammateOwnerUUID && teammateChatSender(data.Username) == teammateOwner {
+		if data.UUID == s.ownerUUID && teammateChatSender(data.Username) == s.ownerName {
 			s.policy.ownerPresent = true
 			s.ownerRuntimeID = data.EntityRuntimeID
 			s.ownerPosition = data.Position
@@ -118,7 +133,7 @@ func (s *teammateSession) observe(pk packet.Packet) {
 		}
 	case *packet.PlayerList:
 		for _, entry := range data.Entries {
-			if entry.UUID != teammateOwnerUUID {
+			if entry.UUID != s.ownerUUID {
 				continue
 			}
 			if entry.ActionType == protocol.PlayerListActionRemove {
@@ -144,6 +159,9 @@ func (s *teammateSession) observe(pk packet.Packet) {
 		if s.gather != nil {
 			ready = gatherReady
 		}
+		if s.interactive {
+			ready = interactiveReady
+		}
 		if data.ActionType == packet.TitleActionSetActionBar && data.Text == ready {
 			s.ready = true
 		}
@@ -154,7 +172,7 @@ func (s *teammateSession) observe(pk packet.Packet) {
 			}
 		}
 	case *packet.Text:
-		if data.TextType == packet.TextTypeChat {
+		if data.TextType == packet.TextTypeChat && (!s.interactive || s.captureChat) {
 			s.transcript = append(s.transcript, teammateChat{Sender: teammateChatSender(data.SourceName), Message: data.Message})
 		}
 	}
@@ -207,22 +225,7 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return err
 	}
-	packets := make(chan packet.Packet, 64)
-	failure := make(chan error, 1)
-	go func() {
-		for {
-			pk, err := conn.ReadPacket()
-			if err != nil {
-				failure <- err
-				return
-			}
-			select {
-			case packets <- pk:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
+	packets, failure := teammatePackets(ctx, conn)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	var tick, elapsed uint64

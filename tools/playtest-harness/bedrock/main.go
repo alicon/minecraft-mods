@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/df-mc/go-nethernet"
+	"github.com/google/uuid"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
@@ -26,10 +27,25 @@ func run() error {
 	teammate := flag.String("teammate-role", "", "play owner, helper, or bystander in the disposable loopback BDS teammate fixture")
 	gather := flag.Bool("teammate-gather", false, "exercise gathering on the tagged disposable teammate layout")
 	delivery := flag.String("teammate-delivery", "", "exercise handoff or owner departure (handoff, absent) on disposable loopback BDS")
+	sessionOwner := flag.String("session-owner", "", "player name allowed to direct PicklesBot in a disposable Bedrock session")
+	sessionOwnerID := flag.String("session-owner-id", "", "Bedrock login UUID of the session owner")
+	sessionProbe := flag.String("session-probe", "", "drive an independent owner-first, owner-return, or bystander test client")
+	sessionSeconds := flag.Int("session-seconds", 900, "maximum disposable session time, 30 to 1200 seconds")
 	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
+	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != ""
+	var ownerUUID uuid.UUID
+	if interactive {
+		var err error
+		ownerUUID, err = uuid.Parse(*sessionOwnerID)
+		if err != nil || !validSessionOwner(*sessionOwner) || ownerUUID == uuid.Nil || *port <= 0 || *realm != 0 || *setup ||
+			*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 ||
+			*sessionSeconds < 30 || *sessionSeconds > 1200 || !validSessionProbe(*sessionProbe, *sessionOwner, ownerUUID) {
+			return errors.New("the interactive teammate requires a named owner and UUID, a loopback BDS port, and an exclusive session mode")
+		}
+	}
 	if *gather && *teammate == "" {
 		return errors.New("-teammate-gather requires a disposable teammate role")
 	}
@@ -62,7 +78,11 @@ func run() error {
 	if *setup || (*port > 0) == (*realm > 0) || *port < 0 || *port > 65535 || *realm < 0 || flag.NArg() != 0 {
 		return errors.New("select one target: -bds-port PORT or -test-realm-id ID")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	duration := 90 * time.Second
+	if interactive {
+		duration = time.Duration(*sessionSeconds) * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), duration)
 	defer cancel()
 	var conn *minecraft.Conn
 	var err error
@@ -80,11 +100,11 @@ func run() error {
 			// Keep the same local profile across separate loopback visits.
 			ClientData: login.ClientData{SelfSignedID: "eebc65f2-f066-4876-aa1d-18fb2a40c494"},
 		}
-		if *guest || *teammate == "owner" {
+		if *guest || *teammate == "owner" || *sessionProbe == "owner-first" || *sessionProbe == "owner-return" {
 			d.IdentityData = login.IdentityData{DisplayName: "PoppyGuest", Identity: "47a9ed12-565a-47d7-8750-11d7c8283936"}
 			d.ClientData.SelfSignedID = "637f4ae6-80bd-462f-808b-a0e28ec26043"
 		}
-		if *teammate == "bystander" {
+		if *teammate == "bystander" || *sessionProbe == "bystander" {
 			d.IdentityData = login.IdentityData{DisplayName: "CloverVisitor", Identity: "c56a237c-159c-4a2c-a6b2-054db9ec1155"}
 			d.ClientData.SelfSignedID = "f8c4fafc-b7d1-41ed-b3fb-c0222eaa4019"
 		}
@@ -95,9 +115,17 @@ func run() error {
 	}
 	var observePacket func(packet.Packet)
 	var session teammateSession
-	if *teammate != "" {
-		session.runtimeID = conn.GameData().EntityRuntimeID
-		session.position = conn.GameData().PlayerPosition
+	if interactive {
+		if err := requireInteractiveWorld(conn.GameData()); err != nil {
+			conn.Close()
+			return err
+		}
+		session = newTeammateSession(conn.GameData(), *sessionOwner, ownerUUID)
+		session.interactive = true
+		session.captureChat = *sessionProbe != ""
+		observePacket = session.observe
+	} else if *teammate != "" {
+		session = newTeammateSession(conn.GameData(), teammateOwner, teammateOwnerUUID)
 		if *gather {
 			session.gather, err = newGatherTask(conn.GameData())
 			if err != nil {
@@ -115,6 +143,9 @@ func run() error {
 		observePacket = session.observe
 	}
 	observation, err := observe(ctx, conn, route, observePacket)
+	if err == nil && interactive {
+		err = session.interactiveVisit(ctx, conn, *sessionProbe, observation)
+	}
 	if err == nil && *teammate != "" {
 		err = session.visit(ctx, conn, *teammate, observation)
 	}

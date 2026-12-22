@@ -817,4 +817,17 @@ Pass `--teammate-gather-addon /path/to/mushroom.mcaddon` to exercise `Pickles, g
 
 Pass `--teammate-delivery-addon /path/to/mushroom.mcaddon` to exercise `Pickles, bring me the log`. The helper approaches the owner and waits for the nearby bystander to clear before releasing the confirmed Survival stack. Two fresh worlds cover a stop followed by a renewed request and an owner who disconnects before release. The recipient and helper clients track the same dropped item, and the server checks both inventories in `delivery-handoff.json` and `delivery-absent.json`.
 
+For an opt-in interactive session, run this on the Linux QA host with the pinned BDS archive, a Mushroom add-on, and a built `bedrock-visit`.
+
+```sh
+python3 scripts/run-bedrock-teammate.py /path/to/bedrock-server-1.26.70.3.zip /path/to/mushroom.mcaddon \
+  --helper-bin /path/to/bedrock-visit --owner PoppyGuest \
+  --owner-id 47a9ed12-565a-47d7-8750-11d7c8283936 \
+  --artifacts-dir build/teammate-session --seconds 900
+```
+
+The launcher creates a fresh Survival world and starts only PicklesBot. Join from the same host using a separate Bedrock client with the specified offline test profile. The assigned owner can type `Pickles, follow me`, `Pickles, stop`, or `Pickles, dismiss`. Dismiss ends the helper's connection and leaves the owner's session open until the time limit or an operator stop. The test world is discarded when the launcher exits. Add `--prove-rejoin` with the example test identity to drive independent owner and guest protocol clients and verify the original Mushroom, a quiet rejoin, and unauthorized commands in `interactive-proof.json`.
+
+A future menu action can use the QA coordinator's existing subprocess pattern on an admitted Linux worker. Give each launch a fresh artifacts directory, read `status.json` for `status`, `reason`, `observed_at`, and the selected loopback port, and send `SIGTERM` to the owned launch process to stop the session. The pinned BDS binary runs on Linux. A retail-client join from the Mac still needs a separately verified local runtime and connection route.
+
 The fleet's existing background Bedrock scheduler runs this check every six hours on Dad's Beast Linux, with a one-hour retry after a blocked run. It uses loopback BDS and writes its scheduler receipt, CLI report, and server log under `MushroomQA/background-bedrock/evidence/bedrock-server-*/` on the Mac. To install from the merged checkout on the Mac, put the Go version from `bedrock/go.mod` on PATH and run `python3 tools/mushroom-qa/background-bedrock/install.py --rejoin-archive /path/to/bedrock-server-1.26.70.3.zip`.

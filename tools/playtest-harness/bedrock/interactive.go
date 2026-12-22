@@ -1,0 +1,186 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/google/uuid"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+const (
+	interactiveWorld = "Headless teammate session"
+	interactiveReady = "Mushroom QA interactive teammate ready"
+	dismissRequest   = "Pickles, dismiss"
+	dismissReply     = "I'll head out."
+)
+
+var ownerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?$`)
+
+func validSessionOwner(name string) bool {
+	return ownerNamePattern.MatchString(name) && !strings.EqualFold(name, teammateHelper)
+}
+
+func validSessionProbe(role, ownerName string, ownerUUID uuid.UUID) bool {
+	return role == "" || (ownerName == teammateOwner && ownerUUID == teammateOwnerUUID &&
+		(role == "owner-first" || role == "owner-return" || role == "bystander"))
+}
+
+func requireInteractiveWorld(data minecraft.GameData) error {
+	if data.WorldName != interactiveWorld || data.Dimension != 0 || data.WorldGameMode != 0 ||
+		(data.PlayerGameMode != 0 && data.PlayerGameMode != 5) {
+		return errors.New("interactive teammate requires its dedicated loopback Survival world")
+	}
+	return nil
+}
+
+func teammatePackets(ctx context.Context, conn *minecraft.Conn) (<-chan packet.Packet, <-chan error) {
+	packets := make(chan packet.Packet, 64)
+	failure := make(chan error, 1)
+	go func() {
+		for {
+			pk, err := conn.ReadPacket()
+			if err != nil {
+				failure <- err
+				return
+			}
+			select {
+			case packets <- pk:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return packets, failure
+}
+
+func inInteractiveMeadow(position mgl32.Vec3) bool {
+	// Keep a margin around the dedicated flat platform and reject dimension or height changes.
+	return position[0] >= 49 && position[0] <= 94 && position[1] >= 100 && position[1] <= 104 &&
+		position[2] >= 49 && position[2] <= 110
+}
+
+func (s *teammateSession) interactiveCommand(sender, message string, tick uint64) (string, bool) {
+	if !s.ready || !s.policy.ownerPresent || sender != s.ownerName {
+		return "", false
+	}
+	if teammateRequest(message) == "dismiss" {
+		s.policy.until = 0
+		return dismissReply, true
+	}
+	return s.policy.ownerCommand(message, tick), false
+}
+
+func interactiveProbeInput(role string, tick uint64) (walk bool, message string, done bool) {
+	switch role {
+	case "owner-first":
+		switch tick {
+		case 25, 90:
+			return false, followRequest, false
+		case 64:
+			return false, stopRequest, false
+		}
+		return tick >= 30 && tick <= 85 || tick >= 94 && tick <= 117, "", tick >= 118
+	case "owner-return":
+		if tick == 35 {
+			return false, followRequest, false
+		}
+		if tick == 70 {
+			return false, dismissRequest, false
+		}
+		return tick >= 5 && tick <= 24 || tick >= 39 && tick <= 66, "", tick >= 95
+	case "bystander":
+		switch tick {
+		case 8:
+			return false, followRequest, false
+		case 52, 144:
+			return false, dismissRequest, false
+		}
+		return false, "", tick >= 280
+	}
+	return false, "", false
+}
+
+func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.Conn, probe string, evidence map[string]any) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return err
+	}
+	packets, failure := teammatePackets(ctx, conn)
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	var tick, elapsed uint64
+	for {
+		select {
+		case <-ctx.Done():
+			if probe == "" && elapsed > 0 {
+				evidence["reason"] = "session time limit"
+				return nil
+			}
+			return ctx.Err()
+		case err := <-failure:
+			return fmt.Errorf("observe interactive teammate session: %w", err)
+		case pk := <-packets:
+			s.observe(pk)
+			if msg, ok := pk.(*packet.Text); probe == "" && ok && msg.TextType == packet.TextTypeChat {
+				reply, dismiss := s.interactiveCommand(teammateChatSender(msg.SourceName), msg.Message, elapsed)
+				if err := sendTeammateChat(conn, reply); err != nil {
+					return err
+				}
+				if dismiss {
+					evidence["reason"] = "owner dismissed helper"
+					return conn.Flush()
+				}
+			}
+		case <-ticker.C:
+			tick++
+			input := walkInput(tick)
+			if s.ready {
+				elapsed++
+				if probe == "" {
+					if elapsed == 1 {
+						fmt.Fprintln(os.Stderr, "PICKLES_SESSION_READY")
+					}
+					follow, reply := s.policy.step(elapsed)
+					if follow && inInteractiveMeadow(s.position) && inInteractiveMeadow(s.ownerPosition) {
+						s.walkTowardOwner(input)
+					}
+					if err := sendTeammateChat(conn, reply); err != nil {
+						return err
+					}
+				} else {
+					walk, message, done := interactiveProbeInput(probe, elapsed)
+					if walk {
+						moveForward(input)
+						s.position = s.position.Add(input.Delta)
+					}
+					if err := sendTeammateChat(conn, message); err != nil {
+						return err
+					}
+					if done {
+						evidence["role"], evidence["transcript"], evidence["dog"] = probe, s.transcript, fmt.Sprint(s.dogEntityID)
+						return conn.Flush()
+					}
+				}
+			}
+			input.Position = s.position
+			if err := conn.WritePacket(input); err != nil {
+				return err
+			}
+			if err := conn.Flush(); err != nil {
+				return err
+			}
+			if !s.ready && tick > 400 {
+				return errors.New("did not receive the disposable interactive fixture readiness message")
+			}
+		}
+	}
+}
