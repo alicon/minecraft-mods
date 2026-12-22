@@ -112,7 +112,7 @@ func run() error {
 		}
 		if *sessionRakNet {
 			route = "loopback RakNet"
-			conn, err = d.DialContextNetwork(ctx, minecraft.RakNet{}, fmt.Sprintf("127.0.0.1:%d", *port))
+			conn, err = d.DialContext(ctx, "raknet", fmt.Sprintf("127.0.0.1:%d", *port))
 		} else {
 			native := nethernet.Dialer{AllowIdentitylessServer: true}
 			if interactive {
