@@ -30,6 +30,33 @@ class TrialFilmTest(unittest.TestCase):
         (self.report / 'visual-review.json').write_text(json.dumps({
             'class': 'missed-lighting', 'rule': 'Use the torch.', 'evidence_frames': [self.name]}))
 
+    def test_dojo_only_counts_recent_public_film_findings_with_playable_citations(self):
+        import dojo
+        import time
+        claims = self.qa / 'tight-loop/claims'
+        claims.mkdir(parents=True)
+        key = hashlib.sha256(str(self.report).encode()).hexdigest()[:24]
+        path = claims / (key + '.json')
+        job = dict(claim=key, why='failed', state='done', rung='stage', trial=str(self.report), finished_at=time.time())
+        path.write_text(json.dumps(job))
+        note = dict(cause='The scout never lit the tunnel.', tag='missed-lighting',
+                    first_frame=self.name, confidence=.92)
+        (self.report / 'postmortem.json').write_text(json.dumps(dict(run=self.run, film_review=note)))
+        (claims / ('f' * 24 + '.json')).write_text(json.dumps(job))
+        self.assertEqual(film.reviewer_tags(self.qa), [dict(drill='stage', tag='missed-lighting', count=1)])
+        self.assertEqual(dojo.summary(self.qa)['verified_tags'], [])
+        for change in (dict(finished_at=time.time() - 8 * 86400), dict(why='passed'), dict(state='claimed'),
+                       dict(rung='other'), dict(trial=42), dict(finished_at='today')):
+            path.write_text(json.dumps({**job, **change}))
+            self.assertEqual(film.reviewer_tags(self.qa), [], change)
+        path.write_text(json.dumps(job))
+        private = self.report.parent / '.mushroom-private-benchmark'
+        private.touch()
+        self.assertEqual(film.reviewer_tags(self.qa), [])
+        private.unlink()
+        (self.frames / self.name).unlink()
+        self.assertEqual(film.reviewer_tags(self.qa), [])
+
     def test_indexed_creative_failures_are_imported_and_playable_on_both_hosts(self):
         import audit
         import ingest

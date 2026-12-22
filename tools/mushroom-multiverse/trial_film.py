@@ -1,4 +1,5 @@
 """On-demand public trial playback, using the same original PNGs as the reviewer."""
+from collections import Counter
 from contextlib import closing
 import hashlib
 import json
@@ -34,6 +35,41 @@ def reviewed_replay(home, claim):
         return checked_report(root, report)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         return None
+
+
+def reviewer_tags(home):
+    """Count completed public diagnoses separately from server-observed tags."""
+    counts = Counter()
+    now = time.time()
+    claims = home / 'tight-loop/claims'
+    if claims.is_symlink() or claims.parent.is_symlink():
+        return []
+    for claim in claims.glob('*.json'):
+        try:
+            if claim.stat().st_mtime < now - 7 * 86400 or not available(claim) or claim.stat().st_size > 65536:
+                continue
+            job = json.loads(claim.read_bytes())
+            if not isinstance(job, dict) or job.get('state') != 'done' or job.get('why') != 'failed':
+                continue
+            finished = job.get('finished_at')
+            if type(finished) not in (int, float) or not now - 7 * 86400 <= finished <= now:
+                continue
+            raw = job.get('trial')
+            report = indexed_report(home, raw)
+            if not report or report.relative_to(home.resolve() / 'bench').parts[2] != job.get('rung'):
+                continue
+            key = hashlib.sha256(raw.encode()).hexdigest()[:24]
+            if job.get('claim') != key or claim.name != key + '.json':
+                continue
+            # Most old reviews have no film diagnosis. Avoid opening every frame directory.
+            note = report / 'postmortem.json'
+            if not available(note) or b'"film_review"' not in note.read_bytes():
+                continue
+            if finding := (manifest(home, report.name, expected=report) or {}).get('cause'):
+                counts[(job['rung'], finding['tag'])] += 1
+        except (OSError, ValueError, TypeError, RuntimeError):
+            continue
+    return [dict(drill=drill, tag=tag, count=n) for (drill, tag), n in sorted(counts.items())]
 
 
 def recent_replays(home):
@@ -148,9 +184,9 @@ def reviewed_cause(report, frames, notes, coaching_tag):
         return None
 
 
-def manifest(home, run):
+def manifest(home, run, *, expected=None):
     report = public_report(home, run)
-    if not report:
+    if not report or (expected is not None and report != expected):
         return None
     try:
         folder = report / 'progress-screenshots'

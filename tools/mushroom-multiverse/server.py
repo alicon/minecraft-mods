@@ -276,6 +276,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
         if route == "api/qa/backlog":
             self.json(backlog(QA_HOME))
             return
+        if route == "api/qa/dojo/reviewer-tags":
+            self.json(trial_film.reviewer_tags(QA_HOME))
+            return
         if route == "api/qa/dojo":
             self.json(dojo.summary(QA_HOME, highlight_key=query.get('highlight', [None])[0]))
             return
