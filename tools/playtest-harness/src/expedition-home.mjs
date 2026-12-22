@@ -1702,8 +1702,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
       && volume.cells.some(c => c.y > y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1 && hasDrySupport(c.b))) {
     if (await climbWithEarth(action, player)) return true;
     // UzQBXL: borrow the exposed block while this exit is still beside us on a repeat visit.
-    if (salvagePlanks && visited.slice(0, -1).some(tile => String(tile) === String(center))
-        && await digForPillar(action, player, volume, { exposedOnly: true })) return true;
+    if (salvagePlanks) {
+      const nearbyLoop = visited.slice(-8, -1).some(repeatedAt);
+      if ((nearbyLoop || visited.slice(0, -1).some(tile => String(tile) === String(center)))
+          && await digForPillar(action, player, volume, { exposedOnly: true, allowAdjacent: nearbyLoop })) return true;
+    }
   }
   // U5FcCv: try a supported stair before descending farther from an uphill goal.
   const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
@@ -3053,7 +3056,7 @@ export async function climbWithEarth(action, player) {
   return true;
 }
 
-async function digForPillar(action, player, survey, { exposedOnly = false } = {}) {
+async function digForPillar(action, player, survey, { exposedOnly = false, allowAdjacent = false } = {}) {
   if (!safeCompanionWait(player)) return false;
   const start = feet(player);
   if (!survey.origin || !survey.size || !survey.cells.some(({ x, y, z, b }) =>
@@ -3063,22 +3066,37 @@ async function digForPillar(action, player, survey, { exposedOnly = false } = {}
   const dirt = count(stock, 'minecraft:dirt');
   const ready = !exposedOnly && dirt && scoutingPillarExit(survey, start, dirt);
   const plan = !exposedOnly && !ready && pillarDirtSteps(survey, start, dirt);
-  const exposed = !ready && !plan && exposedPillarDirt(survey, start, dirt);
+  let exposed = !ready && !plan && exposedPillarDirt(survey, start, dirt);
+  let anchor = start;
+  if (!exposed && allowAdjacent) {
+    const [x, y, z] = start;
+    // NBUog1: the dry foothold beside us can make the one-block ascent possible.
+    for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const step = [x + dx, y, z + dz];
+      if (!survey.cells.some(c => c.x === step[0] && c.y === y - 1 && c.z === step[2] && hasDrySupport(c.b))) continue;
+      exposed = exposedPillarDirt(survey, step, dirt);
+      if (exposed) {
+        anchor = step;
+        break;
+      }
+    }
+  }
   if (!ready && !plan && !exposed) return false;
   const dogs = await action('get_entities', { type: DOG, radius: 8 });
   if (dogs?.entities?.length !== 0) return false;
   if (ready) return climbWithEarth(action, player);
   if (exposed) {
     const { route, stand, block, kind, pickup } = exposed;
-    const staging = route.at(-1) ?? start;
-    const reached = await walkScoutingRoute(action, start, route);
+    const staging = route.at(-1) ?? anchor;
+    const approach = anchor === start ? route : [anchor, ...route];
+    const reached = await walkScoutingRoute(action, start, approach);
     if (reached !== staging) return reached !== start;
     const owner = await action('observe');
     if (!safeCompanionWait(owner) || String(feet(owner)) !== String(stand)
         || !(await breakVisible(action, block, undefined, { expectedBlock: kind }))?.broken) return staging !== start;
     if (await walkScoutingRoute(action, staging, [pickup]) !== pickup) return true;
     await setTimeout(500);
-    if (await walkScoutingRoute(action, pickup, [...route.toReversed(), start]) === start) {
+    if (await walkScoutingRoute(action, pickup, [...route.toReversed(), anchor]) === anchor) {
       await climbWithEarth(action, await action('observe'));
     }
     return true;

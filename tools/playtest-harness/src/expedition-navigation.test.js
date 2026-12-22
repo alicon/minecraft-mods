@@ -1635,7 +1635,9 @@ test('X8vpGq: return up the trench and stack the recovered dirt without breaking
   assert.deepEqual(placed, [start, [1, 61, 0], [1, 62, 0]]);
 });
 
-test('a timber scout borrows exposed dirt and returns to a verified pillar exit', async () => {
+for (const nextFoothold of [false, true]) test(nextFoothold
+  ? 'a timber scout leaves a loop by stepping to the adjacent verified pillar site'
+  : 'a timber scout borrows exposed dirt and returns to a verified pillar exit', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const { exposedPillarDirt } = await import('./expedition-navigation.mjs');
   const cells = [];
@@ -1653,8 +1655,10 @@ test('a timber scout borrows exposed dirt and returns to a verified pillar exit'
   const dirtFace = [-4, 61, 0];
   const pickup = [-4, 60, 0];
   cells.push(cell(...dirtFace, 'dirt'), cell(-4, 62, 0, 'stone'), cell(-4, 61, -1, 'stone'), cell(-4, 61, 1, 'stone'));
+  if (nextFoothold) cells.push(cell(-1, 61, -1, 'stone'));
   const volume = { origin: [-7, 54, -4], size: [17, 22, 9], cells };
-  const start = [0, 60, 0];
+  const anchor = [0, 60, 0];
+  const start = nextFoothold ? [-1, 60, 0] : anchor;
   const wet = { ...volume, cells: cells.map(c => c.x === -4 && c.y === 61 && c.z === 1
     ? { ...c, b: 'minecraft:water' } : c) };
   let position = start;
@@ -1663,6 +1667,7 @@ test('a timber scout borrows exposed dirt and returns to a verified pillar exit'
   let dropped = false;
   const placed = [];
   const broken = [];
+  const walks = [];
   const at = ([x, y, z]) => cells.find(c => c.x === x && c.y === y && c.z === z);
   const player = () => ({ inWorld: true, health: 20, onGround: true,
     position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
@@ -1685,6 +1690,7 @@ test('a timber scout borrows exposed dirt and returns to a verified pillar exit'
         return { broken: true };
       case 'go_to':
         position = args.pos;
+        walks.push(position);
         if (dropped && String(position) === String(pickup)) {
           dirt++;
           dropped = false;
@@ -1702,13 +1708,16 @@ test('a timber scout borrows exposed dirt and returns to a verified pillar exit'
       default: assert.fail(name);
     }
   };
-  const visits = [start, [-1, 60, 0], [0, 60, 1], start];
+  const visits = nextFoothold
+    ? [[-3, 60, 1], [-3, 60, 0], [-3, 60, 1], [-2, 60, 1], [-3, 60, 1], start]
+    : [start, [-1, 60, 0], [0, 60, 1], start];
   await stepOut(action, player(), visits, undefined, 'timber', new Set(), undefined, undefined, 90,
     { rejectedClimbs: new Set(), preferPasture: true, salvagePlanks: true });
   assert.deepEqual(broken, [dirtFace]);
-  assert.deepEqual(placed, [start]);
+  if (nextFoothold) assert.deepEqual(walks[0], anchor);
+  assert.deepEqual(placed, [anchor]);
   assert.deepEqual(position, [1, 62, 0]);
-  assert.equal(exposedPillarDirt(wet, start, 0), undefined);
+  assert.equal(exposedPillarDirt(wet, anchor, 0), undefined);
 });
 
 for (const searchedSpur of [false, true]) test(searchedSpur
