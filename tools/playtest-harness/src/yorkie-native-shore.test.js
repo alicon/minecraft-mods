@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { AUDIT_BLOCKS, shoreGeometry, assertShoreAudit, assertOwnerInShore, assertShoreEndpoint, assertStableShore, dryRestSupport, assertShoreBoardingGrace } = require('./yorkie-native-shore-fixture');
+const { AUDIT_BLOCKS, shoreGeometry, assertShoreAudit, assertOwnerInShore, assertOpenHullStart, assertShoreEndpoint, assertStableShore, dryRestSupport, assertShoreBoardingGrace } = require('./yorkie-native-shore-fixture');
 const { nativeShoreCases } = require('./yorkie-native-shore');
 const base = { x: 0, y: 220, z: 0 };
 const volume = r => (r.x2 - r.x1 + 1) * (r.y2 - r.y1 + 1) * (r.z2 - r.z1 + 1);
@@ -56,6 +56,24 @@ test('runtime boundary checks refuse approaching an edge or falling below the ba
   for (const position of [{ x: 7, y: 220, z: 0 }, { x: 0, y: 220, z: 44 }, { x: 0, y: 217, z: 10 }]) {
     assert.throws(() => assertOwnerInShore(s(position), g), /boundary/);
   }
+});
+
+test('the open-water control starts on the original hull and keeps matched player inputs', () => {
+  const boat = { position: { x: 0.5, y: 219.52, z: 0.5 } };
+  const positionPrecise = { x: 0.5, y: 220.0859, z: 0.5 };
+  const owner = { positionPrecise, onGround: true, inWater: false };
+  const air = { block: 'minecraft:air' };
+  assert.equal(assertOpenHullStart(owner, boat, air).boat, boat.position);
+  for (const change of [{ onGround: false }, { inWater: true }, { vehicle: {} },
+    { positionPrecise: { ...positionPrecise, x: 1.7 } }, { positionPrecise: { ...positionPrecise, y: 220.5 } }]) {
+    assert.throws(() => assertOpenHullStart({ ...owner, ...change }, boat, air), /source hull/);
+  }
+  assert.throws(() => assertOpenHullStart(owner, boat, { block: 'minecraft:stone' }), /source hull/);
+  const [withCompanion] = nativeShoreCases({}, { auditHull: true });
+  const [ownerOnly] = nativeShoreCases({}, { auditHull: true, ownerOnly: true });
+  assert.equal(withCompanion.name, 'native-hull-18000-90-follow');
+  assert.equal(ownerOnly.name, 'native-hull-18000-90-follow-owner-only');
+  assert.deepEqual(withCompanion.inputs, ownerOnly.inputs);
 });
 
 function endpoint() {

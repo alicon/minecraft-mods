@@ -44,6 +44,17 @@ function assertOwnerInShore(snapshot, geometry) {
     && p.y >= b.y - (snapshot.players[0].vehicle ? 2 : 1.1) && p.y <= b.y + 1, 'Owner approached the shore fixture boundary; cancel native input');
 }
 
+function assertOpenHullStart(owner, boat, footBlock) {
+  const position = owner.positionPrecise, source = boat?.position;
+  // The hull and player are 1.375 and 0.6 blocks wide. Leave margin for the rounded hull position.
+  const overlap = (1.375 + 0.6) / 2 - 0.005;
+  assert(position && source && owner.onGround && owner.inWater === false && !owner.vehicle
+    && footBlock?.block === 'minecraft:air' && Math.abs(position.y - source.y - 0.5625) < 0.04
+    && Math.abs(position.x - source.x) < overlap && Math.abs(position.z - source.z) < overlap,
+  'The open-water walk must begin dry and standing on the source hull');
+  return { owner: position, boat: source, footBlock, grounded: true, dry: true };
+}
+
 async function buildShoreBank(context) {
   const { base, command, request } = context;
   const geometry = shoreGeometry(base);
@@ -139,4 +150,4 @@ function assertStableShore(frames, { petUuid, initialSit, sawWet, ...rest }) {
 }
 
 module.exports = { WALK_TICKS, SETTLE_TICKS, AUDIT_BLOCKS, shoreGeometry, assertShoreAudit, assertOwnerInShore,
-  buildShoreBank, assertShoreBoardingGrace, dryRestSupport, assertShoreEndpoint, assertStableShore };
+  assertOpenHullStart, buildShoreBank, assertShoreBoardingGrace, dryRestSupport, assertShoreEndpoint, assertStableShore };
