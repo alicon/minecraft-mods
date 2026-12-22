@@ -169,7 +169,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
       await approachOnDryFooting(action, dog.pos);
       return true;
     }
-    await approach(action, attacker, dog.pos);
+    await approach(action, attacker, dog.pos, aimed);
     aimed = await aimAtAttacker(action, attacker.id);
     if (aimed?.crosshair?.type === 'block') {
       await approachOnDryFooting(action, dog.pos);
@@ -251,7 +251,13 @@ async function aimAtAttacker(action, entityId) {
   return action('observe');
 }
 
-async function approach(action, attacker, dogPosition) {
+async function approach(action, attacker, dogPosition, player) {
+  // QrzjsQ: the first aim missed a zombie overhead. Take a checked rise toward that zombie
+  // before spending a walk against the hillside or following Mushroom away from the fight.
+  if (player?.onGround && attacker.pos[1] - player.position.y >= 2) {
+    const climb = await approachOnDryFooting(action, attacker.pos, attacker.id, player);
+    if (climb !== null) return climb;
+  }
   const direct = await action('go_to', { entityId: attacker.id, stopDistance: 2.3, maxTicks: 24 });
   // Native walking can report horizontal arrival on a different floor.
   const wrongFloor = direct?.arrived && Math.abs(direct.position?.[1] - attacker.pos[1]) > 2;
@@ -260,23 +266,27 @@ async function approach(action, attacker, dogPosition) {
   return false;
 }
 
-async function approachOnDryFooting(action, dogPosition, attackerId) {
-  let player;
+async function approachOnDryFooting(action, target, attackerId, climbFrom) {
+  let player = climbFrom;
   for (let sample = 0; sample < 6; sample++) {
-    player = await action('observe');
-    if (!player?.inWorld || player.dead || player.inWater || player.health < 7) return false;
+    player ??= await action('observe');
+    if (!player?.inWorld || player.dead || player.inWater || player.health < 7) return null;
     // expedition-survival.4YzXPQ: The piglin came down a ledge during the walk. Swing before taking a detour.
     if (attackerId != null && player.crosshair?.type === 'entity' && player.crosshair.id === attackerId) return true;
     if (player.onGround) break;
+    player = undefined;
     await setTimeout(125);
   }
-  if (!player.onGround) return false;
+  if (!player?.onGround) return null;
   const { x, y, z } = player.position;
   const start = [x, y, z].map(Math.floor);
   const local = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });
+  const ground = climbFrom ? 'uphill' : 'elevation';
+  const acceptEndpoint = climbFrom ? ([, height]) => height > start[1] : undefined;
   const waypoint = local && !local.stats?.unloadedChunks
-    && dryWaypoint(local.cells, start, [start], dogPosition, 'elevation');
-  if (waypoint) await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 24 });
+    && dryWaypoint(local.cells, start, [start], target, ground, undefined, undefined, undefined, { acceptEndpoint });
+  if (!waypoint) return null;
+  await action('go_to', { pos: waypoint, stopDistance: 0.3, maxTicks: 24 });
   return false;
 }
 

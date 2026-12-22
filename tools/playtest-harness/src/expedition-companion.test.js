@@ -585,6 +585,43 @@ test('a zombie within striking distance of healthy Mushroom interrupts the quarr
   }
 });
 
+test('QrzjsQ: take the surveyed uphill step toward the pursuer when the first aim misses', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const position = { x: -1587.65, y: 77, z: 264.32 };
+  const owner = { ...player, onGround: true, position };
+  const original = { ...dog, uuid: 'original-yorkie', health: 9.9, recentlyHurt: false,
+    pos: [-1588.06, 81, 268.36], distance: 5.7 };
+  const zombie = { ...spider, id: 169, type: 'minecraft:zombie', health: 20,
+    pos: [-1588.53, 80.08, 265.79], distance: 3.53 };
+  const landing = [-1588, 78, 265];
+  // The first surveyed rise on the archived hillside and the lower ground beside the player.
+  const cells = [[-1588, 76, 264], [-1588, 77, 265], [-1587, 75, 264], [-1587, 76, 265], [-1587, 77, 266]]
+    .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:grass_block' }));
+  const movement = [];
+  const hits = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [original, zombie] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:iron_sword', slot: 0 }], selectedSlot: 0 };
+      case 'stop':
+      case 'look': return {};
+      case 'observe': return movement.length
+        ? { ...owner, position: { x: -1587.5, y: 78, z: 265.5 }, crosshair: { type: 'entity', id: zombie.id } }
+        : { ...owner, crosshair: { type: 'miss' } };
+      case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing, 'Climb toward the live pursuer before attempting a blind walk');
+        movement.push(args.pos);
+        return { arrived: true, position: [-1587.5, 78, 265.5] };
+      case 'attack_entity': hits.push(args.entityId); return { targetAlive: false };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, owner, original.uuid), true);
+  assert.deepEqual(movement, [landing]);
+  assert.deepEqual(hits, [zombie.id]);
+});
+
 test('a blocked defense approach follows dry footing around the wall toward Mushroom', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const hurtDog = { ...dog, pos: [4.5, 64, 0.5], distance: 4, recentlyHurt: true };
