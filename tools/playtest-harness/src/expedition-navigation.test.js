@@ -24734,6 +24734,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     ['full health', false, 20, [9.3, 12.5, 13.2]],
     ['pair', false, 19, [8.7, 13.5]],
     ['xUfN8t', true, 18.67, [8.2, 11, 14], 20],
+    ['vJKCTA', true, 15, [8.2, 9.2, 10.9], 19],
     ['ncnCnY', true, 11.83, [12.2], 16],
     ['regenerating', false, 11.83, [12.2], 18],
     ['close pursuit', false, 11.83, [6.9], 16],
@@ -24756,6 +24757,8 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     let aim;
     let slept = false;
     let interrupted = false;
+    const interruptedCut = scenario === 'xUfN8t' || scenario === 'vJKCTA';
+    const knockback = [];
     let pickupChecks = 0;
     const cuts = [];
     const action = async (name, args) => {
@@ -24774,15 +24777,24 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
       if (name === 'look') { aim = args.at; return {}; }
       if (name === 'observe') {
         const hit = terrain.get(String(aim));
-        return { ...player, crosshair: hit ? { pos: aim, type: 'block', block: hit.b } : { type: 'miss' } };
+        const lift = knockback.shift() ?? 0;
+        return { ...player, onGround: !lift, position: { ...player.position, y: player.position.y + lift },
+          crosshair: hit ? { pos: aim, type: 'block', block: hit.b } : { type: 'miss' } };
       }
       if (name === 'select_slot') return { mainHand: stock.mainHand };
       if (name === 'break_block') {
-        if (scenario === 'xUfN8t' && cuts.length === 1 && !interrupted) {
+        if (interruptedCut && cuts.length === 1 && !interrupted) {
           interrupted = true;
-          player.health = 14.7;
-          return { broken: false, reason: 'interrupted: took damage from unknown (fall, projectile or effect) (health 14.7)' };
+          if (scenario === 'xUfN8t') {
+            player.health = 14.7;
+            return { broken: false, reason: 'interrupted: took damage from unknown (fall, projectile or effect) (health 14.7)' };
+          }
+          // The first observation was grounded. The next saw the arrow lift the player inside the shaft.
+          knockback.push(0, 0.275, 0.19, 0, 0);
+          player.health = 12;
+          return { broken: false, reason: 'interrupted: took damage from minecraft:pillager #272 (health 12.0)' };
         }
+        assert.equal(knockback.length, 0, 'Wait for stable footing before retrying the cut');
         if (cuts.length) assert.equal(stock.mainHand?.id, 'minecraft:dirt');
         assert.ok(terrain.delete(String(args.pos)));
         cuts.push(args.pos);
@@ -24811,7 +24823,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
         player.timeOfDay = 10;
       }
     } });
-    assert.equal(interrupted, scenario === 'xUfN8t');
+    assert.equal(interrupted, interruptedCut);
     assert.equal(result, success, scenario);
     assert.equal(slept, scenario === 'pickup');
     if (result) assert.equal(player.position.y, 64);
