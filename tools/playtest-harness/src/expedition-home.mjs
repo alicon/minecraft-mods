@@ -1468,7 +1468,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // fkqggT: survey the supports through the valley, not just the first landing.
   // wAeqYM: back at the same ledge, check support through a full six-step descent.
   // 5mXpB1: recheck the full descent when following a planned route, including the lower exits.
-  const height = checkDropExit && maxDrop === 3 ? (longDryRoute || repeatedAt(origin) ? 39 : 19)
+  // ktfGBA: the first few downhill steps can approach a pursuer before the lower path gains clearance.
+  const height = allowRetreatGap || (checkDropExit && maxDrop === 3) ? (longDryRoute || repeatedAt(origin) ? 39 : 19)
     // Q2aNoq: survey the full climb and its headroom when repeated footing calls for stairs.
     : (rejectedClimbs && repeatedAt(origin))
       || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;

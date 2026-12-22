@@ -455,6 +455,37 @@ test('VhKwmu: turn uphill after backing out of a dead end under fire', async () 
   assert.deepEqual(walks[1], [17, 69, -96], 'Keep the only safe retreat if there is no turn');
 });
 
+test('ktfGBA: follow a dry descent to break away from a pillager on the ridge', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const pillager = { id: 74, type: 'minecraft:pillager', hostile: true, pos: [14.88, 91, -33.52],
+    distance: 8.4, lineOfSight: true };
+  const scout = { inWorld: true, position: { x: 18.5, y: 87, z: -39.5 }, onGround: true,
+    health: 10, food: 17, threats: [pillager] };
+  const slope = [87, 87, 86, 85, 84, 84, 83, 83, 82, 81, 80].map((y, i) => cell(18, y - 1, i - 40));
+  const walk = async terrain => {
+    const goals = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [pillager] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'set_reflexes') return {};
+      if (name === 'get_blocks') {
+        const size = args.size;
+        const origin = args.center.map((value, i) => value - Math.floor(size[i] / 2));
+        const cells = terrain.filter(block => ['x', 'y', 'z'].every((key, i) =>
+          block[key] >= origin[i] && block[key] < origin[i] + size[i]));
+        return { cells, origin, size, stats: { unloadedChunks: 0 } };
+      }
+      assert.equal(name, 'go_to');
+      goals.push(args.pos);
+      return { arrived: true, position: args.pos };
+    };
+    await retreatFromNearbyMob(action, scout, [], new Set());
+    return goals;
+  };
+  assert.deepEqual(await walk(slope), [[18, 80, -30]]);
+  assert.deepEqual(await walk(slope.filter(block => block.z !== -35)), [], 'Do not run across a hole');
+});
+
 test('MPdf1p: round the ice edge before retreating into the same pocket again', async () => {
   const { giveBearsSpace } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: -17.43, y: 63, z: 101.52 } };
