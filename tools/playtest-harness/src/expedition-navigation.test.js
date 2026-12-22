@@ -17140,6 +17140,39 @@ test('a recovery forage keeps the chicken collected through ordinary play', asyn
   assert.ok(hunted && collected);
 });
 
+test('JTheb6: follow a shallow salmon across the ice before scouting the empty bank', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 527,
+    health: 20, food: 15, position: { x: 101.5, y: 63, z: 174.56 } };
+  const deep = { id: 3127, type: 'minecraft:salmon', distance: 16.87, pos: [89.78, 60.06, 162.5] };
+  const shallow = { id: 3115, type: 'minecraft:salmon', distance: 19.7, pos: [87.47, 61.49, 160.53] };
+  const cells = [
+    ...Array.from({ length: 12 }, (_, i) => cell(101, 62, 174 - i, i < 3 ? 'grass_block' : 'ice')),
+    ...Array.from({ length: 10 }, (_, i) => cell(102 + i, 62, 174, i >= 2 && i < 7 ? 'ice' : 'grass_block')),
+  ];
+  const walk = async (entities, from = [101, 63, 180]) => {
+    let step;
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_entities') return { entities };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'go_to') {
+        step = args.pos;
+        return { arrived: true, position: step };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await forageExpeditionMeal(action, { maxAttempts: 1, visited: [from] }), false);
+    return step;
+  };
+  assert.deepEqual(await walk([deep]), await walk([]));
+  const [x, y, z] = await walk([deep, shallow]);
+  assert.ok(x === 101 && y === 63 && z < 172, `Expected a dry step north onto the ice, got ${[x, y, z]}`);
+  const closer = [101, 63, 173];
+  assert.deepEqual(await walk([shallow], closer), await walk([], closer), 'resume scouting when the bank turns away');
+});
+
 test('DKPB4d: take a cod or salmon from the bank without digging under either player or Mushroom', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sword = { id: 'minecraft:wooden_sword', count: 1, slot: 3 };
