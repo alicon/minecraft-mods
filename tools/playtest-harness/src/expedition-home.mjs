@@ -9686,6 +9686,9 @@ async function quarryStoneKit(playerAction, craft, camp,
   if (!cobblestoneNeeded(initial)) return;
   // A longer quarry can end on the far side of terrain that blocks the return to camp.
   if (!beforeNight && !surfaceOnly && count(initial, COBBLESTONE) < cobblestoneNeeded(initial)) {
+    // pAkKTs: Pack a nearby furnace before quarrying just to make one. Iron recovery already tries this at camp.
+    if (!forIron && !needsPickaxe(initial) && await recoverNearbyQuarryFurnace(action)
+        && !cobblestoneNeeded(await action('get_inventory'))) return;
     await packQuarryCraftingKit(action, craft, { camp: bed });
   }
   const visited = [];
