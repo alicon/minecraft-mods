@@ -9261,6 +9261,41 @@ for (const obstacle of [null, 'water', 'no floor', 'unloaded', 'diagonal', 'miss
   });
 }
 
+test('6vu8Lb: recheck shelter on the final centering step after an arrow hits', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const cells = [89, 90, 91, 92].flatMap(y => Array.from({ length: 49 }, (_, i) =>
+    cell(-16 + i % 7, y, 7 + Math.floor(i / 7), y === 92 ? 'grass_block' : 'dirt')));
+  const threats = [8, 8.8, 11.2, 12.6, 14, 15.9].map((distance, id) =>
+    ({ id, type: 'minecraft:pillager', lineOfSight: true, distance }));
+  const start = { inWorld: true, onGround: true, timeOfDay: 308, health: 11, food: 19, threats,
+    position: { x: -12.27, y: 93, z: 10.50 } };
+  const centered = { ...start, health: 8, position: { x: -12.59, y: 93, z: 10.50 } };
+  for (const danger of [null, { health: 7 }, { inWater: true }, { onGround: false }, { onFire: true },
+    { position: { x: -13.01, y: 93, z: 10.5 } }, { position: { x: -12.94, y: 93, z: 10.5 } },
+    { threats: [{ ...threats[0], distance: 6.9 }, ...threats.slice(1)] }]) {
+    let moves = 0, aim;
+    const dig = new Error('Reached the original first cut at 8 HP');
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'move') { assert.ok(++moves <= 2); return {}; }
+      if (name === 'observe') return moves === 1
+        ? { ...start, health: 12, position: { x: -12.94, y: 93, z: 10.51 } }
+        : { ...centered, ...danger, crosshair: { pos: aim, block: 'minecraft:grass_block' } };
+      if (name === 'look') { aim = args.at; return {}; }
+      if (name === 'break_block') {
+        assert.deepEqual(args.pos, [-13, 92, 10]);
+        throw dig;
+      }
+      assert.fail(name);
+    };
+    const result = shelterUnderRangedFire(action, start);
+    if (danger) assert.equal(await result, false);
+    else await assert.rejects(result, error => error === dig);
+    assert.equal(moves, 2);
+  }
+});
+
 test('a zombie can interrupt the first dugout cut before shelter is retried from safe footing', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();

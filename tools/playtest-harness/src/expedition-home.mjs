@@ -8284,10 +8284,14 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   const [x, , z] = here;
   let aligned = player;
   for (let adjustment = 0; ; adjustment++) {
-    if (!aligned?.inWorld || aligned.dead || aligned.health < player.health || String(dugoutFeet(aligned)) !== String(here)) return false;
+    if (!aligned?.inWorld || aligned.dead || String(dugoutFeet(aligned)) !== String(here)) return false;
     const dx = x + 0.5 - aligned.position.x;
     const dz = z + 0.5 - aligned.position.z;
-    if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.15) break;
+    const centered = Math.max(Math.abs(dx), Math.abs(dz)) <= 0.15;
+    // 6vu8Lb: a bolt hit on the last step. Dig only if this footing still qualifies for cover.
+    if (aligned.health < player.health
+        && !(centered && aligned.onGround && !aligned.inWater && needsRangedCover(aligned))) return false;
+    if (centered) break;
     if (adjustment >= 4) return false;
     await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, ticks: 2 });
     aligned = await action('observe');
