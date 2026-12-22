@@ -24857,6 +24857,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     ['pair', false, 19, [8.7, 13.5]],
     ['xUfN8t', true, 18.67, [8.2, 11, 14], 20],
     ['vJKCTA', true, 15, [8.2, 9.2, 10.9], 19],
+    ['4QoKFu', true, 18.7, [7.4, 9.5, 10.2, 10.3], 20],
     ['ncnCnY', true, 11.83, [12.2], 16],
     ['regenerating', false, 11.83, [12.2], 18],
     ['close pursuit', false, 11.83, [6.9], 16],
@@ -24879,7 +24880,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     let aim;
     let slept = false;
     let interrupted = false;
-    const interruptedCut = scenario === 'xUfN8t' || scenario === 'vJKCTA';
+    const interruptedCut = ['xUfN8t', 'vJKCTA', '4QoKFu'].includes(scenario);
     const knockback = [];
     let pickupChecks = 0;
     const cuts = [];
@@ -24907,6 +24908,12 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
       if (name === 'break_block') {
         if (interruptedCut && cuts.length === 1 && !interrupted) {
           interrupted = true;
+          if (scenario === '4QoKFu') {
+            // A second bolt lifts us in the same hole after the first two grounded samples.
+            knockback.push(0, 0.466, 0.425, 0, 0, 0.275, 0, 0, 0);
+            player.health = 11;
+            return { broken: false, reason: 'interrupted: took damage from unknown (fall, projectile or effect) (health 15.0)' };
+          }
           if (scenario === 'xUfN8t') {
             player.health = 14.7;
             return { broken: false, reason: 'interrupted: took damage from unknown (fall, projectile or effect) (health 14.7)' };

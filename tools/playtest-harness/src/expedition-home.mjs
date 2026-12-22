@@ -8250,9 +8250,11 @@ async function quietDugoutFooting(action, footing, wait, minimumHealth) {
   let quiet = 0;
   for (let poll = 0; poll <= 32; poll++) {
     const player = await action('observe');
-    if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.onFire
+    if (!player?.inWorld || player.dead || player.inWater || player.onFire
         || !(player.health >= minimumHealth) || String(dugoutFeet(player)) !== String(footing)) return false;
-    quiet = player.threats?.some(threat => threat.distance <= 4 && threat.lineOfSight !== false) ? 0 : quiet + 1;
+    // 4QoKFu: another bolt lifted the scout in the same block. Wait for three new grounded samples.
+    const exposed = player.threats?.some(threat => threat.distance <= 4 && threat.lineOfSight !== false);
+    quiet = !player.onGround || exposed ? 0 : quiet + 1;
     if (quiet >= 3) return true;
     if (poll < 32) await wait(250);
   }
