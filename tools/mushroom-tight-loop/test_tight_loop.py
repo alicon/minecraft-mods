@@ -770,7 +770,29 @@ class ClaudeWorker(unittest.TestCase):
                     tl.run_claude('p', folder, out, read_only=False, env=env)
 
 
+CODEX_LIMIT = ("ERROR: You’ve hit your usage limit. Visit the usage page or try again tomorrow.\n"
+               "Traceback (most recent call last):\n"
+               '  File "tight_loop.py", line 1518, in worker\n'
+               '    subprocess.run(args, check=True)\n'
+               "subprocess.CalledProcessError: Command '['/opt/bin/codex', 'exec', '--', '-']' "
+               "returned non-zero exit status 1.\n")
+
+
 class UsageLimitTest(unittest.TestCase):
+    def test_codex_limit_ends_in_a_worker_traceback(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            log = folder / 'worker.log'
+            for line in (CODEX_LIMIT, CODEX_LIMIT.replace('’', "'").replace('/opt/bin/codex', 'codex')):
+                log.write_text(line)
+                self.assertEqual(tl.out_of_usage(folder), line.splitlines()[0])
+            for text in (CODEX_LIMIT + 'another attempt failed\n', CODEX_LIMIT.replace('bin/codex', 'bin/git'),
+                         CODEX_LIMIT.replace('Traceback', 'unrelated output\nTraceback'),
+                         CODEX_LIMIT.replace('ERROR:', 'the user pasted ERROR:'),
+                         CODEX_LIMIT + CODEX_LIMIT.replace('usage limit', 'other failure')):
+                log.write_text(text)
+                self.assertIsNone(tl.out_of_usage(folder))
+
     def test_only_a_last_attempt_stopped_by_the_usage_limit_is_forgiven(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
@@ -882,6 +904,27 @@ class CheckoutRecoveryTest(unittest.TestCase):
         self.assertEqual('keep', (occupied/'new').read_text())
         tree = tl.worker_checkout(dict(self.job, public_only=True, claim='other'))
         self.assertEqual('', tl.git(tree, 'branch', '--show-current'))
+
+    def test_codex_quota_traceback_backs_off_instead_of_escalating_the_review(self):
+        loop = tl.Loop()
+        job = loop.put(dict(self.job, attempts=2, retry_after=0, measurement='idle', public_only=True))
+        folder = self.root / 'workers/sheep'
+        folder.mkdir()
+        log = folder / 'worker.log'
+        log.write_text(CODEX_LIMIT)
+        with patch.object(tl, 'worker_harness', return_value='codex'), \
+                patch.object(tl.subprocess, 'Popen') as run, patch.object(tl, 'live_telemetry', None):
+            loop.launch(job, allowed=True)
+            saved = tl.Loop().jobs['sheep']
+            self.assertEqual('claimed', saved['state'])
+            self.assertEqual(log.stat().st_mtime + 3600, saved['quota_retry_at'])
+            tl.Loop().launch(saved, allowed=True)
+            run.assert_not_called()
+            os.utime(log, (time.time() - 3601,) * 2)
+            tl.Loop().launch(saved, allowed=True)
+            run.assert_called_once()
+            self.assertEqual(1, tl.Loop().jobs['sheep']['attempts'])
+            self.assertIsNone(tl.Loop().jobs['sheep']['quota_retry_at'])
 
     def test_weekly_limit_survives_restart_but_releases_on_provider_change(self):
         loop = tl.Loop()

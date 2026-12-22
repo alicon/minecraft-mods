@@ -1080,7 +1080,8 @@ class Loop:
             limited = out_of_usage(folder)
             # Quota failures do not spend a gameplay attempt. Back off independently
             # of that counter, including after the app restarts.
-            if limited and 'Claude failed' in limited and 'weekly limit' in limited and worker_harness() == 'claude':
+            if limited and (('Claude failed' in limited and 'weekly limit' in limited and worker_harness() == 'claude')
+                            or (limited.startswith('ERROR:') and 'usage limit' in limited and worker_harness() == 'codex')):
                 retry = (folder / 'worker.log').stat().st_mtime + 3600
                 if now < retry:
                     if job.get('quota_retry_at') != retry:
@@ -1256,8 +1257,18 @@ def worker_checkout(job):
 def out_of_usage(folder):
     """Return the quota error from the last attempt, if any."""
     try:
-        last = (folder / 'worker.log').read_text(errors='replace').rstrip().rsplit('\n', 1)[-1]
+        log = (folder / 'worker.log').read_text(errors='replace').rstrip()
     except OSError:
+        return None
+    last = log.rsplit('\n', 1)[-1]
+    # kZ3Nzf: subprocess.run(check=True) adds its own traceback after a Codex quota rejection.
+    # Only unwrap a terminal Codex failure directly following that error, never an earlier attempt.
+    if re.match(r"subprocess\.CalledProcessError: Command '\['(?:[^']*/)?codex', ", last):
+        before, _, trace = log.rpartition('\nTraceback (most recent call last):\n')
+        error = before.rsplit('\n', 1)[-1]
+        if (re.match(r"ERROR: You['’]ve hit your usage limit\b", error)
+                and all(line.startswith(' ') for line in trace.splitlines()[:-1])):
+            return error
         return None
     return last if 'hit your' in last and 'limit' in last else None
 
