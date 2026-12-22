@@ -25,6 +25,14 @@ async function waitFor(predicate, message, ticks = 120) {
   throw new Error(typeof message === "function" ? message() : message);
 }
 
+function measurePursuit(dogStart, squirrelStart, dog, squirrel) {
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  // A squirrel can travel sideways without gaining much distance from the original dog position.
+  const squirrelTravel = distance(squirrelStart, squirrel);
+  const dogGain = distance(dogStart, squirrel) - distance(dog, squirrel);
+  return { squirrelTravel, dogGain, progress: Math.min(squirrelTravel, dogGain) };
+}
+
 async function awaitPerch(squirrel, minY = 235) {
   let highestY = TREE_FLOOR;
   await waitFor(() => {
@@ -119,23 +127,20 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const squirrelHealth = squirrel.getComponent("minecraft:health").currentValue;
     await waitFor(() => pup.getProperty(CHASE),
       () => "Mushroom never started the visible chase " + JSON.stringify({ pup: pup.location, squirrel: squirrel.location }));
-    // The squirrel can turn. Measure the chase along its path, even when it runs west.
     const dogStart = pup.location;
     const squirrelStart = squirrel.location;
-    const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
     // #2343: by timeout the chase can be over and the dog already back at the owner.
     const started = system.currentTick;
-    const startGap = distance(dogStart, squirrelStart);
     let best, lastActive;
     await waitFor(() => {
       if (!pup.getProperty(CHASE)) return false;
-      const away = distance(dogStart, squirrel.location);
-      const gap = distance(pup.location, squirrel.location);
-      const progress = Math.min(away - startGap, away - gap);
-      lastActive = { tick: system.currentTick - started, pup: pup.location, squirrel: squirrel.location,
-        onGround: pup.isOnGround, progress };
-      if (!best || progress > best.progress) best = lastActive;
-      return away > startGap + 0.4 && gap < away - 0.4;
+      const dog = pup.location;
+      const target = squirrel.location;
+      const movement = measurePursuit(dogStart, squirrelStart, dog, target);
+      lastActive = { tick: system.currentTick - started, pup: dog, squirrel: target,
+        onGround: pup.isOnGround, ...movement };
+      if (!best || movement.progress > best.progress) best = lastActive;
+      return movement.progress > 0.4;
     }, () => "Dog and squirrel failed to move along the chase " + JSON.stringify({
       dogStart, squirrelStart, best, lastActive, owner: owner.location,
       pup: pup.location, squirrel: squirrel.location, chasing: pup.getProperty(CHASE),
