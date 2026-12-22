@@ -39,3 +39,38 @@ class TeammateMovementTest(unittest.TestCase):
                 next(row for row in samples if row["tick"] == tick)["helper"]["z"] += 1
                 with self.assertRaisesRegex(RuntimeError, "moved without permission"):
                     smoke.teammate_movement(samples)
+
+
+def gather_receipt():
+    def chat(name, message):
+        return {"sender": name, "message": message}
+
+    follow = [chat("PicklesBot", message) for message in (
+        "I'll gather one oak log.", "I'll stop gathering.", "I'll gather one oak log.", "I collected one oak log.")]
+    requests = [chat(sender, "Pickles, " + action) for sender, action in (
+        ("CloverVisitor", "gather a log"), ("PoppyGuest", "gather a log"), ("PoppyGuest", "stop"),
+        ("PoppyGuest", "gather a log"), ("CloverVisitor", "stop"))]
+    target = {"x": 64, "y": 101, "z": 60}
+    breaks = [{"tick": 160, "type": "minecraft:oak_log", "player": "helper-id", "at": target}]
+    return {"clients": {"owner": {"transcript": follow}, "helper": {
+        "transcript": requests, "gatherSight": {"ownPickup": True},
+        "gatherInputs": {"start": 2, "abort": 1}}}, "server": {
+        "breaks": breaks, "target": target, "identities": {"helper": "helper-id"},
+        "protectedType": "minecraft:oak_log", "targetMarker": "Mushroom QA gather target", "ownerLogs": 0,
+        "bystanderLogs": 0, "samples": [{"tick": 60, "target": "minecraft:oak_log", "logs": 0},
+                                        {"tick": 171, "target": "minecraft:air", "logs": 1}]}}
+
+
+class TeammateGatherTest(unittest.TestCase):
+    def test_needs_a_tagged_survival_break_and_matching_pickup(self):
+        valid = gather_receipt()
+        smoke.verify_gather_receipt(valid)
+        self.assertEqual(valid["gathering"]["count"], 1)
+        disturbed = gather_receipt()
+        disturbed["server"]["breaks"].append({"type": "minecraft:oak_log"})
+        with self.assertRaisesRegex(RuntimeError, "one native Survival break"):
+            smoke.verify_gather_receipt(disturbed)
+        missing_pickup = gather_receipt()
+        missing_pickup["clients"]["helper"]["gatherSight"]["ownPickup"] = False
+        with self.assertRaisesRegex(RuntimeError, "single real pickup"):
+            smoke.verify_gather_receipt(missing_pickup)

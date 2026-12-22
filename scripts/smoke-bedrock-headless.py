@@ -209,14 +209,46 @@ def teammate_movement(samples):
             "ownerExitTick": owner_exit, "idleDisplacement": idle}
 
 
-def verify_teammate(server_dir, settings, artifacts):
+def verify_gather_receipt(report):
+    server, clients = report["server"], report["clients"]
+    helper_messages = [line["message"] for line in clients["owner"]["transcript"] if line["sender"] == "PicklesBot"]
+    if helper_messages != ["I'll gather one oak log.", "I'll stop gathering.", "I'll gather one oak log.",
+                           "I collected one oak log."]:
+        raise RuntimeError(f"Owner did not receive the expected gathering chat: {helper_messages}")
+    requests = [(line["sender"], line["message"]) for line in clients["helper"]["transcript"]
+                if line["sender"] in ("PoppyGuest", "CloverVisitor")]
+    if requests != [("CloverVisitor", "Pickles, gather a log"), ("PoppyGuest", "Pickles, gather a log"),
+                    ("PoppyGuest", "Pickles, stop"), ("PoppyGuest", "Pickles, gather a log"),
+                    ("CloverVisitor", "Pickles, stop")]:
+        raise RuntimeError(f"Helper did not receive the actual owner and bystander requests: {requests}")
+    breaks = server["breaks"]
+    if (len(breaks) != 1 or breaks[0]["at"] != server["target"] or breaks[0]["player"] != server["identities"]["helper"]
+            or breaks[0]["type"] != "minecraft:oak_log" or breaks[0]["tick"] < 145
+            or server["protectedType"] != "minecraft:oak_log" or server["targetMarker"] != "Mushroom QA gather target"):
+        raise RuntimeError(f"Expected one native Survival break, on the tagged log after resume: {breaks}")
+    final = server["samples"][-1]
+    helper = clients["helper"]
+    if (final["target"] != "minecraft:air" or final["logs"] != 1
+            or not helper["gatherSight"]["ownPickup"]
+            or helper["gatherInputs"]["start"] != 2 or helper["gatherInputs"]["abort"] != 1
+            or server["ownerLogs"] != 0 or server["bystanderLogs"] != 0 or max(row["logs"] for row in server["samples"]) != 1
+            or any(row["logs"] != 0 or row["target"] != "minecraft:oak_log"
+                   for row in server["samples"] if row["tick"] < 95)):
+        raise RuntimeError("Inventory did not record a single real pickup after resume")
+    report["gathering"] = {"breakTick": breaks[0]["tick"],
+                           "pickupTick": next(row["tick"] for row in server["samples"] if row["logs"] == 1),
+                           "count": final["logs"], "protectedLog": server["protectedType"]}
+
+
+def verify_teammate(server_dir, settings, artifacts, *, gather=False):
     port = configure_loopback_port(server_dir, settings)
     command = [os.environ["BEDROCK_VISIT_BIN"], "-bds-port", str(port), "-teammate-role"]
     names = {"owner": "PoppyGuest", "helper": "PicklesBot", "bystander": "CloverVisitor"}
-    output = artifacts / "teammate.json"
+    output = artifacts / ("gather-log.json" if gather else "teammate.json")
     with running_server(server_dir) as lines, ExitStack() as processes:
         expect_line(lines, "TEAMMATE_READY", startup_timeout=45)
-        clients = {role: processes.enter_context(subprocess.Popen([*command, role], stdout=subprocess.PIPE,
+        flags = ["-teammate-gather"] if gather else []
+        clients = {role: processes.enter_context(subprocess.Popen([*command, role, *flags], stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, text=True)) for role in names}
         receipts = {}
         try:
@@ -240,6 +272,10 @@ def verify_teammate(server_dir, settings, artifacts):
     identities = server["identities"]
     if set(identities) != set(names) or len(set(identities.values()) | {server["dog"]}) != 4 or server["dogOwner"] != identities["owner"]:
         raise RuntimeError("Expected three distinct players and the original dog belonging to the owner")
+    if gather:
+        verify_gather_receipt(report)
+        output.write_text(json.dumps(report, indent=2) + "\n")
+        return
     helper_messages = [line["message"] for line in receipts["owner"]["transcript"] if line["sender"] == names["helper"]]
     if helper_messages != ["I'll follow you.", "I'll wait here.", "I'll follow you.",
                            "I'll stay here until you ask again.", "I'll follow you."]:
@@ -254,12 +290,14 @@ def verify_teammate(server_dir, settings, artifacts):
     output.write_text(json.dumps(report, indent=2) + "\n")
 
 
-def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired=False, carry=False, teammate=False):
+def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired=False, carry=False, teammate=False,
+          gather=False):
     root = Path(__file__).resolve().parents[1]
     artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="bedrock-rejoin-") as temporary:
         server_dir = Path(temporary)
-        world = SmokeWorld("Headless harness pasture", "mushroom_the_yorkie" if companion_travel_addon else "",
+        world = SmokeWorld("Headless teammate logging" if gather else "Headless harness pasture",
+                           "mushroom_the_yorkie" if companion_travel_addon else "",
                            "e5efd5b7-91a1-443a-aceb-4fc1b2cedb46",
                            "564c2253-ab3e-4d8f-9eb6-86b4758906b4")
         prepare_server(archive, server_dir, world, transport="nethernet")
@@ -270,9 +308,11 @@ def smoke(archive, artifacts, *, walk=False, companion_travel_addon=None, paired
             settings += "level-type=FLAT\n"
         if companion_travel_addon:
             install_addon(companion_travel_addon, server_dir, world)
-            if teammate:
-                install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-teammate.js")
-                return verify_teammate(server_dir, settings + "level-type=FLAT\n", artifacts)
+            if teammate or gather:
+                fixture = "mushroom-bedrock-gather-log.js" if gather else "mushroom-bedrock-teammate.js"
+                install_probe(server_dir, world, Path(__file__).with_name("fixtures") / fixture)
+                return verify_teammate(server_dir, settings + "level-type=FLAT\ndefault-player-permission-level=member\n",
+                                       artifacts, gather=gather)
             if carry:
                 install_probe(server_dir, world, Path(__file__).with_name("fixtures") / "mushroom-bedrock-carry-rejoin.js")
                 return verify_carry(server_dir, settings + "level-type=FLAT\n", artifacts)
@@ -304,11 +344,13 @@ if __name__ == "__main__":
     modes.add_argument("--companion-travel-addon", type=Path, help="cross a native portal and rejoin with the same dog")
     modes.add_argument("--paired-addon", type=Path, help="two independent local clients rejoin the original dog")
     modes.add_argument("--teammate-addon", type=Path, help="exercise native teammate chat and follow on a disposable loopback BDS")
+    modes.add_argument("--teammate-gather-addon", type=Path, help="gather a tagged oak log on a disposable loopback BDS")
     args = parser.parse_args()
     artifacts = args.artifacts_dir.resolve()
     visits = smoke(args.archive, artifacts, walk=args.avatar_walk,
-                   companion_travel_addon=args.companion_travel_addon or args.paired_addon or args.teammate_addon,
-                   paired=bool(args.paired_addon), teammate=bool(args.teammate_addon))
+                   companion_travel_addon=(args.companion_travel_addon or args.paired_addon or args.teammate_addon
+                                           or args.teammate_gather_addon),
+                   paired=bool(args.paired_addon), teammate=bool(args.teammate_addon), gather=bool(args.teammate_gather_addon))
     if args.paired_addon:
         # Keep the existing guest walks and Follow checks. Give carry its own fresh world.
         carries = smoke(args.archive, artifacts, companion_travel_addon=args.paired_addon, carry=True)
