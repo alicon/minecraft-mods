@@ -8916,6 +8916,41 @@ test('a skeleton in shooting range interrupts an exposed daylight wait before it
   assert.ok(escaped);
 });
 
+test('AWKuBd: reconsider the fight after a failed cover search moves the owner away from the old footing', async () => {
+  const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
+  const zombie = { id: 2539, type: 'minecraft:zombie', hostile: true, lineOfSight: true };
+  const before = { inWorld: true, onGround: true, health: 18, dimension: 'minecraft:overworld',
+    position: { x: 215.6, y: 73, z: -98.5 }, gameTime: 35_643, timeOfDay: 21_710,
+    threats: [{ ...zombie, distance: 5.9, pos: [220, 73, -102] }] };
+  const attacker = { ...zombie, distance: 1.5, pos: [215.9, 73, -100.3] };
+  const after = { ...before, onGround: false, health: 15, gameTime: 35_678, timeOfDay: 21_745,
+    position: { x: 215.7, y: 73.3, z: -101.7 }, threats: [attacker] };
+  let observations = 0;
+  let surveyed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        // Checking cover interrupted work to fight beside Mushroom.
+        return ++observations === 1 ? before : after;
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [attacker] };
+      case 'get_blocks':
+        if (observations === 1) return { cells: [] }; // No bed in sight before the fight.
+        assert.deepEqual(args.center, [215, 73, -102], 'Do not route from where the fight started');
+        surveyed = true;
+        return { cells: [] };
+      case 'set_reflexes': return {};
+      default: assert.fail(name);
+    }
+  };
+  let checkedAgain = false;
+  await waitForDaylightRecovery(action, [213, 73, -100], undefined, {
+    protectCompanion: async player => { checkedAgain = player === after; },
+    resumeEarly: async player => player === after,
+  });
+  assert.ok(surveyed && checkedAgain);
+});
+
 test('a daylight wait measures an uneventful night in game ticks instead of completed evasions', async () => {
   const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const startOfNight = 12_543;
