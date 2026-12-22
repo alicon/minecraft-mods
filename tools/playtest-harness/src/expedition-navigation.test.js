@@ -4963,6 +4963,31 @@ test('r67aTY: step up to exposed torch coal on a short dry path and skip an unsa
   }
 });
 
+test('cBEdeY: take a step for a second batch of torch fuel, then resume the wool search', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 1360, threats: [],
+    dimension: 'minecraft:overworld', position: { x: -31.69, y: 87, z: 33.25 } };
+  const cells = [cell(-34, 87, 33, 'coal_ore'),
+    ...Array.from({ length: 13 }, (_, i) => cell(-34 + i, 86, 33, 'stone'))];
+  for (const fuel of [['coal'], ['coal', 'coal'], ['coal', 'charcoal']]) {
+    const slots = [{ id: 'minecraft:wooden_pickaxe', count: 1, damage: 2, maxDamage: 59 },
+      { id: 'minecraft:stick', count: 1 }, { id: 'minecraft:oak_planks', count: 5 },
+      ...fuel.map(id => ({ id: `minecraft:${id}`, count: 1 }))];
+    const walked = new Error('First scouting step');
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_inventory') return { slots };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'look') return {};
+      assert.equal(name, 'go_to');
+      assert.deepEqual(args.pos, fuel.length === 1 ? [-33, 87, 33] : [-22, 87, 33]);
+      throw walked;
+    };
+    await assert.rejects(gatherWool(action, async () => false), error => error === walked);
+  }
+});
+
 test('eKICcJ, SARAuu: take one exposed coal for a shelter torch without leaving the wool route', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   async function scout({ torch, hazard, sheep, noPick, roof } = {}) {

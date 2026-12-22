@@ -4097,6 +4097,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const avoidReversal = here.onGround && !here.inWater ? recentScoutingReversal(scoutingTrail) : undefined;
     // 7jQkWy, wQXaBO: keep clear of the threat we just fled even when a target comes into view.
     const avoid = lastRetreat;
+    // cBEdeY: before leaving exposed coal, pack a second torch batch for the road after lighting the shelter.
+    const needsTravelCoal = !count(inventory, 'minecraft:torch')
+      && count(inventory, COAL) + count(inventory, CHARCOAL) === 1;
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, avoid, 90, {
         // 09EZBf: when walking keeps leaving us on the same ledge, cut a surveyed step to a dry route.
@@ -4111,7 +4114,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           && SWORDS.find(id => inventory.slots.some(stack => stack.id === id && durability(stack) > 2)),
         needTorchCoal: (!target || (target === sheep && sheep.distance > NEARBY_FLOCK_RANGE))
           && !lastSeen && !lastRetreat && safeToLightShelter(here)
-          && here.timeOfDay < FIELD_CAMP_WORK_END && !hasShelterLightingSupplies(inventory)
+          && here.timeOfDay < FIELD_CAMP_WORK_END && (needsTravelCoal || !hasShelterLightingSupplies(inventory))
           && inventory.slots.some(stack => stack.id.endsWith('_pickaxe') && durability(stack) > 1)
           && (count(inventory, 'minecraft:stick') > 0 || carriedWoodInPlanks(inventory) >= 5),
         // 2k5TDT: favor reachable open grass when scouting without a sighting, at any elevation.
