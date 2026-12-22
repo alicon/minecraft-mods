@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import plistlib
@@ -106,7 +107,7 @@ class PrivateTeammateMenuTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Approve'):
                 self.menu.start(None)
             with self.assertRaisesRegex(RuntimeError, 'no approved'):
-                self.menu.stop()
+                self.menu.stop(None)
             spawn.assert_not_called()
             run.assert_not_called()
 
@@ -121,6 +122,9 @@ class PrivateTeammateMenuTest(unittest.TestCase):
             command = spawn.call_args.args[0]
             self.assertEqual(command[2:8], ['-B', str(self.main), '--qa-home', str(self.home), 'teammate', 'start'])
             self.assertEqual(command[8:12], ['--owner', 'PoppyGuest', '--owner-id', self.config['owner_uuid']])
+            for asset in ('helper', 'addon'):
+                index = command.index(f'--{asset}-sha256') + 1
+                self.assertEqual(command[index], hashlib.sha256(Path(self.config[asset]).read_bytes()).hexdigest())
             self.assertEqual(command[-1], '--lumber')
             self.assertTrue(spawn.call_args.kwargs['start_new_session'])
 
@@ -148,21 +152,49 @@ class PrivateTeammateMenuTest(unittest.TestCase):
             self.menu.start(approval)
 
     def test_disabling_approval_preserves_stop_for_the_menu_owned_session(self):
+        receipt = '1' * 32
         approval = self.approve()
         with patch('teammate_menu.subprocess.Popen') as spawn:
             spawn.return_value.pid = 42
             self.menu.start(approval)
-        self.menu.status_file.write_text(json.dumps({'pid': 42, 'status': 'ready', 'owner': self.config['owner'],
+        self.menu.status_file.write_text(json.dumps({'pid': 42, 'status': 'ready', 'run': receipt, 'owner': self.config['owner'],
                                                     'owner_uuid': self.config['owner_uuid']}))
         self.menu.approval.unlink()
         view = self.menu.snapshot()
         self.assertFalse(view['can_start'])
         self.assertTrue(view['can_stop'])
         with patch('teammate_menu.subprocess.run') as run:
-            self.menu.stop()
-            self.assertEqual(run.call_args.args[0][-2:], ['teammate', 'stop'])
+            self.menu.stop(receipt)
+            self.assertEqual(run.call_args.args[0][-4:], ['teammate', 'stop', '--run', receipt])
         self.menu.status_file.write_text(json.dumps({'pid': 42, 'status': 'stopped'}))
         self.assertIsNone(self.menu.snapshot())
+
+    def test_confirmed_approval_rejects_replaced_asset_at_same_path(self):
+        for asset in ('helper', 'addon'):
+            with self.subTest(asset=asset):
+                approval = self.approve()
+                path = Path(self.config[asset])
+                initial = path.read_bytes()
+                path.write_bytes(b'replacement')
+                with patch('teammate_menu.subprocess.Popen') as spawn:
+                    with self.assertRaisesRegex(RuntimeError, 'approval changed'):
+                        self.menu.start(approval)
+                    spawn.assert_not_called()
+                path.write_bytes(initial)
+
+    def test_stale_stop_cannot_reach_a_different_run_with_same_owner(self):
+        self.approve()
+        old, current = ('1' * 32, '2' * 32)
+        state = {'pid': 42, 'status': 'ready', 'run': old, 'owner': self.config['owner'], 'owner_uuid': self.config['owner_uuid']}
+        self.menu.status_file.write_text(json.dumps(state))
+        displayed = self.menu.snapshot()['run']
+        self.menu.status_file.write_text(json.dumps({**state, 'pid': 43, 'run': current}))
+        with patch('teammate_menu.subprocess.run') as stop:
+            with self.assertRaisesRegex(RuntimeError, 'run changed'):
+                self.menu.stop(displayed)
+            stop.assert_not_called()
+            self.menu.stop(current)
+            self.assertEqual(stop.call_args.args[0][-2:], ['--run', current])
 
 if __name__ == "__main__":
     unittest.main()

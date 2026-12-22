@@ -14,6 +14,7 @@ from control import APPLICATION_PAUSE
 
 OPEN = {'starting', 'ready', 'stopping', 'helper finished'}
 OWNER = re.compile(r'[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?')
+RUN = re.compile(r'[a-f0-9]{32}')
 JOIN = 'Join with the approved QA profile from a client inside the private Linux job network.'
 LABELS = {'starting': 'Starting', 'ready': 'Ready for the approved client', 'stopping': 'Stopping',
           'helper finished': 'PicklesBot left the session', 'stopped': 'Stopped', 'failed': 'Could not start or finish'}
@@ -56,6 +57,14 @@ def coordinator(checkout):
     return main
 
 
+def digest(path):
+    checksum = hashlib.sha256()
+    with path.open('rb') as source:
+        for block in iter(lambda: source.read(1024 * 1024), b''):
+            checksum.update(block)
+    return checksum.hexdigest()
+
+
 class PrivateTeammateMenu:
     def __init__(self, home):
         self.home = home
@@ -85,7 +94,8 @@ class PrivateTeammateMenu:
         if type(seconds) is not int or not 30 <= seconds <= 1200 or type(lumber) is not bool:
             raise ValueError('Choose 30–1200 seconds and explicitly enable tagged lumber if desired.')
         settings = {'main': main, 'owner': owner, 'owner_uuid': str(owner_id), 'helper': helper,
-                    'addon': addon, 'seconds': seconds, 'lumber': lumber}
+                    'addon': addon, 'seconds': seconds, 'lumber': lumber,
+                    'helper_sha': digest(helper), 'addon_sha': digest(addon)}
         encoded = json.dumps(settings, default=str, sort_keys=True).encode()
         settings['approval'] = hashlib.sha256(encoded).hexdigest()
         return settings
@@ -108,12 +118,15 @@ class PrivateTeammateMenu:
     def snapshot(self):
         native, launch, pending = self.state()
         active = native.get('status') in OPEN
-        owned = active and native.get('pid') == launch.get('pid') and native.get('owner_uuid') == launch.get('owner_uuid')
+        value = native.get('run')
+        run = value if isinstance(value, str) and RUN.fullmatch(value) else None
+        owned = active and run is not None and native.get('pid') == launch.get('pid') and native.get('owner_uuid') == launch.get('owner_uuid')
         try:
             approved = self.settings()
-        except ValueError as error:
+        except (ValueError, OSError) as error:
             return {'status_label': 'Setup needs attention', 'detail': str(error), 'join_requirement': JOIN,
-                    'can_start': False, 'can_stop': owned, 'owner': launch.get('owner') if owned else None}
+                    'can_start': False, 'can_stop': owned and native.get('status') != 'stopping',
+                    'owner': launch.get('owner') if owned else None, 'run': run if owned else None}
         if not approved and not owned and not pending:
             return None
         same_owner = approved and native.get('owner_uuid') == approved['owner_uuid'] and native.get('owner') == approved['owner']
@@ -125,10 +138,11 @@ class PrivateTeammateMenu:
         return {'status_label': 'QA is paused' if paused and not (active or pending) else LABELS.get(state, 'Available'),
                 'detail': 'Waiting for the private session receipt.' if pending else native.get('reason') if same_owner or owned else '',
                 'join_requirement': JOIN, 'can_start': bool(approved and not (paused or active or pending)),
-                'can_stop': bool(active and (owned or same_owner) and state != 'stopping'),
+                'can_stop': bool(active and run and (owned or same_owner) and state != 'stopping'),
                 'owner': launch.get('owner') if owned or pending else approved['owner'],
                 'lumber': launch.get('lumber', False) if owned or pending else approved['lumber'],
-                'approval': approved['approval'] if approved else None}
+                'approval': approved['approval'] if approved else None,
+                'run': run if owned or same_owner else None}
 
     def command(self, main, action, *arguments):
         return [sys.executable, '-E', '-B', str(main), '--qa-home', str(self.home), 'teammate', action, *map(str, arguments)]
@@ -143,7 +157,8 @@ class PrivateTeammateMenu:
         if self.paused() or native.get('status') in OPEN or pending:
             raise RuntimeError('The private Bedrock QA job is already held or QA is paused.')
         args = self.command(approved['main'], 'start', '--owner', approved['owner'], '--owner-id', approved['owner_uuid'],
-                            '--helper', approved['helper'], '--addon', approved['addon'], '--seconds', approved['seconds'])
+                            '--helper', approved['helper'], '--helper-sha256', approved['helper_sha'],
+                            '--addon', approved['addon'], '--addon-sha256', approved['addon_sha'], '--seconds', approved['seconds'])
         if approved['lumber']:
             args.append('--lumber')
         self.menu.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -155,13 +170,15 @@ class PrivateTeammateMenu:
         temporary.write_text(json.dumps(record) + '\n')
         temporary.replace(self.launched)
 
-    def stop(self):
+    def stop(self, run):
         view = self.snapshot()
         if not view or not view['can_stop']:
             raise RuntimeError('The menu has no approved private Bedrock session to stop.')
         native, launch, _ = self.state()
+        if run != view['run'] or run != native.get('run'):
+            raise RuntimeError('The private Bedrock run changed. Refresh before stopping it.')
         if native.get('pid') == launch.get('pid') and native.get('owner_uuid') == launch.get('owner_uuid'):
             main = absolute(launch.get('main'))
         else:
             main = self.settings()['main']
-        subprocess.run(self.command(main, 'stop'), check=True, timeout=15, capture_output=True, text=True)
+        subprocess.run(self.command(main, 'stop', '--run', run), check=True, timeout=15, capture_output=True, text=True)

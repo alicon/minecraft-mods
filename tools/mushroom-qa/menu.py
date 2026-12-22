@@ -168,8 +168,8 @@ def main():
     if args.action == "budget-set":
         watch_spend.set_limit(QA_HOME, args.value)
         return
-    if args.value is not None and args.action != "teammate-start":
-        parser.error("Only budget-set and teammate-start accept a value.")
+    if args.value is not None and args.action not in ("teammate-start", "teammate-stop"):
+        parser.error("Only budget-set and private teammate controls accept a value.")
     if args.action == "snapshot":
         try:
             runners = status(QA_HOME)["runners"]
@@ -190,7 +190,7 @@ def main():
         elif args.action == "teammate-start":
             teammate.start(args.value)
         elif args.action == "teammate-stop":
-            teammate.stop()
+            teammate.stop(args.value)
         elif args.action == "start":
             services.start()
         elif args.action == "stop":

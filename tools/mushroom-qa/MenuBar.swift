@@ -53,6 +53,7 @@ struct PrivateTeammateState: Decodable, Sendable {
     let owner: String?
     let lumber: Bool?
     let approval: String?
+    let run: String?
     let canStart: Bool
     let canStop: Bool
 }
@@ -529,6 +530,9 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
             alert.addButton(withTitle: "Start Private Session")
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() == .alertFirstButtonReturn { update("teammate-start:\(approval)") }
+        case "teammate-stop":
+            guard let teammate = snapshot?.teammate, teammate.canStop, let run = teammate.run else { return }
+            update("teammate-stop:\(run)")
         case let pick where pick.hasPrefix("avatar:"): setAvatarPolicy(String(pick.dropFirst("avatar:".count)))
         case let pick where pick.hasPrefix("strategy:"): setStrategy(String(pick.dropFirst("strategy:".count)))
         case let pick where pick.hasPrefix("trial-mix:"): setTrialMix(String(pick.dropFirst("trial-mix:".count)))
@@ -590,6 +594,8 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
             action = ["budget-set", String(command.dropFirst("budget:".count))]
         } else if command.hasPrefix("teammate-start:") {
             action = ["teammate-start", String(command.dropFirst("teammate-start:".count))]
+        } else if command.hasPrefix("teammate-stop:") {
+            action = ["teammate-stop", String(command.dropFirst("teammate-stop:".count))]
         } else {
             action = [command]
         }

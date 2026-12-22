@@ -36,7 +36,7 @@ python3 tools/mushroom-qa/application.py teammate stop
 
 The Mac coordinator admits one launch at a time. An operator pause on the application or Background Bedrock holds pending starts. The temporary worker unit hosts one fresh private world and ends on an operator stop or its time limit. Status and native shutdown evidence are under `MushroomQA/bedrock-teammate`. Each separately controlled owner client must join from the private job's network.
 
-The Mac menu shows **Private Bedrock QA** after an operator explicitly approves a checkout, offline test profile, and local assets in `MushroomQA/menu-bar/private-teammate.json`. Starting from the menu asks for confirmation and uses the same foreground coordinator in a background subprocess. The job namespace has no family or Switch route. An approved protocol client must share the private Linux job network to join.
+The Mac menu shows **Private Bedrock QA** after an operator explicitly approves a checkout, offline test profile, and local assets in `MushroomQA/menu-bar/private-teammate.json`. Starting asks for confirmation of that profile and the approved file contents, then uses the same foreground coordinator in a background subprocess. An approved protocol client must share the private Linux job network to join. The test world is reachable only inside that job.
 
 ```json
 {
@@ -51,7 +51,7 @@ The Mac menu shows **Private Bedrock QA** after an operator explicitly approves 
 }
 ```
 
-Removing approval hides the entry after the session stops. The menu keeps the stop control for a session it started while that session is running.
+Removing approval hides the entry after the session stops. The menu keeps the stop control for the run it started while that session is running. If the selected run has already changed, refresh before stopping the current session.
 
 ## Mac retail Bedrock
 
