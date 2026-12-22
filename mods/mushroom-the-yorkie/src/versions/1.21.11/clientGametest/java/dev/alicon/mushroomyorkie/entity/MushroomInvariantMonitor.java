@@ -93,6 +93,10 @@ final class MushroomInvariantMonitor {
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
 			var active = activeFor(entity);
 			if (active != null) active.recordCombatHealthLoss(entity, source, !blocked && damage > 0);
+			if (active != null && !blocked && damage > 0 && entity instanceof MushroomYorkieEntity dog
+					&& active.ownerId.equals(dog.companionOwnerId()) && dog.level() instanceof ServerLevel level) {
+				active.evidence.recordCompanionDamage(level.getServer(), dog, active.owner(level.getServer()), source, baseDamage, damage);
+			}
 			// A hit can get through a raised shield. Keep counting the damage (4jfdgg).
 			if (!blocked && damage > 0 && entity instanceof ServerPlayer owner && source.getEntity() instanceof LivingEntity
 					&& !owner.getUseItem().has(DataComponents.BLOCKS_ATTACKS)) {

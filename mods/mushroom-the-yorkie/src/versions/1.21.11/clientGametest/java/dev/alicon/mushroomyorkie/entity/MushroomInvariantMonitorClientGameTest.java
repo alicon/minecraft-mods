@@ -208,6 +208,22 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			UUID dogId = stageWorld(server, ownerId);
 			server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).claimFor(minecraft.getPlayerList().getPlayer(ownerId)));
 			MushroomInvariantMonitor.install(server, ownerId, () -> dogId, report);
+			// Inject one point to verify the damage recorder synchronously, without waiting for a sample.
+			float healthAfter = server.computeOnServer(minecraft -> {
+				var level = minecraft.overworld();
+				var dog = dog(level, dogId);
+				float before = dog.getHealth();
+				dog.hurtServer(level, level.damageSources().drown(), 1);
+				if (dog.getHealth() != before - 1) throw new AssertionError("Expected one damage in telemetry control");
+				return dog.getHealth();
+			});
+			var damage = JsonParser.parseString(Files.readString(report.resolve("mushroom-damage.jsonl"))).getAsJsonObject();
+			if (!dogId.toString().equals(damage.get("dog_uuid").getAsString())
+					|| !"drown".equals(damage.get("source").getAsString())
+					|| damage.get("damage").getAsFloat() != 1 || damage.get("health_after").getAsFloat() != healthAfter
+					|| damage.get("dog_air").getAsInt() <= 0 || damage.get("dog_underwater").getAsBoolean()) {
+				throw new AssertionError("Expected the original companion's injected hit and dry state at " + report);
+			}
 			context.waitTicks(25);
 			server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).kill(minecraft.overworld()));
 			context.waitTicks(150);
