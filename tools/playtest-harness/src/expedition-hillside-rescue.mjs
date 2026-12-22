@@ -11,9 +11,10 @@ const dogType = 'mushroom_yorkie:mushroom_yorkie';
 const zombieType = 'minecraft:zombie';
 const wideSample = row => row.action === 'get_entities' && row.args?.radius === 24 && row.args.max === 128;
 const gap = (a, b) => Math.hypot(...a.map((coordinate, axis) => coordinate - b[axis]));
-const pursuers = (row, dog) => row.observation.entities.filter(entity => entity.type === zombieType
+const pursuers = (row, dog, witnessed) => row.observation.entities.filter(entity => entity.type === zombieType
   && entity.health > 0 && gap(entity.pos, dog.pos) <= 6 && gap(entity.pos, step) <= 4
-  && dog.pos[1] - entity.pos[1] >= 1 && dog.pos[1] - entity.pos[1] <= 3);
+  && (witnessed ? entity.uuid === witnessed.pursuer
+    : dog.pos[1] - entity.pos[1] >= 1 && dog.pos[1] - entity.pos[1] <= 3));
 
 export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveyedStep, finished, pursuit }) {
   let tick;
@@ -23,16 +24,18 @@ export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveye
   });
   const liveDog = row => row.observation?.entities?.find(entity =>
     entity.uuid === dogUuid && entity.type === dogType && entity.health > 0);
+  const recentPursuit = tick => pursuit?.dog === dogUuid && pursuit.targetingDog === true && Number.isInteger(pursuit.tick)
+    && pursuit.tick <= tick && tick - pursuit.tick <= 40 ? pursuit : undefined;
   const triggerIndex = rows.findIndex(row => {
     if (!wideSample(row) || !Number.isInteger(row.tick)) return false;
     const dog = liveDog(row);
     if (!dog || gap(dog.pos, step) > 5) return false;
-    const [zombie, other] = pursuers(row, dog);
+    // A witnessed pursuer can climb above its starting height before the first controller sample.
+    const witnessed = recentPursuit(row.tick);
+    const [zombie, other] = pursuers(row, dog, witnessed);
     if (!zombie || other) return false;
     // The archive has bites. The staged client can also witness a targeted uphill advance before the first bite.
-    const witnessed = pursuit?.dog === dogUuid && pursuit.pursuer === zombie.uuid
-      && Number.isInteger(pursuit.tick) && pursuit.tick <= row.tick && row.tick - pursuit.tick <= 40;
-    return witnessed || bites.some(bite => bite.tick <= row.tick && row.tick - bite.tick <= 12
+    return Boolean(witnessed) || bites.some(bite => bite.tick <= row.tick && row.tick - bite.tick <= 12
       && Math.floor(dog.pos[1]) >= bite.pos[1] && gap(bite.pos, step) <= 4);
   });
   if (triggerIndex < 0) return { verdict: 'inconclusive', reason: 'uphill pursuit not observed' };
@@ -40,7 +43,7 @@ export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveye
 
   const trigger = rows[triggerIndex];
   const dog = liveDog(trigger);
-  const [zombie] = pursuers(trigger, dog);
+  const [zombie] = pursuers(trigger, dog, recentPursuit(trigger.tick));
   const after = rows.slice(triggerIndex + 1);
   const emergency = after.findIndex(row => row.action === 'companion_emergency' && row.dog === dogUuid);
   // The action wrapper writes the emergency marker after the defense call returns.
