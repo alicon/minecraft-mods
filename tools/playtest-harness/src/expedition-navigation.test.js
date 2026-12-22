@@ -2053,6 +2053,19 @@ test('jc8jUy: an open mineshaft is wood when no tree is in the survey', async ()
   assert.equal(await chooseDistantStarterLog(action, [buried], player, new Map()), undefined);
 });
 
+test('1b7Ogm: skip submerged oak without a deck unless already in reach', async () => {
+  const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
+  const logs = [55, 56].map(y => [524, y, -497]);
+  const action = async () => ({
+    cells: [...logs.map(p => cell(...p, 'oak_log')),
+      ...[57, 58, 59, 60, 61, 62].map(y => cell(524, y, -497, 'water'))],
+    stats: { unloadedChunks: 0 },
+  });
+  const cache = new Map();
+  assert.equal(await chooseDistantStarterLog(action, logs, { x: 526, y: 64, z: -501 }, cache), undefined);
+  assert.deepEqual(await chooseDistantStarterLog(action, [logs[1]], { x: 525, y: 56, z: -497 }, cache), logs[1]);
+});
+
 test('Kamdyu: pass over a flooded timber post when scouting from shore', async () => {
   const { chooseDistantStarterLog } = await import('./expedition-home.mjs');
   const player = { x: 222.5, y: 63, z: 178.5 };
