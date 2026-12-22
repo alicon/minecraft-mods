@@ -6533,12 +6533,12 @@ export async function adoptAtNight(action, camp, craft,
       && player.timeOfDay < EARLIEST_NATIVE_BEDTIME ? player.timeOfDay : undefined;
     if (daylight === undefined || daylight <= (lastDaylight ?? -1)) attemptsRemaining--;
     lastDaylight = daylight;
-    // NzYf5U: after taking cover, give unfinished camp work one more trip when the danger clears.
-    if (door && !expected && !pup && inReach && player.timeOfDay < CAMP_DEPARTURE_CUTOFF
-        && !idleJobs.has('shelter-work')) {
-      shelterWorkInterrupted ||= shelterWorkThreatened(player);
-      if (shelterWorkInterrupted && safeWait) {
-        idleJobs.add('shelter-work');
+    // NzYf5U, inH5oE: resume camp work once each time it becomes safe to leave shelter again.
+    if (door && !expected && !pup && inReach && player.timeOfDay < CAMP_DEPARTURE_CUTOFF) {
+      if (!safeWait) {
+        shelterWorkInterrupted = true;
+      } else if (shelterWorkInterrupted) {
+        shelterWorkInterrupted = false;
         await prepareShelteredCamp(action, craft, camp, shelterPolicy);
         continue;
       }
