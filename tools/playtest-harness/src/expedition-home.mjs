@@ -374,6 +374,14 @@ export async function hold(action, item, { allowConsumed = false } = {}) {
     slot = priority(item) >= priority(taken.get(inventory.selectedSlot)) ? inventory.selectedSlot
       : hotbar.find(index => !taken.has(index)) ?? hotbar.find(index => !priority(taken.get(index)))
         ?? hotbar.find(index => priority(taken.get(index)) < 2) ?? inventory.selectedSlot;
+    // zzrWbH: if a tool has to leave the hotbar, stow the weakest copy of its kind.
+    const [, material, kind] = /^minecraft:(\w+)_(sword|axe|pickaxe|shovel|hoe)$/.exec(taken.get(slot)) ?? [];
+    const rank = TOOL_TIERS.indexOf(material);
+    if (rank >= 0) {
+      for (const tier of TOOL_TIERS.slice(rank + 1)) {
+        slot = hotbar.find(index => taken.get(index) === `minecraft:${tier}_${kind}`) ?? slot;
+      }
+    }
     await action('click_slot', { slot: carried.slot, action: 'swap', hotbar: slot });
   }
   let selected = await action('select_slot', { slot });
