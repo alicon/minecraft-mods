@@ -13,14 +13,11 @@ const house = [
   cell(2, 66, 0, 'oak_planks'), cell(3, 66, 0, 'oak_planks'),
 ];
 
-test('7vqX3q: keep the step just inside the door clear when porch stairs lead to the yard', async () => {
+async function setCampTable(camp, position, cells) {
   const { placeCampWorkbench } = await import('./expedition-home.mjs');
-  const camp = { bed: [-143, 71, 183], door: [-146, 71, 182], entrance: [-148, 70, 182] };
   const table = { id: 'minecraft:crafting_table', slot: 1, count: 1 };
-  const cells = [cell(-145, 70, 182, 'oak_planks'), cell(-144, 70, 182, 'oak_planks'),
-    cell(-144, 70, 181, 'oak_planks')];
   const action = async (name, args) => {
-    if (name === 'observe') return { position: { x: -144.63, y: 71, z: 183.62 }, health: 20, onGround: true };
+    if (name === 'observe') return { position, health: 20, onGround: true };
     if (name === 'get_inventory') return { slots: [table] };
     if (name === 'select_slot') return { mainHand: table };
     if (name === 'get_blocks') return { cells };
@@ -30,7 +27,24 @@ test('7vqX3q: keep the step just inside the door clear when porch stairs lead to
     }
     assert.fail(name);
   };
-  assert.deepEqual(await placeCampWorkbench(action, camp, false), [-144, 71, 181]);
+  return placeCampWorkbench(action, camp, false);
+}
+
+test('7vqX3q: keep the step just inside the door clear when porch stairs lead to the yard', async () => {
+  const camp = { bed: [-143, 71, 183], door: [-146, 71, 182], entrance: [-148, 70, 182] };
+  const cells = [cell(-145, 70, 182, 'oak_planks'), cell(-144, 70, 182, 'oak_planks'),
+    cell(-144, 70, 181, 'oak_planks')];
+  assert.deepEqual(await setCampTable(camp, { x: -144.63, y: 71, z: 183.62 }, cells), [-144, 71, 181]);
+});
+
+test('3KFJsw: leave a way out beside both halves of the bed when setting down a workbench', async () => {
+  const camp = { bed: [-171, 63, 34], door: [-174, 63, 36], entrance: [-175, 63, 36] };
+  const position = { x: -172.216, y: 63, z: 36.494 };
+  const floor = [cell(-172, 62, 35, 'grass_block'), cell(-171, 62, 35, 'grass_block'),
+    cell(-171, 63, 34, 'blue_bed'), cell(-172, 63, 34, 'blue_bed'), cell(-171, 63, 36, 'furnace')];
+  assert.equal(await setCampTable(camp, position, [...floor]), undefined);
+  assert.deepEqual(await setCampTable(camp, position, [...floor, cell(-173, 62, 34, 'grass_block'),
+    cell(-173, 62, 37, 'grass_block')]), [-173, 63, 37]);
 });
 
 test('a sheltered bed needs a complete bed, overhead cover and a supported doorway', async () => {

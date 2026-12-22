@@ -4174,9 +4174,9 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     player = await action('observe');
   }
   const bed = item.endsWith('_bed');
-  // 7vqX3q: keep the step beside a door clear so we can walk out at floor level.
-  let doors = [];
-  const allowed = ({ pos }) => !doors.some(({ x, y, z }) =>
+  // 7vqX3q, 3KFJsw: leave space to walk through the door and step out of bed after waking.
+  let exits = [];
+  const allowed = ({ pos }) => !exits.some(({ x, y, z }) =>
     y === pos[1] && Math.abs(x - pos[0]) + Math.abs(z - pos[2]) === 1)
     && !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
     && (!placementAllowed || placementAllowed(pos));
@@ -4188,7 +4188,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   let view;
   const inspect = async () => {
     view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
-    if (table || item === FURNACE) doors = view.cells.filter(({ b }) => b.endsWith('_door'));
+    if (table || item === FURNACE) exits = view.cells.filter(({ b }) => b.endsWith('_door') || VANILLA_BED.test(b));
     // WtGZcT: a torch can go on the adjacent step when it clears the player.
     let spots = spotsAt(view.cells, player.position, item === 'minecraft:torch');
     if (table) {
