@@ -5,7 +5,8 @@ import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
 
 const HOME = storage("home_goal");
 const ORDERED_SIT = storage("ordered_sit");
-const TICKS_PER_CHECK = 2;
+// A running Yorkie can have just one grounded tick to turn away from water.
+const TICKS_PER_CHECK = 1;
 const warnings = new Map();
 
 function canMoveWithHandler(dog, handler) {

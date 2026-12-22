@@ -25,14 +25,18 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await system.waitTicks(5);
     if (!dog.getComponent("minecraft:tameable")?.tame(owner)) throw new Error("Dog did not tame");
     const originalDog = dog.id;
+    // At running speed the center crosses the water one tick before the paws lose the bank.
+    // Start on consecutive tick phases so a skipped check cannot hide the slip (#181).
+    const running = { position: point(6.930, 10.376), velocity: { x: .30, y: 0, z: .10 } };
     for (const trial of [
       { position: point(6.898, 10.376), velocity: { x: .22, y: 0, z: .06 } },
       { position: point(6.930, 10.376), velocity: { x: .20, y: 0, z: .10 } },
       { position: point(6.975, 10.376), velocity: { x: .20, y: 0, z: .15 } },
+      running, { ...running, settle: 5 },
     ]) {
       dog.teleport(trial.position);
       dog.triggerEvent("mushroom_yorkie:home_idle");
-      await system.waitTicks(4);
+      await system.waitTicks(trial.settle ?? 4);
       if (!dog.isOnGround || dog.isInWater) throw new Error("Failed to stage dry and grounded west-bank dog");
       const history = [];
       dog.applyImpulse(trial.velocity);
