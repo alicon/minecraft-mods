@@ -12,6 +12,7 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/google/uuid"
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -112,8 +113,11 @@ func run() error {
 		native := nethernet.Dialer{AllowIdentitylessServer: true}
 		if interactive {
 			var local webrtc.SettingEngine
+			local.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 			local.SetIncludeLoopbackCandidate(true)
-			local.SetIPFilter(net.IP.IsLoopback)
+			local.SetIPFilter(func(ip net.IP) bool {
+				return ip.IsLoopback() || ip.Equal(net.IPv4(198, 18, 0, 44))
+			})
 			native.API = webrtc.NewAPI(webrtc.WithSettingEngine(local))
 		}
 		conn, err = d.DialContextNetwork(ctx, minecraft.NetherNet{Dialer: native}, fmt.Sprintf("http://127.0.0.1:%d", *port))

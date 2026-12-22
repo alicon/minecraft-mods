@@ -28,6 +28,7 @@ configure_loopback_port = smoke["configure_loopback_port"]
 WORLD = "Headless teammate session"
 QA_OWNER = "PoppyGuest"
 QA_OWNER_ID = uuid.UUID("47a9ed12-565a-47d7-8750-11d7c8283936")
+ICE_ADDRESS = "198.18.0.44"
 
 
 class StopSession(Exception):
@@ -39,8 +40,14 @@ def request_stop(*_):
 
 
 def require_loopback_network():
-    if sys.platform != "linux" or {name for _, name in socket.if_nameindex()} != {"lo"}:
-        raise RuntimeError("the disposable session needs a private Linux network with only loopback")
+    error = "the disposable session needs a private Linux network with a loopback-routed ICE address"
+    if sys.platform != "linux" or {name for _, name in socket.if_nameindex()} != {"lo", "qaice"}:
+        raise RuntimeError(error)
+    link, = json.loads(subprocess.check_output(["ip", "-j", "-d", "link", "show", "qaice"], text=True))
+    route, = json.loads(subprocess.check_output(["ip", "-j", "route", "get", ICE_ADDRESS], text=True))
+    if (link.get("linkinfo", {}).get("info_kind") != "dummy" or route.get("type") != "local" or route.get("dev") != "lo"
+            or any(subprocess.check_output(["ip", family, "route", "show", "default"]).strip() for family in ("-4", "-6"))):
+        raise RuntimeError(error)
 
 
 def write_status(path, basis, state, **details):
@@ -167,7 +174,7 @@ def run(args):
         raise ValueError("choose a fresh artifact directory for the disposable session")
     status = args.artifacts_dir / "status.json"
     basis = {"owner": args.owner, "owner_uuid": str(args.owner_id), "world": WORLD, "address": "127.0.0.1",
-             "transport": "NetherNet",
+             "transport": "NetherNet", "ice_address": ICE_ADDRESS,
              "pid": os.getpid(), "mode": "disposable Bedrock teammate",
              "input": "independent protocol clients" if args.prove_rejoin else "PicklesBot protocol client only"}
     write_status(status, basis, "starting", reason="Preparing a fresh Bedrock world")
@@ -182,7 +189,7 @@ def run(args):
             profile.write_text(f"export const ownerName = {json.dumps(args.owner)};\nexport const proof = {json.dumps(args.prove_rejoin)};\n")
             install_probe(server_dir, world, SCRIPTS / "fixtures/mushroom-bedrock-interactive-teammate.js", support_scripts=(profile,))
             settings = (server_dir / "server.properties").read_text().replace("allow-list=true", "allow-list=false")
-            settings += "online-mode=false\nserver-ip=127.0.0.1\nserver-public-ip=127.0.0.1\n"
+            settings += f"online-mode=false\nserver-ip=127.0.0.1\nserver-public-ip={ICE_ADDRESS}\n"
             settings += "default-player-permission-level=member\nlevel-type=FLAT\n"
             port = configure_loopback_port(server_dir, settings)
             basis["port"] = port

@@ -817,12 +817,13 @@ Pass `--teammate-gather-addon /path/to/mushroom.mcaddon` to exercise `Pickles, g
 
 Pass `--teammate-delivery-addon /path/to/mushroom.mcaddon` to exercise `Pickles, bring me the log`. The helper approaches the owner and waits for the nearby bystander to clear before releasing the confirmed Survival stack. Two fresh worlds cover a stop followed by a renewed request and an owner who disconnects before release. The recipient and helper clients track the same dropped item, and the server checks both inventories in `delivery-handoff.json` and `delivery-absent.json`.
 
-For an opt-in interactive session, use a private Linux job with only loopback, the pinned BDS archive, a Mushroom add-on, and a built `bedrock-visit`. On the admitted Linux QA worker, start a transient job under the current user.
+For an opt-in interactive session, use the pinned BDS archive, a Mushroom add-on, and a built `bedrock-visit` on the admitted Linux QA worker. The transient job creates a private network and a software address for Bedrock's UDP handshake. The kernel routes the address through loopback. The launcher checks the network and runs BDS and PicklesBot as the current user.
 
 ```sh
 sudo -n systemd-run --quiet --wait --pipe --collect --property=PrivateNetwork=yes \
-  --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
-  /usr/bin/python3 scripts/run-bedrock-teammate.py /path/to/bedrock-server-1.26.70.3.zip /path/to/mushroom.mcaddon \
+  --property=NoNewPrivileges=yes --working-directory="$PWD" \
+  /bin/sh scripts/run-bedrock-teammate-job.sh "$(id -u)" "$(id -g)" \
+  /path/to/bedrock-server-1.26.70.3.zip /path/to/mushroom.mcaddon \
   --helper-bin /path/to/bedrock-visit --owner PoppyGuest \
   --owner-id 47a9ed12-565a-47d7-8750-11d7c8283936 \
   --artifacts-dir build/teammate-session --seconds 900
