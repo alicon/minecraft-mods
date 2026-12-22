@@ -2662,13 +2662,13 @@ test('1ljDWe: without a target, check the nearby water before walking down the b
   assert.deepEqual(steps, [[-432, 63, -297]]);
 });
 
-test('HXnLYp: follow a checked hillside down to a shore below the first six blocks', async () => {
+for (const lead of [0, 4]) test(`HXnLYp, p8hTO0: follow a checked hillside ${11 + lead} steps to shore`, async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
-  const ridge = [74, 74, 74, 74, 72, 71, 69, 67, 66, 66, 65, 63];
-  const player = { inWorld: true, onGround: true, health: 20, air: 300, position: { x: 101.5, y: 74, z: 113.5 } };
+  const ridge = [...Array(lead).fill(74), 74, 74, 74, 74, 72, 71, 69, 67, 66, 66, 65, 63];
+  const player = { inWorld: true, onGround: true, health: 20, air: 300, position: { x: 101.5, y: 74, z: 113.5 - lead } };
   const water = cell(101, 62, 125, 'water');
   for (const broken of [true, false]) {
-    const cells = ridge.flatMap((y, i) => broken && i === 6 ? [] : [cell(101, y - 1, 113 + i, 'grass_block')]);
+    const cells = ridge.flatMap((y, i) => broken && i === 6 + lead ? [] : [cell(101, y - 1, 113 - lead + i, 'grass_block')]);
     for (let x = 97; x <= 105; x++) if (x !== 101) cells.push(cell(x, 62, 124, 'grass_block'));
     cells.push(water);
     const steps = [];

@@ -3365,7 +3365,8 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
 
 export async function leaveSearchedShore(action, player, acceptBank, toward, survey) {
   // HXnLYp: look down the full hillside on land. A swimmer's view can miss the water entirely from a ridge.
-  const terrain = survey ?? await action('get_blocks', { center: feet(player), size: [35, 39, 35], format: 'json' });
+  const shoreWidth = 35;
+  const terrain = survey ?? await action('get_blocks', { center: feet(player), size: [shoreWidth, 39, shoreWidth], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
   const footing = pose => routeFeet(pose, terrain);
   const start = footing(player);
@@ -3381,7 +3382,8 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
     // MEvXM6: start a crossing from a shore in the direction of the known destination.
     // 1ljDWe: without a target, favor the nearest safe entry instead of exploring along the beach.
     const step = dryWaypoint(terrain.cells, start, [], toward ?? start, 'surface', undefined, undefined, undefined, {
-      survey: terrain, acceptEndpoint: departure, plannedRoute: route => { approach = route; },
+      // p8hTO0: a safe descent can wind across the whole survey before it reaches the water.
+      survey: terrain, searchSteps: shoreWidth, acceptEndpoint: departure, plannedRoute: route => { approach = route; },
       maxDrop: safeCompanionWait(player) ? 3 : 1, checkDropExit: true, longDryRoute: true,
     });
     if (!step) {
