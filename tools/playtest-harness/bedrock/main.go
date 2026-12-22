@@ -24,10 +24,14 @@ func run() error {
 	setup := flag.Bool("setup-realm-login", false, "interactively provision the macOS QA account")
 	carry := flag.Int("carry-visit", 0, "carry and disconnect (1) or rejoin and set down (2) on disposable loopback BDS")
 	teammate := flag.String("teammate-role", "", "play owner, helper, or bystander in the disposable loopback BDS teammate fixture")
+	gather := flag.Bool("teammate-gather", false, "exercise gathering on the tagged disposable teammate layout")
 	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
+	if *gather && *teammate == "" {
+		return errors.New("-teammate-gather requires a disposable teammate role")
+	}
 	if *teammate != "" && (*port <= 0 || *realm != 0 || *setup || *guest || *carry != 0 || *walk || *hold != 0 || !validTeammateRole(*teammate)) {
 		return errors.New("-teammate-role requires owner, helper, or bystander and only a disposable loopback BDS port")
 	}
@@ -90,6 +94,13 @@ func run() error {
 	if *teammate != "" {
 		session.runtimeID = conn.GameData().EntityRuntimeID
 		session.position = conn.GameData().PlayerPosition
+		if *gather {
+			session.gather, err = newGatherTask(conn.GameData())
+			if err != nil {
+				conn.Close()
+				return err
+			}
+		}
 		observePacket = session.observe
 	}
 	observation, err := observe(ctx, conn, route, observePacket)

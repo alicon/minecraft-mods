@@ -40,11 +40,7 @@ func (p *teammatePolicy) command(sender, message string, tick uint64) string {
 	if !p.ownerPresent || sender != teammateOwner {
 		return ""
 	}
-	words := strings.Fields(strings.ToLower(message))
-	if len(words) < 2 || strings.TrimSuffix(words[0], ",") != "pickles" {
-		return ""
-	}
-	switch strings.TrimRight(strings.Join(words[1:], " "), ".!?") {
+	switch teammateRequest(message) {
 	case "follow me":
 		p.until = tick + followTicks
 		return followReply
@@ -53,6 +49,14 @@ func (p *teammatePolicy) command(sender, message string, tick uint64) string {
 		return stopReply
 	}
 	return ""
+}
+
+func teammateRequest(message string) string {
+	words := strings.Fields(strings.ToLower(message))
+	if len(words) < 2 || strings.TrimSuffix(words[0], ",") != "pickles" {
+		return ""
+	}
+	return strings.TrimRight(strings.Join(words[1:], " "), ".!?")
 }
 
 func (p *teammatePolicy) leave() {
@@ -84,6 +88,7 @@ type teammateSession struct {
 	position, ownerPosition   mgl32.Vec3
 	ready                     bool
 	transcript                []teammateChat
+	gather                    *gatherTask
 }
 
 func validTeammateRole(role string) bool {
@@ -96,6 +101,9 @@ func teammateChatSender(name string) string {
 }
 
 func (s *teammateSession) observe(pk packet.Packet) {
+	if s.gather != nil {
+		s.gather.observe(pk)
+	}
 	switch data := pk.(type) {
 	case *packet.AddPlayer:
 		if data.UUID == teammateOwnerUUID && teammateChatSender(data.Username) == teammateOwner {
@@ -131,12 +139,16 @@ func (s *teammateSession) observe(pk packet.Packet) {
 	case *packet.CorrectPlayerMovePrediction:
 		s.position = data.Position
 	case *packet.SetTitle:
-		if data.ActionType == packet.TitleActionSetActionBar && data.Text == teammateReady {
+		ready := teammateReady
+		if s.gather != nil {
+			ready = gatherReady
+		}
+		if data.ActionType == packet.TitleActionSetActionBar && data.Text == ready {
 			s.ready = true
 		}
 		if data.ActionType == packet.TitleActionActionbarTextObject {
 			var value struct{ Rawtext []struct{ Text string } }
-			if json.Unmarshal([]byte(data.Text), &value) == nil && len(value.Rawtext) == 1 && value.Rawtext[0].Text == teammateReady {
+			if json.Unmarshal([]byte(data.Text), &value) == nil && len(value.Rawtext) == 1 && value.Rawtext[0].Text == ready {
 				s.ready = true
 			}
 		}
@@ -210,6 +222,10 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	var tick, elapsed uint64
+	end := uint64(250)
+	if s.gather != nil {
+		end = gatherEndTick
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -219,7 +235,14 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 		case pk := <-packets:
 			s.observe(pk)
 			if msg, ok := pk.(*packet.Text); s.ready && role == "helper" && ok && msg.TextType == packet.TextTypeChat {
-				if err := sendTeammateChat(conn, s.policy.command(teammateChatSender(msg.SourceName), msg.Message, elapsed)); err != nil {
+				sender := teammateChatSender(msg.SourceName)
+				reply := ""
+				if s.gather != nil {
+					reply = s.gather.command(s.policy.ownerPresent, sender, msg.Message, elapsed)
+				} else {
+					reply = s.policy.command(sender, msg.Message, elapsed)
+				}
+				if err := sendTeammateChat(conn, reply); err != nil {
 					return err
 				}
 			}
@@ -229,7 +252,12 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 			if s.ready {
 				elapsed++
 				walk, reply := fixtureTeammateInput(role, elapsed)
-				if role == "helper" {
+				if s.gather != nil {
+					reply = fixtureGatherInput(role, elapsed)
+					if role == "helper" {
+						reply = s.gather.step(input, elapsed, s.policy.ownerPresent, &s.position)
+					}
+				} else if role == "helper" {
 					var follow bool
 					follow, reply = s.policy.step(elapsed)
 					if follow {
@@ -253,8 +281,14 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 			if !s.ready && tick > 400 {
 				return errors.New("did not receive the disposable teammate fixture readiness message")
 			}
-			if (role == "owner" && elapsed == 210) || elapsed == 250 {
+			if (s.gather == nil && role == "owner" && elapsed == 210) || elapsed == end {
 				evidence["role"], evidence["transcript"], evidence["dog"] = role, s.transcript, fmt.Sprint(s.dogEntityID)
+				if s.gather != nil {
+					evidence["gatherInputs"] = map[string]int{"start": s.gather.startCount, "abort": s.gather.abortCount,
+						"serverCrack": s.gather.crackEvents}
+					evidence["gatherSight"] = map[string]bool{"marker": s.gather.markerSeen, "target": s.gather.targetSeen,
+						"changed": s.gather.targetChanged, "logDrop": s.gather.drop != nil, "ownPickup": s.gather.pickedUp}
+				}
 				return nil
 			}
 		}
