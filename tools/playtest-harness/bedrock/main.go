@@ -33,11 +33,12 @@ func run() error {
 	sessionOwnerID := flag.String("session-owner-id", "", "Bedrock login UUID of the session owner")
 	sessionProbe := flag.String("session-probe", "", "drive an independent owner-first, owner-return, or bystander test client")
 	sessionSeconds := flag.Int("session-seconds", 900, "maximum disposable session time, 30 to 1200 seconds")
+	sessionLumber := flag.Bool("session-lumber", false, "allow harvesting the marked oak in the disposable lumber session")
 	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
-	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != ""
+	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber
 	var ownerUUID uuid.UUID
 	if interactive {
 		var err error
@@ -128,13 +129,31 @@ func run() error {
 	var observePacket func(packet.Packet)
 	var session teammateSession
 	if interactive {
-		if err := requireInteractiveWorld(conn.GameData()); err != nil {
+		world := interactiveWorld
+		if *sessionLumber {
+			world = interactiveLumberWorld
+		}
+		if err := requireInteractiveWorld(conn.GameData(), world); err != nil {
 			conn.Close()
 			return err
 		}
 		session = newTeammateSession(conn.GameData(), *sessionOwner, ownerUUID)
 		session.interactive = true
 		session.captureChat = *sessionProbe != ""
+		if *sessionLumber {
+			session.gather, err = newGatherTask(conn.GameData())
+			if err != nil {
+				conn.Close()
+				return err
+			}
+			role := "helper"
+			if *sessionProbe == "owner-first" || *sessionProbe == "owner-return" {
+				role = "owner"
+			} else if *sessionProbe == "bystander" {
+				role = "bystander"
+			}
+			session.delivery = newDeliveryTask("interactive", role, session.gather.oakLogID)
+		}
 		observePacket = session.observe
 	} else if *teammate != "" {
 		session = newTeammateSession(conn.GameData(), teammateOwner, teammateOwnerUUID)

@@ -116,6 +116,13 @@ func teammateChatSender(name string) string {
 	return strings.TrimSuffix(name, "§r")
 }
 
+func (s *teammateSession) ownerLeft() {
+	s.policy.leave()
+	if s.interactive {
+		s.cancelLumber()
+	}
+}
+
 func (s *teammateSession) observe(pk packet.Packet) {
 	if s.gather != nil {
 		s.gather.observe(pk)
@@ -123,7 +130,7 @@ func (s *teammateSession) observe(pk packet.Packet) {
 	switch data := pk.(type) {
 	case *packet.AddPlayer:
 		if data.UUID == s.ownerUUID && teammateChatSender(data.Username) == s.ownerName {
-			s.policy.ownerPresent = true
+			s.policy.ownerPresent = !s.interactive || data.GameType == 0 || data.GameType == 5
 			s.ownerRuntimeID = data.EntityRuntimeID
 			s.ownerPosition = data.Position
 		}
@@ -137,14 +144,14 @@ func (s *teammateSession) observe(pk packet.Packet) {
 				continue
 			}
 			if entry.ActionType == protocol.PlayerListActionRemove {
-				s.policy.leave()
+				s.ownerLeft()
 			} else {
 				s.ownerEntityID = entry.EntityUniqueID
 			}
 		}
 	case *packet.RemoveActor:
 		if s.ownerEntityID != 0 && data.EntityUniqueID == s.ownerEntityID {
-			s.policy.leave()
+			s.ownerLeft()
 		}
 	case *packet.MovePlayer:
 		if data.EntityRuntimeID == s.runtimeID {

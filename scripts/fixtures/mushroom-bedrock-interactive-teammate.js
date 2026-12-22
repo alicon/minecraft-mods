@@ -1,5 +1,5 @@
 import { BlockVolume, system, world } from "@minecraft/server";
-import { ownerName, proof } from "./teammate-profile.js";
+import { ownerName, proof, lumber } from "./teammate-profile.js";
 
 const helperName = "PicklesBot";
 const guestName = "CloverVisitor";
@@ -9,6 +9,25 @@ const starts = {
   helper: { x: 64.5, y: 101, z: 56.5 },
   guest: { x: 69.5, y: 101, z: 58.5 },
 };
+const lumberStarts = {
+  owner: { x: 59.5, y: 101, z: 61.5 },
+  helper: { x: 64.5, y: 101, z: 58.5 },
+  guest: { x: 61.5, y: 101, z: 62.5 },
+};
+const target = { x: 64, y: 101, z: 60 };
+const protectedLog = { x: 67, y: 101, z: 62 };
+const oak = "minecraft:oak_log";
+
+function countLogs(player) {
+  const inventory = player?.getComponent("minecraft:inventory")?.container;
+  if (!inventory) return null;
+  let logs = 0;
+  for (let slot = 0; slot < inventory.size; slot++) {
+    const stack = inventory.getItem(slot);
+    if (stack?.typeId === oak) logs += stack.amount;
+  }
+  return logs;
+}
 
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
@@ -24,13 +43,37 @@ world.afterEvents.worldLoad.subscribe(async () => {
     let ownerId;
     let ownerVisits = 0;
     let ownerReady = 0;
+    let marker;
     const introduced = new Set();
+    const breaks = [];
+    const drops = [];
+
+    if (lumber) {
+      dimension.getBlock(protectedLog).setType(oak);
+      world.beforeEvents.playerBreakBlock.subscribe(event => {
+        const { block } = event;
+        const at = position => block.dimension.id === dimension.id && Object.keys(position).every(axis => block.location[axis] === position[axis]);
+        const markedOak = at(target) && block.typeId === oak && marker?.isValid && marker.hasTag("mushroom_qa:gather_target");
+        if (at(protectedLog) || (event.player.name === helperName ? !markedOak : at(target))) {
+          event.cancel = true;
+        }
+      });
+      if (proof) {
+        world.afterEvents.playerBreakBlock.subscribe(({ player, block, brokenBlockPermutation }) => {
+          breaks.push({ tick: system.currentTick, player: player.id, at: block.location, type: brokenBlockPermutation.type.id });
+        });
+        world.afterEvents.entitySpawn.subscribe(({ entity }) => {
+          const item = entity.typeId === "minecraft:item" && entity.getComponent("minecraft:item")?.itemStack;
+          if (item?.typeId === oak) drops.push({ tick: system.currentTick, id: entity.id, at: entity.location, count: item.amount });
+        });
+      }
+    }
 
     async function introduce(player) {
       const role = player.name === ownerName ? "owner" : player.name === helperName ? "helper" : "guest";
       if (!introduced.has(player.id) && (proof || role === "helper")) {
         introduced.add(player.id);
-        player.teleport(starts[role], { dimension });
+        player.teleport((lumber ? lumberStarts : starts)[role], { dimension });
       }
       if (role === "owner") {
         ownerReady = 0;
@@ -49,6 +92,13 @@ world.afterEvents.worldLoad.subscribe(async () => {
         ownerReady = system.currentTick;
       } else {
         await system.waitTicks(12);
+        if (role === "helper" && lumber && !marker) {
+          if (countLogs(player) !== 0) throw new Error("The lumber session started with an oak log in the helper's inventory");
+          marker = dimension.spawnEntity("minecraft:armor_stand", { x: 65.5, y: 101, z: 60.5 });
+          marker.addTag("mushroom_qa:gather_target");
+          marker.nameTag = "Mushroom QA gather target";
+          dimension.getBlock(target).setType(oak);
+        }
       }
       player.onScreenDisplay.setActionBar(ready);
     }
@@ -69,6 +119,11 @@ world.afterEvents.worldLoad.subscribe(async () => {
           ownerId: owner?.id ?? null, helperId: helper?.id ?? null, guestId: guest?.id ?? null,
           dog: dog.id, dogOwner: dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId ?? null,
           dogHealth: dog.getComponent("minecraft:health").currentValue,
+          ...(lumber ? {
+            target: dimension.getBlock(target).typeId, protected: dimension.getBlock(protectedLog).typeId,
+            tagged: marker?.isValid && marker.hasTag("mushroom_qa:gather_target"),
+            ownerLogs: countLogs(owner), helperLogs: countLogs(helper), guestLogs: countLogs(guest), breaks, drops,
+          } : {}),
         }));
       }, 3);
     }
