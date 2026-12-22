@@ -391,6 +391,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   let nextRecovery = 0;
   let restingSince;
   let nextCageAttempt = 0;
+  let lastFailedCage;
   let lastHealth;
   let groundY;
   let endermanAttacker;
@@ -574,15 +575,18 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
 
     if (!vantage && guarded.length && (cageOnly || broken.size >= 5) && player.health >= 16
         && player.gameTime >= nextCageAttempt) {
-      const { crystal } = guarded.sort((a, b) => a.range - b.range)[0];
+      guarded.sort((a, b) => a.range - b.range);
+      // Give the other tracked cage a turn after an approach yields no progress.
+      const { crystal } = guarded.find(candidate => candidate.crystal.uuid !== lastFailedCage) ?? guarded[0];
       nextCageAttempt = player.gameTime + 400;
       const window = await openCrystalCage(action, player, crystal, () => dragonBreathThreat(action));
-      if (window) {
+      if (window?.line) {
         openedCages.set(crystal.uuid, window);
         await report({ crystal, position: window.line, openedCage: true });
         detourSteps = 0;
         continue;
       }
+      lastFailedCage = window?.cutBars ? undefined : crystal.uuid;
       continue;
     }
 
