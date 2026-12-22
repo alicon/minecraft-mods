@@ -27717,11 +27717,14 @@ test('uaX77u: after a fruitless coastal search, swim past the same shore to new 
   const observe = () => ({ inWorld: true, health: 20, food: 19, air: 300, timeOfDay: 2400,
     onGround: x < 1 || x >= bank, inWater: x >= 1 && x < bank,
     position: { x, y: x >= 1 && x < bank ? 62.5 : 63, z: 0.5 } });
+  // RnLuVj: the old shore curves away to the side, farther than the chart radius but behind us.
+  const bend = [...Array.from({ length: 34 }, (_, i) => cell(1, 62, i + 1, 'water')),
+    cell(0, 62, 32, 'stone'), cell(0, 62, 33, 'stone'), cell(-1, 62, 32, 'grass_block')];
   let overhead = true;
   const action = async (name, args) => {
     if (name === 'observe') return observe();
     if (name === 'get_blocks') {
-      const cells = overhead ? [...coast, cell(24, 63, 0, 'stone')] : coast;
+      const cells = overhead ? [...coast, cell(24, 63, 0, 'stone')] : x > 1 ? [...coast, ...bend] : coast;
       return { cells: cells.filter(c => [c.x, c.y, c.z].every((v, i) =>
         Math.abs(v - args.center[i]) <= Math.floor(args.size[i] / 2))) };
     }
