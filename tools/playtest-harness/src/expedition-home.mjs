@@ -9171,7 +9171,9 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     if (player.health < 12 && archer && (player.gameTime ?? 0) >= nextShieldAttempt
         && player.threats?.some(threat => threat.id === archer.id && threat.distance <= 18)
         && !player.threats.some(threat => threat.distance < 6)) {
-      const shieldPulse = 96;
+      // WVkhEf: while facing an archer, check back before a flanking mob can reach us.
+      const shieldPulse = player.threats.some(threat => threat.lineOfSight && threat.distance <= 18
+        && !ARCHER.test(threat.type)) ? 12 : 96;
       assert.ok(heldShieldTicks + shieldPulse <= 6_000, 'The archer kept the regroup route under fire');
       if (await selectShieldUseSlot(action)) {
         assert.ok(await action('look', { entityId: archer.id }), 'Could not face the archer before raising the shield');

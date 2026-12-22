@@ -9203,6 +9203,39 @@ test('a wounded owner faces the archer with an offhand shield before taking a st
   assert.ok(reunited);
 });
 
+test('WVkhEf: block the arrow but check for a closing zombie before committing to a long guard', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const archer = { id: 3633, type: 'minecraft:skeleton', hostile: true, distance: 12.5, lineOfSight: true, pos: [12, 64, 5] };
+  const zombie = { id: 3797, type: 'minecraft:zombie', hostile: true, distance: 11.5, lineOfSight: true, pos: [-9, 64, 6] };
+  const dog = { uuid: 'original', pos: [0.5, 64, -9.5], distance: 10, health: 9 };
+  let held = 0;
+  let escaped = false;
+  const action = async (name, args) => {
+    const pursuer = held ? { ...zombie, distance: 4, pos: [-3, 64, 2] } : zombie;
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: Boolean(held), health: 4, food: 14,
+        gameTime: 34_053 + held, timeOfDay: 22_120 + held, position: { x: 0.5, y: 64, z: escaped ? -8.5 : 0.5 },
+        threats: escaped ? [] : [pursuer, archer] };
+      case 'get_entities': return { entities: args.type ? [{ ...dog, distance: escaped ? 1 : 10 }] : [pursuer, archer] };
+      case 'get_inventory': return { selectedSlot: 0, slots: [{ slot: 40, id: 'minecraft:shield', maxDamage: 336, damage: 1 }] };
+      case 'look': assert.equal(args.entityId, archer.id); return {};
+      case 'use_item':
+        held += args.ticks;
+        assert.ok(held > 5 && held <= 20, 'A long block gives the zombie time to get behind the shield');
+        return { completed: true, health: 4 };
+      case 'set_reflexes': return {};
+      case 'get_blocks': return { cells: Array.from({ length: 12 }, (_, z) => cell(0, 63, -z)) };
+      case 'go_to':
+        assert.ok(held && args.pos[2] < 0, 'Move away from both threats after the arrow');
+        escaped = true;
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.ok(escaped);
+});
+
 test('companion protection can interrupt a shield input without ending a living reunion', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const archer = { id: 69, type: 'minecraft:skeleton', distance: 13 };
