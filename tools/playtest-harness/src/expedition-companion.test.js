@@ -1177,6 +1177,40 @@ test('3X5rWm: use the drawn sword when one short rush will get us between Mushro
   assert.deepEqual(steps, [['go_to', piglin.id], ['attack_entity', piglin.id]]);
 });
 
+test('OWuBGX: draw the sword before approaching a pursuer after a blocked bow shot', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const mushroom = { ...dog, pos: [18.72, 48, -6.55], distance: 4.92, health: 3.6, recentlyHurt: true };
+  const piglin = { ...spider, id: 134, type: 'minecraft:piglin', pos: [19.24, 48.19, -7.6], distance: 5.86, health: 15 };
+  const sword = { slot: 3, id: 'minecraft:iron_sword', count: 1 };
+  const bow = { slot: 5, id: 'minecraft:bow', count: 1 };
+  const inventory = [sword, bow, { slot: 6, id: 'minecraft:arrow', count: 14 }];
+  const owner = { ...player, health: 20, onGround: true, mainHand: sword,
+    position: { x: 19.46, y: 46.875, z: -1.88 }, threats: [{ ...piglin, lineOfSight: true }] };
+  let selected = sword;
+  let approached = false;
+  let swung = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [mushroom, approached ? { ...piglin, distance: 2.3 } : piglin] };
+      case 'stop': return {};
+      case 'get_inventory': return { selectedSlot: selected.slot, slots: inventory };
+      case 'select_slot': selected = inventory.find(item => item.slot === args.slot); return { mainHand: selected };
+      case 'can_reach': return { ok: false, status: 'blocked', blockedAt: [19, 48, -5] };
+      case 'go_to':
+        assert.equal(args.entityId, piglin.id);
+        assert.equal(selected.id, sword.id, 'The melee approach must begin holding the sword');
+        approached = true;
+        return { arrived: true, position: [19.2, 48, -5.3] };
+      case 'look': return {};
+      case 'observe': return { ...owner, crosshair: { type: 'entity', id: piglin.id } };
+      case 'attack_entity': swung = args.entityId === piglin.id; return { targetAlive: false };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, owner, dog.uuid), true);
+  assert.equal(swung, true);
+});
+
 test('JabcEy: wait for footing after knockback before chasing an attacker past sword reach', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const owner = { ...player, health: 7.2, position: { x: 11, y: 45.5, z: -23.7 }, onGround: false, inWater: false };

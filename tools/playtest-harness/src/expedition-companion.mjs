@@ -112,6 +112,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
       .sort((a, b) => a.distance - b.distance)[0] ?? attacker;
   }
   if (attacker.distance > MELEE_DEFENSE_DISTANCE) {
+    let bowAttempted = false;
     // 3X5rWm: a full bow draw takes longer than one short rush with a sword already out.
     const closeFight = SWORDS.includes(player.mainHand?.id) && attacker.distance <= 2 * MELEE_APPROACH_DISTANCE
       && Math.abs(attacker.pos[1] - player.position?.y) <= 1 && distance(attacker.pos, dog.pos) <= 3;
@@ -120,6 +121,7 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
       const inventory = await action('get_inventory');
       const ready = inventory?.slots.some(stack => stack.id === 'minecraft:bow' && stack.slot < 9)
         && inventory.slots.some(stack => stack.id === 'minecraft:arrow' && stack.count > 0);
+      bowAttempted = Boolean(ready);
       const shot = ready && await fireAtTarget(action, { entityId: attacker.id }, 'minecraft:bow', { allowStep: false });
       if (shot?.completed) {
         // ebUKsN: if the draw cost health, block the next volley unless Mushroom is in melee reach.
@@ -132,6 +134,8 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
       if (shot?.status === 'blocked' && ARCHER.test(attacker.type) && dog.health === DOG_FULL_HEALTH
           && !dog.recentlyHurt && await faceWithShield(action, attacker.id, 20)) return true;
     }
+    // OWuBGX: leave cover armed and let the sword charge during the approach.
+    if (bowAttempted || (player.mainHand && !SWORDS.includes(player.mainHand.id))) await equipSword(action);
     const clearSwing = await approach(action, attacker, dog.pos);
     // Finish the defense on this interrupt when the walk reaches melee range.
     // A new planning turn can lose the target when the mob moves around the dog.
