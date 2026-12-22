@@ -16,6 +16,13 @@ const pursuers = (row, dog, witnessed) => row.observation.entities.filter(entity
   && (witnessed ? entity.uuid === witnessed.pursuer
     : dog.pos[1] - entity.pos[1] >= 1 && dog.pos[1] - entity.pos[1] <= 3));
 
+function validHillsidePursuit(pursuit, dogUuid) {
+  const rise = pursuit?.dogY - pursuit?.pursuerY;
+  return pursuit?.dog === dogUuid && pursuit.targetingDog === true && Number.isInteger(pursuit.tick)
+    && Number.isFinite(pursuit.distance) && pursuit.distance >= 0 && pursuit.distance <= 6
+    && Number.isFinite(pursuit.dogY) && Number.isFinite(pursuit.pursuerY) && rise >= 1 && rise <= 3;
+}
+
 export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveyedStep, finished, pursuit }) {
   let tick;
   const rows = actions.map(row => {
@@ -24,8 +31,8 @@ export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveye
   });
   const liveDog = row => row.observation?.entities?.find(entity =>
     entity.uuid === dogUuid && entity.type === dogType && entity.health > 0);
-  const recentPursuit = tick => pursuit?.dog === dogUuid && pursuit.targetingDog === true && Number.isInteger(pursuit.tick)
-    && pursuit.tick <= tick && tick - pursuit.tick <= 40 ? pursuit : undefined;
+  const validWitness = validHillsidePursuit(pursuit, dogUuid);
+  const recentPursuit = tick => validWitness && pursuit.tick <= tick && tick - pursuit.tick <= 40 ? pursuit : undefined;
   const triggerIndex = rows.findIndex(row => {
     if (!wideSample(row) || !Number.isInteger(row.tick)) return false;
     const dog = liveDog(row);
@@ -99,7 +106,8 @@ async function reviewReport(report) {
   const bites = [...game.matchAll(/Expedition companion hurt: dog=([a-f0-9-]+) source=mob .*? dimension=minecraft:overworld pos=BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\} attacker=minecraft:zombie tick=(\d+)/g)]
     .filter(match => match[1] === dogUuid)
     .map(match => ({ tick: Number(match[5]), pos: match.slice(2, 5).map(Number) }));
-  let surveyedStep = pursuit?.block === 'minecraft:dirt' && String(pursuit.step) === String(step);
+  let surveyedStep = validHillsidePursuit(pursuit, dogUuid) && pursuit.block === 'minecraft:dirt'
+    && String(pursuit.step) === String(step);
   if (bites.length && !surveyedStep) {
     for (const row of actions.filter(({ action }) => action === 'get_blocks')) {
       const { origin, size } = row.observation ?? {};

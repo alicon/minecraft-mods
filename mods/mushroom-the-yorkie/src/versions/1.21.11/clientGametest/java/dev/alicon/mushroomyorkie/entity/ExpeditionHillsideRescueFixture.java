@@ -11,6 +11,7 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.zombie.Zombie;
@@ -77,14 +78,16 @@ final class ExpeditionHillsideRescueFixture {
 				entry.addProperty("pursuerZ", zombie.getZ());
 				entry.addProperty("distance", zombie.distanceTo(dog));
 				var heightGap = dog.getY() - zombie.getY();
+				var stepState = level.getBlockState(STEP);
 				if (zombie.getTarget() != dog || zombie.getZ() <= PURSUER_Z + 0.35
-						|| heightGap < 1 || heightGap > 3 || zombie.distanceTo(dog) > 6) return entry;
+						|| heightGap < 1 || heightGap > 3 || zombie.distanceTo(dog) > 6
+						|| !stepState.is(Blocks.DIRT)) return entry;
 				var step = new JsonArray();
 				step.add(STEP.getX());
 				step.add(STEP.getY());
 				step.add(STEP.getZ());
 				entry.add("step", step);
-				entry.addProperty("block", "minecraft:dirt");
+				entry.addProperty("block", BuiltInRegistries.BLOCK.getKey(stepState.getBlock()).toString());
 				dog.setOrderedToSit(false);
 				return entry;
 			});
