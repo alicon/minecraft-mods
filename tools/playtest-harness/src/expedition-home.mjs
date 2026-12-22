@@ -10005,21 +10005,34 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
   let exhaustedQuarries = policy.exhaustedQuarries ?? [];
   let bringFirstIronHome = policy.bringFirstIronHome;
   let productiveQuarry = policy.productiveQuarry;
+  const returnIron = async () => {
+    const route = stairs.length && quarryLanding ? { stairs: [...stairs], landing: quarryLanding } : undefined;
+    await leaveQuarry(action, stairs, policy);
+    stairs.length = 0;
+    await policy.saveQuarry?.([]);
+    productiveQuarry = await bringFirstIronHome(route);
+    bringFirstIronHome = undefined;
+  };
+  const mineOre = wanted => mineVisible(action, bed, mined, wanted, drops, protectedGround,
+    { chooseMiningTarget: policy.chooseMiningTarget, stairs,
+      saveQuarry: async (steps, landing) => {
+        quarryLanding = landing;
+        await policy.saveQuarry?.(steps, landing);
+      } });
+  let oreBeforeCut = Infinity;
   let lastProgress = 0;
   for (let attempt = 0; attempt < MAX_IRON_TURNS && attempt - lastProgress < MAX_STALLED_IRON_TURNS; attempt++) {
     const inventory = await action('get_inventory');
-    if (bringFirstIronHome && count(inventory, RAW_IRON)) {
-      const route = stairs.length && quarryLanding ? { stairs: [...stairs], landing: quarryLanding } : undefined;
-      await leaveQuarry(action, stairs, policy);
-      stairs.length = 0;
-      await policy.saveQuarry?.([]);
-      productiveQuarry = await bringFirstIronHome(route);
-      bringFirstIronHome = undefined;
+    const rawIron = count(inventory, RAW_IRON);
+    const freshIron = rawIron > oreBeforeCut && rawIron < plan.requiredOre;
+    oreBeforeCut = Infinity;
+    if (bringFirstIronHome && rawIron && !freshIron) {
+      await returnIron();
       continue;
     }
     const wanted = new Set();
     const { requiredOre } = plan;
-    if (count(inventory, RAW_IRON) < requiredOre) {
+    if (rawIron < requiredOre) {
       wanted.add('minecraft:iron_ore');
       wanted.add('minecraft:deepslate_iron_ore');
     }
@@ -10041,7 +10054,7 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
         continue;
       }
     }
-    if (!stairs.length && policy.campCompanionCanWait && await craftCampIronPickaxe(
+    if (!freshIron && !stairs.length && policy.campCompanionCanWait && await craftCampIronPickaxe(
       action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited, policy,
     )) {
       await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
@@ -10050,7 +10063,7 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
       misses = 0;
       continue;
     }
-    if (!stairs.length && policy.fillCampBucket && await craftCampIronBucket(
+    if (!freshIron && !stairs.length && policy.fillCampBucket && await craftCampIronBucket(
       action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited, policy,
     )) {
       await policy.fillCampBucket();
@@ -10131,11 +10144,25 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
     }
     const needsForage = needsFood(player, meal);
     const ingots = count(inventory, IRON_INGOT);
-    const rawIron = count(inventory, RAW_IRON);
     const shield = ingots + rawIron > 0 && plan.recipes.find(([item]) => item === SHIELD);
     const atCamp = !stairs.length && Math.hypot(...feet(player).map((axis, index) => axis - bed[index])) <= 6;
     const canWork = player.onGround && !player.inWater && player.health >= 14
       && !player.threats?.some(threat => threat.distance <= 8);
+    // Finish reachable iron before climbing out to craft. Only a real pickup earns another cut.
+    const finishVein = freshIron && usable && canWork && player.food > 16 && !isBedtime(player);
+    if (finishVein) {
+      wanted.delete('minecraft:coal_ore');
+      if (await mineOre(wanted)) {
+        oreBeforeCut = rawIron;
+        lastProgress = attempt + 1;
+        misses = 0;
+        continue;
+      }
+    }
+    if (bringFirstIronHome && rawIron) {
+      await returnIron();
+      continue;
+    }
     const pickaxe = !shield && readyIronPickaxe(inventory, plan.recipes);
     if (pickaxe && !atCamp && !triedPickaxeReturn && policy.returnForIronPickaxe
         && canWork && player.food >= 15 && !isBedtime(player)) {
@@ -10194,15 +10221,13 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
       productiveQuarry = undefined;
       continue;
     }
-    if (usable) {
+    if (usable && !finishVein) {
       const before = mined.size;
-      const collected = await mineVisible(action, bed, mined, wanted, drops, protectedGround,
-        { chooseMiningTarget: policy.chooseMiningTarget, stairs,
-          saveQuarry: async (steps, landing) => {
-            quarryLanding = landing;
-            await policy.saveQuarry?.(steps, landing);
-          } });
-      if (collected) lastProgress = attempt + 1;
+      const collected = await mineOre(wanted);
+      if (collected) {
+        oreBeforeCut = rawIron;
+        lastProgress = attempt + 1;
+      }
       if (collected || (stairs.length && mined.size > before)) {
         // A broken ore block can open a route to its drop on the next scan.
         misses = 0;
