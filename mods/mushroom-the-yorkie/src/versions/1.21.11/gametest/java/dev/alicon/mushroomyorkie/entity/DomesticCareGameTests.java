@@ -44,6 +44,11 @@ public final class DomesticCareGameTests {
 		DaycareScenarios.shareLeads(helper);
 	}
 
+	@GameTest
+	public void introducedSheepStayFamiliarAfterRelease(GameTestHelper helper) {
+		LeadIntroductionScenario.introduceSheep(helper);
+	}
+
 	/** A sleeping, starving pet may eat; it cannot ignore sitting or eat a second daily meal. */
 	@GameTest
 	public void urgentMealWakesSleepingPet(GameTestHelper helper) {

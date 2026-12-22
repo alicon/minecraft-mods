@@ -178,12 +178,14 @@ final class ExpeditionDojoLessonProgress {
 		row.addProperty("completed", completed);
 		if (drill.equals("pet-zoo")) {
 			var led = new JsonArray();
+			var familiar = new JsonArray();
 			var inside = new JsonArray();
 			var meals = new JsonArray();
 			var placed = new JsonArray();
 			for (int i = 0; i < 2; i++) {
 				var sheep = (Sheep) actors.get(i);
 				led.add(sheep.getLeashHolder() == owner);
+				familiar.add(dog.peacefulMobMemory.remembers(sheep));
 				inside.add(inPen(sheep));
 				meals.add(fed[i]);
 				placed.add(world.getBlockState(work.get(i + 1)).is(Blocks.OAK_FENCE));
@@ -191,6 +193,7 @@ final class ExpeditionDojoLessonProgress {
 			var gate = world.getBlockState(work.get(3));
 			placed.add(gate.is(Blocks.OAK_FENCE_GATE));
 			row.add("led", led);
+			row.add("dog_familiar_parents", familiar);
 			row.add("inside", inside);
 			row.add("fed", meals);
 			row.add("placed", placed);

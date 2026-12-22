@@ -169,6 +169,8 @@ Potty warnings happen at most until one outdoor relief per Minecraft day. If Mus
 
 On Java, Mushroom can bark when he meets an unfamiliar horse. When you mount it, he gives up the chase and can follow you on foot. Other unfamiliar animals can still catch his attention.
 
+Lead a sheep or another peaceful animal past Mushroom on Java to introduce them. He recognizes an animal on your lead and remembers it after you let it go, so you can tend it together at the pen.
+
 - `structureScentingEnabled`: turns the behavior on or off.
 - `structureScentMessages`: shows actionbar prompts such as `Follow Mushroom!`; keep this on for younger players.
 - `structureScentDebugMessages`: legacy scent-only debug flag. New configs should use top-level `debugMessages`; this field is still read for compatibility.

@@ -44,6 +44,7 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		if (!(this.yorkie.level() instanceof ServerLevel level)
 				|| !this.canChase(level, owner)
 				|| this.target == null || this.target == owner.getVehicle()
+				|| this.recognizeOwnerLedAnimal(this.target, owner)
 				|| !(this.target instanceof SquirrelEntity) && this.yorkie.peacefulMobBarkingMuted(level)) {
 			return false;
 		}
@@ -103,6 +104,10 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		if (owner == null) {
 			return;
 		}
+		if (this.recognizeOwnerLedAnimal(this.target, owner)) {
+			this.stop();
+			return;
+		}
 
 		if (!(this.target instanceof SquirrelEntity) && MushroomFoodPolicy.isHoldingPeacefulMobRecallItem(owner)) {
 			if (MushroomFoodPolicy.isHoldingPeacefulMobCalmingItem(owner)) {
@@ -137,7 +142,8 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 
 	private Animal findTarget(ServerLevel level, LivingEntity owner) {
 		// Do not restart the same chase while following the owner away from the animal.
-		if (this.nextSearchTick-- > 0 && this.target != null && this.isNearbyTarget(this.target, owner)) {
+		if (this.nextSearchTick-- > 0 && this.target != null && this.isNearbyTarget(this.target, owner)
+				&& !this.recognizeOwnerLedAnimal(this.target, owner)) {
 			return this.target;
 		}
 
@@ -154,6 +160,7 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 		double closestDistance = Double.MAX_VALUE;
 		double closestSquirrelDistance = Double.MAX_VALUE;
 		for (Animal animal : animals) {
+			if (this.recognizeOwnerLedAnimal(animal, owner)) continue;
 			double distance = this.yorkie.distanceToSqr(animal);
 			if (animal instanceof SquirrelEntity && distance < closestSquirrelDistance) {
 				closestSquirrel = animal;
@@ -171,6 +178,16 @@ final class BarkAtPeacefulMobsGoal extends Goal {
 	private boolean isNearbyTarget(Animal animal, LivingEntity owner) {
 		return animal != this.yorkie && animal != owner.getVehicle() && animal.isAlive()
 				&& animal.distanceToSqr(owner) <= CHASE_OWNER_RANGE_SQR;
+	}
+
+	private boolean recognizeOwnerLedAnimal(Animal animal, LivingEntity owner) {
+		if (animal instanceof SquirrelEntity || animal.getLeashHolder() != owner) return false;
+		if (!this.yorkie.peacefulMobMemory.remembers(animal)) {
+			this.yorkie.peacefulMobMemory.remember(animal);
+			MushroomOwnerNotice.send(this.yorkie, "message.mushroom_yorkie.notice_peaceful_calmed",
+					MushroomOwnerNotice.MEDIUM_COOLDOWN_TICKS);
+		}
+		return true;
 	}
 
 	private boolean shouldGiveUpSquirrel(SquirrelEntity squirrel) {

@@ -44,6 +44,11 @@ public final class DomesticCareGameTests {
 		DaycareScenarios.shareLeads(helper);
 	}
 
+	@GameTest(template = "fabric-gametest-api-v1:empty")
+	public void introducedSheepStayFamiliarAfterRelease(GameTestHelper helper) {
+		LeadIntroductionScenario.introduceSheep(helper);
+	}
+
 	/** A sleeping, starving pet may eat; it cannot ignore sitting or eat a second daily meal. */
 	@GameTest(template = "fabric-gametest-api-v1:empty")
 	public void urgentMealWakesSleepingPet(GameTestHelper helper) {
