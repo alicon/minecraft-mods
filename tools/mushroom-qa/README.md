@@ -36,6 +36,23 @@ python3 tools/mushroom-qa/application.py teammate stop
 
 The Mac coordinator admits one launch at a time. An operator pause on the application or Background Bedrock holds pending starts. The temporary worker unit hosts one fresh private world and ends on an operator stop or its time limit. Status and native shutdown evidence are under `MushroomQA/bedrock-teammate`. Each separately controlled owner client must join from the private job's network.
 
+The Mac menu shows **Private Bedrock QA** after an operator explicitly approves a checkout, offline test profile, and local assets in `MushroomQA/menu-bar/private-teammate.json`. Starting from the menu asks for confirmation and uses the same foreground coordinator in a background subprocess. The job namespace has no family or Switch route. An approved protocol client must share the private Linux job network to join.
+
+```json
+{
+  "enabled": true,
+  "checkout": "/absolute/path/to/minecraft-mods",
+  "owner": "PoppyGuest",
+  "owner_uuid": "47a9ed12-565a-47d7-8750-11d7c8283936",
+  "helper": "/absolute/path/to/linux-bedrock-visit",
+  "addon": "/absolute/path/to/mushroom.mcaddon",
+  "seconds": 900,
+  "lumber": false
+}
+```
+
+Removing approval hides the entry after the session stops. The menu keeps the stop control for a session it started while that session is running.
+
 ## Mac retail Bedrock
 
 Run `python3 tools/mushroom-qa/mac-bedrock/install.py --help` for the fixture, profile, and build arguments. Use a disposable `.mcworld` with both embedded mod packs and select the matching signed-in QA profile and release build in Blockintosh. The installer creates a local world named **Mushroom Mac QA** and uses Zig to build the Windows keyboard helper. Zig 0.15.2 is the tested version. Set `--inventory-key` to match the QA profile's keyboard layout. For managed adoption and companion trails, use distinct C and E bindings for Inventory and Use in that profile. Full Keyboard Gameplay provides C for Inventory and E for Use by default. Grant **Mushroom Mac QA.app** Accessibility and Screen & System Audio Recording in macOS Privacy & Security. The helper captures only the verified Minecraft window. Its checks do not record audio.

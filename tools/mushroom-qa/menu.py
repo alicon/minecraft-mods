@@ -23,6 +23,8 @@ except ModuleNotFoundError:
     from control import APPLICATION_PAUSE, status
     import watch_spend
 
+from teammate_menu import PrivateTeammateMenu
+
 WEB_JOBS = tuple(f"com.alicon.mushroom-multiverse-{part}" for part in ("web", "origin", "tunnel"))
 QA_JOB = 'com.alicon.mushroom-qa-supervisor'
 
@@ -158,15 +160,16 @@ def responding(port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("snapshot", "start", "stop", "login-on", "login-off",
-                                           "qa-open", "qa-start", "qa-stop", "budget-set"))
+                                           "qa-open", "qa-start", "qa-stop", "budget-set", "teammate-start", "teammate-stop"))
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
     services = WebServices(QA_HOME, Path.home() / "Library/LaunchAgents")
+    teammate = PrivateTeammateMenu(QA_HOME)
     if args.action == "budget-set":
         watch_spend.set_limit(QA_HOME, args.value)
         return
-    if args.value is not None:
-        parser.error("Only budget-set accepts a value.")
+    if args.value is not None and args.action != "teammate-start":
+        parser.error("Only budget-set and teammate-start accept a value.")
     if args.action == "snapshot":
         try:
             runners = status(QA_HOME)["runners"]
@@ -176,7 +179,7 @@ def main():
             error = "QA runner status unavailable"
         print(json.dumps({"web": services.status(), "runners": runners, "runner_error": error,
                           "qa": qa_loop(QA_HOME, services.agents),
-                          "watcher_budget": watch_spend.snapshot(QA_HOME)}))
+                          "watcher_budget": watch_spend.snapshot(QA_HOME), "teammate": teammate.snapshot()}))
         return
     lock = QA_HOME / "menu-bar/services.lock"
     lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -184,6 +187,10 @@ def main():
         fcntl.flock(lease, fcntl.LOCK_EX)
         if args.action.startswith("qa-"):
             qa_loop(QA_HOME, services.agents, args.action)
+        elif args.action == "teammate-start":
+            teammate.start(args.value)
+        elif args.action == "teammate-stop":
+            teammate.stop()
         elif args.action == "start":
             services.start()
         elif args.action == "stop":
