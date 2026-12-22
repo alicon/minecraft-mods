@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import {
-  careReturnNeedsCover, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
+  careReturnNeedsCover, carriedWoodInPlanks, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
   joinCompanionOnForagingFooting, isBedtime, retreatFromNearbyMob, spareExpeditionMeal, stepOut, tunnelTowardCompanion, waitForDaylightRecovery, waitForForagingCompanion,
   ARCHER, WOOD_LOGS,
   shelterUnderRangedFire,
@@ -509,31 +509,29 @@ export function groundedScoutingTrail(trace) {
   return trail;
 }
 
-export function observedTimberAnchor(trace, origin) {
-  const columns = new Map();
-  for (const { action, args, observation } of completeActionRows(trace)) {
-    if (action === 'scan_blocks') {
-      for (const { name, positions } of observation?.matches ?? []) {
-        if (!name.endsWith('_log')) continue;
-        for (const [x, y, z] of positions) {
-          const key = `${x},${z}`;
-          if (!columns.has(key)) columns.set(key, new Set());
-          columns.get(key).add(y);
-        }
-      }
-    } else if (action === 'break_block' && observation?.broken && args?.pos) {
-      const [x, y, z] = args.pos;
-      columns.get(`${x},${z}`)?.delete(y);
+function rememberTimber(columns, matches) {
+  for (const { name, positions } of matches) {
+    if (!name.endsWith('_log')) continue;
+    for (const [x, y, z] of positions) {
+      const key = `${x},${z}`;
+      if (!columns.has(key)) columns.set(key, new Set());
+      columns.get(key).add(y);
     }
   }
+}
+
+function nearestTimberAnchor(columns, origin, { logs = 3, range = 96, elevation = Infinity } = {}) {
   let nearest;
   let shortest = Infinity;
   for (const [key, heights] of columns) {
     const [x, z] = key.split(',').map(Number);
     const horizontal = Math.hypot(x - origin[0], z - origin[2]);
-    if (horizontal <= 12 || horizontal > 96) continue;
+    if (horizontal <= 12 || horizontal > range) continue;
     for (const y of heights) {
-      if (!heights.has(y + 1) || !heights.has(y + 2)) continue;
+      if (Math.abs(y - origin[1]) > elevation) continue;
+      let available = 1;
+      while (available < logs && heights.has(y + available)) available++;
+      if (available < logs) continue;
       const distance = Math.hypot(horizontal, y - origin[1]);
       if (distance >= shortest) continue;
       nearest = [x, y, z];
@@ -541,6 +539,19 @@ export function observedTimberAnchor(trace, origin) {
     }
   }
   return nearest;
+}
+
+export function observedTimberAnchor(trace, origin) {
+  const columns = new Map();
+  for (const { action, args, observation } of completeActionRows(trace)) {
+    if (action === 'scan_blocks') {
+      rememberTimber(columns, observation?.matches ?? []);
+    } else if (action === 'break_block' && observation?.broken && args?.pos) {
+      const [x, y, z] = args.pos;
+      columns.get(`${x},${z}`)?.delete(y);
+    }
+  }
+  return nearestTimberAnchor(columns, origin);
 }
 
 export function campOutboundTrail(trace, bed, { beforeIron = false, through, continuePast = false } = {}) {
@@ -770,6 +781,26 @@ function safeTimberScout(player) {
     && !player.threats?.some(threat => threat.distance < 16);
 }
 
+async function surveyQuarryTimber(action, bed, planks) {
+  const player = await action('observe');
+  if (!safeTimberScout(player)) return;
+  const stock = await action('get_inventory');
+  const logs = Math.max(1, Math.ceil((planks - carriedWoodInPlanks(stock)) / 4));
+  const [x, y, z] = bed;
+  const columns = new Map();
+  const radius = 32;
+  // The bridge scans loaded blocks in cubes of at most 32 blocks per side of the center.
+  for (const dx of [-radius, radius]) {
+    for (const dz of [-radius, radius]) {
+      const view = await action('scan_blocks', {
+        blocks: WOOD_LOGS, center: [x + dx, y, z + dz], radius, max: 128,
+      });
+      rememberTimber(columns, view?.matches ?? []);
+    }
+  }
+  return nearestTimberAnchor(columns, bed, { logs, range: 2 * radius, elevation: 8 });
+}
+
 async function scoutReplacementWood(action, craft, planks, uuid, bed, report) {
   const visited = [];
   const rejected = new Set();
@@ -807,14 +838,17 @@ async function scoutReplacementWood(action, craft, planks, uuid, bed, report) {
 export async function restockQuarryWood(action, craft, { bed, dog, timberSite, timberTrail, planks, readTrace, report }) {
   if (await ensurePlanks(action, craft, planks, undefined, { camp: bed })) return true;
   const trace = await readTrace();
-  const trailToCamp = timberSite ? timberTrail ?? campOutboundTrail(trace, timberSite) : [];
+  const surveyedTree = await surveyQuarryTimber(action, bed, planks);
+  const site = surveyedTree ?? timberSite;
+  const trailToCamp = site ? (!surveyedTree && timberTrail) || campOutboundTrail(trace, site) : [];
   let gathered = false;
-  if (timberSite) {
-    await report('There is no reachable wood around camp. Go back to the timber site with Mushroom.');
-    const reached = await returnToCampWithCompanion(action, dog, timberSite, trailToCamp, {
+  if (site) {
+    await report(surveyedTree ? 'There is enough wood in a surveyed trunk. Check the route with Mushroom.'
+      : 'There is no reachable wood around camp. Go back to the timber site with Mushroom.');
+    const reached = await returnToCampWithCompanion(action, dog, site, trailToCamp, {
       report, regroupTrail: companionRegroupTrail(trace, dog), optionalDestination: true,
     });
-    gathered = Boolean(reached && await ensurePlanks(action, craft, planks, undefined, { camp: timberSite }));
+    gathered = Boolean(reached && await ensurePlanks(action, craft, planks, undefined, { camp: site }));
   }
   if (!gathered) gathered = await scoutReplacementWood(action, craft, planks, dog, bed, report);
   const homeTrail = await readTrace();
