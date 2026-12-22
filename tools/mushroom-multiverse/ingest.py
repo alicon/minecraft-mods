@@ -922,7 +922,7 @@ def import_gamedir_workspace(db, workspace):
     put(db, key, "run", at, platform, run, body, run, source, cover, meta)
 
 def import_benchmark_failure_sheets(db):
-    from trial_film import recent_replays
+    from trial_film import indexed_report, recent_replays
 
     # Visual replay failures have a completed public claim but no scored benchmark receipt.
     for report in recent_replays(QA):
@@ -932,15 +932,14 @@ def import_benchmark_failure_sheets(db):
 
     # Use the public postmortem index and keep sealed cohorts outside the asset importer.
     database = QA / "knowledge/knowledge.sqlite3"
-    public_runs = (QA / "bench/runs").resolve()
     platforms = {"mac": "Mac · Java", "linux": "Linux · Java", "windows": "Windows · Java"}
     with suppress(sqlite3.Error, OSError):
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as archive:
             rows = archive.execute("""SELECT report,host FROM run_postmortem
                 WHERE julianday(finished_at)>=julianday('now','-1 day') ORDER BY finished_at DESC""").fetchall()
         for raw, host in rows:
-            report = Path(raw).resolve()
-            if host not in platforms or not report.is_relative_to(public_runs) or report_media_is_private(report):
+            report = indexed_report(QA, raw)
+            if host not in platforms or report is None:
                 continue
             if not (report / "contact-sheet.png").is_file():
                 continue

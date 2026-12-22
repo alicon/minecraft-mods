@@ -30,6 +30,77 @@ class TrialFilmTest(unittest.TestCase):
         (self.report / 'visual-review.json').write_text(json.dumps({
             'class': 'missed-lighting', 'rule': 'Use the torch.', 'evidence_frames': [self.name]}))
 
+    def test_indexed_creative_failures_are_imported_and_playable_on_both_hosts(self):
+        import audit
+        import ingest
+        from unittest.mock import patch
+        root = self.qa / 'multiverse'
+        (root / 'assets').mkdir(parents=True)
+        base = self.qa / 'bench/creative' / ('b' * 40) / 'creative-cave'
+        with sqlite3.connect(self.db) as index, audit.connect(':memory:') as db:
+            db.executescript(audit.SCHEMA)
+            index.execute('DROP TABLE run_postmortem')
+            index.execute('CREATE TABLE run_postmortem(report PRIMARY KEY,host,finished_at)')
+            for host in ('mac', 'linux'):
+                run = 'expedition-survival.' + host
+                path = base / 'seed--42' / ('20261218T014116.003200Z-standing-' + host)
+                report = (path / 'reports' if host == 'linux' else path) / run
+                (report / 'progress-screenshots').mkdir(parents=True)
+                (report / 'progress-screenshots' / self.name).write_bytes(self.png)
+                (report / 'contact-sheet.png').write_bytes(self.png)
+                (report / 'status').write_text('failed')
+                (report / 'playtest.log').write_text('[2026-12-18T01:41:16Z] Result | Run stopped. Blocked.\n')
+                index.execute("INSERT INTO run_postmortem VALUES (?, ?, datetime('now'))", (str(report), host))
+                index.commit()
+                self.assertEqual(film.public_report(self.qa, run), report)
+                self.assertEqual(film.manifest(self.qa, run)['frames'], [self.name])
+                self.assertEqual(film.frame(self.qa, run, self.name), self.png)
+                for marker in ('.mushroom-private-benchmark', '.mushroom-text-only'):
+                    flag = base / marker
+                    flag.touch()
+                    self.assertIsNone(film.manifest(self.qa, run))
+                    self.assertIsNone(film.frame(self.qa, run, self.name))
+                    with patch.object(ingest, 'QA', self.qa), patch.object(ingest, 'ROOT', root):
+                        ingest.import_benchmark_failure_sheets(db)
+                    self.assertFalse(list((root / 'assets').iterdir()))
+                    flag.unlink()
+            with patch.object(ingest, 'QA', self.qa), patch.object(ingest, 'ROOT', root):
+                ingest.import_benchmark_failure_sheets(db)
+            self.assertEqual({r['run_id'] for r in db.execute("SELECT run_id FROM records")},
+                             {'expedition-survival.mac', 'expedition-survival.linux'})
+
+    def test_creative_films_require_a_unique_public_standing_path(self):
+        root = self.qa / 'bench/creative' / ('a' * 40)
+        with sqlite3.connect(self.db) as db:
+            for branch in ('held-out/seed-1/20261218T014116.003200Z-standing-mac',
+                           'creative-cave/seed-1/experiment', 'creative-cave/seed-1/20261218T014116.003200Z-standing-linux'):
+                report = root / branch / self.run
+                report.mkdir(parents=True)
+                db.execute('UPDATE run_postmortem SET report=?', (str(report),))
+                db.commit()
+                self.assertIsNone(film.public_report(self.qa, self.run))
+            report = root / 'creative-cave/seed-1/20261218T014116.003200Z-standing-mac' / self.run
+            report.parent.mkdir()
+            report.symlink_to(self.report, target_is_directory=True)
+            db.execute('UPDATE run_postmortem SET report=?', (str(report),))
+            db.commit()
+            self.assertIsNone(film.public_report(self.qa, self.run))
+            report.unlink()
+            report.mkdir()
+            db.execute('INSERT INTO run_postmortem VALUES (?)', (str(self.report),))
+            db.commit()
+            self.assertIsNone(film.public_report(self.qa, self.run))
+
+    def test_public_linux_benchmark_without_standing_suffix_remains_visible(self):
+        folder = self.qa / 'bench/runs' / ('d' * 40) / 'S2-iron/seed--42/20261222T183351.692620Z/reports'
+        folder.mkdir(parents=True)
+        report = self.report.rename(folder / self.run)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE run_postmortem SET report=?", (str(report),))
+        self.assertEqual(film.frame(self.qa, self.run, self.name), self.png)
+        (folder.parent / '.mushroom-text-only').touch()
+        self.assertIsNone(film.manifest(self.qa, self.run))
+
     def test_only_reviewed_public_frames_and_notes(self):
         view = film.manifest(self.qa, self.run)
         self.assertEqual(view['frames'], [self.name, '95-deep-0010.png'])
