@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/mushroom-qa'))
-from class_outcomes import API, outcomes, advance, cohort, frame_proofs, publish_result, step, verified_pin
+from class_outcomes import API, REPO, linked_fix, outcomes, advance, cohort, frame_proofs, publish_result, step, verified_pin
 from visual_review import REVIEW_PROTOCOL, measurement_claim, measurement_reference, opportunity
 
 BASE = 'a' * 40
@@ -17,6 +17,48 @@ FIX = 'c' * 40
 NEWER = 'f' * 40
 FRAME = '95-deep-0001.png'
 SLUG = 'example-class'
+
+
+def reference(number, **overrides):
+    pr = dict(number=number, repository={'nameWithOwner': REPO}, baseRefName='main',
+              mergedAt='2026-12-19T01:00:00Z', mergeCommit={'oid': FIX},
+              body=f'Refs #42\n\n<!-- mushroom-visual-fix:{SLUG} -->')
+    return {'source': dict(pr, **overrides)}
+
+
+def page(nodes, cursor=None):
+    info = {'hasNextPage': bool(cursor), 'endCursor': cursor}
+    return {'data': {'repository': {'issue': {'timelineItems': {'nodes': nodes, 'pageInfo': info}}}}}
+
+
+class LinkedFixTest(unittest.TestCase):
+    def test_reads_only_cross_references_and_selects_the_latest_qualified_merge_across_pages(self):
+        github = Mock()
+        github.call.side_effect = [
+            page([reference(4, mergedAt='2026-12-18T01:00:00Z'), {'source': {}}, reference(5, mergedAt=None),
+                  reference(6, baseRefName='feature'), reference(7, repository={'nameWithOwner': 'another/fork'}),
+                  reference(8, mergeCommit=None), reference(9, mergeCommit={'oid': 'bad'})], 'next'),
+            page([reference(10, body=f'quote <!-- mushroom-visual-fix:{SLUG} -->'), reference(11, body=None),
+                  reference(12, body='<!-- mushroom-visual-fix:other -->'),
+                  reference(13, mergedAt='2026-12-18T19:00:00Z', mergeCommit={'oid': NEWER}),
+                  reference(4, mergedAt='2026-12-18T01:00:00Z')])]
+        self.assertEqual(linked_fix(github, 42, SLUG),
+                         dict(number=13, merged_at='2026-12-18T19:00:00Z', merge_commit_sha=NEWER))
+        self.assertEqual(github.call.call_count, 2)
+        for call, cursor in zip(github.call.call_args_list, [None, 'next']):
+            route, body = call.args
+            self.assertEqual(route, '/graphql')
+            self.assertIn('CROSS_REFERENCED_EVENT', body['query'])
+            self.assertEqual(body['variables']['cursor'], cursor)
+            self.assertEqual(body['variables']['issue'], 42)
+
+    def test_rejects_incomplete_results_even_after_finding_a_fix(self):
+        for second in (page(None), page([None]), dict(page([]), errors=[{'message': 'partial'}]), page([], 'next'),
+                       {'data': {'repository': {'issue': None}}}):
+            github = Mock()
+            github.call.side_effect = [page([reference(1)], 'next'), second]
+            with self.subTest(response=second), self.assertRaises(ValueError):
+                linked_fix(github, 42, SLUG)
 
 
 class GitHub:
@@ -44,11 +86,11 @@ class GitHub:
         if route == 'git/commits':
             self.commits += 1
             return {'sha': 'e' * 40}
-        if route == 'issues/42/timeline':
-            return [{'event': 'cross-referenced', 'source': {'issue': {
-                'repository_url': 'https://api.github.com' + API, 'pull_request': {}, 'number': 43}}}] if self.fix else []
-        if route == 'pulls/43':
-            return self.fix
+        if route == '/graphql' and body['variables']['issue'] == 42:
+            if not self.fix:
+                return page([])
+            return page([reference(self.fix['number'], mergedAt=self.fix['merged_at'], body=self.fix['body'],
+                                   baseRefName=self.fix['base']['ref'], mergeCommit={'oid': self.fix['merge_commit_sha']})])
         if route in (f'compare/{FIX}...{LIVE}', f'compare/{FIX}...{NEWER}'):
             return {'status': self.compare}
         if route == 'issues/42/comments':

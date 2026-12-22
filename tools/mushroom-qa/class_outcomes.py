@@ -131,21 +131,59 @@ def cohort(home, anchor, revision, *, lower=0, upper=float('inf'), newest=False,
     return list(chosen.values())
 
 
+# A busy visual class can have hundreds of unrelated comments and referenced
+# PRs. Read the merge and marker together so a slow issue cannot monopolize the worker.
+FIX_QUERY = """
+query VisualFixes($owner: String!, $repo: String!, $issue: Int!, $cursor: String) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $issue) {
+      timelineItems(first: 100, after: $cursor, itemTypes: [CROSS_REFERENCED_EVENT]) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          ... on CrossReferencedEvent {
+            source {
+              ... on PullRequest {
+                number repository { nameWithOwner } baseRefName mergedAt mergeCommit { oid } body
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
 def linked_fix(github, issue, slug):
     marker = f'<!-- mushroom-visual-fix:{slug} -->'
-    candidates = set()
-    for event in pages(github, f'issues/{issue}/timeline'):
-        source = (event.get('source') or {}).get('issue') or {}
-        if (event.get('event') == 'cross-referenced' and source.get('repository_url') == f'https://api.github.com{API}'
-                and 'pull_request' in source):
-            candidates.add(source['number'])
-    fixes = []
-    for number in candidates:
-        pr = github.call(f'{API}/pulls/{number}')
-        if (pr.get('merged_at') and pr['base']['ref'] == 'main'
-                and marker in (pr.get('body') or '').splitlines() and re.fullmatch(SHA, pr.get('merge_commit_sha') or '')):
-            fixes.append(pr)
-    return max(fixes, key=lambda pr: pr['merged_at'], default=None)
+    owner, repo = REPO.split('/')
+    cursor = latest = None
+    for _ in range(100):
+        variables = dict(owner=owner, repo=repo, issue=issue, cursor=cursor)
+        result = github.call('/graphql', {'query': FIX_QUERY, 'variables': variables})
+        # A partial timeline could point to the wrong fix. Leave the measurement due for retry.
+        record = ((result.get('data') or {}).get('repository') or {}).get('issue') or {}
+        timeline = record.get('timelineItems') or {}
+        if result.get('errors') or not timeline.get('pageInfo') or not isinstance(timeline.get('nodes'), list):
+            raise ValueError('Incomplete visual fix query')
+        for event in timeline['nodes']:
+            if not event:
+                raise ValueError('Incomplete visual fix reference')
+            pr = event.get('source') or {}
+            merge = (pr.get('mergeCommit') or {}).get('oid')
+            if ((pr.get('repository') or {}).get('nameWithOwner') == REPO
+                    and pr.get('baseRefName') == 'main' and pr.get('mergedAt')
+                    and marker in (pr.get('body') or '').splitlines() and re.fullmatch(SHA, merge or '')
+                    and (not latest or pr['mergedAt'] > latest['merged_at'])):
+                latest = dict(number=pr['number'], merged_at=pr['mergedAt'], merge_commit_sha=merge)
+        info = timeline['pageInfo']
+        if not info['hasNextPage']:
+            return latest
+        if not info['endCursor'] or info['endCursor'] == cursor:
+            raise ValueError('Incomplete visual fix pagination')
+        cursor = info['endCursor']
+    raise ValueError('GitHub cross-references exceeded the pagination limit')
 
 
 def verified_pin(github, home, fix):
