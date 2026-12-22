@@ -833,6 +833,34 @@ class CheckoutRecoveryTest(unittest.TestCase):
         self.assertEqual(tl.git(self.repo, 'rev-parse', 'main'),
                          tl.git(self.repo, 'rev-parse', 'tl/' + tl.claim_id('merged')))
 
+    def test_escalation_keeps_the_evidence_and_only_releases_rebuildable_checkouts(self):
+        loop = tl.Loop()
+        (self.repo / '.git/info/exclude').write_text('/replay.log\n')
+        for name in ('clean', 'review', 'unpublished', 'dirty', 'ignored', 'active'):
+            with self.subTest(name=name):
+                claim = tl.claim_id(name)
+                job = loop.put(self.job, claim=claim, public_only=name in ('review', 'unpublished'))
+                tree = tl.worker_checkout(job)
+                folder = self.root / 'workers' / claim
+                folder.mkdir()
+                (folder / 'worker.log').write_text('worker stopped')
+                if name == 'unpublished':
+                    tl.git(tree, 'commit', '--allow-empty', '-m', 'Keep this detached change')
+                if name in ('dirty', 'ignored'):
+                    (tree / ('draft' if name == 'dirty' else 'replay.log')).write_text('evidence')
+                with (folder / 'lock').open('a') as lock:
+                    if name == 'active':
+                        tl.fcntl.flock(lock, tl.fcntl.LOCK_EX)
+                    loop.launch(job, allowed=True)
+                self.assertEqual('claimed' if name == 'active' else 'escalated', tl.Loop().jobs[claim]['state'])
+                self.assertEqual(name not in ('clean', 'review'), tree.exists())
+                self.assertEqual((folder / 'worker.log').read_text(), 'worker stopped')
+                if name != 'active':
+                    receipt = json.loads((self.root / 'escalations' / (claim + '.json')).read_text())
+                    self.assertEqual(receipt['id'], job['id'])
+        self.assertEqual(tl.git(self.repo, 'rev-parse', 'main'),
+                         tl.git(self.repo, 'rev-parse', 'tl/' + tl.claim_id('clean')))
+
     def test_resume_unique_branch_after_checkout_loss(self):
         tree = tl.worker_checkout(self.job)
         tl.git(tree, 'commit', '--allow-empty', '-m', 'Unique unpublished change')
