@@ -4270,6 +4270,10 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     return result;
   };
   for (const { pos, clear, maxTicks = 25, stayPut = table } of spots) {
+    // 2uVMLo: don't clear ground or leave shelter for a spare table we can't reach.
+    const stayInside = table && !required && doors.length > 0;
+    if (stayInside && !(await askReach(action, { pos: clear[0] ?? pos,
+      operation: clear.length ? 'block' : 'place' })).ok) continue;
     // Rpqsv1: a bed notch in a hillside needs the same sight and tools as a quarry cut.
     let blocked = false;
     let mining = false;
@@ -4296,7 +4300,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     } else {
       // KvX9y4: try all the table spots within reach before walking around an obstruction.
       const result = await click('place_block', { pos }, { stayPut });
-      if (stayPut && needsClearance(result)) {
+      if (stayPut && !stayInside && needsClearance(result)) {
         spots.push({ pos, clear: [], stayPut: false });
         continue;
       }
