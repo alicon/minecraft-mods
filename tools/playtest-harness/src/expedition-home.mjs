@@ -4174,12 +4174,12 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     player = await action('observe');
   }
   const bed = item.endsWith('_bed');
-  // 7vqX3q, 3KFJsw: leave space to walk through the door and step out of bed after waking.
-  let exits = [];
-  const allowed = ({ pos }) => !exits.some(({ x, y, z }) =>
+  // 7vqX3q: keep the step beside a door clear so we can walk out at floor level.
+  let doors = [];
+  const allowed = ({ pos }) => !doors.some(({ x, y, z }) =>
     y === pos[1] && Math.abs(x - pos[0]) + Math.abs(z - pos[2]) === 1)
     && !avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
-    && (!placementAllowed || placementAllowed(pos));
+    && (!placementAllowed || placementAllowed(pos, view.cells));
   const spotsAt = (cells, position, allowAdjacent = false) => {
     const spots = nearbyBuildingSpots(cells, position, bed, allowAdjacent).map(pos => ({ pos, clear: [] }));
     if (bed || table) spots.push(...buildingSpotsWithGroundCover(cells, position, bed, allowAdjacent));
@@ -4188,7 +4188,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   let view;
   const inspect = async () => {
     view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
-    if (table || item === FURNACE) exits = view.cells.filter(({ b }) => b.endsWith('_door') || VANILLA_BED.test(b));
+    if (table || item === FURNACE) doors = view.cells.filter(({ b }) => b.endsWith('_door'));
     // WtGZcT: a torch can go on the adjacent step when it clears the player.
     let spots = spotsAt(view.cells, player.position, item === 'minecraft:torch');
     if (table) {
@@ -6060,6 +6060,9 @@ export async function placeCampWorkbench(action, { bed, door, entrance }, requir
   const aroundEntrance = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
   return placeBeside(action, 'minecraft:crafting_table', {
     avoidColumns: [bed, door, entrance, threshold, inside, ...aroundEntrance], required,
+    // 3KFJsw: leave room beside both bed halves to walk out of the house after waking.
+    placementAllowed: ([tx, ty, tz], cells) => !cells.some(({ x, y, z, b }) =>
+      y === ty && Math.abs(tx - x) + Math.abs(tz - z) === 1 && VANILLA_BED.test(b)),
   });
 }
 
