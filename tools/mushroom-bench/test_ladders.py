@@ -80,6 +80,33 @@ class RungSchedulingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'requires a bed'):
                 verify_prepared_manifest(path, rung, 14721)
 
+    def test_freeze_compacts_prepared_mac_regions_before_the_copy_is_read_only(self):
+        from fixtures import prepare_restore, tar_digest
+        segment = dict(id='craft-shield', stage='prepared-craft', benchmark_start='craft-shield',
+                       transition=['iron', 'shield'], start=dict(origin='assisted', kind='archive'))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'restore.json'
+            campaign = dict(stage='prepared-craft', phase='iron')
+            write_json(source, dict(seed=37, origin='assisted', benchmark_start='craft-shield',
+                                    campaign=campaign, inventory=dict(slots=[dict(id='minecraft:white_bed')])))
+            write_json(root / 'restored-checkpoint.json', dict(campaign=campaign))
+            world = root / 'world'
+            (world / 'region').mkdir(parents=True)
+            (world / 'level.dat').write_bytes(b'saved')
+            region = world / 'region/r.1.0.mca'
+            region.write_bytes(b'block' * 32_768)
+            digest = tar_digest(world)
+            with patch('fixtures.platform', 'darwin'), patch('fixtures.subprocess.run', side_effect=OSError) as run:
+                archive = freeze_segment(root / 'archive', segment, [source], cohort_size=1) / 'seed-37'
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(Path(run.call_args.args[0][-2]), region)
+            self.assertFalse((archive / 'world/region/r.1.0.mca').stat().st_mode & 0o222)
+            self.assertEqual(read_json(archive / 'fixture.json')['sha256_of_tar'], digest)
+            self.assertEqual(tar_digest(world), digest)
+            restored = Path(read_json(prepare_restore(archive, root / 'copy'))['source'])
+            self.assertEqual(tar_digest(restored), digest)
+
     def test_generated_mac_regions_still_restore_exactly_after_compression_or_a_partial_write(self):
         from fixtures import copy_fixture, prepare_restore, tar_digest
         with TemporaryDirectory() as directory:

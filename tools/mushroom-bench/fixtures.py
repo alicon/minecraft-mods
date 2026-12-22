@@ -120,7 +120,6 @@ def tar_digest(world):
 
 
 def copy_generated_file(source, target):
-    # Each fresh comparison keeps its public start for both players and future replays.
     # Compress large region files during the initial copy, before the archive becomes read-only.
     if Path(source).suffix == '.mca' and os.stat(source).st_size >= LARGE_REGION_BYTES:
         try:
@@ -157,11 +156,11 @@ def compact_collected_world(report):
             continue
 
 
-def copy_fixture(source, fixture, data, origin, evidence, *, world=None):
+def copy_fixture(source, fixture, data, origin, evidence, *, world=None, prepared=False):
     world = world or source.parent / 'world'
     copied = fixture / 'world'
     original_digest = tar_digest(world)
-    compress = platform == 'darwin' and evidence.get('practice', {}).get('kind') == 'generated'
+    compress = platform == 'darwin' and (prepared or evidence.get('practice', {}).get('kind') == 'generated')
     shutil.copytree(world, copied, ignore=shutil.ignore_patterns('session.lock'),
                     copy_function=copy_generated_file if compress else shutil.copy2)
     if tar_digest(copied) != original_digest:
@@ -356,7 +355,7 @@ def freeze_segment(root, segment, sources, provenance=None, *, cohort_size=K):
             copy_fixture(source, pending / fixture_id, data, start['origin'], {
                 'source_report': evidence.get('source_report', str(source.resolve().parent.parent)),
                 'origin_report': evidence.get('origin_report'),
-            })
+            }, prepared=bool(segment.get('transition')))
         write_json(pending / 'fixtures.json', fixture_ids)
         pending.rename(target)
     protect_fixture(target)
