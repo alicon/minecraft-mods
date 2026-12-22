@@ -27468,3 +27468,18 @@ test('sCVsZA seals the cut stair and roof before waiting for the pillagers to le
   assert.ok(cleared);
   assert.deepEqual(at, last);
 });
+
+test('zyt1tj keeps walking away from the creeper even on revisited ground beside bamboo', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { position: { x: 57.50, y: 65, z: -82.39 }, onGround: true, health: 20 };
+  const cells = [55, 56, 57, 58].map(x => cell(x, 64, -83, 'grass_block'));
+  for (const y of [65, 66, 67]) cells.push(cell(56, y, -83, 'bamboo'));
+  const evade = async (name, args) => {
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [58, 65, -83]);
+    return { arrived: true };
+  };
+  const visited = Array(3).fill([57, 65, -83]);
+  assert.ok(await stepOut(evade, player, visited, undefined, undefined, new Set(), undefined,
+    [[52.12, 63.14, -75.59]], 90, { volume: { cells }, hazardsUseBlockCenters: true }));
+});

@@ -1753,7 +1753,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // UBTLOJ, 40vmkl: before retracing a scouting route, clear a supported exit toward the goal if known.
   const openExit = retracing && (preferPasture || (checkDropExit && destination)) && !avoid && !scoutHazardPositions.length
     && player.onGround && !player.inWater && !player.onFire && !volume.stats?.unloadedChunks;
-  if (!exactTargets && (!pos || repeated || repeatsDeadEnd || openExit)) {
+  // zyt1tj: keep a safe retreat step even on familiar ground. Cutting a new exit lets pursuers catch up.
+  if (!avoid && !exactTargets && (!pos || repeated || repeatsDeadEnd || openExit)) {
     let obstruction = exitObstruction(volume.cells, center, preferredGround === 'surface' ? destination : undefined,
       openExit ? { toward: destination, rejectedSteps } : undefined);
     // gDp1bm: cross the leaf supporting our perch instead of cutting it away.
