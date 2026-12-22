@@ -1635,6 +1635,82 @@ test('X8vpGq: return up the trench and stack the recovered dirt without breaking
   assert.deepEqual(placed, [start, [1, 61, 0], [1, 62, 0]]);
 });
 
+test('a timber scout borrows exposed dirt and returns to a verified pillar exit', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const { exposedPillarDirt } = await import('./expedition-navigation.mjs');
+  const cells = [];
+  for (let x = -6; x <= 6; x++) {
+    for (let z = -2; z <= 2; z++) {
+      cells.push(cell(x, 59, z, 'stone'));
+      if (x === -6 || Math.abs(z) === 2) {
+        for (let y = 60; y <= 67; y++) cells.push(cell(x, y, z, 'stone'));
+      } else if (x >= 1) {
+        cells.push(cell(x, 61, z, 'stone'));
+        if (x >= 2) cells.push(cell(x, 60, z, 'stone'));
+      }
+    }
+  }
+  const dirtFace = [-4, 61, 0];
+  const pickup = [-4, 60, 0];
+  cells.push(cell(...dirtFace, 'dirt'), cell(-4, 62, 0, 'stone'), cell(-4, 61, -1, 'stone'), cell(-4, 61, 1, 'stone'));
+  const volume = { origin: [-7, 54, -4], size: [17, 22, 9], cells };
+  const start = [0, 60, 0];
+  const wet = { ...volume, cells: cells.map(c => c.x === -4 && c.y === 61 && c.z === 1
+    ? { ...c, b: 'minecraft:water' } : c) };
+  let position = start;
+  let aim;
+  let dirt = 0;
+  let dropped = false;
+  const placed = [];
+  const broken = [];
+  const at = ([x, y, z]) => cells.find(c => c.x === x && c.y === y && c.z === z);
+  const player = () => ({ inWorld: true, health: 20, onGround: true,
+    position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
+    crosshair: aim && { pos: aim, block: at(aim)?.b } });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player();
+      case 'get_blocks': return volume;
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': {
+        const stack = dirt && { id: 'minecraft:dirt', count: dirt, slot: 0 };
+        return { slots: stack ? [stack] : [], mainHand: stack, selectedSlot: 0 };
+      }
+      case 'select_slot': return { mainHand: { id: 'minecraft:dirt', count: dirt } };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        broken.push(args.pos);
+        cells.splice(cells.indexOf(at(args.pos)), 1);
+        dropped = true;
+        return { broken: true };
+      case 'go_to':
+        position = args.pos;
+        if (dropped && String(position) === String(pickup)) {
+          dirt++;
+          dropped = false;
+        }
+        return { arrived: true, position };
+      case 'place_block': {
+        assert.ok(dirt > 0);
+        dirt--;
+        placed.push(args.pos);
+        const [x, y, z] = position;
+        cells.push(cell(x, y, z, 'dirt'));
+        position = [x, y + 1, z];
+        return { placed: true };
+      }
+      default: assert.fail(name);
+    }
+  };
+  const visits = [start, [-1, 60, 0], start, [0, 60, 1], start];
+  await stepOut(action, player(), visits, undefined, 'timber', new Set(), undefined, undefined, 90,
+    { rejectedClimbs: new Set() });
+  assert.deepEqual(broken, [dirtFace]);
+  assert.deepEqual(placed, [start]);
+  assert.deepEqual(position, [1, 62, 0]);
+  assert.equal(exposedPillarDirt(wet, start, 0), undefined);
+});
+
 for (const searchedSpur of [false, true]) test(searchedSpur
   ? 'a timber scout cuts an exit when the only walk leads to searched ground'
   : 'a timber scout revisiting the stone pit cuts steps to reachable ground', async () => {
