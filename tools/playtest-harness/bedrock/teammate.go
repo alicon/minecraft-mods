@@ -89,6 +89,7 @@ type teammateSession struct {
 	ready                     bool
 	transcript                []teammateChat
 	gather                    *gatherTask
+	delivery                  *deliveryTask
 }
 
 func validTeammateRole(role string) bool {
@@ -156,6 +157,9 @@ func (s *teammateSession) observe(pk packet.Packet) {
 		if data.TextType == packet.TextTypeChat {
 			s.transcript = append(s.transcript, teammateChat{Sender: teammateChatSender(data.SourceName), Message: data.Message})
 		}
+	}
+	if s.delivery != nil {
+		s.delivery.observe(pk, s)
 	}
 }
 
@@ -226,6 +230,9 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 	if s.gather != nil {
 		end = gatherEndTick
 	}
+	if s.delivery != nil {
+		end = deliveryEndTick
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -237,7 +244,9 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 			if msg, ok := pk.(*packet.Text); s.ready && role == "helper" && ok && msg.TextType == packet.TextTypeChat {
 				sender := teammateChatSender(msg.SourceName)
 				reply := ""
-				if s.gather != nil {
+				if s.delivery != nil && s.gather.collected {
+					reply = s.delivery.command(s.policy.ownerPresent, sender, msg.Message, elapsed)
+				} else if s.gather != nil {
 					reply = s.gather.command(s.policy.ownerPresent, sender, msg.Message, elapsed)
 				} else {
 					reply = s.policy.command(sender, msg.Message, elapsed)
@@ -256,6 +265,13 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 					reply = fixtureGatherInput(role, elapsed)
 					if role == "helper" {
 						reply = s.gather.step(input, elapsed, s.policy.ownerPresent, &s.position)
+					}
+					if s.delivery != nil {
+						var err error
+						reply, err = s.delivery.fixtureStep(conn, s, input, role, elapsed, reply)
+						if err != nil {
+							return err
+						}
 					}
 				} else if role == "helper" {
 					var follow bool
@@ -281,13 +297,17 @@ func (s *teammateSession) visit(ctx context.Context, conn *minecraft.Conn, role 
 			if !s.ready && tick > 400 {
 				return errors.New("did not receive the disposable teammate fixture readiness message")
 			}
-			if (s.gather == nil && role == "owner" && elapsed == 210) || elapsed == end {
+			if (s.gather == nil && role == "owner" && elapsed == 210) ||
+				(s.delivery != nil && s.delivery.scenario == "absent" && role == "owner" && elapsed == 230) || elapsed == end {
 				evidence["role"], evidence["transcript"], evidence["dog"] = role, s.transcript, fmt.Sprint(s.dogEntityID)
 				if s.gather != nil {
 					evidence["gatherInputs"] = map[string]int{"start": s.gather.startCount, "abort": s.gather.abortCount,
 						"serverCrack": s.gather.crackEvents}
 					evidence["gatherSight"] = map[string]bool{"marker": s.gather.markerSeen, "target": s.gather.targetSeen,
 						"changed": s.gather.targetChanged, "logDrop": s.gather.drop != nil, "ownPickup": s.gather.pickedUp}
+				}
+				if s.delivery != nil {
+					evidence["delivery"] = s.delivery.receipt()
 				}
 				return nil
 			}
