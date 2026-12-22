@@ -43,7 +43,7 @@ type gatherTask struct {
 }
 
 func newGatherTask(data minecraft.GameData) (*gatherTask, error) {
-	if data.WorldName != gatherWorld || data.Dimension != 0 || data.WorldGameMode != 0 ||
+	if (data.WorldName != gatherWorld && data.WorldName != deliveryWorld) || data.Dimension != 0 || data.WorldGameMode != 0 ||
 		(data.PlayerGameMode != 0 && data.PlayerGameMode != 5) {
 		return nil, errors.New("teammate gathering requires the dedicated Survival test world")
 	}

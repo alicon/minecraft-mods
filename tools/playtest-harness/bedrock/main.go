@@ -25,12 +25,16 @@ func run() error {
 	carry := flag.Int("carry-visit", 0, "carry and disconnect (1) or rejoin and set down (2) on disposable loopback BDS")
 	teammate := flag.String("teammate-role", "", "play owner, helper, or bystander in the disposable loopback BDS teammate fixture")
 	gather := flag.Bool("teammate-gather", false, "exercise gathering on the tagged disposable teammate layout")
+	delivery := flag.String("teammate-delivery", "", "exercise handoff or owner departure (handoff, absent) on disposable loopback BDS")
 	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
 	if *gather && *teammate == "" {
 		return errors.New("-teammate-gather requires a disposable teammate role")
+	}
+	if *delivery != "" && (!*gather || (*delivery != "handoff" && *delivery != "absent")) {
+		return errors.New("-teammate-delivery requires the disposable gathering role and handoff or absent")
 	}
 	if *teammate != "" && (*port <= 0 || *realm != 0 || *setup || *guest || *carry != 0 || *walk || *hold != 0 || !validTeammateRole(*teammate)) {
 		return errors.New("-teammate-role requires owner, helper, or bystander and only a disposable loopback BDS port")
@@ -99,6 +103,13 @@ func run() error {
 			if err != nil {
 				conn.Close()
 				return err
+			}
+			if (conn.GameData().WorldName == deliveryWorld) != (*delivery != "") {
+				conn.Close()
+				return errors.New("the dedicated Bedrock fixture does not match the selected task")
+			}
+			if *delivery != "" {
+				session.delivery = newDeliveryTask(*delivery, *teammate, session.gather.oakLogID)
 			}
 		}
 		observePacket = session.observe

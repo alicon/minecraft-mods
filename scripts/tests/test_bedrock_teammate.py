@@ -74,3 +74,53 @@ class TeammateGatherTest(unittest.TestCase):
         missing_pickup["clients"]["helper"]["gatherSight"]["ownPickup"] = False
         with self.assertRaisesRegex(RuntimeError, "single real pickup"):
             smoke.verify_gather_receipt(missing_pickup)
+
+
+def delivery_receipt(absent):
+    def chat(sender, message):
+        return {"sender": sender, "message": message}
+
+    report = gather_receipt()
+    owner, helper = report["clients"]["owner"], report["clients"]["helper"]
+    owner["transcript"] = [chat("PicklesBot", message) for message in (
+        "I'll gather one oak log.", "I'll stop gathering.", "I'll gather one oak log.",
+        "I gathered a log. Ask me to bring it when you're ready.", "I'll bring the log to you.")]
+    helper["transcript"] = [chat("CloverVisitor", "Pickles, bring me the log"),
+                            chat("PoppyGuest", "Pickles, bring me the log")]
+    if not absent:
+        owner["transcript"].extend(chat("PicklesBot", message) for message in (
+            "I'll keep the log for now.", "I'll bring the log to you.", "You picked up the oak log."))
+        helper["transcript"].append(chat("PoppyGuest", "Pickles, bring me the log"))
+    helper["delivery"] = {"blockedTicks": 10, "dropRequested": not absent, "dropResponse": None if absent else 0,
+                          "ownerPickup": not absent}
+    owner["delivery"] = {"ownerPickup": not absent}
+    def point(x, z):
+        return {"x": x, "y": 101, "z": z}
+
+    report["server"]["drops"] = [{"tick": 160}] + ([] if absent else [{"tick": 298}])
+    report["server"]["samples"] = [
+        {"tick": tick, "owner": None if absent and tick >= 230 else point(59.5, 61.5),
+         "helper": point(60.3, 61.2), "bystander": point(61.5, 62.5 if tick == 212 else 67),
+         "logs": int(absent or tick < 300), "ownerLogs": None if absent and tick >= 230 else int(tick >= 300),
+         "bystanderLogs": 0}
+        for tick in (212, 245, 279, 310, 370)
+    ]
+    return report
+
+
+class TeammateDeliveryTest(unittest.TestCase):
+    def test_handoff_rejects_a_bystander_pickup(self):
+        report = delivery_receipt(False)
+        smoke.verify_delivery_receipt(report, "handoff")
+        self.assertEqual(report["handoff"]["ownerLogs"], 1)
+        report["server"]["samples"][-1]["bystanderLogs"] = 1
+        with self.assertRaisesRegex(RuntimeError, "bystander received"):
+            smoke.verify_delivery_receipt(report, "handoff")
+
+    def test_owner_departure_never_allows_release(self):
+        report = delivery_receipt(True)
+        smoke.verify_delivery_receipt(report, "absent")
+        self.assertEqual(report["handoff"]["helperLogs"], 1)
+        report["clients"]["helper"]["delivery"]["dropRequested"] = True
+        with self.assertRaisesRegex(RuntimeError, "released the log after the owner left"):
+            smoke.verify_delivery_receipt(report, "absent")
