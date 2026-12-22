@@ -9457,6 +9457,34 @@ for (const [cover, position, timeOfDay] of [
   assert.deepEqual(attempted, [surface, floor]);
 });
 
+test('kQXM7d: stop before opening a shaft after knockback while aiming at the floor', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const cells = [84, 85, 86, 87].flatMap(y => Array.from({ length: 49 }, (_, i) =>
+    cell(-23 + i % 7, y, 47 + Math.floor(i / 7), y === 87 ? 'grass_block' : 'dirt')));
+  cells.push(cell(-20, 88, 50, 'short_grass'));
+  const player = { inWorld: true, onGround: true, health: 18, position: { x: -19.50, y: 88, z: 50.41 } };
+  for (const knockback of [{ onGround: false, position: { x: -19.32, y: 88.46, z: 51.18 } },
+    { position: { x: -18.98, y: 88, z: 52.02 } }]) {
+    const cuts = [];
+    let aim;
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_planks', count: 5 }] };
+      if (name === 'look') { aim = args.at; return {}; }
+      if (name === 'observe') return { ...player, ...(cuts.length ? knockback : {}),
+        crosshair: { pos: aim, block: cuts.length ? 'minecraft:grass_block' : 'minecraft:short_grass' } };
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        assert.deepEqual(args.pos, [-20, 88, 50], 'only clear the grass while standing over the shaft');
+        return { broken: true };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await shelterUnderRangedFire(action, player), false);
+    assert.deepEqual(cuts, [[-20, 88, 50]]);
+  }
+});
+
 test('sRHafN: yield to a native retreat before the first dugout block opens', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 11, position: { x: 0.5, y: 78, z: 0.5 } };
@@ -22950,6 +22978,24 @@ test('a resource scout holds its bearing across new ground and turns after a loo
   assert.equal(scout.stagnant, 0);
   assert.equal(scout.observe([79, 70, -4]), false);
   assert.equal(scout.sector, 1);
+});
+
+test('Znjyqd: a timber swim should land clear of earlier search areas', async () => {
+  const { isFreshTimberBank } = await import('./expedition-navigation.mjs');
+  const trail = [[-553, 64, 23], [-543, 67, 33], [-543, 68, 43], [-543, 72, 53], [-546, 73, 57]];
+  const back = [-560, 63, 29];
+  assert.equal(isFreshTimberBank(back, trail, 16), false, 'Only 9.2 blocks from the earlier stop');
+  assert.equal(isFreshTimberBank([-539, 63, 92], trail, 16), true);
+  assert.equal(isFreshTimberBank(back, trail, 16, [-560, 64, 26]), true, 'A known tree justifies returning');
+  assert.equal(isFreshTimberBank([-554, 63, 57], trail, 16), true, 'Eight blocks clear of this shore is enough');
+  assert.equal(isFreshTimberBank([-553, 63, 55], trail, 16), false);
+});
+
+test('gHx3Kj: steps along the departure shore count as one search even if the swim lands a block farther', async () => {
+  const { isFreshTimberBank } = await import('./expedition-navigation.mjs');
+  const shore = [[-345, 63, -332], [-346, 63, -332], [-347, 63, -332]];
+  assert.equal(isFreshTimberBank([-334, 63, -341], shore, 16), true, 'Planned bank');
+  assert.equal(isFreshTimberBank([-334, 63, -342], shore, 16), true, 'Actual landing');
 });
 
 test('xdxkdl: step down toward timber on a leaf covering dry ground with a way out', async () => {

@@ -41,13 +41,32 @@ export function createDojo({ el, api }) {
   const counts = el("div", {});
   incidents.append(el("summary", {}, "Verified trial tags by drill · last 7 days"), counts);
   incidents.hidden = true;
+  const reviews = el("details", { class: "dojo-curriculum" });
+  const findings = el("div", { role: "status" });
+  reviews.append(el("summary", {}, "Film review tags by drill · last 7 days"), findings);
+  const tagLine = ({ drill, tag, count }) => el("p", {}, [DRILL_NAMES[drill] ?? drill, tag, String(count)].join(" · "));
+  // Read the cited frames only when someone asks, outside the live scoreboard refresh.
+  let reviewRequest = 0;
+  reviews.addEventListener("toggle", async () => {
+    const request = ++reviewRequest;
+    if (!reviews.open || closed) return;
+    findings.textContent = "Checking film reviews…";
+    try {
+      const rows = await api("qa/dojo/reviewer-tags");
+      if (closed || request !== reviewRequest) return;
+      findings.replaceChildren(...rows.map(tagLine));
+      if (!rows.length) findings.textContent = "No cited film reviews in the last seven days.";
+    } catch {
+      if (!closed && request === reviewRequest) findings.textContent = "Could not load film reviews. Reopen to retry.";
+    }
+  });
   const belts = el("details", { class: "dojo-curriculum" });
   const chart = el("div", {});
   belts.append(el("summary", {}, "Curriculum belts by skill"), chart);
   const element = el("section", { class: "dojo" },
     el("div", { class: "heading-row" }, el("h2", {}, "Skill dojo"),
       el("span", { class: "muted" }, "Short drills, annealed: hot chains try bold strategies, cold chains polish winners.")),
-    thermostatLine, liveGrid, reelGrid, incidents, belts, grid, status);
+    thermostatLine, liveGrid, reelGrid, incidents, reviews, belts, grid, status);
   let closed = false;
   let timer;
   let liveRequest;
@@ -263,8 +282,7 @@ export function createDojo({ el, api }) {
       const key = location.hash.startsWith("#dojo-") ? location.hash.slice(1) : "";
       const { drills, curriculum, thermostat, highlights, verified_tags = [] } =
         await api(key ? `qa/dojo?highlight=${encodeURIComponent(key)}` : "qa/dojo");
-      counts.replaceChildren(...verified_tags.map(({ drill, tag, count }) =>
-        el("p", {}, [DRILL_NAMES[drill] ?? drill, tag, String(count)].join(" · "))));
+      counts.replaceChildren(...verified_tags.map(tagLine));
       incidents.hidden = !verified_tags.length;
       renderCurriculum(curriculum ?? []);
       thermostatLine.textContent = thermostat?.temperature == null ? ""

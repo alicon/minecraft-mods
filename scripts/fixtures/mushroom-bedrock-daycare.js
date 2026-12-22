@@ -1,5 +1,7 @@
 import { BlockVolume, ItemStack, system, world } from "@minecraft/server";
-import { FLOOR, TREAT, bag, check, itemCount, ownerOf, pause, prop, startPair, until } from "./mushroom-bedrock-autoplay.js";
+import {
+  FLOOR, TREAT, bag, check, itemCount, ownerOf, pause, prop, startPair, startPlayTimer, until,
+} from "./mushroom-bedrock-autoplay.js";
 
 const BALL = "mushroom_yorkie:yorkie_ball";
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -91,11 +93,10 @@ export function startDaycare(seconds, seed) {
       // Start one minute before the dogs' bedtime, then let the world's own clock run.
       world.setTimeOfDay(11300);
       const startTick = system.currentTick;
-      const startTime = Date.now();
       const startDay = world.getDay();
       const counts = { walksAndFetches: 0, nightChecks: 0, dawns: 0 };
       let wasNight = false;
-      console.warn("MUSHROOM_PLAY_START " + JSON.stringify({ seed, seconds, tick: startTick, day: startDay }));
+      const startTime = startPlayTimer({ seed, seconds, tick: startTick, day: startDay });
       do {
         const time = world.getTimeOfDay();
         const day = world.getDay();

@@ -285,9 +285,8 @@ final class ExpeditionDojoLessonProgress {
 			case "horse" -> {
 				var horse = (Horse) actors.getFirst();
 				boolean driving = horse.getControllingPassenger() == owner;
-				boolean chasing = dog.isChasingPeacefulAnimal(horse);
-				dogAlertedToWildHorse |= !horse.isTamed() && owner.getVehicle() != horse && chasing;
-				dogChasedRiddenHorse |= driving && chasing;
+				dogAlertedToWildHorse |= !horse.isTamed() && owner.getVehicle() != horse && dog.isChasingPeacefulAnimal(horse);
+				dogChasedRiddenHorse |= dog.pursuedOwnersMount(horse);
 				yield yes(horse.isAlive() && horse.isTamed() && horse.getItemBySlot(EquipmentSlot.SADDLE).is(Items.SADDLE)
 						&& driving && horse.position().distanceTo(Vec3.atBottomCenterOf(target)) <= 2
 						&& dogAtGoal() && !dogChasedRiddenHorse);

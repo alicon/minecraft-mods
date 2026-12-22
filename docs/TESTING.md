@@ -2262,9 +2262,10 @@ next bet instead of consuming repeated practice on the same revision.
 
 The assisted Java horse drill uses Survival controls to tame, saddle, and ride a
 wild horse to a marker with the original Mushroom following on foot. Its server
-receipt records whether Mushroom alerted to the unfamiliar horse and whether he
-chased it while his owner was driving. Server GameTests check the mount transition,
-an alert to a different animal, and respect for the owner's sit order.
+receipt records an alert to the unfamiliar horse and any pursuit command issued
+after the owner mounted it. Server GameTests check the mount
+transition during a running-goal tick, an alert to a different animal, and
+respect for the owner's sit order.
 
 Once the production pin includes the curriculum, the factory selects the most
 relevant practice drill and a related guard where available. It runs exact-SHA

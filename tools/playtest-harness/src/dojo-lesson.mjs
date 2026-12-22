@@ -253,7 +253,8 @@ async function rideHorse(action, arena, state, player, params) {
   if (!horse) return sleep(150);
   if (horse.distance > 3) return action('go_to', { entityId: horse.id, stopDistance: 2, maxTicks: 36 });
   if (state.tamed && !state.saddled) {
-    await hold(action, 'minecraft:saddle');
+    // gJ7VzB: the saddle can leave the hotbar before the server receipt reflects the equipment change.
+    if (!await hold(action, 'minecraft:saddle', { allowConsumed: true })) return sleep(200);
   } else {
     // The found saddle is the only item in this arena. Keep a free hand to mount.
     await action('select_slot', { slot: 1 });
