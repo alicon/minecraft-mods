@@ -6747,7 +6747,7 @@ export async function sightExposedIron(action, walk) {
 }
 
 export async function breakVisible(action, pos, aim = { at: pos }, {
-  allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false, expectedBlock,
+  allowHandRock = false, clearNearbyLeaves = false, requirePickaxe = false, expectedBlock, requireFooting,
 } = {}) {
   let hit = await aimAtBlock(action, aim);
   if (clearNearbyLeaves && hit?.pos && String(hit.pos) !== String(pos) && /_leaves$/.test(hit.block)
@@ -6787,6 +6787,14 @@ export async function breakVisible(action, pos, aim = { at: pos }, {
   const canBreakByHand = allowHandRock && (SCOUTING_ROCK.test(hit.block) || TERRACOTTA_OR_SANDSTONE.test(hit.block));
   if (!hasTool && !canBreakByHand) return null;
   const maxTicks = !hasTool || hit.block === 'minecraft:obsidian' ? 240 : 115;
+  if (requireFooting) {
+    // kQXM7d: the original floor can still be in reach after a bolt knocks us off it.
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire
+        || String(dugoutFeet(player)) !== String(requireFooting)) {
+      return { broken: false, reason: 'interrupted: left the planned footing' };
+    }
+  }
   const result = await action('break_block', { pos, maxTicks });
   if (!result && await finishObservedBreak(action, pos, block => block === hit.block)) return { broken: true };
   return result;
@@ -8330,7 +8338,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
   // Once the floor opens, finish the verified descent even if an arrow hits mid-fall.
   let footing = here;
   for (const block of plan.dig) {
-    let removed = await breakVisible(action, block);
+    let removed = await breakVisible(action, block, undefined, { requireFooting: footing === here ? here : undefined });
     // sRHafN: while the floor is intact an interrupted scout can still retreat.
     if (footing === here && !removed?.broken && removed?.reason?.startsWith('interrupted:')) return false;
     // An arrow can interrupt the cut before knockback lifts the player.
