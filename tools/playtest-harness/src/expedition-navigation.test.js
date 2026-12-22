@@ -20716,6 +20716,31 @@ test('a surveyed drop waits for dry footing after the walker reports stopping ab
   assert.equal(readings.length, 0);
 });
 
+test('OI7r1X: finish landing on the ice before taking the next step toward pasture', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -551.34, y: 63, z: 323.28 } };
+  const landing = [-552, 63, 322];
+  const volume = { cells: [cell(-552, 62, 323, 'ice'), cell(-552, 62, 322, 'ice')] };
+  const readings = [
+    { x: -551.54, y: 63.4952, z: 322.78 },
+    { x: -551.52, y: 63.1213, z: 322.67 },
+    { x: -551.49, y: 63, z: 322.49 },
+  ];
+  const arrivals = [];
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landing);
+      return { arrived: true, position: [-551.54, 63.5, 322.78], player: { onGround: false } };
+    }
+    assert.equal(name, 'observe');
+    const position = readings.shift();
+    return { ...player, position, onGround: position.y === 63 };
+  };
+  assert.ok(await stepOut(action, player, [], undefined, undefined, undefined, undefined, undefined, 45,
+    { volume, exactTargets: [landing], longDryRoute: true, onDryArrival: at => arrivals.push(at) }));
+  assert.deepEqual(arrivals, [[-551.49, 63, 322.49]]);
+});
+
 test('a stair landing that drifts into the next column is not recorded as settled', async () => {
   const { settleOnDryStep } = await import('./expedition-home.mjs');
   const landing = [161, 81, 160];

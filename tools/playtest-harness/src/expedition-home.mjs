@@ -1890,9 +1890,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
       }
     }
   }
-  // cF0g1k: let a surveyed step finish falling before treating the rim as a blocked landing.
+  // cF0g1k, OI7r1X: wait for footing even when the walker reports arrival mid-jump.
   const needsLanding = result?.reason?.startsWith('landed at y ')
-    || (result?.arrived && Math.abs(result.position?.[1] - pos[1]) >= 0.9);
+    || (result?.arrived && (result.player?.onGround === false || Math.abs(result.position?.[1] - pos[1]) >= 0.9));
   if (needsLanding && await settleOnDryStep(action, pos, setTimeout, false, 8, surveyedFeet,
     { onLanding: onDryArrival })) return true;
   // TwHOl4: momentum or a hit can carry a scout past the planned landing.
@@ -1900,7 +1900,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (needsLanding && displacement >= 0.6
       && ((avoid && !exactTargets) || ['surface', 'downhill', 'timber'].includes(preferredGround))) return true;
   // 5vGgVh: missing the final landing after walking several blocks doesn't invalidate the first step.
-  if (needsLanding && result.arrived && Math.max(Math.abs(pos[0] - x), Math.abs(pos[2] - z)) > 1
+  if (needsLanding && result.arrived && result.position && Math.max(Math.abs(pos[0] - x), Math.abs(pos[2] - z)) > 1
       && Math.floor(result.position[0]) === pos[0] && Math.floor(result.position[2]) === pos[2]) return false;
   // hjGb9g: movement up to a refused drop leaves that approach blocked.
   const moved = !stoppedAtDrop && !terrainBlocked(result) && (result?.arrived || displacement >= 0.6);
