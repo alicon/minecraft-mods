@@ -156,6 +156,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionWoundedCampScenario.run(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 160)
+	public void expeditionWoundedDogAvoidsBothZombies(GameTestHelper helper) {
+		ExpeditionWoundedCampScenario.avoidsSecondAttacker(helper, (dog, damage) -> dog.hurt(damage, 3.0F));
+	}
+
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 80)
 	public void expeditionDogRetreatsBeforeCreeperBlast(GameTestHelper helper) {
 		ExpeditionCampScenarios.retreatsBeforeCreeperBlast(helper);

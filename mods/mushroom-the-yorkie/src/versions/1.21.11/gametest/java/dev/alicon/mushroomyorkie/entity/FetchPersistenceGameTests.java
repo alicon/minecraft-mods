@@ -164,6 +164,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionWoundedCampScenario.run(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 160)
+	public void expeditionWoundedDogAvoidsBothZombies(GameTestHelper helper) {
+		ExpeditionWoundedCampScenario.avoidsSecondAttacker(helper, (dog, damage) -> helper.hurt(dog, damage, 3.0F));
+	}
+
 	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 80)
 	public void expeditionDogRetreatsBeforeCreeperBlast(GameTestHelper helper) {
 		ExpeditionCampScenarios.retreatsBeforeCreeperBlast(helper);
