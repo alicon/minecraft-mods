@@ -2,10 +2,29 @@ package dev.alicon.mushroomyorkie.entity;
 
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.world.entity.EntityType;
 
 /** Version-specific registration for water passenger rest controls. */
 public final class VehicleWaterRestGameTests {
+	/** A native exit press released before riding runs leaves the owner in the original boat. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 40)
+	public void releasedBoatInputKeepsOriginalVehicle(GameTestHelper helper) {
+		observeBoatInputOrder(helper, true);
+	}
+
+	/** The same native press exits the boat when riding sees Shift held. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 40)
+	public void heldBoatInputDismounts(GameTestHelper helper) {
+		observeBoatInputOrder(helper, false);
+	}
+
+	private static void observeBoatInputOrder(GameTestHelper helper, boolean releaseBeforeRidingTick) {
+		BoatInputOrderScenario.observeExit(helper, EntityType.BOAT, releaseBeforeRidingTick,
+				owner -> new ServerboundPlayerInputPacket(0, 0, false, true).handle(owner.connection),
+				owner -> new ServerboundPlayerInputPacket(0, 0, false, false).handle(owner.connection));
+	}
+
 	/** A submerged Mushroom can leave falling water on a safe nearby ledge. */
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 400)
 	public void waterfallSwimmerReachesLedge(GameTestHelper helper) {

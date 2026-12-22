@@ -2013,6 +2013,14 @@ native Shift press/release, a client exit and the original server player on foot
 with its shift flag released. A pending server acknowledgement, another vehicle
 or missing source cannot pass on key acknowledgement alone. These controls do
 not add matrix cases until explicit gameplay sequences use them.
+Two server GameTests on both Java targets send native Shift input to a mounted
+Survival player. When the press and release reach the packet handler before
+riding ticks, the player stays on the original boat. When a riding tick sees
+Shift held, the player dismounts and finishes with neutral input. The paired
+checks reproduce the server scheduling mechanism examined in #85. To attribute
+a failed real-client exit to that mechanism, use the ordered server packet and
+riding trace for that attempt. A snapshot taken after key release can look the
+same whether the server received the press or missed it.
 The `jump` input mode holds the native jump key for 2–5 client ticks, optionally
 with directional input. It requires a grounded, dry, on-foot, non-creative owner,
 with no recent hurt, climbing or active effects. The native launch witness needs
