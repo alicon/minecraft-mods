@@ -259,6 +259,14 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 
 	private static void checkStayAndExistence(ClientGameTestContext context, TestServerContext server, Path report,
 			UUID dogId, UUID ownerId) throws IOException {
+		checkRetreat(context, server, report, dogId, ownerId);
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.expeditionCamp.setHolding(false);
+			dog.setMushroomOrderedToSit(true);
+			move(dog, DOG);
+			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
+		});
 		context.waitTicks(25);
 		server.runOnServer(minecraft -> move(minecraft.getPlayerList().getPlayer(ownerId), AWAY));
 		context.waitTicks(25);
@@ -267,8 +275,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
 		});
 		context.waitTicks(25);
-		assertObserved(report, "M7-stay");
-		checkRetreat(context, server, report, dogId, ownerId);
+		assertObserved(report, "M7-stay", 2);
 		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).discard());
 		context.waitTicks(150);
 		assertObserved(report, "M1-exists");
@@ -276,15 +283,13 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 
 	private static void checkRetreat(ClientGameTestContext context, TestServerContext server, Path report,
 			UUID dogId, UUID ownerId) throws IOException {
-		server.runOnServer(minecraft -> {
-			var dog = dog(minecraft.overworld(), dogId);
-			dog.setMushroomOrderedToSit(false);
-			move(dog, DOG);
-		});
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> move(minecraft.getPlayerList().getPlayer(ownerId), AWAY));
 		context.waitTicks(25);
 		server.runOnServer(minecraft -> {
 			var dog = dog(minecraft.overworld(), dogId);
-			// As in a retreat, the hold begins before the walk to cover finishes.
+			// The hillside released its sit and began a native retreat between monitor samples.
+			dog.setMushroomOrderedToSit(false);
 			dog.expeditionCamp.setHolding(true);
 			// This fixture disables AI, so supply the walk and landing explicitly.
 			dog.setOnGround(true);
@@ -293,7 +298,6 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			if (!dog.getNavigation().moveTo(route, 1)) {
 				throw new AssertionError("Expected a path to cover");
 			}
-			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
 		});
 		context.waitTicks(25);
 		server.runOnServer(minecraft -> {
@@ -305,14 +309,14 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
 		});
 		context.waitTicks(45);
-		assertObserved(report, "M7-stay", 1);
+		assertObserved(report, "M7-stay", 0);
 		// After he settles, leaving that spot is still a violation.
 		server.runOnServer(minecraft -> {
 			move(dog(minecraft.overworld(), dogId), DOG);
 			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
 		});
 		context.waitTicks(20);
-		assertObserved(report, "M7-stay", 2);
+		assertObserved(report, "M7-stay", 1);
 	}
 
 	private static MushroomYorkieEntity dog(ServerLevel level, UUID id) {
@@ -332,7 +336,11 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		if (!Files.isRegularFile(events)) throw new AssertionError("No violations recorded at " + report);
 		var matches = Files.readAllLines(events).stream().map(JsonParser::parseString).map(event -> event.getAsJsonObject())
 				.filter(event -> event.get("id").getAsString().equals(id)).toList();
-		if (matches.size() != count || matches.getFirst().get("snapshot").isJsonNull()) {
+		if (matches.size() != count) {
+			throw new AssertionError("Expected " + count + " " + id + " observations, found " + matches.size() + " at " + report);
+		}
+		if (matches.isEmpty()) return;
+		if (matches.getFirst().get("snapshot").isJsonNull()) {
 			throw new AssertionError("Expected " + count + " " + id + " observations with a save at " + report);
 		}
 		var snapshotName = matches.getFirst().get("snapshot");
