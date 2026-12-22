@@ -4118,6 +4118,27 @@ test('the wool scout drops through wildflowers onto grass in 76OYeb', async () =
   assert.equal(landed?.position.y, 64);
 });
 
+test('QMPinE: clear the carpet before cutting a mangrove root over a safe landing', async () => {
+  const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
+  const carpet = [495, 68, 98];
+  const root = [495, 67, 98];
+  const cells = [cell(...carpet, 'moss_carpet'), cell(...root, 'mangrove_roots'), cell(495, 66, 98, 'mangrove_roots')];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 495.502, y: 68.0625, z: 98.421 } };
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    if (args.pos[1] === 67 && cuts.length === 1) return { status: 'blocked', blockedAt: carpet };
+    player.position.y = args.pos[1];
+    return { broken: true };
+  };
+  const landed = await descendExpeditionCanopy(action, player);
+  assert.deepEqual(cuts, [carpet, root]);
+  assert.equal(landed?.position.y, 67);
+});
+
 test('a wool scout clears snow before cutting the support over a surveyed landing', async () => {
   const { descendExpeditionCanopy } = await import('./expedition-home.mjs');
   const snow = [63, 91, 106];
