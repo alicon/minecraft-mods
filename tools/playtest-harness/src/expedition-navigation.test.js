@@ -9741,6 +9741,26 @@ test('B1p6LD: take another covered passage when a creeper guards the first six s
   assert.deepEqual(tunnel.opened, [[66, 69, 1]]);
 });
 
+test('joB9Ti: a mob far beneath solid flooring does not guard the dugout stairs', async () => {
+  const { planCoveredExit } = await import('./expedition-navigation.mjs');
+  const terrain = [];
+  for (let x = 61; x <= 63; x++) for (let z = -10; z <= 3; z++) {
+    for (let y = 75; y < 80; y++) {
+      if (x === 62 && z === -9 && (y === 77 || y === 78)) continue;
+      terrain.push(cell(x, y, z, 'dirt'));
+    }
+  }
+  const lidGuard = [62.65, 80, -9.22];
+  const exit = (y, cells = terrain) => planCoveredExit(cells, [62, 77, -9], [lidGuard, [59.77, y, -1.74]]);
+  const route = exit(56);
+  assert.deepEqual(route?.floor, [62, 77, -2]);
+  assert.ok(route.exit.every(({ landing }) => landing[2] > -2));
+  assert.equal(exit(77), null, 'A mob at the tunnel level still guards the exit');
+  assert.equal(exit(80), null, 'A mob on the roof still guards the exit');
+  assert.equal(exit(61), null, 'Keep the full sixteen-block warning range');
+  assert.equal(exit(56, terrain.filter(c => c.y !== 75)), null, 'Do not assume the unobserved lower layer is solid');
+});
+
 test('5tnyGn: turn under a solid roof when the only clear steps are off the straight line', async () => {
   const { planCoveredExit } = await import('./expedition-navigation.mjs');
   // A pillager is on the lid. The west edge loses a wall at roof height.
