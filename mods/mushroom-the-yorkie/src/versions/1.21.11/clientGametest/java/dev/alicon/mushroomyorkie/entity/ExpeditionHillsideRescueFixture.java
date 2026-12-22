@@ -1,0 +1,81 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Objects;
+import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.level.block.Blocks;
+
+/** Restores the pre-contact geometry on a disposable copy of the public d07bRq start. */
+final class ExpeditionHillsideRescueFixture {
+	private static final long SEED = 2503847965108370924L;
+	private static final UUID DOG = UUID.fromString("370c743d-bd57-472c-aa91-d1b5668d18bb");
+	private static final BlockPos STEP = new BlockPos(-1589, 78, 266);
+	private static final double PURSUER_Z = 264.15;
+
+	private ExpeditionHillsideRescueFixture() {
+	}
+
+	static void stage(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			ExpeditionSaveRecovery recovery, Path report) throws IOException {
+		if (recovery.benchmarkStart() != ExpeditionBenchmarkStart.STRONGHOLD_FIND || !DOG.equals(recovery.dog())
+				|| "1".equals(System.getenv("MUSHROOM_EXPEDITION_PRIVATE_RUN"))) {
+			throw new AssertionError("The hillside rescue fixture needs the original d07bRq prepared start");
+		}
+		var zombieId = server.computeOnServer(minecraft -> {
+			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+			var level = minecraft.overworld();
+			if (level.getSeed() != SEED || owner.level() != level || owner.isCreative()
+					|| !(level.getEntity(DOG) instanceof MushroomYorkieEntity dog) || !dog.isAlive()
+					|| !dog.belongsTo(owner) || !level.getBlockState(STEP).is(Blocks.DIRT)) {
+				throw new AssertionError("The public hillside save did not retain its dirt step and original living Mushroom");
+			}
+			owner.teleportTo(-1587.65, 77, 264.32);
+			dog.setPos(-1588.96, 81, 266.68);
+			var zombie = Objects.requireNonNull(EntityType.ZOMBIE.create(level, EntitySpawnReason.TRIGGERED));
+			zombie.setPos(-1588.58, 79, PURSUER_Z);
+			zombie.setPersistenceRequired();
+			level.addFreshEntity(zombie);
+			// Give the native retaliation goal a dog target. After staging, the normal mob AI acts on its own.
+			zombie.hurtServer(level, level.damageSources().mobAttack(dog), 1);
+			zombie.setTarget(dog);
+			return zombie.getUUID();
+		});
+		for (int tick = 0; tick < 40; tick++) {
+			var witness = server.computeOnServer(minecraft -> {
+				var level = minecraft.overworld();
+				if (!(level.getEntity(DOG) instanceof MushroomYorkieEntity dog) || !dog.isAlive()
+						|| !(level.getEntity(zombieId) instanceof Zombie zombie) || !zombie.isAlive()
+						|| zombie.getTarget() != dog || zombie.getZ() <= PURSUER_Z + 0.35
+						|| dog.getY() - zombie.getY() < 1 || dog.getY() - zombie.getY() > 3
+						|| zombie.distanceTo(dog) > 6) return null;
+				var entry = new JsonObject();
+				entry.addProperty("dog", DOG.toString());
+				entry.addProperty("pursuer", zombieId.toString());
+				entry.addProperty("tick", level.getGameTime());
+				var step = new JsonArray();
+				step.add(STEP.getX());
+				step.add(STEP.getY());
+				step.add(STEP.getZ());
+				entry.add("step", step);
+				entry.addProperty("block", "minecraft:dirt");
+				return entry;
+			});
+			if (witness != null) {
+				Files.writeString(report.resolve("hillside-pursuit.json"), witness.toString());
+				return;
+			}
+			context.waitTicks(1);
+		}
+		throw new AssertionError("The mobile zombie did not pursue the original dog uphill within 40 ticks");
+	}
+}

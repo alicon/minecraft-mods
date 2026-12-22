@@ -15,7 +15,7 @@ const pursuers = (row, dog) => row.observation.entities.filter(entity => entity.
   && entity.health > 0 && gap(entity.pos, dog.pos) <= 6 && gap(entity.pos, step) <= 4
   && dog.pos[1] - entity.pos[1] >= 1 && dog.pos[1] - entity.pos[1] <= 3);
 
-export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveyedStep, finished }) {
+export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveyedStep, finished, pursuit }) {
   let tick;
   const rows = actions.map(row => {
     if (row.action === 'observe') tick = row.observation?.gameTime;
@@ -27,8 +27,12 @@ export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveye
     if (!wideSample(row) || !Number.isInteger(row.tick)) return false;
     const dog = liveDog(row);
     if (!dog || gap(dog.pos, step) > 5) return false;
-    // The native bite distinguishes pursuit from a zombie merely walking nearby.
-    return pursuers(row, dog).length === 1 && bites.some(bite => bite.tick <= row.tick && row.tick - bite.tick <= 12
+    const [zombie, other] = pursuers(row, dog);
+    if (!zombie || other) return false;
+    // The archive has bites. The staged client can also witness a targeted uphill advance before the first bite.
+    const witnessed = pursuit?.dog === dogUuid && pursuit.pursuer === zombie.uuid
+      && Number.isInteger(pursuit.tick) && pursuit.tick <= row.tick && row.tick - pursuit.tick <= 40;
+    return witnessed || bites.some(bite => bite.tick <= row.tick && row.tick - bite.tick <= 12
       && Math.floor(dog.pos[1]) >= bite.pos[1] && gap(bite.pos, step) <= 4);
   });
   if (triggerIndex < 0) return { verdict: 'inconclusive', reason: 'uphill pursuit not observed' };
@@ -73,14 +77,16 @@ export function hillsideRescueVerdict({ actions, dogUuid, bites, deaths, surveye
 async function reviewReport(report) {
   const read = name => readFile(join(report, name), 'utf8');
   const jsonLines = value => value.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
-  const [actions, restore, game, deaths] = await Promise.all([
+  const missing = fallback => error => {
+    if (error.code !== 'ENOENT') throw error;
+    return fallback;
+  };
+  const [actions, restore, game, deaths, pursuit] = await Promise.all([
     read('actions.jsonl').then(jsonLines),
     read('restored-checkpoint.json').then(JSON.parse),
     read('game.log'),
-    read('mushroom-deaths.jsonl').then(jsonLines).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-      return [];
-    }),
+    read('mushroom-deaths.jsonl').then(jsonLines).catch(missing([])),
+    read('hillside-pursuit.json').then(JSON.parse).catch(missing(undefined)),
   ]);
   if (restore.benchmark_start !== 'locate-stronghold' || restore.campaign?.dog !== originalDog
       || !game.includes(`Expedition Survival ready: seed=${seed} world=`)) {
@@ -90,8 +96,8 @@ async function reviewReport(report) {
   const bites = [...game.matchAll(/Expedition companion hurt: dog=([a-f0-9-]+) source=mob .*? dimension=minecraft:overworld pos=BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\} attacker=minecraft:zombie tick=(\d+)/g)]
     .filter(match => match[1] === dogUuid)
     .map(match => ({ tick: Number(match[5]), pos: match.slice(2, 5).map(Number) }));
-  let surveyedStep = false;
-  if (bites.length) {
+  let surveyedStep = pursuit?.block === 'minecraft:dirt' && String(pursuit.step) === String(step);
+  if (bites.length && !surveyedStep) {
     for (const row of actions.filter(({ action }) => action === 'get_blocks')) {
       const { origin, size } = row.observation ?? {};
       if (!origin || !size || !step.every((value, axis) => value >= origin[axis] && value < origin[axis] + size[axis])) continue;
@@ -104,7 +110,7 @@ async function reviewReport(report) {
     }
   }
   return hillsideRescueVerdict({
-    actions, dogUuid, bites, deaths, surveyedStep,
+    actions, dogUuid, bites, deaths, surveyedStep, pursuit,
     finished: game.includes('Expedition native prepared stronghold passed: locate-stronghold'),
   });
 }

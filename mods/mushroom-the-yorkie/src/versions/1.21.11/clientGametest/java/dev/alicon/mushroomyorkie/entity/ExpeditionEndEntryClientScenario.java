@@ -129,6 +129,9 @@ final class ExpeditionEndEntryClientScenario {
 		if (start == null || !start.strongholdRung()) {
 			throw new AssertionError("The stronghold rung needs its closed prepared save");
 		}
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_HILLSIDE_RESCUE"))) {
+			ExpeditionHillsideRescueFixture.stage(context, server, ownerId, recovery, status.getParent());
+		}
 		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 16_000,
 				"Expedition native prepared stronghold passed: " + start.id, (owner, dog) -> {
 			var level = owner.level();
