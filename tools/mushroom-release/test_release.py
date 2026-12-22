@@ -1,4 +1,6 @@
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 import socket
 import tempfile
 import unittest
@@ -32,6 +34,39 @@ class ReleaseTests(unittest.TestCase):
             for source, features in JAVA_CONTENT.items():
                 bundle.writestr(source, b'\n'.join(
                     fragment for label, fragment in features.items() if label != missing))
+
+    def test_web_smoke_releases_its_disposable_database_and_token_even_on_failure(self):
+        live_db = self.live / 'audit.sqlite3'
+        with closing(sqlite3.connect(live_db)) as live:
+            live.execute('CREATE TABLE events (kind TEXT)')
+            live.execute("INSERT INTO events VALUES ('original')")
+            live.commit()
+        original = live_db.read_bytes()
+        copied = []
+
+        def exercise(_port, state, _source):
+            copied.append(state)
+            self.assertNotEqual(state, self.live)
+            with closing(sqlite3.connect(state / 'audit.sqlite3')) as db:
+                self.assertEqual(db.execute('SELECT kind FROM events').fetchall(), [('original',)])
+                db.execute("INSERT INTO events VALUES ('smoke')")
+                db.commit()
+            (state / 'lan-token').write_text('temporary')
+            if len(copied) == 2:
+                raise RuntimeError('site unavailable')
+
+        log = self.work / 'stage.log'
+        with log.open('w') as output, patch.object(release.subprocess, 'run'), \
+                patch.object(release.subprocess, 'Popen'), patch.object(release, 'wait_for_web', exercise):
+            release.stage_web(self.source, self.work, self.home, output)
+            self.assertFalse(copied[0].parent.exists())
+            with self.assertRaisesRegex(RuntimeError, 'site unavailable'):
+                release.stage_web(self.source, self.work, self.home, output)
+        self.assertNotEqual(*copied)
+        self.assertFalse(copied[1].parent.exists())
+        self.assertEqual(live_db.read_bytes(), original)
+        self.assertTrue(log.exists())
+        self.assertEqual((self.source / 'server.py').read_text(), 'candidate')
 
     def test_archive_uses_only_matching_snapshot_bytes(self):
         packaged = b'qualified release'

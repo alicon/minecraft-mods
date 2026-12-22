@@ -2,7 +2,7 @@
 """Stage and promote exact Mushroom Multiverse revisions from the shared Mac."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -132,13 +132,18 @@ def request_check(port, state, source):
 
 
 def stage_web(source, work, qa_home, log):
-    stage = work / 'state'
+    # Keep the receipt, source and rollback files, but never reuse a smoke database or LAN token.
+    with tempfile.TemporaryDirectory(prefix='web-smoke-', dir=work) as stage:
+        check_staged_web(source, Path(stage), qa_home, log)
+
+
+def check_staged_web(source, stage, qa_home, log):
     state = stage / 'multiverse'
     state.mkdir(parents=True, exist_ok=True)
     live_db = qa_home / 'multiverse/audit.sqlite3'
     if live_db.is_file():
-        with sqlite3.connect(live_db.as_uri() + '?mode=ro', uri=True) as live:
-            with sqlite3.connect(state / 'audit.sqlite3') as copy:
+        with closing(sqlite3.connect(live_db.as_uri() + '?mode=ro', uri=True)) as live:
+            with closing(sqlite3.connect(state / 'audit.sqlite3')) as copy:
                 live.backup(copy)
     env = dict(os.environ, MUSHROOM_QA_HOME=str(stage), MUSHROOM_MULTIVERSE_STATE=str(state),
                PYTHONDONTWRITEBYTECODE='1')
