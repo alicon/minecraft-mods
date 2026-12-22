@@ -58,6 +58,15 @@ export function createScoutingBearing() {
   };
 }
 
+export function isFreshTimberBank(bank, trail, scanRadius, target) {
+  // Znjyqd, gHx3Kj: avoid earlier timber searches, counting nearby steps on this shore as one search.
+  const departure = trail.at(-1);
+  return trail.every(stop => {
+    const earlierSearch = !target && distance(stop, departure) > scanRadius;
+    return distance(bank, stop) >= (earlierSearch ? scanRadius : 8);
+  });
+}
+
 function failedZonePenalty([tx, , tz], radius = 76, weight = 16) {
   if (!explorationState?.failedZones.length) return 0;
   let penalty = 0;
