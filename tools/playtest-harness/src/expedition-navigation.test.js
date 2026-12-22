@@ -13985,6 +13985,42 @@ test('the miner takes reachable iron at the actual crosshair when it lands on a 
   assert.deepEqual([...mined], [String(ore)]);
 });
 
+test('PXh70Q: aim down the open quarry at stone beyond the nearest twelve blocked targets', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const position = { x: 119.2194, y: 90, z: -27.4897 };
+  const wall = [116, 89, -28];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, damage: 10, maxDamage: 131 };
+  // Survey 2156, layers from Y=89 up. Each row runs east from X=116.
+  const blocks = { s: 'stone', d: 'dirt', g: 'grass_block', t: 'torch' };
+  const layers = [
+    ['ssssss', 's..t.s', 's..sss', 'ssssss'],
+    ['ssssss', 's....s', 's...ss', 'dddddd'],
+    ['dddssd', 'dddddd', 'dd...g', 'dddddd'],
+  ];
+  const cells = layers.flatMap((rows, y) => rows.flatMap((row, z) => [...row].flatMap((id, x) =>
+    id === '.' ? [] : [cell(116 + x, 89 + y, -30 + z, blocks[id])])));
+  let crosshair, collected = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position, crosshair };
+    if (name === 'get_blocks') return { origin: [116, 89, -30], size: [6, 3, 4], cells };
+    if (name === 'get_inventory') return { mainHand: pick, slots: [pick, { id: 'minecraft:cobblestone', count: collected ? 2 : 1 }] };
+    if (name === 'look') {
+      assert.deepEqual(args.at, wall);
+      crosshair = { pos: wall, block: 'minecraft:stone' };
+      return {};
+    }
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, wall);
+      collected = true;
+      return { broken: true };
+    }
+    if (name === 'get_entities') return { entities: [] };
+    assert.fail(name);
+  };
+  assert.equal(await mineVisible(action, [124, 94, -26], new Set(), new Set(['minecraft:stone']),
+    new Set(['minecraft:cobblestone']), new Set(['119,89,-28', '120,90,-28'])), true);
+});
+
 test('KyUpMg: leave buried ore alone until a cut exposes a face', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const ore = [2, 64, 0];

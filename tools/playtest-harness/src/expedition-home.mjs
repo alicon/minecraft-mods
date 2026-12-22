@@ -7,6 +7,7 @@ import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { hasCompanionWalkRoute, standingTile } from './expedition-companion-tether.mjs';
 import { clearPowderSnow } from './expedition-dig-out.mjs';
+import { visibleBlockCenters } from './expedition-field-vision.mjs';
 import { doIdleWork, IDLE_WORK_THREAT_RANGE, safeIdleWork } from './expedition-idle-work.mjs';
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
@@ -7231,8 +7232,12 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
           && Math.max(Math.abs(pool.x - x), Math.abs(pool.z - z)) <= 1)) return [];
     const reach = Math.hypot(x + 0.5 - player.position.x, y + 0.5 - player.position.y - 1.62, z + 0.5 - player.position.z);
     return reach <= 4.15 ? [{ pos, reach, block: b }] : [];
-  }).sort((a, b) => a.reach - b.reach);
+  });
   if (!targets.length) return false;
+  // PXh70Q: aim at clear centers first so nearby blocked targets can't use up all twelve tries.
+  // Keep the others for side shots and shallow digging if the native crosshair misses.
+  const clear = visibleBlockCenters(volume, player, targets.map(({ pos }) => pos));
+  targets.sort((a, b) => clear.has(String(b.pos)) - clear.has(String(a.pos)) || a.reach - b.reach);
   const safeOre = new Set(targets.map(({ pos }) => String(pos)));
   const sumDrops = stock => [...drops].reduce((total, item) => total + count(stock, item), 0);
   const before = sumDrops(await action('get_inventory'));

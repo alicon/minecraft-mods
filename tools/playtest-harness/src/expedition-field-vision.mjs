@@ -48,13 +48,34 @@ function ray(grid, eye, direction, distance, seen) {
   return null;
 }
 
-export function firstPersonTerrain(volume, pose, entities = []) {
-  const empty = new Set();
-  const blocks = new Map();
-  if (!volume?.origin || !volume.size || volume.stats?.unloadedChunks || !volume.cells) return { empty, blocks, animals: [] };
+function terrainView(volume, pose) {
+  if (!volume?.origin || !volume.size || volume.stats?.unloadedChunks || !volume.cells) return;
   const source = new Map(volume.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
   const grid = { origin: volume.origin, size: volume.size, blocks: source };
   const eye = [pose.position.x, pose.position.y + 1.62, pose.position.z];
+  return { grid, eye };
+}
+
+export function visibleBlockCenters(volume, pose, positions) {
+  const visible = new Set();
+  const view = terrainView(volume, pose);
+  if (!view) return visible;
+  const { grid, eye } = view;
+  for (const pos of positions) {
+    const delta = pos.map((value, axis) => value + 0.5 - eye[axis]);
+    const distance = Math.hypot(...delta);
+    const hit = ray(grid, eye, delta.map(d => d / distance), distance);
+    if (hit?.key === String(pos)) visible.add(hit.key);
+  }
+  return visible;
+}
+
+export function firstPersonTerrain(volume, pose, entities = []) {
+  const empty = new Set();
+  const blocks = new Map();
+  const view = terrainView(volume, pose);
+  if (!view) return { empty, blocks, animals: [] };
+  const { grid, eye } = view;
   for (let yawOffset = -42; yawOffset <= 42; yawOffset += 3) {
     const yaw = (pose.yaw + yawOffset) * radians;
     for (let pitchOffset = -28; pitchOffset <= 28; pitchOffset += 2) {
