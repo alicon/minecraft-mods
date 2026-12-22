@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -33,6 +34,8 @@ SOURCES = ('scripts/bedrock_smoke.py', 'scripts/smoke-bedrock-headless.py', 'scr
            'scripts/run-bedrock-teammate-job.sh', 'scripts/fixtures/mushroom-bedrock-interactive-teammate.js')
 ACTIVE = {'starting', 'ready', 'stopping', 'helper finished'}
 OWNER = re.compile(r'[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?')
+OBSERVED_WORLDS = {'Headless teammate session', 'Headless teammate lumber session'}
+OBSERVED_TASKS = {'idle', 'follow', 'gather', 'deliver', 'awaiting_pickup'}
 
 REMOTE = r'''
 set -eu
@@ -137,10 +140,10 @@ def admit_session(home, publish, cancelled):
     raise CancelledError('The operator stopped or paused the session before admission')
 
 
-def remote_state(worker, run):
+def remote_state(worker, run, filename='status.json'):
     scratch, _ = session_paths(run)
     data = worker.command('/bin/sh', '-c', 'if test -f "$1"; then cat "$1"; fi', 'teammate-status',
-                          scratch / 'artifacts/status.json', timeout=6)
+                          scratch / 'artifacts' / filename, timeout=6)
     return json.loads(data) if data else {}
 
 
@@ -186,6 +189,8 @@ def run_remote(worker, base, args, evidence, locks, publish, cancelled):
               args.seconds + 60, '--owner', args.owner, '--owner-id', args.owner_id, '--seconds', args.seconds]
     if args.lumber:
         remote.append('--lumber')
+    if args.observe:
+        remote.append('--observe')
     receipt = evidence / 'native-status.json'
     with bundle.open('rb') as payload, receipt.open('wb') as output, (evidence / 'server.log').open('wb') as log:
         if cancelled() or paused(args.qa_home):
@@ -203,6 +208,10 @@ def run_remote(worker, base, args, evidence, locks, publish, cancelled):
                     if (not cancelled() and native.get('status') in ACTIVE and native.get('owner_uuid') == base['owner_uuid']
                             and native.get('owner') == base['owner']):
                         publish(native['status'], native['reason'], port=native.get('port'))
+                        if args.observe and native['status'] == 'ready':
+                            observation = remote_state(worker, base['run'], 'observation.json')
+                            if observation.get('world') == native.get('world'):
+                                write_json(evidence / 'observation.json', observation)
                 except (ValueError, OSError, subprocess.SubprocessError):
                     # SSH can briefly fail while the bounded worker unit still owns its network.
                     pass
@@ -227,7 +236,7 @@ def start(args, directory):
         run = uuid.uuid4().hex
         evidence = directory / run
         evidence.mkdir(mode=0o700)
-        base = {'run': run, 'owner': args.owner, 'owner_uuid': str(args.owner_id), 'lumber': args.lumber,
+        base = {'run': run, 'owner': args.owner, 'owner_uuid': str(args.owner_id), 'lumber': args.lumber, 'observe': args.observe,
                 'pid': os.getpid(), 'evidence': str(evidence), 'started_at': now()}
         interrupted = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -262,6 +271,50 @@ def start(args, directory):
 def status(directory):
     path = directory / 'status.json'
     return read_json(path) if path.is_file() else {'status': 'idle'}
+
+
+def watcher_position(value):
+    if isinstance(value, dict) and all(type(value.get(axis)) in (int, float) and math.isfinite(value[axis]) for axis in 'xyz'):
+        return {axis: value[axis] for axis in 'xyz'}
+    raise ValueError('Invalid position in the private teammate observation')
+
+
+def observe(home, directory, checked_at=None):
+    current = status(directory)
+    active = status(home / 'bedrock-teammate')
+    unavailable = {'available': False, 'capabilities': [], 'reason': 'No fresh observation for an opted-in private session'}
+    if (current.get('status') != 'ready' or active.get('status') != 'ready' or not active.get('observe')
+            or current.get('run') != active.get('run')):
+        return unavailable
+    try:
+        run = active['run']
+        session_paths(run)
+        evidence = Path(active['evidence'])
+        if evidence.name != run:
+            return unavailable
+        native = read_json(evidence / 'observation.json')
+        if (type(native.get('schema')) is not int or native['schema'] != 1 or native.get('world') not in OBSERVED_WORLDS
+                or native.get('task') not in OBSERVED_TASKS):
+            return unavailable
+        moment = datetime.fromisoformat(native['observed_at'].replace('Z', '+00:00'))
+        age = ((checked_at or datetime.now(timezone.utc)) - moment).total_seconds()
+        if not 0 <= age <= 8:
+            return unavailable
+        owner = native['owner']
+        mushroom = native['mushroom']
+        if type(owner['present']) is not bool or type(mushroom['visible']) is not bool or type(native['lumber']) is not bool:
+            return unavailable
+        actor = mushroom.get('original_actor_id')
+        if (mushroom['visible'] or actor is not None) and (not isinstance(actor, str) or not re.fullmatch('-?[0-9]+', actor)):
+            return unavailable
+        owner_position = {'position': watcher_position(owner['position'])} if owner['present'] else {}
+        return {'available': True, 'capabilities': ['observe'], 'schema': 1, 'run': run,
+                'observed_at': native['observed_at'], 'world': native['world'], 'task': native['task'], 'lumber': native['lumber'],
+                'avatar': {'position': watcher_position(native['avatar']), 'source': 'client prediction corrected by BDS'},
+                'owner': {'present': owner['present'], **owner_position},
+                'mushroom': {'visible': mushroom['visible'], 'original_actor_id': actor}}
+    except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+        return unavailable
 
 
 def stop(home, directory, expected_run=None):
@@ -302,8 +355,10 @@ def main(argv=None):
     launch.add_argument('--helper-sha256', help='SHA-256 of the approved Linux helper')
     launch.add_argument('--addon-sha256', help='SHA-256 of the approved add-on')
     launch.add_argument('--lumber', action='store_true')
+    launch.add_argument('--observe', action='store_true', help='publish read-only watcher observations for this private session')
     launch.add_argument('--seconds', type=int, default=900)
     actions.add_parser('status')
+    actions.add_parser('observe')
     actions.add_parser('stop').add_argument('--run', help='Stop only this private session receipt')
     args = parser.parse_args(argv)
     args.qa_home = args.qa_home.resolve()
@@ -321,6 +376,8 @@ def main(argv=None):
             result = start(args, directory)
         elif args.action == 'stop':
             result = stop(args.qa_home, directory, args.run)
+        elif args.action == 'observe':
+            result = observe(args.qa_home, directory)
         else:
             result = status(directory)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

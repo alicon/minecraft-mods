@@ -1,5 +1,6 @@
 import hashlib
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import sys
@@ -97,3 +98,28 @@ class PrivateTeammateControl(unittest.TestCase):
             self.assertEqual(teammate.stop(self.home, self.control, current)['status'], 'stopping')
             self.assertTrue((evidence / 'stop').exists())
             worker.assert_not_called()
+
+    def test_observe_reads_only_a_fresh_current_opted_in_session(self):
+        self.control.mkdir()
+        run = '4' * 32
+        evidence = self.control / run
+        evidence.mkdir()
+        status = {'run': run, 'status': 'ready', 'evidence': str(evidence), 'observe': True}
+        teammate.write_json(self.control / 'status.json', status)
+        sample = {'schema': 1, 'world': 'Headless teammate lumber session', 'observed_at': '2026-12-22T12:00:00Z',
+                  'avatar': {'x': 64, 'y': 102.6, 'z': 61, 'text': 'excluded'},
+                  'owner': {'present': False, 'position': {'x': 2, 'y': 3, 'z': 4}},
+                  'mushroom': {'visible': False, 'original_actor_id': '-12'}, 'task': 'idle', 'lumber': True,
+                  'chat': 'not part of the watcher API'}
+        teammate.write_json(evidence / 'observation.json', sample)
+        fresh = datetime(2026, 12, 22, 12, 0, 5, tzinfo=timezone.utc)
+        view = teammate.observe(self.home, self.control, checked_at=fresh)
+        self.assertTrue(view['available'])
+        self.assertEqual(view['capabilities'], ['observe'])
+        self.assertEqual(view['owner'], {'present': False})
+        self.assertEqual(view['avatar']['position'], {'x': 64, 'y': 102.6, 'z': 61})
+        self.assertNotIn('chat', view)
+        expired = datetime(2026, 12, 22, 12, 0, 12, tzinfo=timezone.utc)
+        self.assertFalse(teammate.observe(self.home, self.control, checked_at=expired)['available'])
+        teammate.write_json(self.control / 'status.json', {**status, 'status': 'stopped'})
+        self.assertFalse(teammate.observe(self.home, self.control, checked_at=fresh)['available'])

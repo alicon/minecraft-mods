@@ -256,7 +256,8 @@ def run(args):
                 wait_line(lines, [], lambda line: "TEAM_SESSION_SETUP" in line, 35)
                 log_path = args.artifacts_dir / "helper.log"
                 log = stack.enter_context(log_path.open("w"))
-                helper = start_client(stack, argv, log)
+                helper_argv = argv + ["-session-observation", str(args.artifacts_dir / "observation.json")] if args.observe else argv
+                helper = start_client(stack, helper_argv, log)
                 deadline = time.monotonic() + 25
                 while "PICKLES_SESSION_READY" not in log_path.read_text():
                     if time.monotonic() >= deadline or helper.poll() is not None:
@@ -297,6 +298,7 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts-dir", type=Path, required=True)
     parser.add_argument("--seconds", type=int, default=900)
     parser.add_argument("--lumber", action="store_true", help="prepare one marked oak log for opt-in Survival gathering and handoff")
+    parser.add_argument("--observe", action="store_true", help="record read-only player and teammate state in this private job")
     parser.add_argument("--prove-rejoin", action="store_true", help="drive the two independent disposable QA profiles")
     options = parser.parse_args()
     if (not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?", options.owner)
