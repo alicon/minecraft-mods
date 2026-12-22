@@ -1147,6 +1147,78 @@ for (const depleted of [false, true]) test(`the replacement kit brings wood and 
   assert.ok(Math.abs(position.x - 0.5) <= 4, 'The player did not bring the wood back to the workbench');
 });
 
+test('a distant wood restock checks for an intact nearby trunk before retracing a depleted site', async () => {
+  const { restockQuarryWood } = await import('./expedition-eye-route.mjs');
+  const bed = [0, 64, 0];
+  const timberSite = [38, 64, 0];
+  const original = 'original';
+  const northOak = [[-54, 64, 0], [-54, 65, 0], [-54, 66, 0]];
+  const logs = new Map([[String([24, 64, 0]), [24, 64, 0]], ...northOak.map(pos => [String(pos), pos])]);
+  const ground = Array.from({ length: 132 }, (_, i) => cell(i - 80, 63, 0, 'grass_block'));
+  const cut = [];
+  let aim;
+  let drop;
+  let planks = 0;
+  let carriedLogs = 0;
+  let position = { x: 0.5, y: 64, z: 0.5 };
+
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+          position, health: 20, food: 19, timeOfDay: 2_000, gameTime: 2_000,
+          crosshair: aim && logs.has(String(aim)) ? { pos: aim, block: 'minecraft:oak_log' } : undefined };
+      case 'get_inventory':
+        return { slots: [
+          ...(planks ? [{ id: 'minecraft:oak_planks', count: planks, slot: 0 }] : []),
+          ...(carriedLogs ? [{ id: 'minecraft:oak_log', count: carriedLogs, slot: 1 }] : []),
+        ] };
+      case 'get_entities':
+        return { entities: args.type === 'item' ? (drop ? [drop] : []) : [
+          { uuid: original, pos: [position.x + 1, position.y, position.z], health: 12, distance: 1 },
+        ] };
+      case 'get_blocks': return { cells: ground };
+      case 'scan_blocks': {
+        const [x, y, z] = args.center ?? [position.x, position.y, position.z].map(Math.floor);
+        const positions = Array.from(logs.values()).filter(([tx, ty, tz]) =>
+          Math.max(Math.abs(x - tx), Math.abs(y - ty), Math.abs(z - tz)) <= args.radius);
+        return { matches: positions.length ? [{ name: 'minecraft:oak_log', positions }] : [] };
+      }
+      case 'look': aim = args.at; return {};
+      case 'go_to': {
+        const [x, y, z] = args.pos ?? drop.pos;
+        assert.ok(x <= 3, 'The wood restock headed for the depleted site before checking for fresh timber');
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        if (args.entityId === drop?.id && drop) {
+          carriedLogs++;
+          drop = undefined;
+        }
+        return { arrived: true, position: [x, y, z] };
+      }
+      case 'break_block':
+        cut.push(args.pos);
+        assert.ok(logs.delete(String(args.pos)));
+        drop = { id: 100 + cut.length, item: { id: 'minecraft:oak_log' }, pos: [args.pos[0], 64, 0] };
+        return { broken: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const craft = async (item, amount) => {
+    assert.equal(item, 'minecraft:oak_planks');
+    assert.ok(carriedLogs > 0);
+    carriedLogs--;
+    planks += amount;
+  };
+
+  assert.equal(await restockQuarryWood(action, craft, {
+    dog: original, bed, timberSite, planks: 7, readTrace: async () => '', report: async () => {},
+  }), true);
+  assert.equal(cut.length, 2);
+  assert.ok(cut.every(([x]) => x === -54));
+  assert.equal(planks, 8);
+  assert.ok(Math.abs(position.x - 0.5) <= 4);
+});
+
 test('a care return chooses another climb after the first ledge separates Mushroom', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   const bed = [26, 67, 0];
