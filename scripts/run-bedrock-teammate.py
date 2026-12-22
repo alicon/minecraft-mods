@@ -167,7 +167,7 @@ def run(args):
         raise ValueError("choose a fresh artifact directory for the disposable session")
     status = args.artifacts_dir / "status.json"
     basis = {"owner": args.owner, "owner_uuid": str(args.owner_id), "world": WORLD, "address": "127.0.0.1",
-             "transport": args.transport,
+             "transport": "NetherNet",
              "pid": os.getpid(), "mode": "disposable Bedrock teammate",
              "input": "independent protocol clients" if args.prove_rejoin else "PicklesBot protocol client only"}
     write_status(status, basis, "starting", reason="Preparing a fresh Bedrock world")
@@ -176,23 +176,18 @@ def run(args):
         with tempfile.TemporaryDirectory(prefix="bedrock-teammate-session-") as directory:
             server_dir = Path(directory)
             world = SmokeWorld(WORLD, "mushroom_the_yorkie", "5c79af3e-09b6-4ab0-833c-c7386e85736c", "10908d07-7115-4e18-a238-162c263992b9")
-            prepare_server(args.archive, server_dir, world, transport=args.transport)
+            prepare_server(args.archive, server_dir, world, transport="nethernet")
             install_addon(args.addon, server_dir, world)
             profile = server_dir / "teammate-profile.js"
             profile.write_text(f"export const ownerName = {json.dumps(args.owner)};\nexport const proof = {json.dumps(args.prove_rejoin)};\n")
             install_probe(server_dir, world, SCRIPTS / "fixtures/mushroom-bedrock-interactive-teammate.js", support_scripts=(profile,))
             settings = (server_dir / "server.properties").read_text().replace("allow-list=true", "allow-list=false")
-            settings += "online-mode=false\nserver-ip=127.0.0.1\ndefault-player-permission-level=member\nlevel-type=FLAT\n"
-            if args.transport == "nethernet":
-                port = configure_loopback_port(server_dir, settings)
-            else:
-                port = int(re.search(r"^server-port=(\d+)$", settings, re.MULTILINE)[1])
-                (server_dir / "server.properties").write_text(settings)
+            settings += "online-mode=false\nserver-ip=127.0.0.1\nserver-public-ip=127.0.0.1\n"
+            settings += "default-player-permission-level=member\nlevel-type=FLAT\n"
+            port = configure_loopback_port(server_dir, settings)
             basis["port"] = port
             argv = [str(args.helper_bin), "-bds-port", str(port), "-session-owner", args.owner, "-session-owner-id", str(args.owner_id),
                     "-session-seconds", str(args.seconds)]
-            if args.transport == "raknet":
-                argv.append("-session-raknet")
             with running_server(server_dir) as lines, ExitStack() as stack:
                 wait_line(lines, [], lambda line: "TEAM_SESSION_SETUP" in line, 35)
                 log_path = args.artifacts_dir / "helper.log"
@@ -236,7 +231,6 @@ if __name__ == "__main__":
     parser.add_argument("--owner-id", type=uuid.UUID, required=True)
     parser.add_argument("--artifacts-dir", type=Path, required=True)
     parser.add_argument("--seconds", type=int, default=900)
-    parser.add_argument("--transport", choices=("raknet", "nethernet"), default="raknet")
     parser.add_argument("--prove-rejoin", action="store_true", help="drive the two independent disposable QA profiles")
     options = parser.parse_args()
     if (not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?", options.owner)
