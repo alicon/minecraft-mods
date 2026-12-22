@@ -907,6 +907,24 @@ The probe restarts the driver in place, triggers native deaths for the owner
 and dog, and verifies that the respawned owner accepts input. It writes
 `continuity-probe-verified.json` and requests a clean stop of the probe copy.
 
+#### Hillside zombie pursuit replay
+
+Use the public `locate-stronghold` archive for seed `2503847965108370924`
+with fixture digest `fcd50fd37f51254493ffadaf4fcf5cb3ed5ecb0b879dc426d99bd5f0f82750e8`.
+Set `MUSHROOM_EXPEDITION_HILLSIDE_RESCUE=1` in the normal `prepared-stronghold`
+launch with the pinned Baritone walker. The client test verifies the original
+Mushroom and dirt step before staging the owner, dog, and a mobile zombie on
+the disposable copy. Mushroom holds the ledge during setup. Once the server
+observes the zombie targeting and advancing toward him, the fixture releases
+Mushroom and the normal controller. The fixture sets the zombie's retaliation
+target before leaving pursuit and damage to native game behavior.
+
+Run `node tools/playtest-harness/src/expedition-hillside-rescue.mjs "$REPORT"`
+to check the same pursuer, timely travel stop, above-step landed strike, and
+arrival at the stronghold with the original dog. The detector tests include
+the recorded late-stop fault. A stage finish without the witnessed pursuit
+is inconclusive for the rescue.
+
 #### Mushroom Survival pilot replay
 
 Run the pilot in the official Java client from an archived disposable Overworld

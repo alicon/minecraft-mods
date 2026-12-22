@@ -70,4 +70,21 @@ test('d07bRq detector requires pursuit, a timely interception upstairs, and the 
     'pursuer interception unverified');
   assert.equal(check({ actions: actions.map(row => row.observation?.gameTime === 872
     ? observe(872) : row) }).reason, 'pursuer interception unverified');
+  const pursuit = { dog: dog.uuid, pursuer: zombie.uuid, targetingDog: true, tick: 855,
+    distance: 2.7, dogY: 80.94, pursuerY: 79 };
+  assert.equal(check({ bites: [], pursuit }).verdict, 'pass');
+  const climbed = { ...zombie, pos: [-1588.53, 80.08, 265.79] };
+  const firstBridgeSample = [observe(865), sample(climbed, dog), stop, ...resolvePursuit];
+  assert.equal(check({ bites: [], pursuit, actions: firstBridgeSample }).verdict, 'pass');
+  assert.equal(check({ bites: [], actions: firstBridgeSample }).verdict, 'inconclusive');
+  assert.equal(check({ bites: [], pursuit: { ...pursuit, targetingDog: false } }).verdict, 'inconclusive');
+  for (const geometry of [{ distance: 6.1 }, { distance: -1 }, { distance: undefined }, { dogY: 79.9 }, { dogY: 82.1 }]) {
+    assert.equal(check({ bites: [], pursuit: { ...pursuit, ...geometry } }).verdict, 'inconclusive');
+  }
+  assert.equal(check({ pursuit: { ...pursuit, distance: 6.1 } }).verdict, 'pass',
+    'A native bite can still establish the archived pursuit independently');
+  assert.equal(check({ bites: [], pursuit, actions: [...start, { action: 'go_to', args: { pos: owner.position } },
+    stop, ...resolvePursuit] }).reason, 'late travel interrupt');
+  assert.equal(check({ bites: [], pursuit: { ...pursuit, pursuer: 'different zombie' } }).verdict, 'inconclusive');
+  assert.equal(check({ bites: [], pursuit: { ...pursuit, tick: 824 } }).verdict, 'inconclusive');
 });
