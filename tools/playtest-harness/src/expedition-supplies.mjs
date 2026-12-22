@@ -50,7 +50,7 @@ import { blazePowderCount, craftBlazePowder, earnBlazeRods, scoutNetherFortress 
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
 import { runNativeReachProbe } from './expedition-target-reach-probe.mjs';
-import { checkStepArrival, bridgeActionObservation, feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
+import { checkStepArrival, bridgeActionObservation, finishPendingWalk, feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom, openEndPortal } from './expedition-end-entry.mjs';
@@ -803,6 +803,15 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
     longSwing.add(String(args.pos));
     return sendPlayerAction(name, { ...args, maxTicks: 200 });
   }
+  if (name === 'go_to' && result.isError && Array.isArray(args.pos)) {
+    const pending = bridgeActionObservation(name, result, observation);
+    if (pending?.bridgeTimeout) {
+      observation = await withControllerWheel('finish the current walk', () =>
+        finishPendingWalk(args, pending, () => sendPlayerAction('observe')));
+      recordPath('walk_confirmed', { args, position: observation.position });
+      result = { isError: false };
+    }
+  }
   if (name === 'go_to' && !result.isError) observation = checkStepArrival(perchedOn, args, observation);
   if (!result.isError) {
     const notice = noticeObstacle(name, observation);
@@ -863,7 +872,6 @@ async function walk(pos, stopDistance, { allowAlternate = false } = {}) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const outcome = await action('go_to', { pos, stopDistance, maxTicks: 125 });
     if (outcome?.arrived) return true;
-    if (outcome?.bridgeTimeout) throw new Error(outcome.reason);
     const obstruction = outcome?.reason?.match(/blocked by minecraft:[\w]+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
     if (!obstruction) {
       // VP7Tpk: after a retreat, let the scout reconsider optional walks from its new footing.

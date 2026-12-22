@@ -93,6 +93,30 @@ test('a walk without a terminal native reply retains the bridge timeout', async 
   assert.equal(bridgeActionObservation('break_block', { isError: true }, { error }), null);
 });
 
+test('N1tiiE: let the original walk finish and verify its waypoint after the bridge stops waiting', async t => {
+  const { bridgeActionObservation, finishPendingWalk } = await import('./expedition-target-reach.mjs');
+  const waypoint = { pos: [-12, 82, 41], stopDistance: 1, maxTicks: 400 };
+  const timeout = bridgeActionObservation('go_to', { isError: true },
+    { error: 'action still running after 25000 ms (is the game paused or frozen?)' });
+  const crossing = { inWorld: true, agent: { goTo: true, moveTicksLeft: 0 }, onGround: false,
+    position: { x: -13.143, y: 81.468, z: 45.988 } };
+  // Same-build control igR4Wk, translated to this meadow's origin.
+  const landed = { inWorld: true, agent: { moveTicksLeft: 0 }, onGround: true,
+    position: { x: -11.82, y: 82, z: 42.36 } };
+  const replay = (...poses) => finishPendingWalk(waypoint, timeout, async () => poses.shift(), async () => {});
+  const result = await replay(crossing, landed);
+  assert.equal(result.arrived, true);
+  assert.deepEqual(result.position, [-11.82, 82, 42.36]);
+  for (const change of [{ position: { ...landed.position, z: 42.51 } }, { position: { ...landed.position, y: 81 } },
+    { agent: crossing.agent }, { agent: undefined }, { onGround: false }, { agent: { moveTicksLeft: 4 } }]) {
+    await assert.rejects(replay({ ...landed, ...change }), { message: timeout.reason });
+  }
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed);
+  await assert.rejects(finishPendingWalk(waypoint, timeout, async () => crossing,
+    async ms => { elapsed += ms; assert.ok(elapsed <= 20_000); }), { message: timeout.reason });
+});
+
 test('a placement click never repositions the player into the cell it fills (d088fC)', async () => {
   const { retryTargetedAction } = await import('./expedition-target-reach.mjs');
   const support = { pos: [254, 63, 201], face: 'up' };
