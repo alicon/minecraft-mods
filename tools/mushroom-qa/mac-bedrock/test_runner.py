@@ -337,17 +337,49 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(runner.position([row("Position: 19, 65, -30")]), (19, 65, -30))
 
     def test_permission_failure_publishes_actual_blocker_without_launching(self):
+        screen = "Screen & System Audio Recording"
+        for response, pid, reason in [
+            ("true false", None, f"Enable {screen}"),
+            ("false true", None, "Enable Accessibility"),
+            ("false false", None, f"Enable Accessibility and {screen}"),
+            ("false false", 421, f"Enable {screen}"),
+            ("true", None, "unexpected response"),
+            ("unexpected true", None, "unexpected response"),
+            (subprocess.TimeoutExpired("permissions", 8), None, "permission check failed"),
+        ]:
+            with self.subTest(response=response, pid=pid), TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                runner.write_json(home / "config.json", {
+                    "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+                    "fixture_sha256": "fixture", "client": "Retail test client",
+                })
+                runner.write_json(home / "status.json", {"status": "passed", "run": "previous"})
+                with patch("runner.executable", side_effect=[response]) as executable, \
+                        patch("runner.client_pid", return_value=pid), patch("runner.stage_world") as stage, \
+                        patch.object(runner.Session, "exercise", return_value={}):
+                    runner.tick(home)
+                self.assertEqual(executable.call_count, 1)
+                stage.assert_not_called()
+                status = runner.read_json(home / "status.json")
+                self.assertEqual(status["status"], "blocked")
+                self.assertNotIn("run", status)
+                if reason.startswith("Enable"):
+                    self.assertEqual(status["reason"], f"{reason} for the Mushroom Mac QA helper.")
+                else:
+                    self.assertIn(reason, status["reason"])
+
+    def test_a_running_client_can_use_background_keys_without_launcher_access(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
             runner.write_json(home / "config.json", {
-                "worlds": tmp, "profile_directory": tmp,
+                "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+                "fixture_sha256": "fixture", "client": "Retail test client",
             })
-            with patch("runner.executable", return_value="false false") as executable:
+            with patch("runner.executable", return_value="false true"), patch("runner.client_pid", return_value=421), \
+                    patch("runner.stage_world"), patch.object(runner.Session, "exercise", return_value={}) as exercise:
                 runner.tick(home)
-            self.assertEqual(executable.call_count, 1)
-            status = json.loads((home / "status.json").read_text())
-            self.assertEqual(status["status"], "blocked")
-            self.assertIn("Screen & System Audio Recording", status["reason"])
+            exercise.assert_called_once()
+            self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
 
     def test_world_alias_distinguishes_separate_fixtures_from_lookalikes(self):
         with TemporaryDirectory() as folder:
@@ -539,7 +571,7 @@ class RunnerTest(unittest.TestCase):
                 session.progress = "visible-window"
                 raise runner.Blocked("timeout" if exercise.call_count == 1 else "different wording")
 
-            with patch("runner.executable", return_value="true"), \
+            with patch("runner.executable", return_value="true true"), \
                     patch.object(runner.Session, "exercise", autospec=True, side_effect=failed_attempt) as exercise, \
                     patch.object(runner.Session, "recovery_witness", create=True, return_value=False) as recover, \
                     patch("runner.time.time", side_effect=[1000, 1000, 2000, 2000, 3000, 4000, 4000]):
@@ -576,7 +608,7 @@ class RunnerTest(unittest.TestCase):
             def stall(session):
                 session.progress = next(witnesses)
                 raise runner.Blocked("No next witness")
-            with patch("runner.executable", return_value="true"), \
+            with patch("runner.executable", return_value="true true"), \
                     patch("runner.time.time") as clock, \
                     patch.object(runner.Session, "exercise", autospec=True, side_effect=stall), \
                     patch.object(runner.Session, "recovery_witness", return_value=False):

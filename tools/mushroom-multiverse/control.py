@@ -123,8 +123,10 @@ def describe_lane(runner, lane):
         if runner == 'switch' and 'did not show minecraft' in lane.get('last_problem', reason).casefold():
             action = 'Check the Switch is awake and Minecraft is at its title screen or Worlds. It will retry automatically.'
         return dict(status_label=label, tone='waiting', problem=lane.get('last_problem') or reason or 'Waiting on the runner.', next_action=action)
-    if runner == 'mac-bedrock' and 'accessibility' in reason.casefold():
-        action = 'On the Mac, open System Settings → Privacy & Security. Enable both permissions for Mushroom Mac QA. The runner retries automatically.'
+    if runner == 'mac-bedrock' and lane.get('waiting_for') == 'Mac desktop unlock':
+        action = 'Unlock the Mac and leave it at the desktop. The runner retries automatically.'
+    elif runner == 'mac-bedrock' and reason.startswith(('Enable Accessibility', 'Enable Screen & System Audio Recording')):
+        action = f'On the Mac, open System Settings → Privacy & Security. {reason} The runner retries automatically.'
     elif state == 'unmanaged':
         action = 'Register a test runner on the Mac to enable automatic dispatch.'
     elif state == 'stale' or state.startswith('awaiting_'):

@@ -717,8 +717,28 @@ def tick(home):
         if guard.get("witness") in STARTUP_WITNESSES:
             previous.update(failures=0, retry_at=0, retry_guard={}, failed_checkpoints={})
         write_json(rotation, previous)
-    if executable(session.bin, "permissions").split()[-1:] != ["true"]:
-        session.publish("blocked", "Enable Screen & System Audio Recording for the Mushroom Mac QA helper.")
+    try:
+        grants = executable(session.bin, "permissions").split()
+    except (Blocked, OSError, subprocess.SubprocessError) as error:
+        session.publish("blocked", f"The Mushroom Mac QA permission check failed. {str(error)[:240]}")
+        return
+    if len(grants) != 2 or any(value not in ("true", "false") for value in grants):
+        session.publish("blocked", "The Mushroom Mac QA permission check returned an unexpected response.")
+        return
+    access, capture = grants
+    missing = []
+    # Only launching Blockintosh needs Accessibility. A running game receives Win32 keys directly.
+    if access == "false":
+        try:
+            if client_pid() is None:
+                missing.append("Accessibility")
+        except (Blocked, OSError, subprocess.SubprocessError) as error:
+            session.publish("blocked", f"Could not check for a running Minecraft client. {str(error)[:240]}")
+            return
+    if capture == "false":
+        missing.append("Screen & System Audio Recording")
+    if missing:
+        session.publish("blocked", f"Enable {' and '.join(missing)} for the Mushroom Mac QA helper.")
         return
     now = time.time()
     guard = previous.get("retry_guard") or {}
