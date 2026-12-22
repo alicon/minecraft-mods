@@ -9432,6 +9432,34 @@ for (const [cover, position, timeOfDay] of [
   assert.deepEqual(attempted, [surface, floor]);
 });
 
+test('kQXM7d: stop before opening a shaft after knockback while aiming at the floor', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const cells = [84, 85, 86, 87].flatMap(y => Array.from({ length: 49 }, (_, i) =>
+    cell(-23 + i % 7, y, 47 + Math.floor(i / 7), y === 87 ? 'grass_block' : 'dirt')));
+  cells.push(cell(-20, 88, 50, 'short_grass'));
+  const player = { inWorld: true, onGround: true, health: 18, position: { x: -19.50, y: 88, z: 50.41 } };
+  for (const knockback of [{ onGround: false, position: { x: -19.32, y: 88.46, z: 51.18 } },
+    { position: { x: -18.98, y: 88, z: 52.02 } }]) {
+    const cuts = [];
+    let aim;
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_planks', count: 5 }] };
+      if (name === 'look') { aim = args.at; return {}; }
+      if (name === 'observe') return { ...player, ...(cuts.length ? knockback : {}),
+        crosshair: { pos: aim, block: cuts.length ? 'minecraft:grass_block' : 'minecraft:short_grass' } };
+      if (name === 'break_block') {
+        cuts.push(args.pos);
+        assert.deepEqual(args.pos, [-20, 88, 50], 'only clear the grass while standing over the shaft');
+        return { broken: true };
+      }
+      assert.fail(name);
+    };
+    assert.equal(await shelterUnderRangedFire(action, player), false);
+    assert.deepEqual(cuts, [[-20, 88, 50]]);
+  }
+});
+
 test('sRHafN: yield to a native retreat before the first dugout block opens', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 11, position: { x: 0.5, y: 78, z: 0.5 } };
