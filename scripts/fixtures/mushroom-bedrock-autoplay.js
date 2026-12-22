@@ -346,6 +346,12 @@ async function flightDuringSleep(pair, far) {
   }
 }
 
+export function startPlayTimer(details) {
+  // The smoke runner measures between BDS log stamps. Exclude time spent writing START.
+  console.warn("MUSHROOM_PLAY_START " + JSON.stringify(details));
+  return Date.now();
+}
+
 export function startAutoplay(seconds, seed, onlyCase) {
   world.afterEvents.worldLoad.subscribe(async () => {
     let randomState = seed >>> 0;
@@ -379,8 +385,7 @@ export function startAutoplay(seconds, seed, onlyCase) {
         ["fetch", (pair, _, variant) => fetchToy(pair, variant, `Autoplay toy ${seed}-${round}`)],
         ["sleep-flight", (pair, _, variant) => flightDuringSleep(pair, variant)],
       ].filter(([name]) => !onlyCase || name === onlyCase);
-      const start = Date.now();
-      console.warn("MUSHROOM_PLAY_START " + JSON.stringify({ seed, seconds, tick: system.currentTick }));
+      const start = startPlayTimer({ seed, seconds, tick: system.currentTick });
       let cycle = [];
       do {
         if (!cycle.length) cycle = [...cases];
