@@ -5243,6 +5243,53 @@ test('YKQSrc: edible roots count as food, never as a meat recall cue', async () 
   }
 });
 
+test('vwPcrh: walk across the ice for a garden meal and collect the actual drop', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 310,
+    health: 20, food: 20, threats: [], position: { x: 109.5, y: 63, z: -0.7 } };
+  const pos = [109, 64, 8];
+  const cells = [...Array.from({ length: 9 }, (_, i) => cell(109, 62, i - 2, 'ice')),
+    cell(109, 63, 7, 'spruce_log'), cell(109, 63, 8, 'farmland'), cell(...pos, 'potatoes')];
+  const drop = { id: 17, type: 'minecraft:item', item: { id: 'minecraft:potato', count: 1 },
+    distance: 1, pos: [109.5, 64, 8.5] };
+  let harvested = false;
+  let pickedUp = false;
+  let walked = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: pickedUp ? [drop.item] : [] };
+      case 'get_entities': return { entities: harvested && !pickedUp ? [drop] : [] };
+      case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+      case 'look':
+        if (args.at) player.crosshair = { pos: args.at, block: 'minecraft:potatoes' };
+        return {};
+      case 'go_to': {
+        if (args.entityId) {
+          assert.equal(args.entityId, drop.id);
+          assert.ok(harvested);
+          pickedUp = true;
+          return { arrived: true, position: pos };
+        }
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        walked = true;
+        return { arrived: true, position: args.pos };
+      }
+      case 'break_block':
+        assert.equal(walked, true);
+        assert.deepEqual(args.pos, pos);
+        assert.deepEqual(player.crosshair.pos, pos);
+        assert.equal(harvested, false);
+        harvested = true;
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await forageExpeditionMeal(action, { maxAttempts: 10 }), true);
+  assert.equal(pickedUp, true);
+});
+
 test('QPnnrX: a wounded wool scout collects and eats the adjacent melon before following the sheep', async () => {
   const { gatherWool, canRecoverDaylightFood } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 699,
