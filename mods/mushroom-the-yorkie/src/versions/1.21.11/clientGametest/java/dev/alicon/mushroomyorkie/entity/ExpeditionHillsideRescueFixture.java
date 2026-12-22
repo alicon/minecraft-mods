@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -41,6 +42,8 @@ final class ExpeditionHillsideRescueFixture {
 			}
 			owner.teleportTo(-1587.65, 77, 264.32);
 			dog.setPos(-1588.96, 81, 266.68);
+			// Hold the ledge for setup. Following the idle owner would bring the dog back downhill before release.
+			dog.setOrderedToSit(true);
 			var zombie = Objects.requireNonNull(EntityType.ZOMBIE.create(level, EntitySpawnReason.TRIGGERED));
 			zombie.setPos(-1588.58, 79, PURSUER_Z);
 			zombie.setPersistenceRequired();
@@ -54,25 +57,35 @@ final class ExpeditionHillsideRescueFixture {
 			var witness = server.computeOnServer(minecraft -> {
 				var level = minecraft.overworld();
 				if (!(level.getEntity(DOG) instanceof MushroomYorkieEntity dog) || !dog.isAlive()
-						|| !(level.getEntity(zombieId) instanceof Zombie zombie) || !zombie.isAlive()
-						|| zombie.getTarget() != dog || zombie.getZ() <= PURSUER_Z + 0.35
-						|| dog.getY() - zombie.getY() < 1 || dog.getY() - zombie.getY() > 3
-						|| zombie.distanceTo(dog) > 6) return null;
+						|| !(level.getEntity(zombieId) instanceof Zombie zombie) || !zombie.isAlive()) return null;
 				var entry = new JsonObject();
 				entry.addProperty("dog", DOG.toString());
 				entry.addProperty("pursuer", zombieId.toString());
 				entry.addProperty("tick", level.getGameTime());
+				entry.addProperty("targetingDog", zombie.getTarget() == dog);
+				entry.addProperty("dogY", dog.getY());
+				entry.addProperty("pursuerY", zombie.getY());
+				entry.addProperty("pursuerZ", zombie.getZ());
+				entry.addProperty("distance", zombie.distanceTo(dog));
+				var heightGap = dog.getY() - zombie.getY();
+				if (zombie.getTarget() != dog || zombie.getZ() <= PURSUER_Z + 0.35
+						|| heightGap < 1 || heightGap > 3 || zombie.distanceTo(dog) > 6) return entry;
 				var step = new JsonArray();
 				step.add(STEP.getX());
 				step.add(STEP.getY());
 				step.add(STEP.getZ());
 				entry.add("step", step);
 				entry.addProperty("block", "minecraft:dirt");
+				dog.setOrderedToSit(false);
 				return entry;
 			});
 			if (witness != null) {
-				Files.writeString(report.resolve("hillside-pursuit.json"), witness.toString());
-				return;
+				if (witness.has("step")) {
+					Files.writeString(report.resolve("hillside-pursuit.json"), witness.toString());
+					return;
+				}
+				if (tick % 5 == 0) Files.writeString(report.resolve("hillside-pre-contact.jsonl"), witness + "\n",
+						StandardOpenOption.CREATE, StandardOpenOption.APPEND);
 			}
 			context.waitTicks(1);
 		}

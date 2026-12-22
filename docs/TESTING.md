@@ -914,9 +914,10 @@ with fixture digest `fcd50fd37f51254493ffadaf4fcf5cb3ed5ecb0b879dc426d99bd5f0f82
 Set `MUSHROOM_EXPEDITION_HILLSIDE_RESCUE=1` in the normal `prepared-stronghold`
 launch with the pinned Baritone walker. The client test verifies the original
 Mushroom and dirt step before staging the owner, dog, and a mobile zombie on
-the disposable copy. It records the zombie targeting and advancing toward
-Mushroom before releasing the normal controller. The staged attack on the
-zombie gives its native AI a reason to retaliate.
+the disposable copy. Mushroom holds the ledge during setup. Once the server
+observes the zombie targeting and advancing toward him, the fixture releases
+Mushroom and the normal controller. The staged attack on the zombie gives
+its native AI a reason to retaliate.
 
 Run `node tools/playtest-harness/src/expedition-hillside-rescue.mjs "$REPORT"`
 to check the same pursuer, timely travel stop, above-step landed strike, and
