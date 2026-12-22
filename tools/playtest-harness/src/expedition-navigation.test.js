@@ -7820,6 +7820,17 @@ test('a wool scout notices repeated footing across a small island before another
   assert.equal(scoutingDetour(freshGround), null);
 });
 
+test('hIod6q: leave a level scouting lap when it closes beside the starting point', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const shore = [
+    [282, 63, -305], [282, 63, -306], [281, 63, -306], [272, 63, -308],
+    [276, 63, -307], [280, 63, -307], [280, 63, -298], [281, 63, -304],
+  ];
+  assert.equal(scoutingDetour([[274, 63, -302], ...shore.slice(0, -1)]), null, 'lap still open');
+  assert.deepEqual(scoutingDetour(shore)?.origin, shore.at(-1));
+  assert.equal(scoutingDetour([...shore.slice(0, -1), [281, 64, -304]]), null, 'gained height');
+});
+
 test('i2nKWr: coming back to the foot of the same hill is a loop even after climbing it', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const lap = [
