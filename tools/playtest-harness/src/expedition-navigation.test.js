@@ -3772,9 +3772,18 @@ for (const [type, start, landing, base = type, top = type] of [
   const scouting = { anchor: landing, allowCeiling: true, handCutBareRock: true };
   assert.equal(await cutScoutingFoothold(action, state(), { ...scouting, rejectedClimbs: new Set() }), true);
   at = start;
+  // lEHITW: the only safe stair out of a ravine led away from the trees above it.
+  const [sx, sy, sz] = start;
+  const tree = [sx - (x - sx) * 31, sy + 28, sz - (z - sz) * 31];
+  assert.equal(await cutScoutingFoothold(action, state(), {
+    ...scouting, anchor: tree, rejectedClimbs: new Set(),
+    maxAnchorDistance: Math.hypot(sx + 0.5 - tree[0], sy - tree[1], sz + 0.5 - tree[2]),
+  }), true);
+  assert.deepEqual(cut.slice(4), [[x, y + 1, z], landing]);
+  at = start;
   cells.push(cell(start[0], y, start[2] - 1, 'dirt'));
   assert.equal(await cutScoutingFoothold(action, state(), { ...scouting, rejectedClimbs: new Set() }), false);
-  assert.equal(cut.length, 4);
+  assert.equal(cut.length, 6);
 });
 
 test('a planned portal stair clears the lower face that hides the higher cut', async () => {
