@@ -2259,6 +2259,12 @@ per idle lane. It uses recent scored natural failures to select the skill and
 lets queued gates claim capacity first. Settled failures at a level guide the
 next bet instead of consuming repeated practice on the same revision.
 
+The assisted Java horse drill uses Survival controls to tame, saddle, and ride a
+wild horse to a marker with the original Mushroom following on foot. Its server
+receipt records whether Mushroom alerted to the unfamiliar horse and whether he
+chased it while his owner was driving. Server GameTests check the mount transition,
+an alert to a different animal, and respect for the owner's sit order.
+
 Once the production pin includes the curriculum, the factory selects the most
 relevant practice drill and a related guard where available. It runs exact-SHA
 matched preflights and forwards their receipts to the existing gate as

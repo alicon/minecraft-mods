@@ -18,6 +18,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -132,6 +133,11 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 
 	void addYorkieGoal(int priority, Goal goal) {
 		this.goalSelector.addGoal(priority, goal);
+	}
+
+	boolean isChasingPeacefulAnimal(Animal animal) {
+		return this.goalSelector.getAvailableGoals().stream().anyMatch(wrapped -> wrapped.isRunning()
+				&& wrapped.getGoal() instanceof BarkAtPeacefulMobsGoal barking && barking.isChasing(animal));
 	}
 
 	@Override
