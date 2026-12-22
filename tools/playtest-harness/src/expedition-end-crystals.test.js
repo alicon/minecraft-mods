@@ -286,6 +286,8 @@ test('TmaeGS: the fighter wades away from camp when the dry bank has no safe ste
   assert.equal(await moveAwayFromEndCamp(action, player, camp, [breath, fountain]), true);
   const northBreath = { pos: [16.5, 60, -8.5], radius: 3 };
   assert.equal(await moveAwayFromEndCamp(action, player, camp, [breath, fountain, northBreath]), false);
+  cells.find(({ x, y, z }) => x === 16 && y === 59 && z === -5).b = 'minecraft:water';
+  assert.equal(await moveAwayFromEndCamp(action, player, camp, [breath, fountain]), false);
   assert.equal(strokes, 1);
 });
 
