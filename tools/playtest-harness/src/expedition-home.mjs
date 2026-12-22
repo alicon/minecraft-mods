@@ -3479,7 +3479,10 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
         await action('move', { yaw, forward: true, ticks: SWIM_STROKE_TICKS });
         return swimToDryGround(action, await action('observe'), false, undefined, {
-          openWaterYaw: yaw, acceptBank: ([bx, , bz]) => (bx - x) * dx + (bz - z) * dz > radius,
+          openWaterYaw: yaw,
+          // Znjyqd, c0LR71: a bank ahead can still be on the shore the scout already searched.
+          acceptBank: bank => (bank[0] - x) * dx + (bank[2] - z) * dz > radius
+            && (!acceptBank || acceptBank(bank)),
         });
       }
     }

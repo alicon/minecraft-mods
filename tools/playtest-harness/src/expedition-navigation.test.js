@@ -27905,8 +27905,9 @@ test('lokXUX: use the shelter approach when the direct workbench return stalls',
   assert.deepEqual(crafts.slice(0, 2), ['minecraft:stone_pickaxe', 'minecraft:furnace']);
 });
 
-test('uaX77u: after a fruitless coastal search, swim past the same shore to new land', async () => {
+test('uaX77u, c0LR71: swim past bends in the searched coast to new land', async () => {
   const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const { isFreshTimberBank } = await import('./expedition-navigation.mjs');
   const bank = 90;
   const coast = [cell(0, 62, 0, 'grass_block'), cell(-1, 62, 0, 'dirt'),
     ...Array.from({ length: bank - 1 }, (_, i) => cell(i + 1, 62, 0, 'water')),
@@ -27917,7 +27918,11 @@ test('uaX77u: after a fruitless coastal search, swim past the same shore to new 
     position: { x, y: x >= 1 && x < bank ? 62.5 : 63, z: 0.5 } });
   // RnLuVj: the old shore curves away to the side, farther than the chart radius but behind us.
   const bend = [...Array.from({ length: 34 }, (_, i) => cell(1, 62, i + 1, 'water')),
-    cell(0, 62, 32, 'stone'), cell(0, 62, 33, 'stone'), cell(-1, 62, 32, 'grass_block')];
+    cell(0, 62, 32, 'stone'), cell(0, 62, 33, 'stone'), cell(-1, 62, 32, 'grass_block'),
+    // c0LR71: 32 blocks forward and 31 to the side still put us 7.2 blocks from a previous stop.
+    ...Array.from({ length: 30 }, (_, i) => cell(32, 62, i + 1, 'water')),
+    cell(32, 62, 31, 'sand'), cell(32, 62, 32, 'sand'), cell(32, 62, 33, 'sand')];
+  const trail = [[36, 64, 37], [0, 63, 0]];
   let overhead = true;
   const action = async (name, args) => {
     if (name === 'observe') return observe();
@@ -27933,7 +27938,7 @@ test('uaX77u: after a fruitless coastal search, swim past the same shore to new 
     return {};
   };
   const cross = (openSea, extra) => leaveSearchedShore(action, { ...observe(), ...extra },
-    ([bx]) => bx >= 8, undefined, undefined, { openSea });
+    landing => isFreshTimberBank(landing, trail, 16), undefined, undefined, { openSea });
   assert.equal(await cross(true), false, 'skip a blocked surface lane');
   overhead = false;
   assert.equal(await cross(false), false, 'a normal river search still needs a surveyed bank');
