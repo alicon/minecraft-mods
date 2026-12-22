@@ -11,7 +11,9 @@ import queue
 import re
 import runpy
 import signal
+import socket
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -34,6 +36,11 @@ class StopSession(Exception):
 
 def request_stop(*_):
     raise StopSession
+
+
+def require_loopback_network():
+    if sys.platform != "linux" or {name for _, name in socket.if_nameindex()} != {"lo"}:
+        raise RuntimeError("the disposable session needs a private Linux network with only loopback")
 
 
 def write_status(path, basis, state, **details):
@@ -160,10 +167,12 @@ def run(args):
         raise ValueError("choose a fresh artifact directory for the disposable session")
     status = args.artifacts_dir / "status.json"
     basis = {"owner": args.owner, "owner_uuid": str(args.owner_id), "world": WORLD, "address": "127.0.0.1",
+             "transport": "NetherNet",
              "pid": os.getpid(), "mode": "disposable Bedrock teammate",
              "input": "independent protocol clients" if args.prove_rejoin else "PicklesBot protocol client only"}
     write_status(status, basis, "starting", reason="Preparing a fresh Bedrock world")
     try:
+        require_loopback_network()
         with tempfile.TemporaryDirectory(prefix="bedrock-teammate-session-") as directory:
             server_dir = Path(directory)
             world = SmokeWorld(WORLD, "mushroom_the_yorkie", "5c79af3e-09b6-4ab0-833c-c7386e85736c", "10908d07-7115-4e18-a238-162c263992b9")
