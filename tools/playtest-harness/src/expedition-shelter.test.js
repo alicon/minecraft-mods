@@ -13,7 +13,7 @@ const house = [
   cell(2, 66, 0, 'oak_planks'), cell(3, 66, 0, 'oak_planks'),
 ];
 
-async function setCampTable(camp, position, cells) {
+async function setCampTable(camp, position, cells, reach = () => ({ ok: true })) {
   const { placeCampWorkbench } = await import('./expedition-home.mjs');
   const table = { id: 'minecraft:crafting_table', slot: 1, count: 1 };
   const action = async (name, args) => {
@@ -21,6 +21,7 @@ async function setCampTable(camp, position, cells) {
     if (name === 'get_inventory') return { slots: [table] };
     if (name === 'select_slot') return { mainHand: table };
     if (name === 'get_blocks') return { cells };
+    if (name === 'can_reach') return reach(args);
     if (name === 'place_block') {
       cells.push(cell(...args.pos, 'crafting_table'));
       return { placed: true, blockAtPos: table.id };
@@ -45,6 +46,21 @@ test('3KFJsw: leave a way out beside both halves of the bed when setting down a 
   assert.equal(await setCampTable(camp, position, [...floor]), undefined);
   assert.deepEqual(await setCampTable(camp, position, [...floor, cell(-173, 62, 34, 'grass_block'),
     cell(-173, 62, 37, 'grass_block')]), [-173, 63, 37]);
+});
+
+test('2uVMLo: skip an optional workbench through the wall and use a reachable spot', async () => {
+  const camp = { bed: [-171, 63, 34], door: [-174, 63, 36], entrance: [-175, 63, 36] };
+  const position = { x: -172.216, y: 63, z: 36.494 };
+  const yard = [cell(...camp.door, 'spruce_door'), cell(-174, 64, 36, 'spruce_door'),
+    cell(-175, 62, 34, 'snow_block'), cell(-174, 64, 35, 'blue_ice'),
+    cell(-175, 62, 38, 'grass_block'), cell(-175, 63, 38, 'short_grass')];
+  const reach = ({ pos, operation }) => {
+    assert.equal(operation, pos[0] === -175 && pos[2] === 38 ? 'block' : 'place');
+    return pos[0] < -174 ? { ok: false, status: 'blocked', blockedAt: [-174, 64, 35] } : { ok: true };
+  };
+  assert.equal(await setCampTable(camp, position, [...yard], reach), undefined);
+  assert.deepEqual(await setCampTable(camp, position, [...yard, cell(-170, 62, 38, 'stone')], reach),
+    [-170, 63, 38]);
 });
 
 test('a sheltered bed needs a complete bed, overhead cover and a supported doorway', async () => {
