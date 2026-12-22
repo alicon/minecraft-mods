@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -44,6 +45,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 				checkPlayerVitals(context, report);
 				return;
 			}
+			checkDojoLayoutReset(context, Files.createDirectory(report.resolve("dojo-layout-reset")));
 			try (var world = context.worldBuilder().setUseConsistentSettings(true).create()) {
 				world.getClientWorld().waitForChunksRender();
 				UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
@@ -68,6 +70,63 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}
+	}
+
+	private static void checkDojoLayoutReset(ClientGameTestContext context, Path report) throws IOException {
+		try (var world = context.worldBuilder().setUseConsistentSettings(true).create()) {
+			world.getClientWorld().waitForChunksRender();
+			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, ownerId, () -> null, report);
+			var first = stageDojoLesson(server, ownerId, 1);
+			context.waitTicks(40);
+			server.runOnServer(minecraft -> ExpeditionDojoClientScenario.clearScoredLayout(minecraft, null, first));
+			var second = stageDojoLesson(server, ownerId, 2);
+			context.waitTicks(150);
+			if (countDojoLoss(report, first.companion().getUUID()) != 0) {
+				throw new AssertionError("Normal Dojo cleanup reported a missing companion from the previous layout");
+			}
+			UUID secondDog = second.companion().getUUID();
+			server.runOnServer(minecraft -> dog(minecraft.overworld(), secondDog).discard());
+			context.waitTicks(150);
+			assertObserved(report, "M1-exists");
+			if (countDojoLoss(report, secondDog) != 1) {
+				throw new AssertionError("The active Dojo layout lost its original companion without an M1 report");
+			}
+			server.runOnServer(minecraft -> {
+				try {
+					ExpeditionDojoClientScenario.clearScoredLayout(minecraft, null, second);
+				} catch (AssertionError expected) {
+					if ("The original Dojo companion was already missing before cleanup".equals(expected.getMessage())) return;
+					throw expected;
+				}
+				throw new AssertionError("An active Dojo companion loss was accepted as normal cleanup");
+			});
+			System.out.printf("Dojo companion lifecycle passed: retired=%s unexpected_loss=%s%n",
+					first.companion().getUUID(), secondDog);
+		}
+	}
+
+	private static ExpeditionDojoLesson stageDojoLesson(TestServerContext server, UUID ownerId, int seed) {
+		return server.computeOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
+			level.getGameRules().set(GameRules.ADVANCE_TIME, false, minecraft);
+			level.setDayTime(1_000);
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var lesson = new ExpeditionDojoLesson(level, owner, owner.blockPosition(), new Random(seed), "horse", 1);
+			MushroomInvariantMonitor.beginDojoLayout(minecraft, lesson.companion());
+			lesson.start();
+			return lesson;
+		});
+	}
+
+	private static long countDojoLoss(Path report, UUID dog) throws IOException {
+		Path events = report.resolve("mushroom-violations.jsonl");
+		if (!Files.isRegularFile(events)) return 0;
+		return Files.readAllLines(events).stream().map(JsonParser::parseString).map(event -> event.getAsJsonObject())
+				.filter(event -> "M1-exists".equals(event.get("id").getAsString())
+						&& dog.toString().equals(event.get("dog_uuid").getAsString())).count();
 	}
 
 	private static void checkPlayerVitals(ClientGameTestContext context, Path report) throws IOException {
@@ -259,6 +318,14 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 
 	private static void checkStayAndExistence(ClientGameTestContext context, TestServerContext server, Path report,
 			UUID dogId, UUID ownerId) throws IOException {
+		checkRetreat(context, server, report, dogId, ownerId);
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.expeditionCamp.setHolding(false);
+			dog.setMushroomOrderedToSit(true);
+			move(dog, DOG);
+			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
+		});
 		context.waitTicks(25);
 		server.runOnServer(minecraft -> move(minecraft.getPlayerList().getPlayer(ownerId), AWAY));
 		context.waitTicks(25);
@@ -267,8 +334,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
 		});
 		context.waitTicks(25);
-		assertObserved(report, "M7-stay");
-		checkRetreat(context, server, report, dogId, ownerId);
+		assertObserved(report, "M7-stay", 2);
 		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).discard());
 		context.waitTicks(150);
 		assertObserved(report, "M1-exists");
@@ -276,15 +342,13 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 
 	private static void checkRetreat(ClientGameTestContext context, TestServerContext server, Path report,
 			UUID dogId, UUID ownerId) throws IOException {
-		server.runOnServer(minecraft -> {
-			var dog = dog(minecraft.overworld(), dogId);
-			dog.setMushroomOrderedToSit(false);
-			move(dog, DOG);
-		});
+		context.waitTicks(25);
+		server.runOnServer(minecraft -> move(minecraft.getPlayerList().getPlayer(ownerId), AWAY));
 		context.waitTicks(25);
 		server.runOnServer(minecraft -> {
 			var dog = dog(minecraft.overworld(), dogId);
-			// As in a retreat, the hold begins before the walk to cover finishes.
+			// The hillside released its sit and began a native retreat between monitor samples.
+			dog.setMushroomOrderedToSit(false);
 			dog.expeditionCamp.setHolding(true);
 			// This fixture disables AI, so supply the walk and landing explicitly.
 			dog.setOnGround(true);
@@ -293,7 +357,6 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			if (!dog.getNavigation().moveTo(route, 1)) {
 				throw new AssertionError("Expected a path to cover");
 			}
-			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
 		});
 		context.waitTicks(25);
 		server.runOnServer(minecraft -> {
@@ -305,14 +368,14 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
 		});
 		context.waitTicks(45);
-		assertObserved(report, "M7-stay", 1);
+		assertObserved(report, "M7-stay", 0);
 		// After he settles, leaving that spot is still a violation.
 		server.runOnServer(minecraft -> {
 			move(dog(minecraft.overworld(), dogId), DOG);
 			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
 		});
 		context.waitTicks(20);
-		assertObserved(report, "M7-stay", 2);
+		assertObserved(report, "M7-stay", 1);
 	}
 
 	private static MushroomYorkieEntity dog(ServerLevel level, UUID id) {
@@ -332,7 +395,11 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		if (!Files.isRegularFile(events)) throw new AssertionError("No violations recorded at " + report);
 		var matches = Files.readAllLines(events).stream().map(JsonParser::parseString).map(event -> event.getAsJsonObject())
 				.filter(event -> event.get("id").getAsString().equals(id)).toList();
-		if (matches.size() != count || matches.getFirst().get("snapshot").isJsonNull()) {
+		if (matches.size() != count) {
+			throw new AssertionError("Expected " + count + " " + id + " observations, found " + matches.size() + " at " + report);
+		}
+		if (matches.isEmpty()) return;
+		if (matches.getFirst().get("snapshot").isJsonNull()) {
 			throw new AssertionError("Expected " + count + " " + id + " observations with a save at " + report);
 		}
 		var snapshotName = matches.getFirst().get("snapshot");

@@ -230,6 +230,10 @@ final class ExpeditionParkourCourse {
 		return state;
 	}
 
+	MushroomYorkieEntity companion() {
+		return dog;
+	}
+
 	void clear(ServerLevel level) {
 		if (dog != null) dog.discard();
 		for (BlockPos pos : blocks) level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);

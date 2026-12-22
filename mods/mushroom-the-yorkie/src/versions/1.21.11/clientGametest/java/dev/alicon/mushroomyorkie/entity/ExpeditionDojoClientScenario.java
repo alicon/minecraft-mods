@@ -218,13 +218,16 @@ final class ExpeditionDojoClientScenario {
 		var course = parkour ? server.computeOnServer(minecraft -> {
 			var placed = new ExpeditionParkourCourse(minecraft, ownerId, center, random, level, companion, gap);
 			setStart.accept(minecraft.getPlayerList().getPlayer(ownerId));
+			MushroomInvariantMonitor.beginDojoLayout(minecraft, placed.companion());
 			return placed;
 		}) : null;
-		var lesson = parkour ? null : server.computeOnServer(minecraft ->
-				new ExpeditionDojoLesson(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId),
+		var lesson = parkour ? null : server.computeOnServer(minecraft -> {
+			var placed = new ExpeditionDojoLesson(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId),
 						center, random, drill, Math.min(5, level), setStart,
-						conditions == null ? 0 : conditions.mobAdjustment(),
-						conditions == null ? "open" : conditions.nearby()));
+						conditions == null ? 0 : conditions.mobAdjustment(), conditions == null ? "open" : conditions.nearby());
+			MushroomInvariantMonitor.beginDojoLayout(minecraft, placed.companion());
+			return placed;
+		});
 		java.util.function.Function<MinecraftServer, com.google.gson.JsonObject> observe = minecraft ->
 				parkour ? course.observe(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId)) : lesson.observe();
 		try {
@@ -268,11 +271,14 @@ final class ExpeditionDojoClientScenario {
 			}
 			if (attempt % 10 == 1) context.takeScreenshot("dojo-" + drill + "-" + attempt);
 		} finally {
-			server.runOnServer(minecraft -> {
-				if (parkour) course.clear(minecraft.overworld());
-				else lesson.clear();
-			});
+			server.runOnServer(minecraft -> clearScoredLayout(minecraft, course, lesson));
 		}
+	}
+
+	static void clearScoredLayout(MinecraftServer server, ExpeditionParkourCourse course, ExpeditionDojoLesson lesson) {
+		MushroomInvariantMonitor.finishDojoLayout(server, course != null ? course.companion() : lesson.companion());
+		if (course != null) course.clear(server.overworld());
+		else lesson.clear();
 	}
 
 	private static void atomicWrite(Path path, String contents) throws IOException {

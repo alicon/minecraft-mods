@@ -10,6 +10,25 @@ import verify_launch_frames as probe
 
 
 class DedicatedFrames(unittest.TestCase):
+    def test_treeless_coast_requires_a_natural_stone_pass_and_reopen(self):
+        # raUEJ2 and M76mdQ both ended on a searched island with no starter wood.
+        mode = 'treeless-coast'
+        segment, case, visible = probe.scenario(Path('.'), 'linux', mode)
+        self.assertTrue(visible)
+        self.assertNotIn(mode, probe.MODES)
+        self.assertEqual(case, ('seed-3014697072908130049', 3014697072908130049, None))
+        self.assertEqual(segment['id'], 'S1-stone')
+        self.assertEqual(segment['start'], {'kind': 'fresh', 'origin': 'natural', 'seeds': [case[1]]})
+        self.assertNotIn('held_out', segment)
+        self.assertEqual(segment['work_type'], 'exploration')
+        self.assertTrue(segment['companion_required'])
+        self.assertIn('Expedition Survival stone reopened: dog=', segment['pass']['native_markers'])
+        self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_POLICY'], 'rules')
+        self.assertEqual(segment['environment']['MUSHROOM_DEEP_DIVE'], '1')
+        self.assertFalse(probe.probe_passed(mode, dict(frame='pass', trial_outcome='fail-bot')))
+        self.assertFalse(probe.probe_passed(mode, dict(frame='fail', trial_outcome='pass')))
+        self.assertTrue(probe.probe_passed(mode, dict(frame='pass', trial_outcome='pass')))
+
     def test_defense_variants_and_equipment_are_visible_and_do_not_use_a_save(self):
         for name in ('shelter', 'equipment', 'defense', 'evade', 'quarry-tools', 'eye-route',
                      'scouted-trail', 'ender-supplies', 'end-kit', 'quarry-iron'):

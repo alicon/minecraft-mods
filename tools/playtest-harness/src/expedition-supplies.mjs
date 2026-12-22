@@ -3994,7 +3994,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (visited.some(([x, , z]) => Math.hypot(bx - x, bz - z) < 8)) return false;
       const landing = { x: bx + 0.5, z: bz + 0.5 };
       return !target || trees.some(tree => trunkRange(tree, landing) < trunkRange(tree, player.position));
-    }, target, survey);
+    }, target, survey, { openSea: !target && !horizonTimber && bearing.sector > 1 && !woodCounts.at(-1) });
   }
 }
 

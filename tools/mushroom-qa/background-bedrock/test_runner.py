@@ -81,6 +81,21 @@ class BackgroundBedrockTest(unittest.TestCase):
         self.assertIn('8 interaction ticks', reason)
         self.assertIn('controlled clock', play_reason(verified_play(play_log(MIXED), MIXED, 119)))
 
+    def test_report_counts_time_between_rounds_only_when_the_setup_waits(self):
+        case = "survival-feed"
+        log = play_log(case, observations=[(case, FEED), (case, FEED)])
+        delayed = verified_play(log, case, 119)
+        self.assertEqual(delayed['timing'], dict(first_setup_tick=40, last_result_tick=100, gap_ticks=40))
+        self.assertIn('40 ticks between rounds', play_reason(delayed))
+        # Tick 50 is both a result and the next reset. The shared boundary costs no extra tick.
+        contiguous = log.replace('"tick": 90', '"tick": 50').replace('"startTick": 96', '"startTick": 56')
+        contiguous = contiguous.replace('"tick": 100', '"tick": 60').replace('"endTick": 100', '"endTick": 60')
+        proof = verified_play(contiguous, case, 119)
+        self.assertEqual(proof['timing'], dict(first_setup_tick=40, last_result_tick=60, gap_ticks=0))
+        self.assertIn('20 ticks from 40 to 60', play_reason(proof))
+        self.assertIn('each new setup began on the preceding result tick', play_reason(proof))
+        self.assertNotIn('each new setup', play_reason(verified_play(PROOF, "owner-walk", 119)))
+
     def test_guest_walk_pass_requires_the_unleashed_dog_to_reach_its_owner(self):
         case = "guest-walk"
         valid = OBSERVATIONS[case]
