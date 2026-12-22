@@ -119,6 +119,37 @@ test('kaPVbP: when there are no sheep, look for a real bed near a sighted villag
   await assert.rejects(gatherWool(action, async () => false, undefined, async () => {}), error => error === approaching);
 });
 
+test('aEEUwJ: look for an out-of-range furnished bed near a live villager before following it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const start = [-50, 64, 0];
+  const villager = { id: 77, type: 'minecraft:villager', pos: [2.5, 34, 0.5], distance: 60 };
+  const ground = Array.from({ length: 13 }, (_, i) => cell(start[0] + i, 63, 0, 'grass_block'));
+  const walking = new Error('Walking toward the sheltered bed');
+  const decisions = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18, threats: [],
+        position: { x: start[0] + 0.5, y: 64, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: args.type === villager.type ? [villager] : [] };
+      case 'scan_blocks': {
+        const center = args.center ?? start;
+        assert.ok(args.radius <= 32, 'The bridge caps the scan radius at 32');
+        return { matches: bed.every((value, axis) => Math.abs(value - center[axis]) <= args.radius)
+          ? [{ positions: [bed] }] : [] };
+      }
+      case 'get_blocks': return { cells: [...house, ...ground] };
+      case 'go_to':
+        assert.match(decisions.at(-1), /see a bed/i);
+        assert.ok(args.pos[0] > start[0], 'Begin a dry approach toward the bed');
+        throw walking;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, async () => {},
+    decision => decisions.push(decision)), error => error === walking);
+});
+
 test('VKGxPg: a hungry scout approaches the snow-covered doorstep of a packed ice house', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const bed = [-285, 103, -172];
