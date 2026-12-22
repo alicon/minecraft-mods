@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -44,6 +45,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 				checkPlayerVitals(context, report);
 				return;
 			}
+			checkDojoLayoutReset(context, Files.createDirectory(report.resolve("dojo-layout-reset")));
 			try (var world = context.worldBuilder().setUseConsistentSettings(true).create()) {
 				world.getClientWorld().waitForChunksRender();
 				UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
@@ -68,6 +70,63 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}
+	}
+
+	private static void checkDojoLayoutReset(ClientGameTestContext context, Path report) throws IOException {
+		try (var world = context.worldBuilder().setUseConsistentSettings(true).create()) {
+			world.getClientWorld().waitForChunksRender();
+			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, ownerId, () -> null, report);
+			var first = stageDojoLesson(server, ownerId, 1);
+			context.waitTicks(40);
+			server.runOnServer(minecraft -> ExpeditionDojoClientScenario.clearScoredLayout(minecraft, null, first));
+			var second = stageDojoLesson(server, ownerId, 2);
+			context.waitTicks(150);
+			if (countDojoLoss(report, first.companion().getUUID()) != 0) {
+				throw new AssertionError("Normal Dojo cleanup reported a missing companion from the previous layout");
+			}
+			UUID secondDog = second.companion().getUUID();
+			server.runOnServer(minecraft -> dog(minecraft.overworld(), secondDog).discard());
+			context.waitTicks(150);
+			assertObserved(report, "M1-exists");
+			if (countDojoLoss(report, secondDog) != 1) {
+				throw new AssertionError("The active Dojo layout lost its original companion without an M1 report");
+			}
+			server.runOnServer(minecraft -> {
+				try {
+					ExpeditionDojoClientScenario.clearScoredLayout(minecraft, null, second);
+				} catch (AssertionError expected) {
+					if ("The original Dojo companion was already missing before cleanup".equals(expected.getMessage())) return;
+					throw expected;
+				}
+				throw new AssertionError("An active Dojo companion loss was accepted as normal cleanup");
+			});
+			System.out.printf("Dojo companion lifecycle passed: retired=%s unexpected_loss=%s%n",
+					first.companion().getUUID(), secondDog);
+		}
+	}
+
+	private static ExpeditionDojoLesson stageDojoLesson(TestServerContext server, UUID ownerId, int seed) {
+		return server.computeOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
+			level.getGameRules().set(GameRules.ADVANCE_TIME, false, minecraft);
+			level.setDayTime(1_000);
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var lesson = new ExpeditionDojoLesson(level, owner, owner.blockPosition(), new Random(seed), "horse", 1);
+			MushroomInvariantMonitor.beginDojoLayout(minecraft, lesson.companion());
+			lesson.start();
+			return lesson;
+		});
+	}
+
+	private static long countDojoLoss(Path report, UUID dog) throws IOException {
+		Path events = report.resolve("mushroom-violations.jsonl");
+		if (!Files.isRegularFile(events)) return 0;
+		return Files.readAllLines(events).stream().map(JsonParser::parseString).map(event -> event.getAsJsonObject())
+				.filter(event -> "M1-exists".equals(event.get("id").getAsString())
+						&& dog.toString().equals(event.get("dog_uuid").getAsString())).count();
 	}
 
 	private static void checkPlayerVitals(ClientGameTestContext context, Path report) throws IOException {

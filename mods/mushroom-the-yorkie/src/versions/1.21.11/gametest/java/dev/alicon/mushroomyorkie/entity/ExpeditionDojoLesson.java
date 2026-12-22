@@ -432,6 +432,10 @@ final class ExpeditionDojoLesson {
 		return progress.observe();
 	}
 
+	MushroomYorkieEntity companion() {
+		return dog;
+	}
+
 	void clear() {
 		if (drill.equals("pet-zoo")) {
 			for (var lamb : world.getEntitiesOfClass(net.minecraft.world.entity.animal.sheep.Sheep.class,
