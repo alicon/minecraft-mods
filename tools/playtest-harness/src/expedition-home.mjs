@@ -2518,9 +2518,12 @@ export async function descendStarterTrunk(action, player, matches, visited, reje
   const range = ([a, h, b]) => Math.hypot(a - here[0], h - here[1], b - here[2]);
   targets.sort((a, b) => range(a) - range(b));
   const options = { volume, exactTargets: targets, avoidNearbyMobs: true, checkBranches: true };
-  if (safeCompanionWait(player) && !dryWaypoint(volume.cells, here, visited, targets[0], undefined, rejected,
-    undefined, targets, { survey: volume, checkBranches: true })) {
-    const next = pickupRidgeStep(volume, here, targets, rejected, 6, true, trunkOpenings);
+  // AuRB1Z: clear a direct step onto this trunk before walking away to another one.
+  const safe = safeCompanionWait(player);
+  const direct = safe && pickupRidgeStep(volume, here, [targets[0]], rejected, 1, true, trunkOpenings);
+  if (direct || (safe && !dryWaypoint(volume.cells, here, visited, targets[0], undefined, rejected,
+    undefined, targets, { survey: volume, checkBranches: true }))) {
+    const next = direct || pickupRidgeStep(volume, here, targets, rejected, 6, true, trunkOpenings);
     if (!next) return false;
     if (!await clearPickupStep(action, player, next.cuts)) return false;
     options.volume = undefined;
