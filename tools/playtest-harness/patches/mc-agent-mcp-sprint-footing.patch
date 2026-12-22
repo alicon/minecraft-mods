@@ -1,0 +1,24 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/control/AgentControl.java b/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
+index f45d011..d98c9f0 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
++++ b/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
+@@ -122,0 +123,12 @@ public final class AgentControl {
++		// 1Ckvcr: a reflex sprint can reach a ledge midway through its hold.
++		// Brake on the same terrain that would stop a walk, before auto-jump.
++		if (c.reflexHold && c.heldInput.forward()) {
++			Minecraft mc = Minecraft.getInstance();
++			if (mc.level != null && mc.player != null) {
++				double yaw = Math.toRadians(mc.player.getYRot());
++				if (GoToTask.hazardAhead(mc.level, mc.player, -Math.sin(yaw), Math.cos(yaw)) != null) {
++					c.finishMove(false);
++					return new Input(false, false, false, false, false, true, false);
++				}
++			}
++		}
+diff --git a/src/client/java/com/mcagent/mcp/client/control/GoToTask.java b/src/client/java/com/mcagent/mcp/client/control/GoToTask.java
+index 5803640..c8b2b2c 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/GoToTask.java
++++ b/src/client/java/com/mcagent/mcp/client/control/GoToTask.java
+@@ -157 +157 @@ final class GoToTask {
+-	private static String hazardAhead(ClientLevel level, LocalPlayer p, double ux, double uz) {
++	static String hazardAhead(ClientLevel level, LocalPlayer p, double ux, double uz) {
