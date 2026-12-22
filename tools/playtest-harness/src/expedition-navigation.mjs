@@ -1075,6 +1075,39 @@ export function pillarDirtSteps(survey, start, dirt) {
   }
 }
 
+export function exposedPillarDirt(survey, start, dirt) {
+  const [sx, y, sz] = start;
+  if (scoutingPillarExit(survey, start, dirt + 1)?.top !== y + dirt + 1) return;
+
+  const blocks = new Map(survey.cells.map(c => [String([c.x, c.y, c.z]), c.b]));
+  const at = (x, h, z) => blocks.get(String([x, h, z]));
+  const approaches = new Map();
+  for (const { x, y: height, z, b } of survey.cells) {
+    if (!/^minecraft:(?:dirt|grass_block)$/.test(b) || height < y || height > y + 1
+        || Math.abs(x - sx) + Math.abs(z - sz) > 6 || !hasDrySupport(at(x, y - 1, z))
+        || !gap(at(x, height === y ? y + 1 : y, z)) || isQuarryHazard(at(x, y + 2, z))
+        || CARDINAL.some(([dx, dz]) => isQuarryHazard(at(x + dx, y, z + dz))
+          || isQuarryHazard(at(x + dx, y + 1, z + dz)))) continue;
+    for (const [dx, dz] of CARDINAL) {
+      const stand = [x + dx, y, z + dz];
+      const [a, , c] = stand;
+      const key = String(stand);
+      if (hasDrySupport(at(a, y - 1, c)) && gap(at(a, y, c)) && gap(at(a, y + 1, c)) && !approaches.has(key)) {
+        approaches.set(key, { stand, pickup: [x, y, z], block: [x, height, z], kind: b });
+      }
+    }
+  }
+  const nearby = approaches.get(String(start));
+  if (nearby) return { ...nearby, route: [] };
+  if (!approaches.size) return;
+  let route;
+  dryWaypoint(survey.cells, start, [], undefined, 'surface', new Set(), undefined,
+    [...approaches.values()].map(({ stand }) => stand), { survey, maxDrop: 1, longDryRoute: true,
+      plannedRoute: steps => { route = steps; } });
+  const source = route && approaches.get(String(route.at(-1)));
+  if (source && route.length <= 5 && route.every(tile => tile[1] === y)) return { ...source, route };
+}
+
 export function scoutingStairExit(cells, start, rejected, protectedDog,
   { survey, onlyIfTrapped = false, protectedGround, allowHandRock = false, searched = [], canopyHealth = 14, onCanopyExit, onWalkExit } = {}) {
   const reachesGround = tile => {

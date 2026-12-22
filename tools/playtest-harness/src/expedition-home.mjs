@@ -13,7 +13,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
   dugoutStone, gap, MAX_WALK_SEGMENT, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  hazardClearance, saferHazardStep, scoutingDescent, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
+  hazardClearance, saferHazardStep, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -1699,8 +1699,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // RrrkDl: when surface scouting offers no uphill walk, build up to a surveyed exit.
   if (preferPasture && !destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
       && pos && pos[1] <= y && !scoutHazardPositions.length
-      && volume.cells.some(c => c.y > y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1 && hasDrySupport(c.b))
-      && await climbWithEarth(action, player)) return true;
+      && volume.cells.some(c => c.y > y && Math.abs(c.x - x) + Math.abs(c.z - z) === 1 && hasDrySupport(c.b))) {
+    if (await climbWithEarth(action, player)) return true;
+    // UzQBXL: borrow the exposed block while this exit is still beside us on a repeat visit.
+    if (salvagePlanks && visited.slice(0, -1).some(tile => String(tile) === String(center))
+        && await digForPillar(action, player, volume, { exposedOnly: true })) return true;
+  }
   // U5FcCv: try a supported stair before descending farther from an uphill goal.
   const returningToLedge = retracing || repeatingStep || (!pos && avoidReversal);
   const walkingAway = destination && pos && distance(pos) > distance(center);
@@ -3049,19 +3053,36 @@ export async function climbWithEarth(action, player) {
   return true;
 }
 
-async function digForPillar(action, player, survey) {
+async function digForPillar(action, player, survey, { exposedOnly = false } = {}) {
+  if (!safeCompanionWait(player)) return false;
   const start = feet(player);
   if (!survey.origin || !survey.size || !survey.cells.some(({ x, y, z, b }) =>
     x === start[0] && y === start[1] - 1 && z === start[2] && (SCOUTING_ROCK.test(b) || DIGGABLE.test(b)))) return false;
   const stock = await action('get_inventory');
   if (stock.slots.some(isReserveTool)) return false;
   const dirt = count(stock, 'minecraft:dirt');
-  const ready = dirt && scoutingPillarExit(survey, start, dirt);
-  const plan = !ready && pillarDirtSteps(survey, start, dirt);
-  if (!ready && !plan) return false;
+  const ready = !exposedOnly && dirt && scoutingPillarExit(survey, start, dirt);
+  const plan = !exposedOnly && !ready && pillarDirtSteps(survey, start, dirt);
+  const exposed = !ready && !plan && exposedPillarDirt(survey, start, dirt);
+  if (!ready && !plan && !exposed) return false;
   const dogs = await action('get_entities', { type: DOG, radius: 8 });
   if (dogs?.entities?.length !== 0) return false;
   if (ready) return climbWithEarth(action, player);
+  if (exposed) {
+    const { route, stand, block, kind, pickup } = exposed;
+    const staging = route.at(-1) ?? start;
+    const reached = await walkScoutingRoute(action, start, route);
+    if (reached !== staging) return reached !== start;
+    const owner = await action('observe');
+    if (!safeCompanionWait(owner) || String(feet(owner)) !== String(stand)
+        || !(await breakVisible(action, block, undefined, { expectedBlock: kind }))?.broken) return staging !== start;
+    if (await walkScoutingRoute(action, staging, [pickup]) !== pickup) return true;
+    await setTimeout(500);
+    if (await walkScoutingRoute(action, pickup, [...route.toReversed(), start]) === start) {
+      await climbWithEarth(action, await action('observe'));
+    }
+    return true;
+  }
   const { step, bottom, cuts } = plan;
   const walk = async pos => (await action('go_to', { pos, stopDistance: 0.3, maxTicks: 40 }))?.arrived
     && settleOnDryStep(action, pos, setTimeout, true, 14);
