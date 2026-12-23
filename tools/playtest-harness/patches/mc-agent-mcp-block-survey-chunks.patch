@@ -1,0 +1,13 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/blocks/BlockScanner.java b/src/client/java/com/mcagent/mcp/client/blocks/BlockScanner.java
+--- a/src/client/java/com/mcagent/mcp/client/blocks/BlockScanner.java
++++ b/src/client/java/com/mcagent/mcp/client/blocks/BlockScanner.java
+@@ -10,0 +11 @@
++import net.minecraft.world.level.chunk.status.ChunkStatus;
+@@ -52 +53,6 @@
+-				LevelChunk chunk = level.getChunk(cx, cz);
++				// ClientLevel.getChunk supplies an empty stand-in for a missing chunk.
++				LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
++				if (chunk == null) {
++					unloadedChunks++;
++					continue;
++				}
