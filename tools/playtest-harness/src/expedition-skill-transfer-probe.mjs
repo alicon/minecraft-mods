@@ -4,7 +4,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { starterWoodCounter, WOOD_LOGS } from './expedition-home.mjs';
-import { hasDrySupport } from './expedition-navigation.mjs';
+import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
 
 const SIDES = [[-1, 0], [1, 0], [0, -1], [0, 1]];
@@ -22,17 +22,19 @@ async function findTimberWalk(action, player) {
   for (const { x: tx, y: ty, z: tz, b } of survey.cells) {
     if (!wood.has(b) || Math.hypot(tx + 0.5 - x, ty - y, tz + 0.5 - z) > 10) continue;
     for (const [dx, dz] of SIDES) {
-      for (const height of [0, -1]) {
-        const sx = tx + dx, sy = ty + height, sz = tz + dz;
-        const distance = Math.hypot(sx + 0.5 - x, sy - y, sz + 0.5 - z);
-        if (distance < 1.25 || Math.abs(y - sy) > 3 || !hasDrySupport(cells.get(`${sx},${sy - 1},${sz}`))) continue;
-        if (!clear(`${sx},${sy},${sz}`) || !clear(`${sx},${sy + 1},${sz}`)) continue;
-        candidates.push({ target: [tx, ty, tz], feet: [sx, sy, sz], distance });
-      }
+      // A head-height log avoids grass occluding the lowest log's near face.
+      const sx = tx + dx, sy = ty - 1, sz = tz + dz;
+      const distance = Math.hypot(sx + 0.5 - x, sy - y, sz + 0.5 - z);
+      if (distance < 1.25 || Math.abs(y - sy) > 3 || !hasDrySupport(cells.get(`${sx},${sy - 1},${sz}`))) continue;
+      if (!clear(`${sx},${sy},${sz}`) || !clear(`${sx},${sy + 1},${sz}`)) continue;
+      candidates.push({ target: [tx, ty, tz], feet: [sx, sy, sz], distance });
     }
   }
-  assert.ok(candidates.length, 'No nearby natural log has a distinct dry waypoint');
-  return candidates.sort((a, b) => a.distance - b.distance)[0];
+  const route = candidates.sort((a, b) => a.distance - b.distance).find(({ feet }) =>
+    dryWaypoint(survey.cells, center, [], undefined, undefined, undefined, undefined, [feet],
+      { longDryRoute: true, survey }));
+  assert.ok(route, 'No nearby natural log has a distinct reachable dry waypoint');
+  return route;
 }
 
 export async function runSkillTransferProbe(action, report, record, objective) {
