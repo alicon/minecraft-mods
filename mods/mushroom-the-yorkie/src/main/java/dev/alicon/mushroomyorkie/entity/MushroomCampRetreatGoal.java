@@ -140,7 +140,7 @@ final class MushroomCampRetreatGoal extends Goal {
 		// Finish the escape to the same clearance we require for a dry destination before turning.
 		this.crossingBank = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_DESTINATION_CLEARANCE_SQR
 				&& (swimming || this.crossingBank);
-		if (this.crossingBank && !swimming && this.dog.onGround() && this.stepAlongBank(level, breath, attacker)) {
+		if (this.crossingBank && !swimming && this.dog.onGround() && this.stepAway(level, breath, attacker)) {
 			this.destination = null;
 			return;
 		}
@@ -183,7 +183,7 @@ final class MushroomCampRetreatGoal extends Goal {
 		this.holdAtSafeFooting(level, breath, attacker, exposed);
 	}
 
-	private boolean stepAlongBank(ServerLevel level, List<AreaEffectCloud> breath, LivingEntity attacker) {
+	private boolean stepAway(ServerLevel level, List<AreaEffectCloud> breath, LivingEntity attacker) {
 		Vec3 feet = this.dog.position();
 		Vec3 step = null;
 		double clearance = this.clearanceSqr(feet, attacker);
@@ -244,6 +244,10 @@ final class MushroomCampRetreatGoal extends Goal {
 		if (!this.reachClosest(level, alternatives, attacker, !this.dog.isOrderedToSit())) {
 			// Keep taking dry steps away from the threat when safe cover is beyond the search area.
 			this.headingAway = this.reachClosest(level, awaySteps, attacker, false);
+			// lG5NWG: when no safe path starts at the lip, step away on supported ground and try again.
+			if (!this.headingAway && attacker != null && this.dog.onGround()) {
+				this.stepAway(level, breath, attacker);
+			}
 		}
 	}
 
