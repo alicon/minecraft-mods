@@ -1596,8 +1596,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
     ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
       { ...footing, escapeHazards }) : null;
   // OH1mQd, wxxGwN: give nearby threats room even when a ridge blocks the view.
-  if (!pos && (allowRetreatGap || (avoidNearbyMobs && !avoid))) {
-    const hazards = avoid ?? (await scoutHazards(action, player)).concat(scoutHazardPositions);
+  if (!pos && (allowRetreatGap || !avoid && (avoidNearbyMobs || scoutHazardPositions.length))) {
+    const hazards = avoid ?? (avoidNearbyMobs || allowRetreatGap ? await scoutHazards(action, player) : []).concat(scoutHazardPositions);
     if (hazards.length) {
       routeFooting = { ...footing, hazardsUseBlockCenters: true };
       // Iz60p2: run down a two-block ledge when the landing has a surveyed way out.
@@ -5486,7 +5486,12 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     }
     // Check the dog again before a long bank walk takes the player up several levels.
     if (await stepOut(action, player, visited, destination, ground, rejectedSteps,
-      undefined, undefined, keepCompanion ? 22 : FORAGE_WALK_TICKS, { preferPasture: ground === 'grass', explorationSector })) {
+      undefined, undefined, keepCompanion ? 22 : FORAGE_WALK_TICKS, {
+        preferPasture: ground === 'grass', explorationSector,
+        // 3LvxFf: a ten-block food walk can put us back in range of the mob we just fled.
+        scoutHazardPositions: (nearby?.entities ?? []).filter(mob => mob.hostile && !isDistantDaylightSpider(player, mob)
+          && mob.distance <= EXTENDED_RETREAT_DISTANCE + 10).map(mob => mob.pos),
+      })) {
       if (visibleFood) return { pos: visibleFood.pos, stepsLeft: 5, distance: visibleFood.distance };
       if (remembered?.stepsLeft > 1) return { ...remembered, stepsLeft: remembered.stepsLeft - 1 };
     } else if (looseMeal) attempts.drops.add(looseMeal.id);

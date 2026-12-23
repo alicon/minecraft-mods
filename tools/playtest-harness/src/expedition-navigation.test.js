@@ -8831,6 +8831,41 @@ test('a wounded scout retreats from a witch before entering melee range', async 
   assert.ok(steps[0][0] < player.position.x);
 });
 
+test('3LvxFf: do not run back into bow range while scouting for a meal', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+    timeOfDay: 2100, health: 10, food: 12, threats: [], position: { x: 0.5, y: 64, z: 0.5 } };
+  const pig = { id: 41, type: 'minecraft:pig', health: 10, pos: [-38.5, 64, 5], distance: 39.2 };
+  const cells = [];
+  for (let x = -11; x <= 11; x++) {
+    for (let z = -11; z <= 11; z++) cells.push(cell(x, 63, z, 'grass_block'));
+    for (let y = 54; y < 63; y++) cells.push(cell(x, y, 1, 'stone'));
+  }
+  for (const height of [64, 54]) {
+    const archer = { id: 21, type: 'minecraft:skeleton', health: 20, hostile: true,
+      pos: [-16.5, height, 3.5], distance: Math.hypot(17, 64 - height, 3) };
+    const walk = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return player;
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: [archer, pig].filter(entity => entity.distance <= args.radius) };
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'look': return {};
+        case 'go_to':
+          walk.push(args.pos);
+          return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    await forageExpeditionMeal(action, { maxAttempts: 1 });
+    assert.equal(walk.length, 1);
+    const [x, , z] = walk[0];
+    if (height === 64) assert.ok(Math.hypot(x + 17, z - 3) >= 16, String(walk[0]));
+    else assert.ok(x < 0, 'a buried archer must not block the food search');
+  }
+});
+
 test('rq48Lm: leave a visible witch’s range before scouting or stopping for food', async () => {
   const { retreatFromNearbyMob, canPauseForHealingMeal } = await import('./expedition-home.mjs');
   const witch = { id: 1590, type: 'minecraft:witch', hostile: true, distance: 9.3, pos: [-91.2, 119, 197.5] };
