@@ -22042,3 +22042,17 @@ test('SGeRfu: a scout waits out mobs milling outside its hole instead of failing
   assert.equal(await run([{ id: 1, type: 'minecraft:zombie', distance: 2, health: 20 }]), 5);
   assert.ok(await run([{ id: 5303, type: 'minecraft:spider', distance: 4.7, health: 16 }]) > 5);
 });
+
+test('yRyNDI: a swimmer in a cave pool steps down onto a dry nook two blocks under the waterline', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  // Real numbers: pool at x 0..1, z 3 from y 49 to 51; stone floor top at y 49 under air at x -1.
+  const cells = [];
+  const put = (x, y, z, b) => cells.push({ x, y, z, b: `minecraft:${b}` });
+  for (let x = -2; x <= 2; x++) for (let y = 48; y <= 52; y++) {
+    const wet = (x === 0 || x === 1) && y >= 49 && y <= 51;
+    const air = (x === -1 && y >= 50) || y === 52 || (x === 1 && y === 52);
+    if (wet) put(x, y, 3, 'water'); else if (!air) put(x, y, 3, 'stone');
+  }
+  const route = waterExitWaypoint(cells, [0, 50, 3], 57, {});
+  assert.deepEqual(route?.waypoint, [-1, 3]);
+});
