@@ -22,3 +22,26 @@ python3 scripts/smoke-narwhal-bedrock.py /path/to/bedrock-server.zip build/bedro
 ```
 
 The disposable server test reopens a saved charm and exercises native use with simulated Survival players. Pass `--upgrade-from` with an older archive to test a pack upgrade in the same save. Controller, touch, crafting menus, and Realm delivery need client playtests. [Device controls](https://github.com/alicon/minecraft-mods/issues/139) · [Multiplayer regroup](https://github.com/alicon/minecraft-mods/issues/140)
+
+### Two-client Regroup from a cruiser
+
+This replay pins the following three archives on Linux Bedrock Dedicated Server **1.26.70.3**.
+
+| Pack | SHA-256 |
+| --- | --- |
+| [NARwhal Together 0.1.1 draft](https://github.com/alicon/minecraft-mods/releases/tag/untagged-28f152b9288db56300cb) | `7815589ac603eb5c1767b993b825e8aa652878e3954a937f42f507bc8a81bec5` |
+| [Cops and Robbers 0.1.4 draft](https://github.com/alicon/minecraft-mods/releases/tag/untagged-5bb83fe7c6ce045ae28a) | `5e72e97782909ab0b93947d18a86ff34d2ac5ad25642bf4243d49e66437ff2fe` |
+| [Mushroom the Yorkie 0.1.29 release](https://github.com/alicon/minecraft-mods/releases/tag/mushroom-the-yorkie-bedrock-v0.1.29) | `b8a98a2aa1c5fc5bc31c3a0b9b85bc9af8732f97dd0a4465e029654b11c23798` |
+
+Run inside the disposable Linux QA network with loopback and the existing dummy ICE interface, using a new evidence directory.
+
+```shell
+go build -C tools/playtest-harness/bedrock -o /tmp/regroup-bedrock-client .
+python3 scripts/smoke-bedrock-joined-regroup.py /path/to/bedrock-server.zip \
+  /path/to/narwhal-together-bedrock-0.1.1.mcaddon \
+  /path/to/cops-and-robbers-bedrock-0.1.4.mcaddon \
+  /path/to/mushroom-the-yorkie-bedrock-0.1.29.mcaddon \
+  /tmp/regroup-bedrock-client /path/to/new/ride-evidence --ride
+```
+
+Two non-operator Survival protocol clients join the same world. The guest boards the original cruiser and uses the charm while riding. Both visits verify that the guest dismounts and regroups beside the host with the charm. The same cruiser and host-owned Mushroom must survive a clean restart. Look for `NARWHAL_JOINED_PASS` and the two visits in `joined-regroup.json`. This test covers server behavior and protocol input. Retail controller, touch and Realm checks remain part of the device playtest.
