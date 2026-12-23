@@ -800,6 +800,44 @@ for (const [trial, type, distance] of [['xES9fS', 'cow', 2.3], ['bdXdSj', 'chick
   }
 });
 
+test('uyfrFL: clear the plant hiding a nearby rabbit before running past it', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const rabbit = { id: 2696, type: 'minecraft:rabbit', pos: [-367.27, 72.57, -50.9], distance: 2.43 };
+  const pos = [-368, 72, -51];
+  for (const cover of ['tall_dry_grass', 'dead_bush', 'sand']) {
+    let cuts = 0, walks = 0, struck = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: struck ? [] : [rabbit] };
+        case 'observe': return { inWorld: true, health: 20, onGround: true, food: 6,
+          position: { x: -368.35, y: 71, z: -49.53 },
+          crosshair: walks || cuts ? { type: 'entity', id: rabbit.id }
+            : { type: 'block', pos, block: 'minecraft:' + cover } };
+        case 'look':
+          assert.equal(args.entityId, rabbit.id);
+          return {};
+        case 'break_block':
+          assert.deepEqual(args.pos, pos);
+          cuts++;
+          return { broken: true };
+        case 'go_to':
+          walks++;
+          return { arrived: true };
+        case 'attack_entity':
+          assert.equal(args.entityId, rabbit.id);
+          struck = true;
+          return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.ok(await hunt(action, rabbit, () => false));
+    assert.equal(walks, cover === 'sand' ? 1 : 0, cover);
+    assert.equal(cuts, cover === 'sand' ? 0 : 1, cover);
+    assert.equal(struck, true);
+  }
+});
+
 test('QsKBee: track a nearby animal through a missed aim before chasing it', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 5228, type: 'minecraft:rabbit', pos: [-104.7, 66.42, -126.45], distance: 2.42 };
