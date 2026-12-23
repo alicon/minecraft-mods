@@ -431,12 +431,14 @@ test('a blocked mining pickup takes the surveyed step to the drop column (7i2yXt
 
 test('vPtoh9: step down beside a diagonal coal drop without cutting the way home', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
+  const { withinPickupWidth } = await import('./expedition-navigation.mjs');
   const ore = [1, 64, 20], step = [1, 64, 21], roof = [1, 66, 21];
   const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131, damage: 3 };
   const drop = { id: 2036, pos: [1.62, 64.53, 20.4], item: { id: 'minecraft:coal', count: 1 } };
+  const settled = { ...drop, pos: [1.88, 64, 20.13] };
   const cuts = [];
   const start = { x: 0.55, y: 65, z: 21.7 };
-  let position = start, aim;
+  let position = start, aim, scans = 0;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, health: 20, position,
@@ -446,11 +448,15 @@ test('vPtoh9: step down beside a diagonal coal drop without cutting the way home
         cell(1, 63, 20, 'coal_ore'), cell(1, 63, 21, 'stone'), cell(1, 66, 20, 'dirt'),
         ...(cuts.length ? [] : [cell(...ore, 'coal_ore')]), cell(...roof, 'dirt'),
       ] };
-      case 'get_inventory': return { mainHand: pick, slots: position.y === 64 ? [pick, drop.item] : [pick] };
+      case 'get_inventory': {
+        const { x, y, z } = position;
+        const reached = y === settled.pos[1] && withinPickupWidth([x, y, z], settled.pos);
+        return { mainHand: pick, slots: reached ? [pick, drop.item] : [pick] };
+      }
       case 'look': aim = args.at; return {};
       case 'select_slot': return {};
       case 'break_block': cuts.push(args.pos); return { broken: true };
-      case 'get_entities': return { entities: [drop] };
+      case 'get_entities': return { entities: [scans++ ? settled : drop] };
       case 'go_to':
         if (args.entityId === drop.id) {
           assert.equal(position, start, 'stay on the step during the pickup delay');
@@ -459,8 +465,15 @@ test('vPtoh9: step down beside a diagonal coal drop without cutting the way home
         }
         assert.deepEqual(args.pos, step);
         assert.deepEqual(cuts, [ore, roof]);
-        position = { x: 1.5, y: 64, z: 21.5 };
+        position = { x: 1.5, y: 64, z: 21.6 }; // The native walk can stop short of center.
         return { arrived: true };
+      case 'move':
+        assert.equal(position.z, 21.6);
+        assert.equal(args.ticks, 1);
+        assert.equal(args.forward, true);
+        assert.equal(Math.abs(args.yaw), 180);
+        position = { x: 1.5, y: 64, z: 21.5 };
+        return {};
       default: assert.fail(name);
     }
   };
@@ -469,6 +482,7 @@ test('vPtoh9: step down beside a diagonal coal drop without cutting the way home
     new Set(['minecraft:coal']), route);
   assert.equal(await mine(), true, 'coal reached inventory');
   position = start;
+  scans = 0;
   cuts.length = 0;
   route.add(String(roof));
   assert.equal(await mine(), false, 'leave a protected overhang intact');
