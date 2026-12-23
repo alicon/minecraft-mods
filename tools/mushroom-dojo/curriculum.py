@@ -15,6 +15,40 @@ MINIMUM = CONFIG['mastery']['minimum']
 MASTERED = CONFIG['mastery']['rate']
 SHA = re.compile(r'[a-f0-9]{40}')
 FINGERPRINT = re.compile(r'[a-f0-9]{16}')
+PRIVATE_PARTS = {'private', 'private-run', 'private-benchmark', 'heldout', 'held-out', 'sealed', 'text-only'}
+PRIVATE_MARKERS = ('.mushroom-private-benchmark', '.mushroom-text-only')
+
+
+def private_kind(value):
+    return isinstance(value, str) and value.strip().casefold().lstrip('.').replace('_', '-') in PRIVATE_PARTS
+
+
+def public_evidence(path, root):
+    """Accept an existing file or directory reached directly from a public root."""
+    try:
+        path = Path(path)
+        if not path.is_absolute() or not path.is_relative_to(root) or '..' in path.parts:
+            return False
+        if any(private_kind(part) for part in path.parts) or path.resolve(strict=True) != path:
+            return False
+        if not path.is_file() and not path.is_dir():
+            return False
+        directories = (path, *path.parents) if path.is_dir() else path.parents
+        for directory in directories:
+            for marker in PRIVATE_MARKERS:
+                try:
+                    (directory / marker).lstat()
+                except FileNotFoundError:
+                    continue
+                return False
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
+    return True
+
+
+def public_report(path, root):
+    return (public_evidence(path, root) and Path(path).is_dir()
+            and not (Path(path) / 'postmortem.json').is_symlink())
 
 
 def success(row):
@@ -24,8 +58,30 @@ def success(row):
     return None
 
 
-def rows_in(path):
-    if not path.is_file():
+def public_receipt(row, root):
+    env = row.get('environment', {})
+    if (row.get('private') or row.get('sealed') or private_kind(row.get('origin'))
+            or private_kind(row.get('scope')) or not isinstance(env, dict)):
+        return False
+    private_run = env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN')
+    if isinstance(private_run, str):
+        private_run = private_run.strip().casefold()
+    if private_run not in (None, False, '', '0', 'false'):
+        return False
+    if 'report' not in row:
+        return True
+    report = row['report']
+    if not isinstance(report, str) or not report.strip():
+        return False
+    path = Path(report)
+    if path.is_absolute():
+        return any(public_report(path, root.parent / folder) for folder in ('bench/runs', 'mac-java-reports'))
+    # Standalone Dojo receipts retain a report name without its local directory.
+    return len(path.parts) == 1 and path.name != '..' and not private_kind(path.name)
+
+
+def rows_in(path, *, public_root=None):
+    if (public_root is not None and not public_evidence(path, public_root)) or not path.is_file():
         return
     with path.open(encoding='utf-8') as source:
         for line in source:
@@ -33,15 +89,18 @@ def rows_in(path):
                 row = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(row, dict):
+            if isinstance(row, dict) and (public_root is None or public_receipt(row, public_root)):
                 yield row
 
 
 def board(root, pins=None, *, practice_history=None):
     """Set production levels from distinct, ordered production receipts at each level."""
+    root = Path(root)
     groups = defaultdict(list)
-    for file in sorted(Path(root).glob('*/results.jsonl')):
-        for row in rows_in(file):
+    if not public_evidence(root, root):
+        return []
+    for file in sorted(root.glob('*/results.jsonl')):
+        for row in rows_in(file, public_root=root):
             drill = row.get('drill')
             platform = row.get('platform')
             revision = row.get('source_revision')
@@ -73,8 +132,7 @@ def board(root, pins=None, *, practice_history=None):
         level = min(level, cap)
         cohort = list(by_level[level].values())[-MINIMUM:]
         if practice_history is not None:
-            practice_history[drill] = [r for r in cohort if not r.get('private') and not r.get('sealed')
-                                       and 'held-out' not in str(r.get('report', ''))]
+            practice_history[drill] = cohort
         n = len(cohort)
         score = sum(row['score'] for row in cohort) / n if n else None
         rate = sum(success(row) for row in cohort) / n if n else None
@@ -92,19 +150,23 @@ def matching(failure):
     return [key for key, drill in DRILLS.items() if any(tag in name for tag in drill['failure'])]
 
 
-def recommend(db, as_of, *, ratings=(), pins=(), limit=6):
+def recommend(db, as_of, *, ratings=(), pins=(), limit=6, public_runs=None):
     """Rank gaps by terminal Survival failures. Each failure contributes one vote in total."""
     since = (as_of - timedelta(days=7)).isoformat()
     revisions = (*tuple(pins)[:2], None, None)[:2]
-    sources = db.execute("""SELECT category, count(DISTINCT id) FROM run
+    if not any(column[1] == 'report' for column in db.execute('PRAGMA table_info(run)')):
+        return []
+    if public_runs is None:
+        public_runs = Path.home() / 'Library/Application Support/MushroomQA/bench/runs'
+    sources = db.execute("""SELECT DISTINCT id, category, report FROM run
         WHERE source IN ('bench','bench-linux') AND segment GLOB 'S[0-8]-*' AND outcome IN ('fail-bot','fail-mushroom','timeout')
           AND category IS NOT NULL AND julianday(finished_at) BETWEEN julianday(?) AND julianday(?)
-          AND (? OR revision IN (?,?))
-        GROUP BY category""", (since, as_of.isoformat(), not pins, *revisions))
+          AND (? OR revision IN (?,?))""", (since, as_of.isoformat(), not pins, *revisions))
+    counts = Counter(category for _, category, path in sources if public_report(path, public_runs))
     points = Counter()
     contributors = defaultdict(dict)
     items = {row['drill']: row for row in ratings}
-    for category, count in sources:
+    for category, count in counts.items():
         drills = matching(category)
         for drill in drills:
             known = items.get(drill, {})
@@ -114,7 +176,7 @@ def recommend(db, as_of, *, ratings=(), pins=(), limit=6):
     rates = defaultdict(dict)
     repeats = defaultdict(set)
     chunks = defaultdict(list)
-    for name, rate in prediction_rates(db, since, as_of.isoformat(), pins, revisions, repeats).items():
+    for name, rate in prediction_rates(db, since, as_of.isoformat(), pins, revisions, repeats, public_runs).items():
         drill = SKILL_DRILLS[name]
         rates[drill][name] = rate
     for drill, observed in rates.items():
@@ -154,10 +216,8 @@ PRACTICE = {
 }
 
 
-def prediction_rates(db, since, until, pins, revisions, repeats):
+def prediction_rates(db, since, until, pins, revisions, repeats, public_runs):
     """Read bounded summaries, keeping skill learning separate from terminal failure votes."""
-    if not any(column[1] == 'report' for column in db.execute('PRAGMA table_info(run)')):
-        return {}
     trials = """SELECT report, revision, segment, finished_at FROM run
         WHERE source IN ('bench','bench-linux') AND outcome IN ('pass','fail-bot','fail-mushroom','timeout')"""
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='run_postmortem'").fetchone():
@@ -165,11 +225,18 @@ def prediction_rates(db, since, until, pins, revisions, repeats):
     paths = db.execute(f"""SELECT report, segment, revision FROM ({trials})
         WHERE segment GLOB 'S[0-8]-*' AND report IS NOT NULL
           AND julianday(finished_at) BETWEEN julianday(?) AND julianday(?) AND (? OR revision IN (?,?))
-        GROUP BY report ORDER BY max(finished_at) DESC LIMIT 64""", (since, until, not pins, *revisions))
+        GROUP BY report ORDER BY max(finished_at) DESC""", (since, until, not pins, *revisions))
     misses, attempts = Counter(), Counter()
+    examined = 0
     for path, stage, revision in paths:
         try:
-            summary = json.loads((Path(path) / 'postmortem.json').read_text())
+            evidence = Path(path) / 'postmortem.json'
+            if not public_evidence(evidence, public_runs) or not evidence.is_file():
+                continue
+            if examined == 64:
+                break
+            examined += 1
+            summary = json.loads(evidence.read_text())
         except (OSError, ValueError, TypeError):
             continue
         if not isinstance(summary, dict):

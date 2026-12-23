@@ -8,9 +8,9 @@ from dojo_jobs import practice_profiles, profiles_for
 
 class PracticeDrawTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(temp.cleanup)
-        self.qa = Path(temp.name)
+        self.qa = Path(temp.name).resolve()
         self.file = self.qa / 'dojo/walk/results.jsonl'
         self.file.parent.mkdir(parents=True)
         self.rows = [dict(drill='walk', mode='fixed', arm='fixed', origin='assisted', committed_profile=True,
