@@ -257,3 +257,22 @@ test('a resumed floor repair leaves a changed block alone and requires intact ba
   assert.equal((await gap.run())?.home, 'The morning porch');
   assert.equal(gap.dug.length, 4);
 });
+
+test('ih9Kua: full stone flooring around a dirt bedroom supports the cottage and its porch', async () => {
+  const { surveyHouseSites } = await import('./expedition-house.mjs');
+  const { hasDrySupport } = await import('./expedition-navigation.mjs');
+  const blocks = ground();
+  const porch = [-1, 65, 1];
+  const fits = () => surveyHouseSites(scan(blocks), bed).some(site => String(site.door) === String(porch));
+  for (const floor of ['smooth_stone', 'polished_andesite', 'polished_diorite', 'polished_granite', 'tuff']) {
+    for (let x = -4; x <= 5; x++) for (let z = -4; z <= 5; z++) {
+      if (x < 0 || x > 1 || z < 0 || z > 2) blocks.set([x, 64, z].join(','), 'minecraft:' + floor);
+    }
+    assert.equal(fits(), true, floor);
+  }
+  for (const floor of ['smooth_stone_slab', 'polished_andesite_stairs', 'lava', 'air']) {
+    blocks.set('-1,64,1', 'minecraft:' + floor);
+    assert.equal(hasDrySupport('minecraft:' + floor), false);
+    assert.equal(fits(), false, floor);
+  }
+});
