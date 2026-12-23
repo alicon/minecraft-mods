@@ -57,6 +57,85 @@ class TriageTest(unittest.TestCase):
             self.assertIn('meta-supervisor/status.json', body)
             self.assertNotIn('failed runs', body)
 
+    def test_changing_symptoms_share_one_open_coverage_issue_per_lane(self):
+        github = Mock()
+        github.open_issues.return_value = []
+        github.call.return_value = {'number': 54}
+        state = {}
+        stall = {'coverage': True, 'host': 'Mac · Bedrock', 'reason': 'Waiting for a fresh observation',
+                 'state': 'stale', 'report': 'meta-supervisor/status.json', 'since': NOW - 7200, 'at': NOW}
+        blocked = dict(stall, reason='Enable recording', state='blocked')
+        for row in (stall, blocked, stall, blocked):
+            triage.triage_once(github, state, NOW, [], stalls=[row])
+        self.assertEqual(github.call.call_count, 2)
+        self.assertTrue(github.call.call_args.args[0].endswith('/54/comments'))
+        self.assertIn('Enable recording', github.call.call_args.args[1]['body'])
+        self.assertEqual(len(state['filed']), 1)
+        actions = triage.triage_once(github, state, NOW, [], stalls=[dict(blocked, host='Switch · Bedrock')])
+        self.assertTrue(actions[0].startswith('file: Switch'))
+
+    def test_existing_owned_coverage_issue_survives_key_upgrade_and_state_loss(self):
+        lane = 'Mac · Bedrock'
+        reason = 'Needs recording permission'
+        old = triage.key_of(f'{lane} coverage {reason}')
+        stall = {'coverage': True, 'host': lane, 'reason': 'Screen locked', 'state': 'blocked',
+                 'report': 'meta-supervisor/status.json', 'at': NOW, 'since': NOW - 4000}
+        ticket = {'number': 54, 'title': f'{lane} coverage stalled: {reason}',
+                  'state': 'open', 'body': f'Triage key: `{old}`'}
+        unrelated = dict(ticket, number=57, body='User report')
+        other = dict(ticket, number=56, title='Switch · Bedrock coverage stalled: Screen locked')
+        for state in ({}, {'filed': {old: {'issue': 54, 'mine': True, 'state': 'open'}}}):
+            github = Mock()
+            github.open_issues.return_value = [unrelated, other, ticket]
+            github.call.return_value = ticket
+            triage.refresh(github, state)
+            github.call.reset_mock()
+            triage.triage_once(github, state, NOW, [], stalls=[stall])
+            github.call.assert_called_once()
+            self.assertTrue(github.call.call_args.args[0].endswith('/54/comments'))
+            self.assertEqual(len(state['filed']), 1)
+            self.assertTrue(next(iter(state['filed'].values()))['mine'])
+
+    def test_migration_does_not_repeat_the_current_observation(self):
+        lane = 'Mac · Bedrock'
+        reason = 'Permission is missing'
+        stall = {'coverage': True, 'host': lane, 'reason': reason, 'state': 'blocked',
+                 'report': 'meta-supervisor/status.json', 'at': NOW, 'since': NOW - 4200}
+        old = triage.key_of(f'{lane} coverage {reason}')
+        github = Mock()
+        github.open_issues.return_value = [{'number': 54, 'title': triage.title_for(reason, [stall]),
+                                           'body': triage.evidence([stall]) + f'\nTriage key: `{old}`'}]
+        state = {}
+        triage.triage_once(github, state, NOW, [], stalls=[stall])
+        github.call.assert_not_called()
+        triage.triage_once(github, state, NOW + 100, [], stalls=[dict(stall, since=NOW - 3900)])
+        github.call.assert_called_once()
+
+    def test_upgrade_prefers_open_issue_then_latest_closure_and_respects_current_gap(self):
+        lane = 'Mac · Bedrock'
+        github = Mock()
+        old = triage.key_of(f'{lane} coverage Waiting')
+        newer = triage.key_of(f'{lane} coverage Locked')
+        state = {'filed': {old: {'issue': 53, 'state': 'open', 'mine': True},
+                           newer: {'issue': 54, 'state': 'open', 'mine': True}}}
+        def issue(path):
+            n = int(path.split('/')[-1])
+            return {'number': n, 'title': f'{lane} coverage stalled: Waiting',
+                    'body': 'Triage key: `' + (old if n == 53 else newer) + '`',
+                    'state': 'closed' if n == 54 else 'open', 'closed_at': '2026-12-11T08:11:54Z' if n == 54 else None}
+        github.call.side_effect = issue
+        triage.refresh(github, state)
+        canonical = triage.key_of(f'{lane} coverage')
+        self.assertEqual(state['filed'][canonical]['issue'], 53)
+        self.assertEqual(len(state['filed']), 1)
+        state['filed'][canonical].update(state='closed', closed_at=NOW - 100)
+        stall = {'coverage': True, 'host': lane, 'reason': 'New error', 'state': 'blocked',
+                 'report': 'meta-supervisor/status.json', 'at': NOW, 'since': NOW - 101}
+        self.assertEqual(triage.triage_once(None, state, NOW, [], True, stalls=[stall]), [])
+        stall['since'] = NOW - 99
+        self.assertEqual(triage.triage_once(None, state, NOW, [], True, stalls=[stall]),
+                         ['reopen #53: a new coverage gap'])
+
     def test_coverage_recurs_only_after_a_new_gap(self):
         reason = 'The pinned Blockintosh client is closed'
         lane = 'Mac · Bedrock'
