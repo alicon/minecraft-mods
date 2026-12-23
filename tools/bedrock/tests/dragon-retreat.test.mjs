@@ -12,7 +12,7 @@ async function retreat({ dragon, breath = true, arena, owner } = {}) {
     getEntities({ type }) {
       if (type === "dog") return [dog];
       if (type === "minecraft:ender_dragon" && dragon) return [dragon];
-      return type === "minecraft:area_effect_cloud" && breath ? [cloud] : [];
+      return type === "minecraft:area_effect_cloud" && (typeof breath === "function" ? breath() : breath) ? [cloud] : [];
     },
     getBlock({ x, y, z }) {
       x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
@@ -227,7 +227,7 @@ test("a real cloud still has seven blocks of clearance (#3025)", async () => {
   assert.notEqual(dog.goal, "camp");
 });
 
-test("a low sweep on a bounded pad still permits a dry step away (#3033)", async () => {
+function boundedWarning() {
   // The original dog braked here during an observed low pass on Linux BDS.
   // Both markers were low, with no complete outward route on the built pad.
   const start = { x: 6.512453079223633, y: 72, z: -2.07277774810791 };
@@ -235,15 +235,21 @@ test("a low sweep on a bounded pad still permits a dry step away (#3033)", async
   const head = { x: 9.62079906463623, y: 76.22663116455078, z: -3.2187891006469727 };
   const dragon = { location: body, getHeadLocation: () => head };
   const floor = (x, y, z) => y === 71 && x >= 4 && x <= 19 && z >= -7 && z <= 7;
+  return { start, body, head, dragon, floor };
+}
+
+test("a low sweep on a bounded pad still permits a dry step away (#3033)", async () => {
+  const { start, body, head, dragon, floor } = boundedWarning();
   const dog = await retreat({ dragon, breath: false, arena: { cloud: start, start: { ...start }, floor } });
   assert.ok(dog.step() < start.x, "stalled despite a dry outward step");
   for (const mark of [body, head]) {
     assert.ok(horizontalDistance(dog.location, mark) > horizontalDistance(start, mark));
   }
-  for (let tick = 0; tick < 18; tick++) {
+  for (let tick = 0; tick < 9; tick++) {
     dog.step();
     assert.ok(floor(Math.floor(dog.location.x), 71, Math.floor(dog.location.z)), "left the dry pad");
   }
+  assert.ok(dog.location.x < 5.2, "paused on the first waypoint until the periodic replan");
 });
 
 test("a body warning leaves the breath rule intact when no dry exit exists (#3033)", async () => {
@@ -255,6 +261,28 @@ test("a body warning leaves the breath rule intact when no dry exit exists (#303
   const dog = await retreat({ dragon, arena: { cloud, start, floor } });
   for (let tick = 0; tick < 18; tick++) assert.equal(dog.step(), 3.5);
   assert.equal(dog.goal, "camp");
+});
+
+test("a rising Dragon clears the obsolete outward step (#3033)", async () => {
+  const { start, body, head, dragon, floor } = boundedWarning();
+  const dog = await retreat({ dragon, breath: false, arena: { cloud: start, start: { ...start }, floor } });
+  const first = dog.step();
+  assert.ok(first < start.x);
+  body.y = 90;
+  head.y = 91;
+  for (let i = 0; i < 5; i++) assert.equal(dog.step(), first, "followed an obsolete low-body step under high flight");
+});
+
+test("new breath replaces a partial route that points into the cloud (#3033)", async () => {
+  const { start, dragon, floor } = boundedWarning();
+  const cloud = { x: 4.8, y: 72.5, z: -2.0 };
+  let present = false;
+  const dog = await retreat({ dragon, breath: () => present, arena: { cloud, start: { ...start }, floor } });
+  assert.ok(dog.step() < start.x);
+  present = true;
+  const initial = horizontalDistance(dog.location, cloud);
+  dog.step();
+  assert.ok(horizontalDistance(dog.location, cloud) > initial, "did not immediately flee the new cloud");
 });
 
 // #3025: the first magic hit came after 24 stationary ticks. The next one

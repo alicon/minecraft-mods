@@ -158,6 +158,7 @@ function sendToMat(dog) {
   // The owner is still nearby when giving the cue. Seed the route before
   // entering camp mode so the next tick does not mistake this for a recall.
   retreat.route = route;
+  retreat.partialRoute = false;
   retreat.nextPlan = system.currentTick + REPLAN_TICKS;
   retreats.set(dog.id, retreat);
   dog.triggerEvent(storage("home_camp"));
@@ -205,6 +206,13 @@ function updateRetreat(dog, tick) {
     return;
   }
   const retreat = state ?? { nextPlan: 0, route: [] };
+  // A partial step only makes sense while the low body warning is active.
+  if (retreat.partialRoute && !hazards.some(hazard => hazard.radius === SWOOP_BODY_RADIUS
+      && !outsideClouds([hazard], dog.location))) {
+    retreat.route = [];
+    retreat.partialRoute = false;
+    retreat.nextPlan = 0;
+  }
   if (creeper && creeper.id !== retreat.creeper?.id) {
     retreat.creeper = creeper;
     retreat.nextPlan = 0;
@@ -238,6 +246,7 @@ function updateRetreat(dog, tick) {
   }
   if (tick >= retreat.nextPlan) {
     retreat.route = findRetreat(dog.dimension, feet, camp, hazards, attackerLocation);
+    retreat.partialRoute = !!retreat.route.length && !outsideClouds(hazards, retreat.route.at(-1));
     retreat.nextPlan = tick + REPLAN_TICKS;
   }
   const step = retreat.route[0];
