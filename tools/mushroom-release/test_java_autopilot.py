@@ -109,6 +109,50 @@ class ComparisonRuntimeTest(unittest.TestCase):
             prepare.assert_not_called()
             self.assertEqual(release.load(work / 'summary.json'), expected)
 
+    def test_restore_pair_after_bridge_cutover_without_mixing_scored_runtimes(self):
+        with (TemporaryDirectory() as directory,
+              patch.object(java_autopilot, 'LinuxBenchmark') as benchmark,
+              patch.object(java_autopilot, 'catalog'),
+              patch.object(java_autopilot, 'prepare_linux_revisions') as prepare):
+            home = Path(directory)
+            work = home / 'comparison'
+            release.save(release.pool_config(home), {'linux_benchmark': {}})
+            release.save(home / 'releases/production-linux-java.json', {'revision': 'live'})
+            inputs = dict(bridge_sha256='1' * 64, baritone_sha256='2' * 64)
+            installed = {'live': dict(inputs, bridge_sha256='3' * 64)}
+            benchmark.return_value.worker.side_effect = lambda _, revision: installed.get(revision)
+            candidate = dict(based_on='base', revision='candidate',
+                             before_pin=dict(exact_revision='base', walking_profile=inputs))
+            evidence = dict(inputs, stages=[])
+            summary = {'portal': {'pairs': 7}}
+            release.save(work / 'summary.json', summary)
+            restored = {}
+            for rev, code in (('base', '4'), ('candidate', '5')):
+                restored[rev] = dict(inputs, runtime_sha256=code * 64)
+                release.save(work / f'portal-seed-7-{rev}.json',
+                             dict(restored[rev], revision=rev, finished_at=release.timestamp()))
+
+            def rebuild(*args, **kwargs):
+                installed.update(restored)
+
+            prepare.side_effect = rebuild
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, resume=True), summary)
+            prepare.assert_called_once_with(home, 'live', ['base', 'candidate'], bridge_sha256=inputs['bridge_sha256'])
+            installed['base'] = dict(restored['base'], runtime_sha256='6' * 64)
+            with self.assertRaisesRegex(RuntimeError, 'scored runtime'):
+                java_autopilot.compare(home, work, candidate, evidence, resume=True)
+            self.assertEqual(release.load(work / 'summary.json'), summary)
+
+            del installed['candidate']
+            installed['base'] = installed['live']
+            with self.assertRaises(RuntimeError):
+                java_autopilot.compare(home, work, candidate, evidence, resume=True)
+            del installed['base']
+            installed['live']['baritone_sha256'] = '7' * 64
+            with self.assertRaises(RuntimeError):
+                java_autopilot.compare(home, work, candidate, evidence, resume=True)
+            self.assertEqual(prepare.call_count, 1)
+
     def test_backfill_can_wait_for_the_other_side_of_an_open_pair(self):
         with (TemporaryDirectory() as directory,
               patch.object(java_autopilot, 'LinuxBenchmark'),
