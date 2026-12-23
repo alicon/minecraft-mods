@@ -622,6 +622,48 @@ test('QrzjsQ: take the surveyed uphill step toward the pursuer when the first ai
   assert.deepEqual(hits, [zombie.id]);
 });
 
+test('BQDNlS: clear the hanging vines and check the Piglin again before swinging', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const sword = { id: 'minecraft:iron_sword', slot: 3 };
+  const shield = { id: 'minecraft:shield', slot: 2, count: 1, damage: 0, maxDamage: 336 };
+  const piglin = { ...spider, id: 126, type: 'minecraft:piglin', pos: [-5.33, 74.63, -20.83],
+    distance: 3.15, health: 15, recentlyHurt: true };
+  const second = { ...piglin, id: 149, pos: [-5.16, 74, -21.17], distance: 3.46, health: 16, recentlyHurt: false };
+  const hurt = { ...dog, pos: [-5.58, 73.92, -20.18], health: 6.4, distance: 2.45 };
+  const owner = { ...player, position: { x: -7.4233, y: 74, z: -18.4956 }, mainHand: sword,
+    onGround: true, threats: [{ ...piglin, distance: 3.1, lineOfSight: true },
+      { ...second, distance: 3.3, lineOfSight: true }] };
+  const vines = { type: 'block', block: 'minecraft:weeping_vines', pos: [-7, 75, -20] };
+  for (const result of ['cleared', 'uncut', 'dog crossed', 'airborne']) {
+    const events = [];
+    let cut = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [hurt, piglin, second] };
+        case 'get_inventory': return { slots: [sword, shield], selectedSlot: 3 };
+        case 'stop': return {};
+        case 'look': return {};
+        case 'observe': return { ...owner, onGround: result !== 'airborne', crosshair: cut
+          ? { type: 'entity', id: result === 'dog crossed' ? dog.id : piglin.id } : vines };
+        case 'break_block':
+          assert.deepEqual(args, { pos: vines.pos, maxTicks: 8 });
+          events.push('cut');
+          cut = result !== 'uncut';
+          return { broken: cut };
+        case 'select_slot': assert.equal(args.slot, 2); return {};
+        case 'use_item': events.push('shield'); return {};
+        case 'attack_entity': events.push(args.entityId); return { targetAlive: false };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, hurt.uuid), true);
+    if (result === 'cleared') assert.deepEqual(events, ['cut', piglin.id]);
+    if (result === 'uncut') assert.deepEqual(events, ['cut', 'shield']);
+    if (result === 'dog crossed') assert.deepEqual(events, ['cut']);
+    if (result === 'airborne') assert.deepEqual(events, ['shield']);
+  }
+});
+
 test('u3Yk7u: aim below overhead leaves at the same pursuer on verified footing', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const owner = { ...player, onGround: true, position: { x: -1587.48, y: 78, z: 265.53 } };
