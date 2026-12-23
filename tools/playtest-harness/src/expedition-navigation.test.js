@@ -20924,7 +20924,7 @@ test('33AHZT: a fresh attacker can be within sword reach even when its center is
       assert.fail(name);
     }, player, [], new Set());
     if (expectedHits) assert.equal(await attempt, true);
-    else await attempt.catch(err => { if (err !== retreat) throw err; });
+    else await assert.rejects(attempt, err => err === retreat);
     assert.equal(checks, expectedChecks, JSON.stringify(changes));
     assert.deepEqual(hits, expectedHits ? [183] : []);
   }
