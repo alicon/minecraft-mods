@@ -10634,6 +10634,53 @@ test('eKkBje: a dugout exit aims below the block center at a supported snow laye
   assert.deepEqual(walks, [[14, 77, 195], [15, 78, 195], snow]);
 });
 
+test('FoRB4Y: regain footing after a hit interrupts the low cut on the final stair', async () => {
+  const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
+  const floor = [153, 120, -234], cap = [153, 122, -234], snow = [156, 123, -234];
+  const exit = [[154, 121, -234], [155, 122, -234], snow].map(landing =>
+    ({ landing, clear: landing === snow ? [snow] : [] }));
+  let position = { x: 153.566, y: 120, z: -233.55 }, aim, cuts = 0, samples = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes': return {};
+      case 'get_inventory': return { slots: [] };
+      case 'get_blocks':
+        assert.deepEqual(args.center, snow);
+        return { cells: [cell(...snow, 'snow')] };
+      case 'look':
+        aim = args.at ?? snow;
+        if (!args.at) assert.ok(Math.abs(args.pitch - (cuts ? 29.69 : 31.24)) < 0.1, 'Aim from the current stance');
+        else if (String(aim) === String(snow)) aim = undefined;
+        return {};
+      case 'observe': {
+        if (cuts === 1) {
+          // Tick 24259 looked grounded, 24261 was airborne and the save at 24271 confirmed the landing.
+          if (++samples === 2) position = { x: 155.559, y: 122.466, z: -233.501 };
+          if (samples === 3) position = { x: 155.522, y: 122, z: -233.501 };
+        }
+        const crosshair = aim ? { type: 'block', pos: aim, block: aim === snow ? 'minecraft:snow' : 'minecraft:dirt' }
+          : { type: 'miss' };
+        return { inWorld: true, timeOfDay: 259, health: cuts ? 16 : 20, onGround: samples !== 2, position, crosshair,
+          threats: cuts ? [{ type: 'minecraft:skeleton', distance: 13.1, lineOfSight: true }] : [] };
+      }
+      case 'break_block':
+        if (String(args.pos) === String(cap)) return { broken: true };
+        assert.deepEqual(args.pos, snow);
+        if (++cuts === 1) return { broken: false, block: 'minecraft:snow', ticks: 1,
+          reason: 'interrupted: took damage from unknown (fall, projectile or effect) (health 16.0)' };
+        assert.ok(samples >= 5, 'Wait through knockback and confirm the player has settled');
+        return { broken: true };
+      case 'go_to':
+        if (String(args.pos) === String(snow)) assert.equal(cuts, 2);
+        position = { x: args.pos[0] + 0.581, y: args.pos[1], z: -233.501 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveEmergencyDugout(action, { floor, cap, exit }, { wait: async () => {} }), true);
+  assert.equal(position.y, 123);
+});
+
 test('5an3dS, nQkTZ1: recheck a guarded exit from the dugout floor without waiting another night', async () => {
   const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
   for (const interruption of ['cut', 'climb']) {
