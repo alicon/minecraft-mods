@@ -28740,3 +28740,24 @@ test('vcqXFL: follow food down village shelves only when the lower path continue
   assert.deepEqual(await firstStep([...rim, ...shelf, ...pasture]), [19, 114, 14]);
   assert.notDeepEqual(await firstStep([...rim, ...shelf]), [19, 114, 14], 'no exit beneath the shelf');
 });
+
+test('TB1FH8: a shove off center does not rule out the only stone shelf underfoot', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const volume = { cells: [cell(263, 60, 139, 'stone'), cell(264, 59, 139, 'stone'),
+    cell(264, 63, 139), cell(262, 61, 139, 'stone')] };
+  const owner = x => ({ inWorld: true, onGround: true, health: 20, position: { x, y: 61, z: 139.7 } });
+  const visited = [], rejected = new Set();
+  let moves = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return owner(moves === 1 ? 264.16 : 263.68);
+    assert.equal(name, 'move');
+    assert.ok(args.sneak && args.forward && args.yaw > 90 && args.yaw < 120);
+    moves++;
+    return { completed: true };
+  };
+  const move = x => stepOut(action, owner(x), visited, undefined, 'iron', rejected,
+    undefined, undefined, 90, { volume });
+  assert.equal(await move(264.09), false);
+  assert.equal(await move(264.16), true);
+  assert.equal(moves, 2);
+});

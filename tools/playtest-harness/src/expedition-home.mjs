@@ -1582,8 +1582,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
       const centered = await action('move', { forward: true, sneak: true,
         yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: Math.min(maxTicks, 7) });
       if (centered?.reason) onBlocked?.(centered.reason);
+      // TB1FH8: a bump can undo a crouched step. The only shelf underfoot is still how we get back up.
       const settled = await settleOnDryStep(action, support, setTimeout, true, 8, surveyedFeet);
-      if (!settled) rejectedSteps.add(dryStepKey(center, support));
+      if (!settled && adjacentSupport.length > 1) rejectedSteps.add(dryStepKey(center, support));
       return settled;
     }
   }
