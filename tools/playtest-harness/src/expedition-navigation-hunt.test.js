@@ -800,6 +800,39 @@ for (const [trial, type, distance] of [['xES9fS', 'cow', 2.3], ['bdXdSj', 'chick
   }
 });
 
+test('QsKBee: track a nearby animal through a missed aim before chasing it', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const rabbit = { id: 5228, type: 'minecraft:rabbit', pos: [-104.7, 66.42, -126.45], distance: 2.42 };
+  for (const reacquired of [true, false]) {
+    let looks = 0, walked = false, struck = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: struck ? [] : [rabbit] };
+        case 'observe': return { inWorld: true, health: 20, onGround: true, food: 6,
+          position: { x: -104.45, y: 65, z: -124.51 },
+          crosshair: (looks === 2 && reacquired) || walked ? { type: 'entity', id: rabbit.id } : { type: 'miss' } };
+        case 'look':
+          assert.equal(args.entityId, rabbit.id);
+          looks++;
+          return {};
+        case 'go_to':
+          assert.equal(looks, 2, 'Track the hop once before moving the player');
+          walked = true;
+          return { arrived: true };
+        case 'attack_entity':
+          assert.equal(args.entityId, rabbit.id);
+          struck = true;
+          return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.ok(await hunt(action, rabbit, () => false));
+    assert.equal(walked, !reacquired);
+    assert.equal(looks, reacquired ? 2 : 3);
+  }
+});
+
 test('o8oEDS: after arrival a hunt aims again once before detouring past moving prey', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 4527, type: 'minecraft:rabbit', pos: [327.7, 66.34, 149.8], distance: 1.62 };

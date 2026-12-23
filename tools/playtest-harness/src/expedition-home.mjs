@@ -674,6 +674,10 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const nearby = present.distance <= 3.5;
     const aimFirst = directChase && before && nearby;
     let aimed = aimFirst ? await aimAtEntity(action, animal.id) : null;
+    // QsKBee: if a moving animal slipped off the crosshair, adjust the aim once before chasing it.
+    if (aimed?.inWorld && !aimed.dead && aimed.health >= 8 && aimed.crosshair?.type === 'miss') {
+      aimed = await aimAtEntity(action, animal.id);
+    }
     const movement = directChase && aimed?.crosshair?.id !== animal.id
       ? await action('go_to', { entityId: animal.id, stopDistance: HUNT_STOP_DISTANCE, maxTicks: paired ? 22 : 40 }) : null;
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
