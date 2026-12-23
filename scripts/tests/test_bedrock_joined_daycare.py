@@ -9,7 +9,7 @@ sys.path.insert(0, str(SCRIPTS))
 runner = runpy.run_path(str(SCRIPTS / "smoke-bedrock-joined-ownership.py"))
 
 
-def visit(number):
+def visit(number, *, daylight=True):
     roles = runner["PLAYERS"]
     snapshots = {}
     throws = {}
@@ -32,6 +32,8 @@ def visit(number):
         }
     return {
         "server": {"visit": number, "before": snapshots, "after": copy.deepcopy(snapshots),
+                   "clock": {"daylight": daylight, "started": {"tick": 25, "absolute": 1000},
+                             "latest": {"tick": 50, "absolute": 1025 if daylight else 1000}},
                    "overlap": {"tick": 26, "throws": throws, "ownerToGuestBall": 6, "guestToOwnerBall": 6},
                    "carried": carried},
         **clients,
@@ -41,6 +43,15 @@ def visit(number):
 class JoinedDaycareReceiptTests(unittest.TestCase):
     def test_accepts_two_visits_with_each_owners_original_dog_and_ball(self):
         runner["verify_daycare"]([visit(1), visit(2)])
+
+    def test_requires_the_requested_clock_on_both_visits(self):
+        visits = [visit(1, daylight=False), visit(2, daylight=False)]
+        runner["verify_daycare"](visits, daylight=False)
+        with self.assertRaisesRegex(RuntimeError, "requested daylight"):
+            runner["verify_daycare"](visits)
+        visits[1]["server"]["clock"]["latest"]["absolute"] += 1
+        with self.assertRaisesRegex(RuntimeError, "requested daylight"):
+            runner["verify_daycare"](visits, daylight=False)
 
     def test_rejects_wrong_custody_and_false_concurrency(self):
         cases = (

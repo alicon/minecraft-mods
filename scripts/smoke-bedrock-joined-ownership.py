@@ -105,7 +105,7 @@ def verify(visits):
         raise RuntimeError("The guest must pick up their released lead before saving and retain it after rejoin")
 
 
-def verify_daycare(visits):
+def verify_daycare(visits, *, daylight=True):
     if not isinstance(visits, list) or len(visits) != 2:
         raise RuntimeError("Daycare requires two native visits separated by a server restart")
     initial = visits[0]["server"]["before"]
@@ -114,6 +114,12 @@ def verify_daycare(visits):
         raise RuntimeError("Daycare requires two distinct owners and their original dogs")
     for index, visit in enumerate(visits, 1):
         server = visit["server"]
+        clock = server["clock"]
+        simulation_ticks = clock["latest"]["tick"] - clock["started"]["tick"]
+        absolute_ticks = clock["latest"]["absolute"] - clock["started"]["absolute"]
+        if (clock["daylight"] is not daylight or simulation_ticks < 12
+                or absolute_ticks != (simulation_ticks if daylight else 0)):
+            raise RuntimeError("Each daycare visit must confirm the requested daylight setting during fetch")
         overlap = server["overlap"]
         throws = overlap["throws"]
         if (server["visit"] != index or not all(throws[role]["id"] for role in PLAYERS)
@@ -222,7 +228,10 @@ def main():
                 sys.stdout.write("MEADOW_JOINED_CLIENT_VISIT " + json.dumps(result) + "\n")
                 sys.stdout.flush()
             (args.artifacts / "joined-ownership.json").write_text(json.dumps(proof, indent=2) + "\n")
-    (verify_daycare if args.daycare else verify)(proof["visits"])
+    if args.daycare:
+        verify_daycare(proof["visits"], daylight=not args.daycare_frozen_clock)
+    else:
+        verify(proof["visits"])
     print("MEADOW_JOINED_PASS", flush=True)
 
 
