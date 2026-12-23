@@ -222,10 +222,18 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
       const next = [...path, [tx, tz]];
       const support = at(tx, surface, tz);
       // eKD94r: step onto snow at the waterline only when solid ground supports it.
-      const floorY = support === 'minecraft:snow' ? surface - 1 : surface;
+      let floorY = support === 'minecraft:snow' ? surface - 1 : surface;
+      let headroomY = surface;
+      // yRyNDI: a swimmer in a cave pool can step down onto a dry floor one or two blocks under the waterline.
+      if (!fromShore && !hasDrySupport(at(tx, floorY, tz)) && gap(at(tx, floorY, tz))) {
+        for (let drop = 1; drop <= 2; drop++) {
+          if (!gap(at(tx, floorY - drop + 1, tz))) break;
+          if (hasDrySupport(at(tx, floorY - drop, tz))) { floorY -= drop; headroomY = floorY; break; }
+        }
+      }
       const floor = at(tx, floorY, tz);
       if ((!fromShore || path.length) && hasDrySupport(floor) && !floor.endsWith('_leaves')
-          && gap(at(tx, surface + 1, tz)) && gap(at(tx, surface + 2, tz))) {
+          && gap(at(tx, headroomY + 1, tz)) && gap(at(tx, headroomY + 2, tz))) {
         // Recheck the route on the next swim pulse instead of cutting a corner.
         const [firstX, firstZ] = next[0];
         const turn = next.findIndex(([a, b], i) => a !== x + (i + 1) * (firstX - x) || b !== z + (i + 1) * (firstZ - z));
