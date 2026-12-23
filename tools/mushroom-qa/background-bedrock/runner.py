@@ -345,6 +345,39 @@ def recorded_mixed_passes(home, bundle):
     return len(seeds)
 
 
+def routine_history(rotation, bundle, execution, now):
+    # No assignments, rejoin probes, incident replays or admission failures.
+    key = [bundle, execution["revision"], execution["addon_sha256"], execution["server_sha256"]]
+    previous = rotation.get("novelty", {})
+    samples = previous["samples"] if previous.get("key") == key else []
+    return {"key": key, "samples": [row for row in samples if now - 6 * 3600 <= row["at"] <= now]}
+
+
+def rank_cases(settings, samples, cases, seed):
+    if not samples:
+        return {case: 1.0 for case in cases}
+    # The same pinned helper tree supplies Linux admission and Java practice scoring.
+    sys.path.insert(0, str(Path(settings["source_root"]) / "tools/mushroom-bench"))
+    try:
+        from information_value import information_yield, IDENTICAL_LIMIT
+    finally:
+        sys.path.pop(0)
+    gains = {}
+    for case in cases:
+        history = [(row["seed"], row["outcome"], row["category"]) for row in samples if row["case"] == case]
+        # A new seed cannot make a repeated server assertion a new failure.
+        recent = [(outcome, category) for _, outcome, category in history[-IDENTICAL_LIMIT:]]
+        repeated = len(recent) == IDENTICAL_LIMIT and len(set(recent)) == 1 and recent[-1][0] == "fail"
+        gains[case] = 0.0 if repeated else information_yield(history, seed)
+    return gains
+
+
+def failure_signature(reason):
+    # Match the fleet steward's treatment of changing run IDs, coordinates and paths.
+    reason = re.sub(r"(?:~|/)(?:[\w.\- ]+/)+[\w.\-]*", "<path>", reason)
+    return " ".join(re.sub(r"[\w.-]*\d[\w.-]*", "#", reason).split())[:160]
+
+
 def tick(home):
     state_path = home / "status.json"
     rotation_path = home / "rotation.json"
@@ -400,6 +433,7 @@ def tick(home):
         request_path, request = pending_scenario(home, bundle)
         if request_path:
             reference = {"assignment_id": request_path.stem, "scenario_id": request["scenario_id"]}
+    history = None
     if request_path:
         case, seed = request["case"], request["seed"]
         title = MIXED_TITLE if case == MIXED else dict(CASES)[case]
@@ -414,6 +448,25 @@ def tick(home):
             case, title = MIXED, MIXED_TITLE
         else:
             case, title = cases[index % len(cases)]
+        if linux:
+            history = routine_history(rotation, bundle, execution, now)
+            # Preserve the regular mixed cadence and rotating tie-break when scores agree.
+            candidates = {case: title, **dict(cases)}
+            if mixed_due:
+                candidates[MIXED] = MIXED_TITLE
+            try:
+                gains = rank_cases(linux, history["samples"], candidates, seed)
+            except ImportError:
+                publish("cooldown", "The installed Linux benchmark helpers cannot rank the server cases.",
+                        bundle_sha256=bundle, passes=passes, **execution)
+                return
+            case = max(candidates, key=gains.get)
+            title = candidates[case]
+            reference = dict(expected_novelty=gains, draw=dict(axis="case", index=index, seed=seed))
+            if not gains[case]:
+                publish("cooldown", "All eligible server cases have repeated their recent results.",
+                        bundle_sha256=bundle, passes=passes, **execution, **reference)
+                return
     run = datetime.now(timezone.utc).strftime("bedrock-server-%Y%m%dT%H%M%S%fZ")
     directory = home / "evidence" / run
     directory.mkdir(parents=True)
@@ -473,6 +526,12 @@ def tick(home):
         write_json(request_path, dict(request, run=run, finished=True))
     if status == "passed" and request_path is None:
         passes[case] = passes.get(case, 0) + 1
+    if history is not None:
+        if status in ("passed", "failed"):
+            history["samples"].append(dict(at=now, case=case, seed=seed,
+                                           outcome="pass" if status == "passed" else "fail",
+                                           category=failure_signature(reason) if status == "failed" else None))
+        rotation["novelty"] = history
     write_json(rotation_path, dict(rotation, next=index + int(request_path is None), reason=reason,
                                   bundle_sha256=bundle, passes=passes,
                                   retry_at=time.time() + 60 if status == "blocked" else 0))

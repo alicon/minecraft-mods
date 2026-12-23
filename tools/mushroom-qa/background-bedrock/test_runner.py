@@ -226,6 +226,101 @@ class BackgroundBedrockTest(unittest.TestCase):
         self.assertFalse(verified_play(PROOF.replace("Quit correctly", ""), "owner-walk", 119))
         self.assertFalse(verified_play(PROOF.replace("MUSHROOM_PLAY_PASS", "MUSHROOM_TEST_FAIL"), "owner-walk", 119))
 
+    @staticmethod
+    def linux_rotation(home):
+        settings = dict(revision="b" * 40, source_root=str(REPO), addon_sha256="c" * 64)
+        write_json(home / "config.json", dict(bundle_sha256="a" * 64, linux_gameplay=settings))
+        return settings
+
+    @staticmethod
+    def repeat_failure(_home, _settings, _bundle, _case, seed, _seconds, log, *, on_admitted):
+        on_admitted()
+        message = {"phase": "play", "error": f"Dog still waiting on tick {seed}"}
+        log.write_text("[server] MUSHROOM_TEST_FAIL " + json.dumps(message) + "\n")
+        return 1
+
+    def test_routine_draw_ranks_a_fresh_scenario_above_a_repeated_failure(self):
+        with TemporaryDirectory() as folder, patch("gameplay.run_linux", side_effect=self.repeat_failure):
+            home = Path(folder)
+            self.linux_rotation(home)
+            for index in (0, 4):
+                write_json(home / "rotation.json", dict(read_json(home / "rotation.json"), next=index))
+                tick(home)
+            write_json(home / "rotation.json", dict(read_json(home / "rotation.json"), next=12))
+            tick(home)
+            report = read_json(home / "status.json")
+            self.assertNotEqual(report["case"], "owner-walk")
+            self.assertEqual(report["seed"], 131)
+            self.assertAlmostEqual(report["expected_novelty"]["owner-walk"], 2/3)
+            self.assertEqual(report["expected_novelty"][report["case"]], 1.0)
+            self.assertEqual(report["draw"], {"axis": "case", "index": 12, "seed": 131})
+            self.assertEqual(read_json(home / "evidence" / report["run"] / "result.json"), report)
+
+    def test_repeated_failure_holds_only_ordinary_work_until_expiry_or_build_change(self):
+        with TemporaryDirectory() as folder, patch("runner.time.time", return_value=100) as clock, \
+                patch("gameplay.run_linux", side_effect=self.repeat_failure) as worker:
+            home = Path(folder)
+            settings = self.linux_rotation(home)
+            passes = {case: 5 for case, _ in CASES}
+            write_json(home / "rotation.json", dict(passes={**passes, MIXED: 0}, bundle_sha256="a" * 64))
+            for _ in range(6):
+                tick(home)
+            self.assertEqual(worker.call_count, 5)
+            self.assertEqual(read_json(home / "status.json")["status"], "cooldown")
+            self.assertEqual(read_json(home / "rotation.json")["next"], 5)
+            clock.return_value += 6 * 3600 + 1
+            tick(home)
+            self.assertEqual(worker.call_count, 6)
+            self.assertEqual(read_json(home / "status.json")["expected_novelty"], {MIXED: 1.0})
+            for _ in range(4):
+                tick(home)
+            settings["revision"] = "d" * 40
+            write_json(home / "config.json", dict(bundle_sha256="a" * 64, linux_gameplay=settings))
+            tick(home)
+            self.assertEqual(worker.call_count, 11)
+            self.assertEqual(read_json(home / "status.json")["expected_novelty"], {MIXED: 1.0})
+
+    def test_directed_and_blocked_work_cannot_spend_or_teach_a_routine_draw(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            self.linux_rotation(home)
+            request = home / "incident-requests" / ("c" * 16 + ".json")
+            request.parent.mkdir()
+            write_json(request, dict(case="owner-walk", seed=127, bundle_sha256="a" * 64))
+            with patch("gameplay.run_linux", side_effect=self.repeat_failure):
+                tick(home)
+            self.assertNotIn("expected_novelty", read_json(home / "status.json"))
+            self.assertEqual(read_json(home / "rotation.json")["next"], 0)
+            with patch("gameplay.run_linux", side_effect=OSError("preflight")):
+                tick(home)
+            rotation = read_json(home / "rotation.json")
+            self.assertEqual(rotation["novelty"]["samples"], [])
+            with patch("gameplay.run_linux", side_effect=gameplay.WorkerUnavailable("busy")):
+                write_json(home / "rotation.json", dict(rotation, retry_at=0))
+                tick(home)
+            deferred = read_json(home / "rotation.json")
+            self.assertEqual(deferred["next"], rotation["next"])
+            self.assertEqual(deferred["novelty"], rotation["novelty"])
+
+    def test_missing_scorer_defers_without_losing_evidence_or_delaying_an_incident(self):
+        with TemporaryDirectory() as folder, patch("gameplay.run_linux", side_effect=self.repeat_failure) as worker:
+            home = Path(folder)
+            self.linux_rotation(home)
+            tick(home)
+            rotation = read_json(home / "rotation.json")
+            with patch.dict(sys.modules, {"information_value": None}):
+                tick(home)
+                self.assertEqual(worker.call_count, 1)
+                self.assertEqual(read_json(home / "status.json")["status"], "cooldown")
+                self.assertEqual(read_json(home / "rotation.json"), rotation)
+                request = home / "incident-requests" / ("d" * 16 + ".json")
+                request.parent.mkdir()
+                write_json(request, dict(case="owner-walk", seed=127, bundle_sha256="a" * 64))
+                tick(home)
+            self.assertEqual(worker.call_count, 2)
+            self.assertTrue(read_json(request)["finished"])
+            self.assertEqual(read_json(home / "rotation.json")["novelty"], rotation["novelty"])
+
     def test_failed_case_is_recorded_and_rotation_advances(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)

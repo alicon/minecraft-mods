@@ -592,6 +592,13 @@ assigned work, heartbeats and gates have their own admission rules.
 Dojo applies the same weighting to the current level's recent public cohort
 after the baseline phase, using fresh seeds and retaining failure replays.
 
+The Linux Bedrock server rotation ranks eligible scenarios on the next world
+seed using the same six-hour score. It keeps the usual mixed schedule on ties.
+Five consecutive failures with the same normalized reason rest that scenario
+until the window or build changes. The draw and candidate scores are recorded
+in the result. Only scored routine gameplay counts. Incident replays, directed
+assignments, rejoin probes and release checks retain their independent rules.
+
 Inspect expected_novelty in routine dispatch records and public scheduled.json
 files. Compare the steward's loop verdicts per scored run before and after
 promotion on the same lane. Exclude holds and distinguish simulated replay
