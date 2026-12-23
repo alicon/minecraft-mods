@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS creative_evidence (
     run_id TEXT PRIMARY KEY, scenario TEXT NOT NULL, failure_kind TEXT NOT NULL,
     scenario_sha256 TEXT NOT NULL, report_sha256 TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bedrock_baseline (
+    platform TEXT NOT NULL, revision TEXT NOT NULL, segment TEXT NOT NULL, input TEXT NOT NULL,
+    since TEXT NOT NULL, until TEXT NOT NULL, snapshot TEXT NOT NULL,
+    PRIMARY KEY (platform, revision, segment, input, since, until)
+);
 CREATE TABLE IF NOT EXISTS structural_bet (
     hypothesis_id INTEGER PRIMARY KEY REFERENCES hypothesis(id), issue INTEGER NOT NULL UNIQUE,
     success TEXT NOT NULL, refuted TEXT NOT NULL
@@ -94,6 +99,60 @@ def writer(database, timeout=5):
             connection.executescript(SCHEMA)
             with connection:
                 yield connection
+
+
+def ingest_bedrock_baselines(database, source_qa_home, since, until):
+    from bedrock_baseline import baselines
+
+    if since > until:
+        raise ValueError('The baseline start must be on or before the end')
+    report = baselines(source_qa_home.absolute(), since, until)
+    counts = {'inserted': 0, 'duplicates': 0}
+    with writer(database) as db:
+        for platform, lane in report['lanes'].items():
+            for cohort in lane['repeats']:
+                inputs = cohort['input']
+                identity = (platform, inputs['revision'], inputs['scenario'], json.dumps(inputs, sort_keys=True),
+                            report['since'], report['until'])
+                snapshot = json.dumps(cohort, sort_keys=True)
+                cursor = db.execute('''INSERT INTO bedrock_baseline
+                    (platform, revision, segment, input, since, until, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(platform, revision, segment, input, since, until) DO NOTHING''', (*identity, snapshot))
+                if cursor.rowcount:
+                    counts['inserted'] += 1
+                    continue
+                saved, = db.execute('''SELECT snapshot FROM bedrock_baseline
+                    WHERE platform = ? AND revision = ? AND segment = ? AND input = ? AND since = ? AND until = ?''',
+                                    identity).fetchone()
+                if saved != snapshot:
+                    raise ValueError('This Bedrock cohort and date window are already stored with different episodes')
+                counts['duplicates'] += 1
+    return counts
+
+
+def read_bedrock_baselines(database, platform, revision, segment, *, seed=None, fixture_sha256=None):
+    from bedrock_baseline import BEDROCK_LANES, SHA256
+
+    if platform not in BEDROCK_LANES or not REVISION.fullmatch(revision) or not segment:
+        raise ValueError('Provide an exact Bedrock platform, 40-character revision and segment')
+    if seed is None and fixture_sha256 is None:
+        raise ValueError('Provide the recorded seed or fixture SHA-256')
+    if (fixture_sha256 is not None and not SHA256.fullmatch(fixture_sha256)
+            or seed is not None and not -(2**63) <= seed < 2**63):
+        raise ValueError('Provide a fixture SHA-256 or a signed 64-bit seed')
+    if not database.is_file():
+        return []
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bedrock_baseline'").fetchone():
+            return []
+        rows = db.execute('''SELECT since, until, snapshot FROM bedrock_baseline
+            WHERE platform = ? AND revision = ? AND segment = ?
+              AND (? IS NULL OR json_extract(input, '$.seed') = ?)
+              AND (? IS NULL OR json_extract(input, '$.fixture_sha256') = ?)
+            ORDER BY until DESC, since DESC, input''',
+                          (platform, revision, segment, seed, seed, fixture_sha256, fixture_sha256)).fetchall()
+    return [{'platform': platform, 'since': since, 'until': until, **json.loads(snapshot)}
+            for since, until, snapshot in rows]
 
 
 def record_gate_result(qa_home, path, receipt):
@@ -527,6 +586,16 @@ def main():
     benchmark.add_argument('path', type=Path)
     benchmark.add_argument('--refresh-classification', action='store_true',
                            help='replace scores for the same already-ingested native reports')
+    bedrock_ingest = commands.add_parser('ingest-bedrock-baselines', help='store repeated public Bedrock cohorts')
+    bedrock_ingest.add_argument('--source-qa-home', type=Path, required=True)
+    bedrock_ingest.add_argument('--since', required=True, help='inclusive UTC window start')
+    bedrock_ingest.add_argument('--until', required=True, help='inclusive UTC window end')
+    bedrock_read = commands.add_parser('bedrock-baselines', help='find stored repeats for an exact Bedrock input')
+    bedrock_read.add_argument('--platform', required=True)
+    bedrock_read.add_argument('--revision', required=True)
+    bedrock_read.add_argument('--segment', required=True)
+    bedrock_read.add_argument('--seed', type=int)
+    bedrock_read.add_argument('--fixture-sha256')
     creative = commands.add_parser('ingest-creative', help='attach completed native reports to a creative scenario')
     creative.add_argument('scenario')
     creative.add_argument('reports', type=Path, nargs='+')
@@ -587,6 +656,15 @@ def main():
             if args.limit < 1:
                 raise ValueError('--limit must be positive')
             print(categories(database, args.source, args.limit))
+        elif args.command == 'ingest-bedrock-baselines':
+            from plateau import utc
+
+            os.umask(0o077)
+            counts = ingest_bedrock_baselines(database, args.source_qa_home, utc(args.since), utc(args.until))
+            print(json.dumps(counts, indent=2))
+        elif args.command == 'bedrock-baselines':
+            print(json.dumps(read_bedrock_baselines(database, args.platform, args.revision, args.segment,
+                                                    seed=args.seed, fixture_sha256=args.fixture_sha256), indent=2))
         elif args.command == 'ingest-creative':
             print(json.dumps(record_creative(database, args.scenario, args.reports), indent=2))
         elif args.command == 'creative-findings':
