@@ -267,6 +267,35 @@ test('0ef55E: start equal routes with a full stride toward distant timber', asyn
   }
 });
 
+test('TUt1SA: hold the high ground when the pursuer falls out of reach and sight', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const cells = Array.from({ length: 11 }, (_, n) => cell(-152, 69, 173 - n));
+  async function retreat({ level = 65.82, visible = false, mounted = false, grounded = true,
+    type = 'minecraft:zombie', distance = 7, other = false } = {}) {
+    const threat = { id: 8485, type, distance: 4.9, lineOfSight: true };
+    const next = { id: 8486, type: 'minecraft:zombie', distance: 5, lineOfSight: true };
+    const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: grounded, timeOfDay: 21302, health: 9.4,
+      position: { x: -151.61, y: 70, z: 173.48 }, threats: other ? [threat, next] : [threat] };
+    const entities = [{ ...threat, hostile: true, mounted, distance: 6.11, pos: [-155.69, level, 174.69] }];
+    if (other) entities.push({ ...next, hostile: true, pos: [-151.5, 70, 178.5] });
+    const action = async name => {
+      if (name === 'get_entities') return { entities };
+      if (name === 'observe') return { ...player, threats: [{ ...threat, distance, lineOfSight: visible }] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'set_reflexes') return {};
+      if (name === 'get_blocks') return { cells };
+      assert.equal(name, 'go_to');
+      return { arrived: true };
+    };
+    return retreatFromNearbyMob(action, player, [], new Set());
+  }
+  assert.equal(await retreat(), false, 'the zombie fell down the ravine');
+  for (const danger of [{ visible: true }, { level: 69 }, { mounted: true }, { grounded: false },
+    { type: 'minecraft:spider' }, { type: 'minecraft:skeleton' }, { distance: 4 }, { other: true }]) {
+    assert.equal(await retreat(danger), true, JSON.stringify(danger));
+  }
+});
+
 test('dsaQnz: keep a finished retreat when the drop warning is for the next block', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const attacker = { id: 184, type: 'minecraft:pillager', pos: [71.5, 73, -49.1],

@@ -74,6 +74,7 @@ export const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 export const ARCHER_WARNING_DISTANCE = 16;
 const EXTENDED_RETREAT_DISTANCE = 16;
 const isRangedThreat = threat => ARCHER.test(threat.type) || threat.type === 'minecraft:witch';
+export const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
 const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)$/;
 const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
@@ -2195,6 +2196,12 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (!candidate || (creeper && await separatedByRock(action, player, candidate, threat, destination))) continue;
     mountedTarget = mountedThreatTarget(candidate, nearby?.entities);
     if (!mountedTarget && !creeper && threat.distance > warning) continue;
+    // TUt1SA: a zombie can fall off the ledge between the warning and the survey. Keep the high ground.
+    if (!mountedTarget && ZOMBIE.test(threat.type) && player.onGround && !player.inWater
+        && candidate.pos[1] < player.position.y - 3) {
+      const latest = (await action('observe'))?.threats?.find(t => t.id === threat.id);
+      if (latest?.lineOfSight === false && latest.distance > 4.5) continue;
+    }
     danger = { ...candidate, type: threat.type };
     exposedToRangedThreat = ranged && woundedUnderFire && threat.lineOfSight === true;
     // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
