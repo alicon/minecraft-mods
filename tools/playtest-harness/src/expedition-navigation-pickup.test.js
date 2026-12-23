@@ -588,6 +588,41 @@ test('a mining pickup retries a timed-out approach only when the drop is still c
   }
 });
 
+test('i8WBac: wait for a diagonal iron drop inside the pickup box before walking off the rim', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:diamond_pickaxe', slot: 8, count: 1, maxDamage: 1561 };
+  const ore = [-27, -14, -157];
+  for (const [z, inReach] of [[-156.29, true], [-156.05, false]]) {
+    const drop = { id: 929, pos: [-26.75, -13.42, z], item: { id: 'minecraft:raw_iron', count: 1 } };
+    let scans = 0;
+    let walks = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x: -25.767, y: -14, z: -157.5 },
+          crosshair: { pos: ore, block: 'minecraft:deepslate_iron_ore' } };
+        case 'get_blocks': return { cells: [cell(...ore, 'deepslate_iron_ore'),
+          cell(-26, -15, -158, 'deepslate'), cell(-27, -15, -157, 'deepslate'),
+          cell(-28, -17, -157, 'deepslate')] };
+        case 'get_inventory': return { slots: scans > 1 || walks ? [pick, drop.item] : [pick] };
+        case 'look': return {};
+        case 'select_slot': return { mainHand: pick };
+        case 'break_block': assert.deepEqual(args.pos, ore); return { broken: true };
+        case 'get_entities': return { entities: ++scans === 1 ? [drop] : [] };
+        case 'go_to':
+          assert.equal(args.entityId, drop.id);
+          walks++;
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.ok(await mineVisible(action, [-32, 75, -176], new Set(), new Set(['minecraft:deepslate_iron_ore']),
+      new Set([drop.item.id]), new Set(), { guardExposures: true }));
+    assert.equal(walks, inReach ? 0 : 1);
+    assert.equal(scans, inReach ? 2 : 1);
+  }
+});
+
 test('a mining pickup stays on the rim of a two-block cut but takes a one-block step', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, maxDamage: 59 };
