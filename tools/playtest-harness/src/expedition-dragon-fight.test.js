@@ -1052,6 +1052,41 @@ test('dragonReadyFlanks rejects camp-overlapping flanks regardless of slope heig
   }
 });
 
+test('taizQ9: a fighter recovering without refuge steps clear of a second Enderman', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const enderman = { id: 1977, type: 'minecraft:enderman', pos: [34.76, 59.77, -8.73],
+    distance: 7.8, hostile: true, lineOfSight: true };
+  const sword = { id: 'minecraft:diamond_sword', slot: 6 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, food: 20, health: 0.383,
+    position: { x: 36.91, y: 59, z: -16.19 }, gameTime: 15855, threats: [enderman], mainHand: sword };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const stock = { slots: [sword, { id: 'minecraft:bucket', slot: 0 }, { id: 'minecraft:cooked_beef', slot: 3, count: 8 }] };
+  const floor = [34, 35, 36, 37, 38, 39].flatMap(x => [-19, -18, -17, -16, -15].map(z =>
+    ({ x, y: 58, z, b: 'minecraft:end_stone' })));
+  const distance = (x, z) => Math.hypot(x - enderman.pos[0], z - enderman.pos[2]);
+  const retreat = new Error('Took a surveyed recovery step');
+  let observations = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      assert.ok(++observations <= 2, 'The injured fighter waited within reach of the approaching Enderman');
+      return player;
+    }
+    if (name === 'get_inventory') return stock;
+    if (name === 'get_entities') return { entities: args.type === enderman.type ? [enderman] : [] };
+    if (name === 'get_blocks') return { cells: floor };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'go_to') {
+      assert.equal(args.maxTicks, 18);
+      assert.ok(distance(args.pos[0] + 0.5, args.pos[2] + 0.5) > distance(player.position.x, player.position.z));
+      throw retreat;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { nativeWaterLanding: true, shootWhileFlying: true }),
+    error => error === retreat);
+});
+
 test('isDragonDescendingToPerch detects an inbound descending dragon (#454)', async () => {
   const { isDragonDescendingToPerch } = await import('./expedition-dragon-fight.mjs');
   const fountain = [0, 60, 0];

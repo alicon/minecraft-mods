@@ -535,6 +535,17 @@ export async function fightEndDragon(action, report, progress = {},
       recovering = false;
       await report('health_recovered', { health: player.health });
     }
+    // taizQ9: if the refuge fails, leave exposed footing while an Enderman closes during recovery.
+    if (recovering && !stopAfterRefuge && !sheltered && !player.inWater && player.threats?.some(threat =>
+      threat.type === ENDERMAN && threat.distance <= 8 && threat.lineOfSight !== false)) {
+      const nearby = await action('get_entities', { type: ENDERMAN, radius: 12, max: 16 });
+      const endermen = nearby?.entities?.filter(entity => entity.hostile && entity.pos).map(entity => entity.pos) ?? [];
+      if (endermen.length) {
+        retreatTrail.push(feet(player));
+        if (await stepOut(action, player, retreatTrail.slice(-24), undefined, 'surface', rejected, undefined,
+          [...routeHazards, ...endermen], 18, { ...footing, escapeHazards: true })) continue;
+      }
+    }
     if (stopAfterRefuge || recovering) {
       await setTimeout(200);
       continue;
