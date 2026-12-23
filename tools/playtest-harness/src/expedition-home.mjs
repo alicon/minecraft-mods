@@ -1593,7 +1593,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const adjacentCoal = besideCoal(center);
   if (adjacentCoal && await takeTorchCoal(action, adjacentCoal)) return true;
   if (salvagePlanks && await salvageNearbyMaterial(action, player, center, volume, visited, rejectedSteps, !destination)) return true;
-  const defaultDropCanopy = !leaveCanopy && preferredGround === 'surface' && !avoid && !exactTargets
+  // Oxyirk: a scout looking for stone needs to get off the treetops too.
+  const defaultDropCanopy = !leaveCanopy && (preferredGround === 'surface' || preferredGround === 'stone')
+    && !avoid && !exactTargets
     ? current => descendExpeditionCanopy(action, current, { maxDrop: 3, visited, toward: destination, rejected: rejectedSteps })
     : undefined;
   // yLgBmJ: use the same tree supports as the checked descent, including exposed roots.

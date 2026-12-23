@@ -21731,3 +21731,29 @@ test('TB1FH8: a shove off center does not rule out the only stone shelf underfoo
   assert.equal(await move(264.16), true);
   assert.equal(moves, 2);
 });
+
+test('Oxyirk: step down through the leaves instead of searching the treetops for stone', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = [];
+  for (const [y, rows] of [[117, ['...', '.##', '.##']], [118, ['###', '###', '.##']],
+    [119, ['###', '###', '..#']], [120, ['##.', '...', '...']], [121, ['#..', '...', '...']]]) {
+    rows.forEach((row, z) => [...row].forEach((block, x) => {
+      if (block === '#') cells.push(cell(151 + x, y, -9 + z, 'oak_leaves'));
+    }));
+  }
+  const start = [152, 120, -8];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 152.51, y: 120, z: -7.58 } };
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'break_block') {
+      cuts.push(args.pos);
+      return { broken: true };
+    }
+    if (name === 'observe') return cuts.length ? { ...player, position: { ...player.position, y: 119 } } : player;
+    if (name === 'go_to') assert.fail('walked across the leaves again');
+    return {};
+  };
+  assert.ok(await stepOut(action, player, [start], undefined, 'stone'));
+  assert.deepEqual(cuts, [[152, 119, -8]]);
+});
