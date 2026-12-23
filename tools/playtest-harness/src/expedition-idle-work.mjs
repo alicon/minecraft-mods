@@ -101,11 +101,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   lookOnly = false, surveyFirst = false, gatherSupplies = true }) {
   if (!safeIdleWork(pose) || due - pose.gameTime < 12) return;
   const lookAround = async cells => {
-    // drMdJj: a clear view from the previous stance doesn't help when we stop facing a wall.
-    const stance = `look:${standingTile(coords(pose))}`;
+    // drMdJj, 7BpYP6: check each blocked view once. A chore can change what we face without moving us.
+    const stance = standingTile(coords(pose));
+    const view = hit => `look:${stance}:${hit?.pos}`;
     const obstructed = blocksView(pose.crosshair);
-    if (tried.has('look') && (!obstructed || tried.has(stance))) return;
-    tried.add(stance);
+    if (tried.has('look') && (!obstructed || tried.has(view(pose.crosshair)))) return;
+    tried.add(view(pose.crosshair));
     tried.add('look');
     const yaw = pose.yaw ?? 0;
     // aKFdfA: survey a blocked view at scouting pitch so every turn doesn't stare at the ground.
@@ -116,6 +117,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (!['miss', 'block'].includes(pose.crosshair?.type)) break;
       const facing = await action('observe');
       if (!safeIdleWork(facing) || facing.gameTime + 12 >= due || !blocksView(facing.crosshair)) break;
+      tried.add(view(facing.crosshair));
       // IwrBHc: keep the clear view when a waiting survey ends facing a block.
       if (!obstructed) {
         await action('look', { yaw });
