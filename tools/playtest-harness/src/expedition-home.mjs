@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
-import { hasCompanionWalkRoute, standingTile } from './expedition-companion-tether.mjs';
+import { hasCompanionWalkRoute, supportsPaws, standingTile } from './expedition-companion-tether.mjs';
 import { clearPowderSnow } from './expedition-dig-out.mjs';
 import { visibleBlockCenters } from './expedition-field-vision.mjs';
 import { doIdleWork, IDLE_WORK_THREAT_RANGE, safeIdleWork } from './expedition-idle-work.mjs';
@@ -13,7 +13,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
-  dugoutStone, gap, MAX_WALK_SEGMENT, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
+  dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -411,11 +411,7 @@ function feet(player) {
   return [player.position.x, player.position.y, player.position.z].map(Math.floor);
 }
 
-// qLNhxH: Keep the whole 0.6-block-wide stance supported while harvesting.
-export function overlapsFootprint({ x, z }, blockX, blockZ, width = 0.6) {
-  const reach = (1 + width) / 2;
-  return Math.abs(blockX + 0.5 - x) < reach && Math.abs(blockZ + 0.5 - z) < reach;
-}
+export { overlapsFootprint };
 
 function isBelowFootprint(position, blockX, blockY, blockZ) {
   return blockY < Math.floor(position.y) && overlapsFootprint(position, blockX, blockZ);
@@ -6043,13 +6039,11 @@ export async function companionWaterAtFeet(action, position) {
   if (footing.some(cell => isWaterColumnBlock(cell.b))) return true;
   if (footing.some(cell => cell.y === center[1] - 1 && hasDrySupport(cell.b))) return false;
   // LAP25S: Mushroom's 0.42-block body can rest on the bank while his center is over air.
-  const [x, y, z] = position;
-  if (!Number.isInteger(y)) return;
-  const floor = [center[0], y - 1, center[2]];
+  if (!Number.isInteger(position[1])) return;
+  const floor = [center[0], center[1] - 1, center[2]];
   const bank = await action('get_blocks', { center: floor, size: [3, 1, 3], format: 'json' });
   if (!bank?.cells || bank.stats?.unloadedChunks) return;
-  if (bank.cells.some(cell => cell.y === y - 1 && hasDrySupport(cell.b)
-      && overlapsFootprint({ x, z }, cell.x, cell.z, 0.42))) return false;
+  if (bank.cells.some(cell => supportsPaws(position, cell))) return false;
 }
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,

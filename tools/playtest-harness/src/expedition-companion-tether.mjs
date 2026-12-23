@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
-import { dryWaypoint, hasStrongholdSupport as hasFooting } from './expedition-navigation.mjs';
+import { dryWaypoint, hasDrySupport, hasStrongholdSupport as hasFooting, overlapsFootprint } from './expedition-navigation.mjs';
 import { knownWalkGoals } from './walk-progress.mjs';
 
 // The tile a creature stands in. On a slab (y 16.5) that is the cell above the slab, not the slab itself.
@@ -49,6 +49,10 @@ function backStep(trail, player, dog) {
     && distanceTo([tx, ty, tz], dog) <= dog.distance - 1);
 }
 
+export function supportsPaws([x, y, z], cell) {
+  return cell.y === y - 1 && hasDrySupport(cell.b) && overlapsFootprint({ x, z }, cell.x, cell.z, 0.42);
+}
+
 export async function hasCompanionWalkRoute(action, player, dog) {
   if (!player.onGround || player.inWater) return false;
   const { x, y, z } = player.position;
@@ -59,11 +63,14 @@ export async function hasCompanionWalkRoute(action, player, dog) {
   const size = owner.map((coordinate, axis) => Math.abs(coordinate - start[axis]) + 9);
   const survey = await action('get_blocks', { center, size, format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks !== 0) return false;
-  if (!survey.cells.some(({ x, y, z, b }) => x === start[0] && y === start[1] - 1 && z === start[2]
-    && hasFooting(b))) return false;
+  const support = survey.cells.find(({ x, y, z, b }) => x === start[0] && y === start[1] - 1 && z === start[2]
+    && hasFooting(b)) ?? survey.cells.find(cell => supportsPaws(dog.pos, cell));
+  if (!support) return false;
+  const from = [support.x, support.y + 1, support.z];
+  if (String(from) === String(owner)) return true;
   // Search from the dog with one-block steps. A drop the owner can take down
   // into a hollow does not prove that Mushroom can climb out the same way.
-  return Boolean(dryWaypoint(survey.cells, start, [], undefined, 'surface', undefined, undefined, [owner], { survey }));
+  return Boolean(dryWaypoint(survey.cells, from, [], undefined, 'surface', undefined, undefined, [owner], { survey }));
 }
 
 export function createCompanionTether(action, regroup, report, {

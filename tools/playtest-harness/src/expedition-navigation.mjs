@@ -132,6 +132,12 @@ export function pickupNeighbors([x, y, z], pos, stopDistance = 0.3) {
     .filter(([px, , pz]) => (px !== x || pz !== z) && withinPickupWidth([px + 0.5, y, pz + 0.5], pos, stopDistance));
 }
 
+// qLNhxH: Keep the whole 0.6-block-wide stance supported while harvesting.
+export function overlapsFootprint({ x, z }, blockX, blockZ, width = 0.6) {
+  const reach = (1 + width) / 2;
+  return Math.abs(blockX + 0.5 - x) < reach && Math.abs(blockZ + 0.5 - z) < reach;
+}
+
 export function hasDrySupport(id) {
   return SUPPORT.test(id ?? '') || CHAMBER_MASONRY.test(id ?? '') || GIANT_MUSHROOM.test(id);
 }
