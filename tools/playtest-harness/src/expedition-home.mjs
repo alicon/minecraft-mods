@@ -652,6 +652,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   let useSurveyedRoute = false;
   let blockedApproaches = 0;
   let aimClearances = 0;
+  const lightCover = hit => hit?.pos && /^minecraft:(?:(?:short|tall)_(?:dry_)?grass|fern|large_fern|dead_bush)$/.test(hit.block);
   const findPrey = async () => {
     const prey = (await action('get_entities', { type: animal.type, radius: 16 }))
       ?.entities.find(entity => entity.id === animal.id);
@@ -678,11 +679,13 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     if (aimed?.inWorld && !aimed.dead && aimed.health >= 8 && aimed.crosshair?.type === 'miss') {
       aimed = await aimAtEntity(action, animal.id);
     }
-    const movement = directChase && aimed?.crosshair?.id !== animal.id
+    // uyfrFL: clear the grass in our sights before chasing an animal already within reach.
+    const clearFirst = aimed?.onGround && aimClearances < 3 && lightCover(aimed.crosshair);
+    const movement = directChase && !clearFirst && aimed?.crosshair?.id !== animal.id
       ? await action('go_to', { entityId: animal.id, stopDistance: HUNT_STOP_DISTANCE, maxTicks: paired ? 22 : 40 }) : null;
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
     useSurveyedRoute ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
-    if (aimed?.crosshair?.id !== animal.id) aimed = await aimAtEntity(action, animal.id);
+    if (!clearFirst && aimed?.crosshair?.id !== animal.id) aimed = await aimAtEntity(action, animal.id);
     // o8oEDS: give moving prey two chances to line up before detouring.
     if (!aimFirst && movement?.arrived && aimed?.inWorld && !aimed.dead && aimed.health >= 8 && aimed.crosshair?.id !== animal.id) {
       aimed = await aimAtEntity(action, animal.id);
@@ -704,7 +707,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       const snowAtFeet = hit?.block === 'minecraft:snow' && present.distance <= HUNT_STOP_DISTANCE
         && String(hit.pos) === String(feet(player));
       if (player.onGround && hit?.pos && aimClearances < 3
-          && (snowAtFeet || leavesBlockHead || /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block))) {
+          && (snowAtFeet || leavesBlockHead || lightCover(hit))) {
         aimClearances++;
         if ((await action('break_block', { pos: hit.pos, maxTicks: 20 }))?.broken) continue;
       }
