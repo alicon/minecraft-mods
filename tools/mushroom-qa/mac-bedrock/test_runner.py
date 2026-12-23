@@ -672,6 +672,28 @@ class RunnerTest(unittest.TestCase):
                 session.enter(expect_position=False)
             keyboard.assert_called_once_with("key", "enter")
 
+    def test_title_notice_is_dismissed_once_before_looking_for_play(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        session.pid = 7
+        banner = [{"text": "Dismiss", "title_notice": True}]
+        play = [{"text": "Play", "selected": True}]
+        with patch.object(session, "frame", side_effect=[banner, banner, play]), \
+                patch.object(session, "attached", return_value=set()), patch.object(session, "ui") as keyboard:
+            self.assertFalse(session.menu_frame())
+            self.assertFalse(session.menu_frame())
+            self.assertEqual(session.menu_frame(), play)
+        keyboard.assert_called_once_with("key", "escape")
+
+    def test_dismiss_text_alone_or_an_open_world_never_sends_escape(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        session.pid = 7
+        ordinary = [{"text": "Dismiss"}]
+        with patch.object(session, "frame", side_effect=[ordinary, [{"text": "Dismiss", "title_notice": True}]]), \
+                patch.object(session, "attached", return_value={Path("/other")}), patch.object(session, "ui") as keyboard:
+            self.assertEqual(session.menu_frame(), ordinary)
+            self.assertFalse(session.menu_frame())
+        keyboard.assert_not_called()
+
     def test_only_anchored_title_play_has_a_focus_witness(self):
         heading = {"text": "Play", "x": .50, "y": .073}
         realms = {"text": "Realms", "x": .51, "y": .170}
