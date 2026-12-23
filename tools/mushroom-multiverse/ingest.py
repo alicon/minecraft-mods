@@ -102,6 +102,24 @@ def reports(tmp_root=Path("/private/tmp")):
                 if path.is_dir() and not path.is_symlink():
                     yield path
 
+def publish_image(path, target, content):
+    # Keep the viewer's copy independent when the original capture rotates or disappears.
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        pending = Path(directory) / target.name
+        if sys.platform == "darwin":
+            clone = Path(directory) / "clone"
+            with suppress(OSError, subprocess.TimeoutExpired):
+                copied = subprocess.run(["/bin/cp", "-c", "-P", str(path.absolute()), str(clone)],
+                                        capture_output=True, timeout=5)
+                if (not copied.returncode and not clone.is_symlink() and clone.is_file()
+                        and clone.stat().st_size == len(content) and clone.read_bytes() == content):
+                    clone.replace(pending)
+        if not pending.exists():
+            pending.write_bytes(content)
+        pending.chmod(0o600)
+        pending.replace(target)
+
+
 def store_image(path):
     try:
         suffix = path.suffix.lower()
@@ -114,9 +132,7 @@ def store_image(path):
         name = hashlib.sha256(content).hexdigest()[:32] + suffix
         target = ROOT/"assets"/name
         if not target.exists():
-            temp = target.with_suffix(".pending")
-            temp.write_bytes(content)
-            temp.replace(target)
+            publish_image(path, target, content)
         return name
     except OSError:
         return ""

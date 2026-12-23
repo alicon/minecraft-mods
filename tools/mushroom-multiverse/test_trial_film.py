@@ -57,6 +57,61 @@ class TrialFilmTest(unittest.TestCase):
         (self.frames / self.name).unlink()
         self.assertEqual(film.reviewer_tags(self.qa), [])
 
+    def test_store_image_clones_on_mac_and_keeps_an_independent_copy(self):
+        import ingest
+        from unittest.mock import patch
+        source = self.frames / self.name
+        root = self.qa / 'multiverse'
+        (root / 'assets').mkdir(parents=True)
+        with patch.object(ingest, 'ROOT', root), patch.object(ingest.sys, 'platform', 'darwin'), \
+                patch.object(ingest.subprocess, 'run', wraps=ingest.subprocess.run) as run:
+            saved = ingest.store_image(source)
+            self.assertEqual(saved, hashlib.sha256(self.png).hexdigest()[:32] + '.png')
+            self.assertEqual(ingest.store_image(source), saved)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0][:2], ['/bin/cp', '-c'])
+        asset = root / 'assets' / saved
+        self.assertEqual(asset.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(source.samefile(asset))
+        source.write_bytes(b'replaced')
+        self.assertEqual(asset.read_bytes(), self.png)
+
+    def test_store_image_publishes_verified_bytes_even_when_capture_changes(self):
+        import ingest
+        from unittest.mock import patch
+        source = self.frames / self.name
+        root = self.qa / 'multiverse'
+        (root / 'assets').mkdir(parents=True)
+
+        def changed(command, **kwargs):
+            source.write_bytes(b'X' * len(self.png))
+            Path(command[-1]).write_bytes(source.read_bytes())
+            return ingest.subprocess.CompletedProcess(command, 0)
+
+        with patch.object(ingest, 'ROOT', root), patch.object(ingest.sys, 'platform', 'darwin'), \
+                patch.object(ingest.subprocess, 'run', side_effect=changed) as run:
+            name = ingest.store_image(source)
+            run.assert_called_once()
+        self.assertEqual(name, hashlib.sha256(self.png).hexdigest()[:32] + '.png')
+        self.assertEqual((root / 'assets' / name).read_bytes(), self.png)
+        self.assertEqual(list((root / 'assets').iterdir()), [root / 'assets' / name])
+
+    def test_store_image_works_without_clone_support(self):
+        import ingest
+        from unittest.mock import patch
+        source = self.frames / self.name
+        for platform in ['linux', 'darwin']:
+            root = self.qa / platform
+            (root / 'assets').mkdir(parents=True)
+            with patch.object(ingest, 'ROOT', root), patch.object(ingest.sys, 'platform', platform), \
+                    patch.object(ingest.subprocess, 'run', side_effect=OSError('unsupported')) as run:
+                name = ingest.store_image(source)
+                self.assertEqual(run.call_count, int(platform == 'darwin'))
+                self.assertEqual((root / 'assets' / name).read_bytes(), self.png)
+                link = self.qa / (platform + '.png')
+                link.symlink_to(source)
+                self.assertEqual(ingest.store_image(link), '')
+
     def test_indexed_creative_failures_are_imported_and_playable_on_both_hosts(self):
         import audit
         import ingest
