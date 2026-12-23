@@ -7017,8 +7017,8 @@ export async function recoverPlacedFurnace(action, furnace) {
     const outOfReach = position && Math.hypot(x + 0.5 - position.x, y + 0.5 - position.y - 1.62,
       z + 0.5 - position.z) > 4;
     if (!outOfReach) {
-      // 0nUq5F: bamboo can block the furnace face after the waiting chores move the player.
-      if (hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern|bamboo)$/.test(hit.block ?? '')
+      // 0nUq5F, LywvQo: cut the plant hiding the furnace before walking around it.
+      if (hit?.pos && (TALL_COVER.test(hit.block) || /^minecraft:(?:short_grass|fern|bamboo)$/.test(hit.block))
           && (await breakVisible(action, hit.pos))?.broken) {
         removal = await breakVisible(action, furnace, undefined, clearLeaves);
       } else if (hit?.block === 'minecraft:grass_block' || /_(?:leaves|log)$/.test(hit?.block ?? '')) {
