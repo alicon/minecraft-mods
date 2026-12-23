@@ -258,7 +258,8 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
     'Mushroom did not stay at the entrance camp');
   // X7zYuN: a tree cut at the cave mouth left Mushroom on leaves that decayed while we were below.
   const support = pup => pup?.pos && firstSurvey.at(offset(pup.pos.map(Math.floor), 0, -1, 0));
-  let waiting = await campDog(4);
+  // 8SxwxR: keep the full Stay search area while a running dog settles.
+  let waiting = await campDog(8);
   if (support(waiting)?.endsWith('_leaves')) {
     await narrate('Action', 'Call Mushroom back onto solid ground before heading down.');
     // oSbmQS: after a running jump he can settle just beyond the crosshair. Get close, then lead him back.
