@@ -212,6 +212,8 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
       const tz = pz + dz;
       const key = `${tx},${tz}`;
       if (visited.has(key) || skipEdge?.(px, pz, tx, tz)) continue;
+      // a3q9Oj: the first step off shore needs standing headroom before the player sinks into the water.
+      if (fromShore && !path.length && !gap(at(tx, surface + 2, tz))) continue;
       const distanceToMob = clearance(tx, tz);
       if (distanceToMob < SWIM_WARNING_DISTANCE && distanceToMob < clearance(px, pz)) continue;
       visited.add(key);
