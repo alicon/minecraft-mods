@@ -242,7 +242,8 @@ def run(args):
             install_addon(args.addon, server_dir, world)
             profile = server_dir / "teammate-profile.js"
             profile.write_text(f"export const ownerName = {json.dumps(args.owner)};\nexport const proof = {json.dumps(args.prove_rejoin)};\n"
-                               f"export const lumber = {json.dumps(args.lumber)};\n")
+                               f"export const lumber = {json.dumps(args.lumber)};\n"
+                               f"export const watcherActions = {json.dumps(args.watcher_actions)};\n")
             install_probe(server_dir, world, SCRIPTS / "fixtures/mushroom-bedrock-interactive-teammate.js", support_scripts=(profile,))
             settings = (server_dir / "server.properties").read_text().replace("allow-list=true", "allow-list=false")
             settings += f"online-mode=false\nserver-ip=127.0.0.1\nserver-public-ip={ICE_ADDRESS}\n"

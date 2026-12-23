@@ -35,12 +35,13 @@ SOURCES = ('scripts/bedrock_smoke.py', 'scripts/smoke-bedrock-headless.py', 'scr
 ACTIVE = {'starting', 'ready', 'stopping', 'helper finished'}
 OWNER = re.compile(r'[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?')
 OBSERVED_WORLDS = {'Headless teammate session', 'Headless teammate lumber session'}
-OBSERVED_TASKS = {'idle', 'follow', 'gather', 'deliver', 'awaiting_pickup'}
+OBSERVED_TASKS = {'idle', 'follow', 'gather', 'deliver', 'awaiting_pickup', 'go_to'}
 TEST_OWNER = 'PoppyGuest'
 TEST_OWNER_ID = '47a9ed12-565a-47d7-8750-11d7c8283936'
-GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander', 'watcher-owner', 'watcher-return')
+GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander', 'watcher-owner', 'watcher-return', 'watcher-staging-owner')
 WATCHER_CHAT_MESSAGES = ("I'm ready to help.", 'Say Pickles, stop whenever you want me to wait.',
                          'Ask me to gather a log from the marked oak.')
+STAGING_SPOT = {'x': 64.5, 'y': 101, 'z': 51.5}
 
 REMOTE = r'''
 set -eu
@@ -96,7 +97,7 @@ sudo -n nsenter --net="/proc/$pid/ns/net" --setuid="$(id -u)" --setgid="$(id -g)
 ' teammate-guest "$scratch/bedrock-visit" "$@"
 '''
 
-REMOTE_CHAT = r'''
+REMOTE_ACTION = r'''
 import socket, sys
 
 with socket.socket(socket.AF_UNIX) as client:
@@ -359,12 +360,15 @@ def observe(home, directory, checked_at=None):
         capabilities = ['observe']
         if active.get('watcher_actions') is True and owner['present'] and native.get('watcher_chat') is True:
             capabilities.append('chat')
-        chat_tools = {'chat_messages': list(WATCHER_CHAT_MESSAGES)} if 'chat' in capabilities else {}
+        action_tools = {'chat_messages': list(WATCHER_CHAT_MESSAGES)} if 'chat' in capabilities else {}
+        if ('chat' in capabilities and not native['lumber'] and native.get('staging_spot') == STAGING_SPOT):
+            capabilities.append('go_to')
+            action_tools['staging_spot'] = STAGING_SPOT
         return {'available': True, 'capabilities': capabilities, 'schema': 1, 'run': run,
                 'observed_at': native['observed_at'], 'world': native['world'], 'task': native['task'], 'lumber': native['lumber'],
                 'avatar': {'position': watcher_position(native['avatar']), 'source': 'client prediction corrected by BDS'},
                 'owner': {'present': owner['present'], **owner_position},
-                'mushroom': {'visible': mushroom['visible'], 'original_actor_id': actor}, **chat_tools}
+                'mushroom': {'visible': mushroom['visible'], 'original_actor_id': actor}, **action_tools}
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
         return unavailable
 
@@ -383,22 +387,32 @@ def ready_run(home, directory, run):
     return active
 
 
-def watcher_chat(home, directory, run, message):
+def watcher_action(home, directory, run, request):
     scratch, _unit = session_paths(run)
     active = ready_run(home, directory, run)
     if active.get('watcher_actions') is not True:
         raise RuntimeError('Watcher actions were not approved for this private Bedrock session')
-    if message not in WATCHER_CHAT_MESSAGES:
-        raise ValueError('Choose an approved teammate message')
     worker = worker_for(home)
     native = remote_state(worker, run)
     if (native.get('status') != 'ready' or native.get('watcher_actions') is not True
             or native.get('owner_uuid') != active.get('owner_uuid') or native.get('port') != active.get('port')):
         raise RuntimeError('The worker receipt does not match the approved watcher session')
-    payload = json.dumps({'message': message}).encode()
-    receipt = worker.command('/usr/bin/python3', '-c', REMOTE_CHAT, scratch / 'artifacts/watcher.sock',
+    payload = json.dumps(request).encode()
+    receipt = worker.command('/usr/bin/python3', '-c', REMOTE_ACTION, scratch / 'artifacts/watcher.sock',
                              payload=payload, timeout=8)
     return {'run': run, **json.loads(receipt)}
+
+
+def watcher_chat(home, directory, run, message):
+    if message not in WATCHER_CHAT_MESSAGES:
+        raise ValueError('Choose an approved teammate message')
+    return watcher_action(home, directory, run, {'message': message})
+
+
+def watcher_move(home, directory, run, position):
+    if position != STAGING_SPOT:
+        raise ValueError('Choose only the marked staging spot')
+    return watcher_action(home, directory, run, {'go_to': position})
 
 
 def guest(home, directory, run, role):
@@ -480,6 +494,10 @@ def main(argv=None):
     chat = actions.add_parser('chat', help='send an approved owner-authorized teammate message')
     chat.add_argument('--run', required=True)
     chat.add_argument('--message', required=True, choices=WATCHER_CHAT_MESSAGES)
+    move = actions.add_parser('go-to', help='send the teammate to the marked staging spot')
+    move.add_argument('--run', required=True)
+    for axis in 'xyz':
+        move.add_argument(f'--{axis}', required=True, type=float)
     join = actions.add_parser('guest', help='join the current private run with a scripted QA client')
     join.add_argument('--run', required=True)
     join.add_argument('--role', choices=GUEST_ROLES, default='walk')
@@ -510,6 +528,8 @@ def main(argv=None):
             result = guest(args.qa_home, directory, args.run, args.role)
         elif args.action == 'chat':
             result = watcher_chat(args.qa_home, directory, args.run, args.message)
+        elif args.action == 'go-to':
+            result = watcher_move(args.qa_home, directory, args.run, {axis: getattr(args, axis) for axis in 'xyz'})
         else:
             result = status(directory)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

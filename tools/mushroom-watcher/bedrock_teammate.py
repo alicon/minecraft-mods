@@ -27,7 +27,7 @@ class BedrockTeammateBridge:
     def invoke(self, *args, timeout):
         command = subprocess.run([*self.command, *args], capture_output=True, timeout=timeout, text=True)
         if command.returncode:
-            return {'available': False, 'sent': False, 'reason': command.stderr.strip()}
+            return {'available': False, 'sent': False, 'started': False, 'reason': command.stderr.strip()}
         return json.loads(command.stdout)
 
     def observe(self, timeout):
@@ -46,6 +46,11 @@ class BedrockTeammateBridge:
                 tools.append({'name': 'chat', 'description': 'Send an approved teammate message as PicklesBot.',
                               'inputSchema': {'type': 'object', 'required': ['message'], 'additionalProperties': False,
                                               'properties': {'message': {'type': 'string', 'enum': view['chat_messages']}}}})
+            if 'go_to' in view.get('capabilities', []):
+                coordinates = {axis: {'type': 'number', 'enum': [value]} for axis, value in view['staging_spot'].items()}
+                tools.append({'name': 'go_to', 'description': 'Walk to the marked private staging spot. Observe progress after start.',
+                              'inputSchema': {'type': 'object', 'required': list(coordinates), 'additionalProperties': False,
+                                              'properties': coordinates}})
             return {'tools': tools}
         if method == 'tools/call':
             name = params.get('name')
@@ -57,4 +62,9 @@ class BedrockTeammateBridge:
                     and isinstance(arguments['message'], str) and 0 < len(arguments['message']) <= 80):
                 receipt = self.invoke('chat', '--run', self.run, f"--message={arguments['message']}", timeout=timeout)
                 return tool_result({**receipt, 'command': False}, not receipt.get('sent'))
+            if (name == 'go_to' and isinstance(arguments, dict) and set(arguments) == set('xyz')
+                    and all(type(value) in (int, float) for value in arguments.values())):
+                coordinates = [f'--{axis}={arguments[axis]}' for axis in 'xyz']
+                receipt = self.invoke('go-to', '--run', self.run, *coordinates, timeout=timeout)
+                return tool_result(receipt, not receipt.get('started'))
         return tool_result({'reason': 'This tool or argument is unavailable in the private Bedrock session.'}, True)
