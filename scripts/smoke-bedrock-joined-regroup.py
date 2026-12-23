@@ -18,7 +18,13 @@ SCRIPTS = Path(__file__).resolve().parent
 WORLD = SmokeWorld("Headless NARwhal Regroup", "narwhal_together",
                    "ed6ff4be-927f-4d23-bdc7-5c0de0bbdfa3", "84cdef19-488e-424e-9ef1-819cee3bf52c")
 CRAFT_WORLD = replace(WORLD, name="Headless NARwhal Craft")
+RIDE_WORLD = replace(WORLD, name="Headless NARwhal Ride")
 PLAYERS = {"host": "NarwhalHost", "guest": "NarwhalGuest"}
+RELEASE_PACKS = {
+    "mushroom": "b8a98a2aa1c5fc5bc31c3a0b9b85bc9af8732f97dd0a4465e029654b11c23798",
+    "cops": "5e72e97782909ab0b93947d18a86ff34d2ac5ad25642bf4243d49e66437ff2fe",
+    "narwhal": "7815589ac603eb5c1767b993b825e8aa652878e3954a937f42f507bc8a81bec5",
+}
 
 
 def sha256(path):
@@ -38,15 +44,41 @@ def confirms_feedback(client, role):
                                     "with": {"rawtext": [{"text": peer}]}}]}
 
 
+def distance(first, second):
+    return math.dist(*(tuple(actor["position"][axis] for axis in "xyz") for actor in (first, second)))
+
+
 def separation(players):
-    return math.dist(*(tuple(players[role]["position"][axis] for axis in "xyz") for role in PLAYERS))
+    return distance(players["host"], players["guest"])
 
 
-def verify_visits(visits, *, crafting=False):
+def verify_ride(visits):
+    original = visits[0]["server"]["mixed"]["before"]
+    for visit in visits:
+        server = visit["server"]
+        before, after = (server["mixed"][stage] for stage in ("before", "after"))
+        guest = visit["guest"]
+        if (before["car"]["riders"] != [server["before"]["guest"]["id"]] or after["car"]["riders"] != []
+                or guest.get("boardedCruiser") is not True or guest.get("dismountedCruiser") is not True
+                or guest.get("cruiser") != original["car"]["id"]
+                or any(phase["car"]["id"] != original["car"]["id"]
+                       or not 0 <= distance(phase["car"], original["car"]) <= 0.75 for phase in (before, after))):
+            raise RuntimeError("The guest must board and leave the same cruiser without relocating it")
+        if (not 0 < original["dog"]["health"] <= 20 or not original["dog"]["id"]
+                or not 0 <= distance(server["before"]["host"], server["after"]["host"]) <= 0.75
+                or any(phase["dog"]["id"] != original["dog"]["id"]
+                       or phase["dog"]["health"] != original["dog"]["health"]
+                       or phase["dog"]["owner"] != server[stage]["host"]["id"]
+                       or not 0 <= distance(phase["dog"], server[stage]["host"]) <= 4
+                       for stage, phase in (("before", before), ("after", after)))):
+            raise RuntimeError("The same healthy Mushroom must remain with its original host")
+
+
+def verify_visits(visits, *, crafting=False, riding=False):
     if not isinstance(visits, list) or len(visits) != 2:
         raise RuntimeError("Expected two Regroup visits in the same world before and after server restart")
     client_version = PINNED_BDS_VERSION.rsplit(".", 1)[0]
-    world = CRAFT_WORLD if crafting else WORLD
+    world = RIDE_WORLD if riding else CRAFT_WORLD if crafting else WORLD
     for index, visit in enumerate(visits):
         server = visit["server"]
         if (server["online"] != sorted(PLAYERS.values()) or separation(server["before"]) <= 10
@@ -90,6 +122,8 @@ def verify_visits(visits, *, crafting=False):
                     abs(saved["position"][axis] - entry["position"][axis]) > 0.6 for axis in "xyz"
                 ):
                     raise RuntimeError("Original player, position or inventory changed after save and rejoin")
+    if riding:
+        verify_ride(visits)
 
 
 def main():
@@ -100,7 +134,9 @@ def main():
     parser.add_argument("mushroom", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("artifacts", type=Path)
-    parser.add_argument("--craft", action="store_true", help="craft in Survival from two normally picked-up ingredients")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--craft", action="store_true", help="craft in Survival from two normally picked-up ingredients")
+    profiles.add_argument("--ride", action="store_true", help="regroup from a Cops cruiser with the exact three release packs")
     args = parser.parse_args()
 
     # The same per-job isolation and subprocess cleanup as the private teammate session.
@@ -109,16 +145,19 @@ def main():
     assets = {role: sha256(getattr(args, role)) for role in ("archive", "narwhal", "cops", "mushroom", "client")}
     if assets["archive"] != PINNED_BDS_SHA256:
         raise RuntimeError("The dedicated server archive differs from the Bedrock CI pin")
+    if args.ride and any(assets[role] != digest for role, digest in RELEASE_PACKS.items()):
+        raise RuntimeError("The mixed ride requires the exact versioned Mushroom, Cops and NARwhal archives")
 
     args.artifacts.mkdir(exist_ok=False)
     proof = {"sha256": assets, "visits": []}
     print("NARWHAL_LOOPBACK_ASSETS " + json.dumps(assets), flush=True)
     with TemporaryDirectory(prefix="narwhal-regroup-native-") as directory:
         server_dir = Path(directory)
-        world = CRAFT_WORLD if args.craft else WORLD
+        world = RIDE_WORLD if args.ride else CRAFT_WORLD if args.craft else WORLD
         prepare_server(args.archive, server_dir, world, transport="nethernet")
         profile = server_dir / "regroup-profile.js"
-        profile.write_text(f"export const crafting = {json.dumps(args.craft)};\n")
+        profile.write_text(f"export const crafting = {json.dumps(args.craft)};\n"
+                           f"export const riding = {json.dumps(args.ride)};\n")
         install_probe(server_dir, world, SCRIPTS / "fixtures/narwhal-bedrock-joined-regroup.js", support_scripts=(profile,))
         install_addon(args.narwhal, server_dir, world)
         install_companion_addons((args.cops, args.mushroom), server_dir, world)
@@ -136,6 +175,8 @@ def main():
                     argv = [client, "-bds-port", str(port), "-regroup-role", role]
                     if args.craft:
                         argv.append("-regroup-craft")
+                    if args.ride:
+                        argv.append("-regroup-ride")
                     players[role] = private["start_client"](stack, argv, log)
                     expect_line(lines, f"NARWHAL_JOINED_PLAYER {name}", startup_timeout=75)
                 marker = "NARWHAL_JOINED_REGROUP "
@@ -150,7 +191,7 @@ def main():
                 proof["visits"].append(result)
                 print("NARWHAL_JOINED_VISIT " + json.dumps(result), flush=True)
             (args.artifacts / "joined-regroup.json").write_text(json.dumps(proof, indent=2) + "\n")
-    verify_visits(proof["visits"], crafting=args.craft)
+    verify_visits(proof["visits"], crafting=args.craft, riding=args.ride)
     print("NARWHAL_JOINED_PASS", flush=True)
 
 

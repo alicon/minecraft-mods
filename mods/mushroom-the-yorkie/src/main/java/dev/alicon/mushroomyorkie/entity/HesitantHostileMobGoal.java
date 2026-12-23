@@ -135,8 +135,9 @@ final class HesitantHostileMobGoal extends Goal {
 			return false;
 		}
 		var owner = this.yorkie.getOwner();
-		// E6wFZh: Mushroom chased into the lower corridor while stone blocked his owner's view.
-		if (owner != null && owner.level() == monster.level() && !owner.hasLineOfSight(monster)) {
+		// E6wFZh and nDeFuw: even across an open field, the owner needs to be close enough to help.
+		if (owner != null && owner.level() == monster.level()
+				&& (owner.distanceToSqr(monster) > NEAR_OWNER_DEFENSE_RANGE_SQUARED || !owner.hasLineOfSight(monster))) {
 			return false;
 		}
 		var dimension = this.yorkie.level().dimension();
@@ -148,7 +149,6 @@ final class HesitantHostileMobGoal extends Goal {
 		var target = monster.getTarget();
 		return owner != null && owner.level() == this.yorkie.level()
 				&& this.yorkie.distanceToSqr(owner) <= NEAR_OWNER_DEFENSE_RANGE_SQUARED
-				&& owner.distanceToSqr(monster) <= NEAR_OWNER_DEFENSE_RANGE_SQUARED
 				&& (target == owner || target == this.yorkie)
 				&& this.yorkie.getSensing().hasLineOfSight(monster);
 	}

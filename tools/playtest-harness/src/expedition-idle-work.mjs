@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, carriedWoodInPlanks, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareQuarryRecipe } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, carriedWoodInPlanks, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareCookingFuel, spareQuarryRecipe } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors, withinPickupWidth } from './expedition-navigation.mjs';
 
@@ -734,14 +734,16 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         }
       }
     }
-    if (activity === 'cooking' && gatherSupplies && !tried.has('quarry-kit')) {
-      const recipe = spareQuarryRecipe(stock ?? await action('get_inventory'));
+    if (activity === 'cooking' && gatherSupplies && !tried.has('cooking-craft')) {
+      stock ??= await action('get_inventory');
+      const kit = spareQuarryRecipe(stock);
+      const recipe = kit ?? spareCookingFuel(stock, pose.timeOfDay + (due - pose.gameTime));
       if (recipe) {
         const fresh = await action('observe');
         if (!safeIdleWork(fresh) || fresh.gameTime + 30 >= due) return;
         const result = await action('craft', recipe);
-        if (result?.success) return { job: 'quarry-kit', item: recipe.item, crafted: result.crafted };
-        tried.add('quarry-kit');
+        if (result?.success) return { job: kit ? 'quarry-kit' : 'camp-fuel', item: recipe.item, crafted: result.crafted };
+        tried.add('cooking-craft');
       }
     }
   }

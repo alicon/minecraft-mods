@@ -80,6 +80,7 @@ const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const SCOUT_GROUND_RANGE = 4;
 const LIVESTOCK_HUNT_RANGE = 6;
+const HUNT_STOP_DISTANCE = 1.65;
 const NEARBY_FLOCK_RANGE = 20;
 const SCOUT_SIGHTING_ROUNDS = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
@@ -648,7 +649,6 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   }
   const visited = [];
   const rejectedSteps = new Set();
-  const approachRange = 1.65;
   let useSurveyedRoute = false;
   let blockedApproaches = 0;
   let aimClearances = 0;
@@ -675,7 +675,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const aimFirst = directChase && before && nearby;
     let aimed = aimFirst ? await aimAtEntity(action, animal.id) : null;
     const movement = directChase && aimed?.crosshair?.id !== animal.id
-      ? await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 }) : null;
+      ? await action('go_to', { entityId: animal.id, stopDistance: HUNT_STOP_DISTANCE, maxTicks: paired ? 22 : 40 }) : null;
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
     useSurveyedRoute ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
     if (aimed?.crosshair?.id !== animal.id) aimed = await aimAtEntity(action, animal.id);
@@ -697,7 +697,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
         && (nearby || movement?.reason?.includes(`blocked by ${hit.block} at ${hit.pos} (head)`))
         && hit.pos[1] > Math.floor(player.position.y) && !player.threats?.some(threat => threat.distance <= 6);
       // 4tleO7: clear the snow layer in our own feet cell before detouring around nearby prey.
-      const snowAtFeet = hit?.block === 'minecraft:snow' && present.distance <= approachRange
+      const snowAtFeet = hit?.block === 'minecraft:snow' && present.distance <= HUNT_STOP_DISTANCE
         && String(hit.pos) === String(feet(player));
       if (player.onGround && hit?.pos && aimClearances < 3
           && (snowAtFeet || leavesBlockHead || /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block))) {
@@ -722,7 +722,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (useSurveyedRoute) {
         const [x, y, z] = target.pos;
         exactTargets = volume.cells.filter(cell => hasDrySupport(cell.b)
-          && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= approachRange)
+          && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= HUNT_STOP_DISTANCE)
           .map(cell => [cell.x, cell.y + 1, cell.z])
           .filter(pos => String(pos) !== String(start));
       }
@@ -1552,11 +1552,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const surveyedFeet = (pose, tile) => routeFeet(pose, volume, tile);
   const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
-  // qfi0k8: put out the fire at our feet before trying to walk off a burning tile.
-  if (player.onGround && player.onFire) {
-    const flame = volume.cells?.find(c => c.x === x && c.z === z && (c.y === origin[1] || c.y === y)
-      && /^minecraft:(?:soul_)?fire$/.test(c.b));
-    if (flame && (await breakVisible(action, [x, flame.y, z], undefined, { expectedBlock: flame.b }))?.broken) return true;
+  // qfi0k8, 2mq8G3: clear the hazard touching our feet, even across a tile edge.
+  if (player.onGround) {
+    const hazard = volume.cells?.find(c => (c.y === origin[1] || c.y === y)
+      && (c.b === 'minecraft:sweet_berry_bush' || (player.onFire && /^minecraft:(?:soul_)?fire$/.test(c.b)))
+      && overlapsFootprint(player.position, c.x, c.z));
+    if (hazard && (await breakVisible(action, [hazard.x, hazard.y, hazard.z], undefined,
+      { expectedBlock: hazard.b }))?.broken) return true;
   }
   // NbJZyL: get out of powder snow before choosing the next walking direction.
   if (volume.cells?.some(cell => cell.b === 'minecraft:powder_snow' && cell.x === x && cell.z === z
@@ -5130,18 +5132,33 @@ export async function observeAfterLanding(action, player) {
   return player;
 }
 
+function campCookingPlan(supplies, timeOfDay) {
+  // DmaFZQ: keep one raw portion for Mushroom and size the fuel to the spare portions.
+  const batch = Math.min(2, count(supplies, MUTTON) - 1);
+  const fuel = campCookingFuel(supplies.slots, batch);
+  const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
+  // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
+  const cookingTicks = FIELD_CAMP_WORK_END - timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
+  const daylightMeals = Math.floor(cookingTicks / FURNACE_COOK_TICKS);
+  return { batch, fuel, log, daylightMeals, shortOnFuel: (fuel?.meals ?? 0) < batch };
+}
+
+// ZSfwtp: while dinner cooks, turn a spare log into fuel if the next batch would come up short.
+export function spareCookingFuel(stock, readyAt) {
+  if (!stock?.slots || !count(stock, STONE_PICKAXE) || carriedWoodInPlanks(stock) < 8) return;
+  const { batch, log, daylightMeals, shortOnFuel } = campCookingPlan(stock, readyAt);
+  if (shortOnFuel && log && batch <= daylightMeals) return { item: planksFromWood(log.id), count: 4 };
+}
+
 async function cookAtCamp(action, craft, { morningBed, readyFuelOnly = false } = {}) {
   const player = await observeAfterLanding(action);
   // 7wheaF: a furnace menu can keep the player exposed to a nearby pursuer.
   if (!safeCampCooking(player)) return;
   const supplies = await action('get_inventory');
-  // DmaFZQ: keep one raw portion for Mushroom and size the fuel to the spare portions.
-  const batch = Math.min(2, count(supplies, MUTTON) - 1);
+  const { batch, fuel, log, daylightMeals, shortOnFuel } = campCookingPlan(supplies, player.timeOfDay);
   if (batch < 1 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
-  const fuel = campCookingFuel(supplies.slots, batch);
-  const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
   // f9WaGq: short on fuel with daylight to spare, take one nearby log before setting out the furnace.
-  if (morningBed && !log && (fuel?.meals ?? 0) < batch && player.timeOfDay < CAMP_DEPARTURE_CUTOFF
+  if (morningBed && !log && shortOnFuel && player.timeOfDay < CAMP_DEPARTURE_CUTOFF
       && !player.raining && safeCompanionWait(player) && withinBedReach(player, morningBed)) {
     await harvestReachableLog(action, morningBed, undefined, { attempts: 1, detours: 0 });
     const here = await observeAfterLanding(action);
@@ -5153,11 +5170,8 @@ async function cookAtCamp(action, craft, { morningBed, readyFuelOnly = false } =
     }
     return cookAtCamp(action, craft);
   }
-  const makePlanks = !readyFuelOnly && (fuel?.meals ?? 0) < batch && log;
+  const makePlanks = !readyFuelOnly && shortOnFuel && log;
   const meals = makePlanks ? batch : (fuel?.meals ?? 0);
-  // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
-  const cookingTicks = FIELD_CAMP_WORK_END - player.timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
-  const daylightMeals = Math.floor(cookingTicks / FURNACE_COOK_TICKS);
   if (!meals || !(meals <= daylightMeals)) return;
   if (makePlanks) {
     await craft(planksFromWood(log.id), 4);
@@ -5688,7 +5702,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     looseMeal = daylightMeal(scouting?.entities.filter(isMeal), 64);
     animal = reachableAnimal(scouting?.entities);
   }
-  if (animal?.distance <= 6 && Math.abs(animal.pos[1] - player.position.y) < 3) {
+  // yNw159: follow the moving animal once the walk to striking distance fits the hunting range.
+  if (animal && animal.distance - HUNT_STOP_DISTANCE <= LIVESTOCK_HUNT_RANGE
+      && Math.abs(animal.pos[1] - player.position.y) < 3) {
     const clearFence = stayNearby ? undefined : (owner, prey, reason) => openForageFence(action, owner, prey, reason, attempts);
     if (!await hunt(action, animal, item => item === (BACKUP_MEAT[animal.type] ?? MUTTON),
       stayNearby ?? keepCompanion, clearFence, { paired: Boolean(keepCompanion) })) {
@@ -8515,7 +8531,8 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
   // 8T21t8: place a carried torch under cover. Crafting and smelting still need quiet.
   const canPlace = player => safeToLightShelter(player, anyDimension, { inPlace: true });
   const safe = player => safeToLightShelter(player, anyDimension);
-  const player = await action('observe');
+  // KWYPwW: the player can step off a stair during the inventory check. Survey from the landing.
+  const player = await observeAfterLanding(action);
   if (!canPlace(player)) return;
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
@@ -8656,7 +8673,8 @@ export function finishTimberApproach(player, approach, radius, previous) {
       || !safeCompanionWait(player) || !player.position || !(player.food > 0)
       || player.dimension !== 'minecraft:overworld' || !(player.timeOfDay < FIELD_CAMP_WORK_END)) return;
   const [tx, ty, tz] = approach.target;
-  const range = ([x, y, z]) => Math.floor(Math.hypot(tx - x, ty - y, tz - z));
+  // EJ07eT: distinct tiles can both be ten whole blocks away. Compare the full distances.
+  const range = ([x, y, z]) => Math.hypot(tx - x, ty - y, tz - z);
   const remaining = range(feet(player));
   const best = previous?.remaining ?? Math.min(...approach.trail.map(range));
   if (remaining <= radius && remaining < best) return { approach, remaining };
@@ -9832,7 +9850,14 @@ function buildingMaterial(inventory, beneath) {
 async function holdBuildingBlock(action, beneath, needed = 1) {
   const stock = await action('get_inventory');
   const enough = needed > 1 ? stock.slots.filter(stack => stack.count >= needed) : stock.slots;
-  const block = buildingMaterial({ slots: enough }, beneath) ?? buildingMaterial(stock, beneath);
+  let block = buildingMaterial({ slots: enough }, beneath);
+  // VWYzcp: finish the wall from a log before starting with too little dirt and exposing a corner.
+  if (!block && needed > 1) {
+    const item = stock.slots.filter(stack => stack.count * 4 >= needed)
+      .map(stack => planksFromWood(stack.id)).find(Boolean);
+    if (item && (await action('craft', { item, count: Math.ceil(needed / 4) * 4 }))?.success) block = item;
+  }
+  block ??= buildingMaterial(stock, beneath);
   return Boolean(block) && hold(action, block, { allowConsumed: true }).catch(() => false);
 }
 const ledgeReleases = new Map();

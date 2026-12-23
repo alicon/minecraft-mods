@@ -171,9 +171,19 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCreeperSlopeScenario.run(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 120)
+	public void expeditionEscapesCreeperFromLedge(GameTestHelper helper) {
+		ExpeditionCreeperSlopeScenario.ledge(helper);
+	}
+
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 150)
 	public void expeditionLeavesDistantArcherWhenOwnerWithdraws(GameTestHelper helper) {
 		ExpeditionArcherScenario.returnsToOwnerWhenTheyWithdraw(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena")
+	public void expeditionGuardsOwnerWithoutChasingDistantZombie(GameTestHelper helper) {
+		ExpeditionCampScenarios.guardsOwnerWithoutChasingDistantZombie(helper);
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena")

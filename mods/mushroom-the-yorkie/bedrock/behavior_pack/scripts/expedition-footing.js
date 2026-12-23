@@ -19,7 +19,8 @@ export function dryCampFooting(dimension, location) {
 }
 
 function inCloud(cloud, point) {
-  return Math.abs(cloud.y - point.y) < 2 && Math.hypot(cloud.x - point.x, cloud.z - point.z) <= CLOUD_RADIUS;
+  return Math.abs(cloud.y - point.y) < 2
+    && Math.hypot(cloud.x - point.x, cloud.z - point.z) <= (cloud.radius ?? CLOUD_RADIUS);
 }
 
 export function outsideClouds(clouds, point) {
@@ -125,6 +126,9 @@ export function findRetreat(dimension, location, camp, clouds, attacker) {
 
   const queue = [{ step: start, parent: undefined }];
   const seen = new Set([`${start.x},${start.z}`]);
+  const escapeRange = clouds.reduce((range, cloud) => inCloud(cloud, location)
+    ? Math.max(range, (cloud.radius ?? CLOUD_RADIUS) + 1) : range, ESCAPE_RANGE);
+  const searchRadius = camp ? CAMP_RANGE : escapeRange;
   let escape;
   for (let i = 0; i < queue.length && i < SEARCH_LIMIT; i++) {
     const node = queue[i];
@@ -132,7 +136,7 @@ export function findRetreat(dimension, location, camp, clouds, attacker) {
     if (camp && step.x === camp.x && step.z === camp.z && step.y === camp.y) {
       return routeTo(node);
     }
-    if (!escape && !safeHere && distanceSquared(step, start) <= ESCAPE_RANGE ** 2
+    if (!escape && !safeHere && distanceSquared(step, start) <= escapeRange ** 2
         && isRefuge(step)) {
       escape = node;
       if (!camp) break;
@@ -143,8 +147,7 @@ export function findRetreat(dimension, location, camp, clouds, attacker) {
     for (const [dx, dz] of STEPS) {
       const to = { x: step.x + dx, y: step.y, z: step.z + dz };
       const key = `${to.x},${to.z}`;
-      const radius = camp ? CAMP_RANGE : ESCAPE_RANGE;
-      if (seen.has(key) || distanceSquared(to, start) > radius ** 2
+      if (seen.has(key) || distanceSquared(to, start) > searchRadius ** 2
           || !canStepTo(dimension, clouds, from, to, attacker)) continue;
       // A farther tile can still start with a turn into breath. Check the
       // direction, since the controller travels only part of a tile per tick.
@@ -154,7 +157,10 @@ export function findRetreat(dimension, location, camp, clouds, attacker) {
       queue.push({ step: to, parent: node });
     }
   }
-  return escape ? routeTo(escape) : [];
+  // A low moving body can cover the whole dry pad. Take one checked outward
+  // step while looking for a complete route beyond its warning.
+  const shortRetreat = escapeRange > ESCAPE_RANGE ? queue[1] : undefined;
+  return routeTo(escape ?? shortRetreat);
 }
 
 function routeTo(node) {

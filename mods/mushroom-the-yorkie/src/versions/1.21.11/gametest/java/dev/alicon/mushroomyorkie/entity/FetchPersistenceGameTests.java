@@ -173,6 +173,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCreeperSlopeScenario.run(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 120)
+	public void expeditionEscapesCreeperFromLedge(GameTestHelper helper) {
+		ExpeditionCreeperSlopeScenario.ledge(helper);
+	}
+
 	@GameTest
 	public void expeditionDogStaysWithOwnerPastDistantNetherMob(GameTestHelper helper) {
 		OwnerTravelScenario.staysWithOwnerPastDistantNetherMob(helper);
@@ -181,6 +186,11 @@ public final class FetchPersistenceGameTests {
 	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 150)
 	public void expeditionLeavesDistantArcherWhenOwnerWithdraws(GameTestHelper helper) {
 		ExpeditionArcherScenario.returnsToOwnerWhenTheyWithdraw(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena")
+	public void expeditionGuardsOwnerWithoutChasingDistantZombie(GameTestHelper helper) {
+		ExpeditionCampScenarios.guardsOwnerWithoutChasingDistantZombie(helper);
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena")

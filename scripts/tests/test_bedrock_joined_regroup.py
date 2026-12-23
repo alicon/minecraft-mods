@@ -1,0 +1,97 @@
+import json
+from pathlib import Path
+import runpy
+import sys
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+regroup = runpy.run_path(str(SCRIPTS / "smoke-bedrock-joined-regroup.py"))
+
+
+def position(x):
+    return {"x": x, "y": 101, "z": 0}
+
+
+def player(role, x, charms):
+    return {
+        "name": regroup["PLAYERS"][role], "id": f"{role}-id", "position": position(x),
+        "dimension": "minecraft:overworld", "survival": True, "charms": charms,
+    }
+
+
+def visit(reopened):
+    before = {"host": player("host", 15, 0), "guest": player("guest", 0, 1)}
+    after = {"host": player("host", 15, 0), "guest": player("guest", 14, 1)}
+    entry = after if reopened else {"host": player("host", 15, 0), "guest": player("guest", 0, 0)}
+    dog = {"id": "dog-id", "owner": "host-id", "health": 20, "position": position(16)}
+    mixed = {
+        "before": {"car": {"id": "car-id", "position": position(0), "riders": ["guest-id"]}, "dog": dict(dog)},
+        "after": {"car": {"id": "car-id", "position": position(0), "riders": []}, "dog": dict(dog)},
+    }
+    server = {
+        "before": before, "after": after, "entry": entry, "mixed": mixed,
+        "beforeDistance": 15, "afterDistance": 1,
+        "online": sorted(regroup["PLAYERS"].values()),
+        "saved": {"host": reopened, "guest": reopened},
+    }
+    receipt = {"server": server}
+    for role, x in (("host", 15), ("guest", 14)):
+        key, peer = ("arrived", "guest") if role == "host" else ("teleported", "host")
+        feedback = {"translate": f"message.narwhal_together.{key}",
+                    "with": {"rawtext": [{"text": regroup["PLAYERS"][peer]}]}}
+        receipt[role] = {
+            "role": role, "member": True, "dimension": 0, "position": [x, 101, 0],
+            "route": "loopback NetherNet", "world": regroup["RIDE_WORLD"].name,
+            "gameVersion": regroup["PINNED_BDS_VERSION"].rsplit(".", 1)[0],
+            "usedCharm": role == "guest", "retainedCharm": role == "guest",
+            "actionBar": json.dumps({"rawtext": [feedback]}),
+        }
+    receipt["guest"].update(cruiser="car-id", boardedCruiser=True, dismountedCruiser=True)
+    return receipt
+
+
+class MixedRegroupReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.visits = [visit(False), visit(True)]
+
+    def verify(self):
+        regroup["verify_visits"](self.visits, riding=True)
+
+    def test_two_visits_keep_both_members_the_cruiser_and_its_owners_dog(self):
+        self.verify()
+
+    def test_rejects_inaccurate_rider_car_owner_and_health_witnesses(self):
+        cases = (
+            (("before", "car", "riders"), []),
+            (("after", "car", "riders"), ["guest-id"]),
+            (("after", "car", "position"), position(2)),
+            (("after", "dog", "owner"), "guest-id"),
+            (("after", "dog", "health"), 19),
+        )
+        for path, value in cases:
+            with self.subTest(path=path):
+                visits = [visit(False), visit(True)]
+                stage, actor, field = path
+                visits[0]["server"]["mixed"][stage][actor][field] = value
+                with self.assertRaises(RuntimeError):
+                    regroup["verify_visits"](visits, riding=True)
+
+    def test_rejects_replacement_objects_after_restart_even_with_consistent_local_witnesses(self):
+        for actor in ("car", "dog"):
+            with self.subTest(actor=actor):
+                visits = [visit(False), visit(True)]
+                for stage in ("before", "after"):
+                    visits[1]["server"]["mixed"][stage][actor]["id"] = "replacement"
+                if actor == "car":
+                    visits[1]["guest"]["cruiser"] = "replacement"
+                with self.assertRaises(RuntimeError):
+                    regroup["verify_visits"](visits, riding=True)
+
+    def test_rejects_replacement_guest_after_restart_even_if_it_boards_and_regroups(self):
+        server = self.visits[1]["server"]
+        for stage in ("entry", "before", "after"):
+            server[stage]["guest"]["id"] = "replacement-guest"
+        server["mixed"]["before"]["car"]["riders"] = ["replacement-guest"]
+        with self.assertRaisesRegex(RuntimeError, "Original player"):
+            self.verify()

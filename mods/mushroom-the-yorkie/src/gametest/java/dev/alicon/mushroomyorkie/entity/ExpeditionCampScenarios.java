@@ -212,6 +212,30 @@ final class ExpeditionCampScenarios {
 				});
 	}
 
+	static void guardsOwnerWithoutChasingDistantZombie(GameTestHelper helper) {
+		buildHostileArena(helper);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(2.5, 1, 4.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 3, 1, 4);
+		dog.claimFor(owner);
+		var zombie = helper.spawn(EntityType.ZOMBIE, 13, 1, 4);
+		zombie.setTarget(owner);
+		try {
+			var combat = new HesitantHostileMobGoal(dog);
+			helper.assertTrue(owner.hasLineOfSight(zombie), "The approaching zombie must be visible across the field");
+			helper.assertTrue(!combat.isThreat(zombie), "Mushroom would leave his owner to chase a distant zombie");
+			zombie.setPos(helper.absoluteVec(new Vec3(6.5, 1, 4.5)));
+			helper.assertTrue(combat.canUse(), "Mushroom stopped defending his owner against a nearby zombie");
+			owner.setPos(helper.absoluteVec(new Vec3(14.5, 1, 4.5)));
+			helper.assertTrue(!combat.canContinueToUse(), "Mushroom kept chasing after his owner withdrew");
+		} finally {
+			dog.discard();
+			zombie.discard();
+			helper.getLevel().getServer().getPlayerList().remove(owner);
+		}
+		helper.succeed();
+	}
+
 	static void leavesHiddenHostileToOwner(GameTestHelper helper) {
 		buildHostileArena(helper);
 		// E6wFZh: Mushroom was on the upper shelf, with a one-block slit above the wall

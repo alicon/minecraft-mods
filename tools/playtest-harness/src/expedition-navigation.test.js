@@ -1312,6 +1312,33 @@ test('a desert scout leaves clearance at the cactus beside its turn', async () =
   assert.ok(route.every(([x, , z]) => Math.abs(x - 89) + Math.abs(z + 31) > 1));
 });
 
+test('2mq8G3: clear only the berry bush touching the player before walking on', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const berry = [-182, 64, 77];
+  const cells = [cell(-181, 63, 77), cell(-181, 63, 78), cell(...berry, 'sweet_berry_bush'),
+    cell(-180, 64, 79, 'sweet_berry_bush')];
+  for (const [x, touching] of [[-180.76, true], [-180.5, false]]) {
+    const player = { inWorld: true, onGround: true, health: 16, dimension: 'minecraft:overworld',
+      position: { x, y: 64, z: 77.4 } };
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'look') return {};
+      if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: berry,
+        block: 'minecraft:sweet_berry_bush' } };
+      if (name === 'break_block') {
+        moves.push(args.pos);
+        return { broken: true };
+      }
+      assert.equal(name, 'go_to');
+      moves.push('walk');
+      return { arrived: true };
+    };
+    await stepOut(action, player, [], [-181, 64, 78], 'surface');
+    assert.deepEqual(moves, touching ? [berry] : ['walk']);
+  }
+});
+
 test('qfi0k8: put out visible fire at our feet without breaking the floor', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   for (const [floor, block, visible] of [['soul_sand', 'soul_fire', true], ['netherrack', 'fire', true],
@@ -14092,6 +14119,42 @@ test('a forage climb rechecks Mushroom before walking the full length of a risin
   assert.ok(collected);
 });
 
+test('yNw159: track a moving meal once the remaining walk fits the hunting range', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 2, pos: [637, 71, 126] };
+  const rabbit = { id: 3327, type: 'minecraft:rabbit', baby: false, distance: 6.77, pos: [631.1, 71.1, 130.5] };
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+    health: 20, food: 6, timeOfDay: 1180, position: { x: 637.46, y: 71, z: 127.87 } };
+  const sand = [];
+  for (let x = 626; x <= 648; x++) {
+    for (let z = 116; z <= 138; z++) sand.push(cell(x, 70, z, 'sand'));
+  }
+  const walks = [];
+  const stop = new Error('First walk recorded');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: args.type?.includes('yorkie') ? [dog] : [rabbit] };
+      case 'get_blocks': return { cells: sand };
+      case 'go_to':
+        walks.push(args);
+        throw stop;
+      case 'look': return {};
+      default: assert.fail(name);
+    }
+  };
+  const approach = () => forageExpeditionMeal(action, { companionUuid: dog.uuid, maxAttempts: 1 });
+  await assert.rejects(approach(), error => error === stop);
+  assert.equal(walks[0]?.entityId, rabbit.id);
+  assert.ok(rabbit.distance - walks[0].stopDistance <= 6);
+  assert.equal(walks[0].maxTicks, 22);
+  rabbit.pos[0] -= 2;
+  rabbit.distance = 8.75;
+  await assert.rejects(approach(), error => error === stop);
+  assert.ok(walks[1].pos, 'Longer walks still follow the surveyed terrain');
+});
+
 test('repeated nighttime regrouping pauses forage until daylight', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const drop = { id: 12, item: { id: 'minecraft:mutton' }, pos: [914, 72, 205], distance: 2 };
@@ -18632,15 +18695,28 @@ test('VOjK6p: only dig out the floor over Mushroom when the next step can hold t
   }
 });
 
+test('EJ07eT, pqetdg: count a sideways approach that still gets closer to the same tree', async () => {
+  const { finishTimberApproach } = await import('./expedition-home.mjs');
+  const scout = { inWorld: true, onGround: true, health: 20, food: 6, dimension: 'minecraft:overworld',
+    timeOfDay: 5678, position: { x: -165.77, y: 69, z: -193.5 } };
+  const tree = { target: [-163, 71, -204], trail: [[-176, 67, -194]] };
+  const first = finishTimberApproach(scout, tree, 32);
+  const next = { ...scout, position: { x: -160.59, y: 69, z: -193.5 } };
+  const closer = finishTimberApproach(next, tree, 32, first);
+  assert.ok(closer && closer.remaining < first.remaining, 'The walk closed the gap from 10.63 to 10.39 blocks');
+  assert.equal(finishTimberApproach(next, tree, 32, closer), undefined);
+  assert.equal(finishTimberApproach(scout, tree, 32, closer), undefined);
+});
+
 test('kuBWio: closing on timber stops for a repeated distance, a new tree, darkness or danger', async () => {
   const { finishTimberApproach } = await import('./expedition-home.mjs');
   const scout = { inWorld: true, onGround: true, health: 20, food: 6, dimension: 'minecraft:overworld',
     timeOfDay: 9646, position: { x: -162.3, y: 69, z: -275.5 } };
   const tree = { target: [-167, 72, -292], trail: [[-146, 72, -276], [-153, 72, -276]] };
   const progress = finishTimberApproach(scout, tree, 32);
-  assert.equal(progress.remaining, 16);
+  assert.equal(progress.remaining, Math.hypot(4, 3, 16));
   const next = { ...scout, position: { x: -162.3, y: 69, z: -276.5 } };
-  assert.equal(finishTimberApproach(next, tree, 32, progress).remaining, 15);
+  assert.equal(finishTimberApproach(next, tree, 32, progress).remaining, Math.hypot(4, 3, 15));
   assert.equal(finishTimberApproach(next, { ...tree }, 32, progress), undefined);
   assert.equal(finishTimberApproach(scout, tree, 32, progress), undefined);
   assert.equal(finishTimberApproach(scout, { ...tree, trail: [[-167, 72, -280]] }, 32), undefined);
@@ -19618,6 +19694,45 @@ test('JVZFzu: a wounded player walls off an archer that still sees them after on
   // The shot is diagonal, so both sides of the corner get a two-block wall.
   assert.deepEqual(placed, [[-31, 86, 25], [-31, 87, 25], [-30, 86, 26], [-30, 87, 26]]);
   assert.equal(walks, before, 'no further walk in view');
+});
+
+test('VWYzcp: one log completes the arrow screen when three dirt blocks would leave a gap', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const skeleton = { id: 2139, type: 'minecraft:skeleton', pos: [520.03, 73, 369.3],
+    distance: 11.6, hostile: true, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: 524.4, y: 72, z: 358.5 },
+    health: 5, timeOfDay: 9866, threats: [skeleton] };
+  const slots = [{ slot: 0, id: 'minecraft:spruce_log', count: 4 }, { slot: 2, id: 'minecraft:dirt', count: 3 }];
+  const placed = [];
+  let mainHand;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [skeleton] };
+    if (name === 'get_blocks') return { cells: [cell(524, 71, 358), cell(523, 71, 358), cell(524, 71, 359)] };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'craft') {
+      assert.deepEqual(args, { item: 'minecraft:spruce_planks', count: 4 });
+      slots[0].count--;
+      slots.push({ id: args.item, count: args.count, slot: 4 });
+      return { success: true };
+    }
+    if (name === 'select_slot') {
+      mainHand = slots.find(stack => stack.slot === args.slot);
+      return { mainHand };
+    }
+    if (name === 'place_block') {
+      if (!mainHand?.count) return { error: 'nothing in hand' };
+      mainHand.count--;
+      placed.push(args.pos);
+      return { placed: true, blockAtPos: mainHand.id };
+    }
+    return { arrived: false, reason: 'took damage', position: [524.4, 72, 358.5] };
+  };
+  const visited = [];
+  await retreatFromNearbyMob(action, player, visited, new Set());
+  await retreatFromNearbyMob(action, player, visited, new Set());
+  assert.deepEqual(placed, [[523, 72, 358], [523, 73, 358], [524, 72, 359], [524, 73, 359]]);
+  assert.equal(slots[0].count, 3);
 });
 
 test('Rpqsv1: cut a visible bed niche with the pick and switch back to the bed before placement', async () => {
