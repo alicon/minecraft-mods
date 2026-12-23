@@ -1596,3 +1596,43 @@ test('yUu4vB: cross through the other half when lava has cut off the original en
     }
   }
 });
+
+test('portal scouting rechecks inventory and remembers nearby wool after picking up string', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const { collectRouteGear, gearSightings, gearNeeds } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5000,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+  const dog = { uuid: 'original', pos: [1, 64, 0], distance: 1, health: 11, sitting: false, sleeping: false };
+  const sheep = { id: 5, type: 'minecraft:sheep', pos: [11, 64, 0], distance: 11 };
+  const string = { id: 7, item: { id: 'minecraft:string' }, pos: [2, 64, 0], distance: 2 };
+  const scan = gearSightings();
+  const resumed = new Error('Resumed survey with string');
+  let picked = false;
+  let observed = false;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      if (picked) observed = true;
+      return player;
+    }
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:beef', count: 4 },
+      { id: 'minecraft:string', count: picked ? 5 : 4 }] };
+    if (name === 'get_entities') return { entities: args.type ? [dog] : picked ? [] : [sheep, string] };
+    if (name === 'go_to') {
+      assert.equal(args.entityId, string.id);
+      assert.equal(picked, false);
+      picked = true;
+      return { arrived: true };
+    }
+    if (name === 'get_blocks') return { cells: [] };
+    assert.fail(name);
+  };
+  const collectGear = async (owner, companion, stock) => {
+    if (!picked) return collectRouteGear(action, owner, companion, dog.uuid, stock, [], scan);
+    assert.ok(observed);
+    assert.equal(gearNeeds(stock).string, 0);
+    assert.deepEqual(scan(owner, gearNeeds(stock), []), { toward: sheep.pos });
+    throw resumed;
+  };
+  await assert.rejects(prepareNetherPortal(action, assert.fail, { bed: [40, 64, 0] },
+    { companionUuid: dog.uuid, collectGear }), error => error === resumed);
+});
