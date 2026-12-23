@@ -1218,3 +1218,36 @@ test('dgsx39 stays at bow range after two missed refills with arrows left', asyn
   await assert.rejects(fightEndDragon(action, () => {}, {}, { nativeWaterLanding: true, shootWhileFlying: true }),
     error => error === done);
 });
+
+test('zXCNd2: climb the dry side of the fountain before jumping over its bedrock lip', async () => {
+  const { recallAndExitEnd } = await import('./expedition-dragon-fight.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 18,
+    position: { x: 4.72, y: 60, z: 2.5 }, threats: [] };
+  const dog = { uuid: 'original', distance: 1, pos: [5, 60, 2], health: 12, sitting: false };
+  const cells = [[4, 59, 2], [4, 59, 1], [4, 60, 0], [4, 60, -1], [4, 61, -2], [3, 61, -2]]
+    .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:end_stone' }));
+  for (const z of [-1, 0, 1]) cells.push({ x: 3, y: 62, z, b: 'minecraft:bedrock' });
+  const steps = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [4, 62, -2]);
+      steps.push('climb');
+      player.position = { x: 4.5, y: 62, z: -1.5 };
+      dog.pos = [4, 62, -2];
+      return { arrived: true, position: Object.values(player.position) };
+    }
+    if (name === 'move') {
+      assert.equal(player.position.y, 62, 'Do not jump into the side of the fountain');
+      assert.ok(args.forward && args.jump && args.yaw > 0 && args.yaw < 90);
+      steps.push('jump');
+      player.dimension = 'minecraft:overworld';
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  await recallAndExitEnd(action, dog.uuid, dog.pos, [[2, 62, 1], [2, 62, -1]], () => {});
+  assert.deepEqual(steps, ['climb', 'jump']);
+});
