@@ -6645,6 +6645,32 @@ test('L5uE6C: count a settled three-block descent toward a sheep on the last sea
   assert.equal(rounds, 401);
 });
 
+test('8AqFxu: a late wool pickup buys time to finish the set, only while the best match grows', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const play = async (inventory, expectedRounds, color) => {
+    let rounds = 0;
+    const action = async name => {
+      if (name === 'get_inventory') return { slots: inventory(rounds).map(id => ({ id: 'minecraft:' + id, count: 1 })) };
+      assert.equal(name, 'observe');
+      return { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 277, y: 87, z: -681 } };
+    };
+    const scout = gatherWool(action, async () => false, undefined, undefined, undefined, [], {
+      tendSupplies: async () => {
+        assert.ok(++rounds <= expectedRounds, 'the same wool cannot keep the search alive');
+        return true;
+      },
+    });
+    if (color) assert.equal(await scout, color);
+    else await assert.rejects(scout, /Sheep search ended/);
+    assert.equal(rounds, expectedRounds);
+  };
+  const black = n => Array(n).fill('black_wool');
+  await play(n => black(n < 396 ? 1 : n < 403 ? 2 : 3), 403, 'black');
+  await play(n => black(n < 400 ? 2 : 3), 400, 'black');
+  await play(n => n < 400 || n % 2 ? black(1) : black(2), 432);
+  await play(n => n < 399 ? black(1) : [...black(1), 'white_wool', 'mutton'], 400);
+});
+
 test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   for (const [dx, dz] of [[0, 1], [1, 0], [0, 0]]) {
@@ -6655,7 +6681,7 @@ test('G6DD7W: finish closing on a flock at the scouting limit, without extending
     const position = { x: 189.54, y: 63, z: 103.48 };
     const action = async (name, args) => {
       switch (name) {
-        case 'get_inventory': return { slots: walks ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+        case 'get_inventory': return { slots: advancing && walks ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
         case 'observe': return { inWorld: true, health: 20, food: 10, onGround: true, position: { ...position }, threats: [] };
         case 'get_entities': return { entities: args.type === 'sheep' ? [sheep] : [] };
         case 'get_blocks': return { cells: [cell(189, 62, 103), cell(189 + dx, 62, 104 - dx)] };
