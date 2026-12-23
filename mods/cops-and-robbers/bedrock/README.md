@@ -78,3 +78,14 @@ The fixture places the bank and station and stocks the vault. The two Survival c
 seat controls the cruiser, use the signals, start the chase, and capture the robber. The passenger dismounts
 before the save and rejoin, then returns the gold after the driver reaches the jail. Use retail devices to
 check rendered controls, audio, touch or controller input, and the advertised join routes.
+
+Use the same private Linux route to check kit preservation and new door placement. Supply the exact archived
+0.1.3 or 0.1.4 pack and the tested 0.1.5 pack. Two Survival members place the old bank and station, save, and
+rejoin with the original crew, vault and kit doors. The driver places a new bank and the guest opens its door
+and walks through it.
+
+```shell
+python3 scripts/smoke-bedrock-joined-kit-upgrade.py /path/to/bedrock-server.zip \
+  /path/to/archived-cops.mcaddon /path/to/cops-and-robbers-bedrock-0.1.5.mcaddon \
+  /path/to/bedrock-visit /path/to/new-artifacts
+```
