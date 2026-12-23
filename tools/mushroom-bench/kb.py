@@ -187,6 +187,33 @@ def insert_run(db, run):
     return inserted
 
 
+def public_creative_path(path):
+    """Check both the submitted path and the target before opening Creative evidence."""
+    try:
+        path = Path(path).absolute()
+        if '..' in path.parts or path.is_symlink():
+            return False
+        for candidate in {path, path.resolve()}:
+            if 'held-out' in candidate.parts:
+                return False
+            parents = (candidate, *candidate.parents) if candidate.is_dir() else candidate.parents
+            for directory in parents:
+                for flag in ('.mushroom-private-benchmark', '.mushroom-text-only'):
+                    try:
+                        (directory / flag).lstat()
+                    except FileNotFoundError:
+                        continue
+                    return False
+    except (OSError, RuntimeError):
+        return False
+    return True
+
+
+def public_creative_report(path):
+    """The native parser reads direct children, including optional failure logs."""
+    return public_creative_path(path) and path.is_dir() and not any(item.is_symlink() for item in path.iterdir())
+
+
 def record_creative(database, scenario, paths, *, baritone_sha256=None):
     from worker import clean_source_build
 
@@ -202,6 +229,8 @@ def record_creative(database, scenario, paths, *, baritone_sha256=None):
     scenario_sha = hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
     reports = []
     for path in paths:
+        if not public_creative_report(path):
+            raise ValueError('Creative intake requires public native evidence')
         report = path.resolve(strict=True)
         run = mac_report(report)
         if (run is None or run.segment != stage or not run.finished_at or not REVISION.fullmatch(run.revision or '')

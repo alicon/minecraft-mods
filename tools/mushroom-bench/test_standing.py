@@ -498,6 +498,43 @@ class StandingBacklogTests(unittest.TestCase):
             self.assertEqual([(row['failure_kind'], row['outcome']) for row in findings],
                              [('companion-feeding', 'pass')])
 
+    def test_protected_creative_inputs_are_never_opened_or_echoed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = root
+            protected = root / 'separate'
+            report = protected / 'reports' / 'expedition-survival.hidden'
+            report.mkdir(parents=True)
+            receipt = protected / 'creative-result.json'
+            receipt.write_text('not a public receipt')
+            public = root / 'creative-result.json'
+            result = {'report': str(report), 'host': 'linux', 'outcome': 'pass'}
+            payload = {'revision': 'a' * 40, 'scenario': 'creative-portal-round-trip',
+                       'segments': {'portal': {'runs': [result]}}}
+            for flag in ['.mushroom-private-benchmark', '.mushroom-text-only']:
+                marker = protected / flag
+                marker.touch()
+                pending = {'creative_imports': {'run': str(receipt)}}
+                with patch('standing.read_json', side_effect=AssertionError('read protected receipt')):
+                    backlog.sync_creative(pending)
+                self.assertFalse(pending['creative_imports'])
+                self.assertFalse(receipt.with_name('knowledge-import.json').exists())
+                write_json(public, payload)
+                with patch('standing.mac_report', side_effect=AssertionError('read protected report')):
+                    backlog.sync_creative({'creative_imports': {'run': str(public)}})
+                rejection = read_json(public.with_name('knowledge-import.json'))
+                self.assertEqual(rejection['status'], 'rejected')
+                self.assertNotIn(str(report), str(rejection))
+                self.assertFalse((root / KNOWLEDGE_DATABASE).exists())
+                marker.unlink()
+            for flags in ({'private': True}, {'sealed': True},
+                          {'environment': {'MUSHROOM_EXPEDITION_PRIVATE_RUN': '1'}}):
+                write_json(public, {**payload, **flags})
+                with patch('standing.mac_report', side_effect=AssertionError('read protected result')):
+                    backlog.sync_creative({'creative_imports': {'run': str(public)}})
+                self.assertEqual(read_json(public.with_name('knowledge-import.json'))['status'], 'rejected')
+
     def test_linux_creative_import_uses_exact_native_revision_and_attested_baritone(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
