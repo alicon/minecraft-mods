@@ -1052,7 +1052,7 @@ test('dragonReadyFlanks rejects camp-overlapping flanks regardless of slope heig
   }
 });
 
-test('taizQ9: a fighter recovering without refuge steps clear of a second Enderman', async () => {
+test('taizQ9: a fighter recovering without refuge checks the approaching Enderman before stepping away', async t => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const enderman = { id: 1977, type: 'minecraft:enderman', pos: [34.76, 59.77, -8.73],
     distance: 7.8, hostile: true, lineOfSight: true };
@@ -1065,26 +1065,36 @@ test('taizQ9: a fighter recovering without refuge steps clear of a second Enderm
     ({ x, y: 58, z, b: 'minecraft:end_stone' })));
   const distance = (x, z) => Math.hypot(x - enderman.pos[0], z - enderman.pos[2]);
   const retreat = new Error('Took a surveyed recovery step');
-  let observations = 0;
-  const action = async (name, args) => {
-    if (name === 'observe') {
-      assert.ok(++observations <= 2, 'The injured fighter waited within reach of the approaching Enderman');
-      return player;
-    }
-    if (name === 'get_inventory') return stock;
-    if (name === 'get_entities') return { entities: args.type === enderman.type ? [enderman] : [] };
-    if (name === 'get_blocks') return { cells: floor };
-    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
-      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
-    if (name === 'go_to') {
-      assert.equal(args.maxTicks, 18);
-      assert.ok(distance(args.pos[0] + 0.5, args.pos[2] + 0.5) > distance(player.position.x, player.position.z));
-      throw retreat;
-    }
-    assert.fail(name);
-  };
-  await assert.rejects(fightEndDragon(action, () => {}, {}, { nativeWaterLanding: true, shootWhileFlying: true }),
-    error => error === retreat);
+  const waited = new Error('Waited for another observation');
+  for (const [name, threat, nearby, cells, expected] of [
+    ['visible and hostile', enderman, enderman, floor, retreat],
+    ['unknown visibility', { ...enderman, lineOfSight: undefined }, enderman, floor, waited],
+    ['different hostile', enderman, { ...enderman, id: 2033 }, floor, waited],
+    ['out of range', enderman, { ...enderman, distance: 10 }, floor, waited],
+    ['no longer hostile', enderman, { ...enderman, hostile: false }, floor, waited],
+    ['no verified footing', enderman, enderman, [], waited],
+  ]) await t.test(name, async () => {
+    let observations = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        if (++observations > 2) throw waited;
+        return { ...player, threats: [threat] };
+      }
+      if (name === 'get_inventory') return stock;
+      if (name === 'get_entities') return { entities: args.type === enderman.type ? [nearby] : [] };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+        positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+      if (name === 'go_to') {
+        assert.equal(args.maxTicks, 18);
+        assert.ok(distance(args.pos[0] + 0.5, args.pos[2] + 0.5) > distance(player.position.x, player.position.z));
+        throw retreat;
+      }
+      assert.fail(name);
+    };
+    await assert.rejects(fightEndDragon(action, () => {}, {}, { nativeWaterLanding: true, shootWhileFlying: true }),
+      error => error === expected);
+  });
 });
 
 test('isDragonDescendingToPerch detects an inbound descending dragon (#454)', async () => {
