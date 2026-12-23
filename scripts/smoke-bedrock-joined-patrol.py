@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack
 import json
+import math
 from pathlib import Path
 import runpy
 import sys
@@ -47,11 +48,16 @@ def verify(visits):
             or any(first["entry"][name]["id"] != second["entry"][name]["id"] or not second["entry"][name]["controls"]
                    for name in PLAYERS.values())):
         raise RuntimeError("Both original players must rejoin with their own controls")
-    for role in PLAYERS:
-        identity = first["entry"][PLAYERS[role]]["id"]
-        if (first["dualRiders"][role]["id"] != identity or not first["dualRiders"][role]["aboard"]
-                or first["afterExit"][role]["id"] != identity or second["jailed"][role]["id"] != identity):
+    for role, name in PLAYERS.items():
+        identity = first["entry"][name]["id"]
+        exit_record = first["afterExit"][role]
+        if (first["dualRiders"][role]["id"] != identity or first["dualRiders"][role]["aboard"] is not True
+                or exit_record["id"] != identity or second["jailed"][role]["id"] != identity):
             raise RuntimeError("The actor driving or riding is different from the joined member")
+        exit_position = [exit_record["position"][axis] for axis in "xyz"]
+        rejoin_position = [second["entry"][name]["position"][axis] for axis in "xyz"]
+        if math.dist(exit_position, rejoin_position) >= 1:
+            raise RuntimeError("An original crew member did not return at their saved position")
     steering = first["steering"]
     idle, attempt = steering["idle"], steering["attempt"]
     if idle["driverInput"] or idle["passengerInput"] or idle["maxTravel"] > 0.2 or idle["maxTurn"] > 3:
@@ -64,7 +70,8 @@ def verify(visits):
             or not {"cops_robbers.signals.lights", "cops_robbers.signals.siren"} <= set(visits[0]["driver"]["feedback"])):
         raise RuntimeError("Passenger signals were accepted or the driver's signals were not observed")
     captured, resumed, jailed = first["captured"], second["resumed"], second["jailed"]
-    if (first["robbery"]["initialGold"] != 8 or first["robbery"]["vaultAfter"] != 0
+    if (any(row["driver"]["driverTicks"] <= 0 or row["passenger"]["driverTicks"] != 0 for row in visits)
+            or first["robbery"]["initialGold"] != 8 or first["robbery"]["vaultAfter"] != 0
             or not captured["concealed"] or captured["driven"] <= 2 or first["afterExit"]["passenger"]["aboard"] is not False
             or first["afterExit"]["driver"]["aboard"] is not True or first["afterExit"]["vaultGold"] != 0
             or "passenger-exit" not in visits[0]["passenger"]["actions"]):
