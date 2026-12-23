@@ -7,7 +7,7 @@ const SCRIPTS = new URL("../../../mods/mushroom-the-yorkie/bedrock/behavior_pack
 const BALL = "mushroom_yorkie:yorkie_ball";
 const OWNER = "owner";
 
-async function start(clock) {
+async function start(clock, mode = "survival") {
   const callbacks = {};
   const event = name => ({ subscribe(callback) { callbacks[name] = callback; } });
   const timers = [];
@@ -29,7 +29,7 @@ async function start(clock) {
     dimension = { spawnItem: held => { this.thrown = looseItem(held); return this.thrown; } };
     getHeadLocation() { return { x: 0, y: 2, z: 0 }; }
     getViewDirection() { return { x: 1, y: 0, z: 0 }; }
-    getGameMode() { return "survival"; }
+    getGameMode() { return mode; }
     getComponent() {
       return { container: {
         getItem: () => this.item,
@@ -68,7 +68,7 @@ async function start(clock) {
       callbacks.use(use);
       assert.equal(use.cancel, true);
       this.advance(1, false);
-      assert.equal(player.item, undefined);
+      assert.equal(player.item?.amount, mode === "creative" ? 1 : undefined);
       return player.thrown;
     },
     drop(item) {
@@ -77,18 +77,24 @@ async function start(clock) {
     load(item) {
       callbacks.load({ entity: item });
     },
-    assertEligibility(item, eligible) {
+    assertEligibility(item, eligible, pickupAllowed = eligible) {
       const pickup = { item, cancel: false };
       callbacks.pickup(pickup);
-      assert.equal(toy.namespace.availableToy(item, world.getAbsoluteTime()), eligible, "dog fetch");
-      assert.equal(!pickup.cancel, eligible, "player pickup");
+      assert.equal(toy.namespace.availableToy(item), eligible, "dog fetch");
+      assert.equal(!pickup.cancel, pickupAllowed, "player pickup");
       assert.equal(item.getDynamicProperty(toy.namespace.THROWER), OWNER);
     },
   };
 }
 
-function stack() {
-  return { typeId: BALL, amount: 1, clone: stack, getDynamicProperty: () => undefined };
+function stack(properties = new Map()) {
+  return {
+    typeId: BALL,
+    amount: 1,
+    clone: () => stack(new Map(properties)),
+    getDynamicProperty: key => properties.get(key),
+    setDynamicProperty: (key, value) => properties.set(key, value),
+  };
 }
 
 function looseItem(held) {
@@ -104,6 +110,7 @@ function looseItem(held) {
     addTag: tag => tags.add(tag),
     hasTag: tag => tags.has(tag),
     applyImpulse() {},
+    remove() { this.isValid = false; },
   };
 }
 
@@ -140,4 +147,29 @@ test("a re-marked drop keeps its full grace when the old timer expires", async (
   game.assertEligibility(item, false);
   game.advance(5, false);
   game.assertEligibility(item, true);
+});
+
+for (const daylight of [true, false]) {
+  test(`a loose practice copy expires after 400 simulation ticks with daylight ${daylight ? "on" : "off"}`, async () => {
+    const game = await start({ tick: 50, absolute: 1000 }, "creative");
+    const item = game.use();
+    game.advance(400, daylight);
+    game.assertEligibility(item, true, false);
+    assert.equal(item.isValid, true);
+    game.advance(1, daylight);
+    game.assertEligibility(item, false, false);
+    assert.equal(item.isValid, false);
+  });
+}
+
+test("an old practice copy disappears on load in the next session", async () => {
+  const clock = { tick: 50, absolute: 1000 };
+  const game = await start(clock, "creative");
+  const item = game.use();
+  game.advance(12, false);
+  game.assertEligibility(item, true, false);
+
+  const restarted = await start({ ...clock }, "creative");
+  restarted.load(item);
+  assert.equal(item.isValid, false);
 });

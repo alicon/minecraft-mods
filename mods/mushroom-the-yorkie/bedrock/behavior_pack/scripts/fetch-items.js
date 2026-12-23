@@ -5,17 +5,16 @@ import { NAMESPACE, storage } from "./yorkie.js";
 export const TOY_TAG = "mushroom_fetch_toy";
 export const THROWER = storage("fetch_thrower");
 export const PRACTICE = storage("fetch_practice");
-const LAUNCHED = storage("fetch_launched");
 const ORIGINAL_AMOUNT = storage("fetch_drop_amount");
 const TOYS = [NAMESPACE + "yorkie_ball", NAMESPACE + "yorkie_chew_toy"];
 const LAUNCH_GRACE_TICKS = 12;
 const PRACTICE_LIFETIME_TICKS = 400;
-// Grace follows simulation ticks and ends if the script restarts with a loose toy saved.
-const launchGrace = new Map();
+// Both timers belong to this script session. Only real toys survive a restart.
+const launchTicks = new Map();
 
 function hasLaunchGrace(item) {
-  const unlockTick = launchGrace.get(item.id);
-  return unlockTick !== undefined && system.currentTick < unlockTick;
+  const launched = launchTicks.get(item.id);
+  return launched !== undefined && system.currentTick - launched < LAUNCH_GRACE_TICKS;
 }
 
 export function fetchStack(item) {
@@ -23,37 +22,40 @@ export function fetchStack(item) {
   return stack && (TOYS.includes(stack.typeId) || stack.typeId === "minecraft:bone") ? stack : undefined;
 }
 
-export function practiceExpired(item, stack, now) {
-  const launched = item.getDynamicProperty(LAUNCHED);
-  return stack.getDynamicProperty(PRACTICE) === true && typeof launched === "number"
-    && now - launched > PRACTICE_LIFETIME_TICKS;
+function practiceExpired(item, stack) {
+  // An unmarked item can be reported by entityLoad before its throw finishes.
+  if (stack.getDynamicProperty(PRACTICE) !== true || !item.hasTag(TOY_TAG)) {
+    return false;
+  }
+  const launched = launchTicks.get(item.id);
+  return launched === undefined || system.currentTick - launched > PRACTICE_LIFETIME_TICKS;
 }
 
-export function availableToy(item, now) {
+export function availableToy(item) {
   const stack = fetchStack(item);
   if (!stack) {
     return false;
   }
-  if (practiceExpired(item, stack, now)) {
+  if (practiceExpired(item, stack)) {
     item.remove();
     return false;
   }
   return item.getDynamicProperty(ORIGINAL_AMOUNT) === stack.amount && !hasLaunchGrace(item);
 }
 
-function markToy(item, thrower, amount) {
+function markToy(item, thrower, stack) {
   item.setDynamicProperty(THROWER, thrower);
-  item.setDynamicProperty(LAUNCHED, world.getAbsoluteTime());
-  item.setDynamicProperty(ORIGINAL_AMOUNT, amount);
+  item.setDynamicProperty(ORIGINAL_AMOUNT, stack.amount);
   item.addTag(TOY_TAG);
   const id = item.id;
-  const unlockTick = system.currentTick + LAUNCH_GRACE_TICKS;
-  launchGrace.set(id, unlockTick);
+  const launched = system.currentTick;
+  const lifetime = stack.getDynamicProperty(PRACTICE) === true ? PRACTICE_LIFETIME_TICKS + 1 : LAUNCH_GRACE_TICKS;
+  launchTicks.set(id, launched);
   system.runTimeout(() => {
-    if (launchGrace.get(id) === unlockTick) {
-      launchGrace.delete(id);
+    if (launchTicks.get(id) === launched) {
+      launchTicks.delete(id);
     }
-  }, LAUNCH_GRACE_TICKS);
+  }, lifetime);
 }
 
 function throwToy(player, slot, type, originalMode) {
@@ -78,7 +80,7 @@ function throwToy(player, slot, type, originalMode) {
   const start = blockAt(player.dimension, ahead)?.isAir ? ahead : origin;
   const launched = player.dimension.spawnItem(stack, start);
   try {
-    markToy(launched, player.id, stack.amount);
+    markToy(launched, player.id, stack);
     launched.applyImpulse({
       x: direction.x * 0.5,
       y: Math.max(0.06, Math.min(0.35, direction.y * 0.36 + 0.12)),
@@ -116,7 +118,7 @@ export function installToyEvents() {
         const item = items[index];
         const stack = item?.isValid ? fetchStack(item) : undefined;
         if (stack) {
-          markToy(item, entity.id, stack.amount);
+          markToy(item, entity.id, stack);
         }
       }
     }
@@ -135,7 +137,7 @@ export function installToyEvents() {
       return;
     }
     const stack = item.getComponent("minecraft:item")?.itemStack;
-    if (stack?.getDynamicProperty(PRACTICE) === true && practiceExpired(item, stack, world.getAbsoluteTime())) {
+    if (stack && practiceExpired(item, stack)) {
       item.remove();
     }
   });

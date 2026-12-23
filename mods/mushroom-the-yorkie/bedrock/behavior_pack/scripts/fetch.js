@@ -128,7 +128,7 @@ function canReachToy(pup, owner, destination, airborne) {
     && blockAt(pup.dimension, destination)?.isAir;
 }
 
-function matchingToy(pup, owner, now, ignoredItem, airborne) {
+function matchingToy(pup, owner, ignoredItem, airborne) {
   const items = pup.dimension.getEntities({
     type: "minecraft:item",
     tags: [TOY_TAG],
@@ -136,19 +136,19 @@ function matchingToy(pup, owner, now, ignoredItem, airborne) {
     maxDistance: FETCH_RANGE,
   });
   const candidates = items.filter((item) =>
-    item.id !== ignoredItem && item.getDynamicProperty(THROWER) === owner.id && availableToy(item, now)
+    item.id !== ignoredItem && item.getDynamicProperty(THROWER) === owner.id && availableToy(item)
     && canReachToy(pup, owner, item.location, airborne),
   );
   return candidates.sort((a, b) => distanceSquared(a.location, pup.location)
     - distanceSquared(b.location, pup.location))[0];
 }
 
-function seekToy(pup, owner, cargo, state, tick, now, airborne) {
+function seekToy(pup, owner, cargo, state, tick, airborne) {
   if (tick < state.retryAt) {
     return;
   }
   if (!state.item?.isValid) {
-    state.item = matchingToy(pup, owner, now, state.ignoredItem, airborne);
+    state.item = matchingToy(pup, owner, state.ignoredItem, airborne);
     if (!state.item) {
       state.retryAt = tick + 8;
       state.airbornePursuit = false;
@@ -199,7 +199,7 @@ function seekToy(pup, owner, cargo, state, tick, now, airborne) {
   }
 }
 
-function updateFetch(pup, state, tick, now) {
+function updateFetch(pup, state, tick) {
   const owner = pup.getComponent("minecraft:is_tamed")?.tamedToPlayer;
   const cargo = pup.getComponent("minecraft:inventory")?.container;
   const carried = cargo?.getItem(CARRY_SLOT);
@@ -252,7 +252,7 @@ function updateFetch(pup, state, tick, now) {
     }
     return;
   }
-  seekToy(pup, owner, cargo, state, tick, now, airborne);
+  seekToy(pup, owner, cargo, state, tick, airborne);
 }
 
 export function fetchFlightTarget(pup) {
@@ -263,7 +263,6 @@ export function startFetch() {
   let nextItemCleanup = 0;
   system.runInterval(() => {
     const tick = system.currentTick;
-    const now = world.getAbsoluteTime();
     const loaded = new Set();
     for (const key of DIMENSIONS) {
       const dimension = world.getDimension(key);
@@ -273,7 +272,7 @@ export function startFetch() {
           pursuits.set(pup.id, { retryAt: 0 });
         }
         try {
-          updateFetch(pup, pursuits.get(pup.id), tick, now);
+          updateFetch(pup, pursuits.get(pup.id), tick);
         } catch (error) {
           if (!(error instanceof InvalidEntityError)) {
             throw error;
@@ -282,7 +281,7 @@ export function startFetch() {
       }
       if (tick >= nextItemCleanup) {
         for (const item of dimension.getEntities({ type: "minecraft:item", tags: [TOY_TAG] })) {
-          availableToy(item, now);
+          availableToy(item);
         }
       }
     }
