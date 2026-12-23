@@ -306,6 +306,28 @@ export function chooseEndWater(scan, player, fountain, triedWater,
     && !breathBlocksWalk(player, pos, clouds));
 }
 
+// A low wall can separate an apparently nearby dog from the player. Ask for
+// a clear place to stand beside the dog, never its occupied block. The actual
+// crosshair still has to confirm the dog before the player can feed it.
+function feedingPositions(cells, [x, y, z]) {
+  const ground = Math.floor(y);
+  const solid = new Set(cells.filter(cell => cell.y === ground || cell.y === ground + 1)
+    .map(cell => [cell.x, cell.y, cell.z].join()));
+  const positions = [];
+  for (let i = Math.floor(x) - 2; i <= Math.floor(x) + 2; i++) {
+    for (let k = Math.floor(z) - 2; k <= Math.floor(z) + 2; k++) {
+      const dx = i + 0.5 - x;
+      const dz = k + 0.5 - z;
+      if (Math.hypot(dx, dz) > 2.35) continue;
+      const clear = [0.25, 0.5, 0.75].every(fraction => !solid.has([
+        Math.floor(x + dx * fraction), Math.floor(y + 0.25 + 1.37 * fraction), Math.floor(z + dz * fraction),
+      ].join()));
+      if (clear) positions.push([i, ground, k]);
+    }
+  }
+  return positions;
+}
+
 // rJWdwl: even a seated Mushroom can take a dragon hit through the roof.
 // Cross only one surveyed stretch at a time so each step rechecks the fight.
 export function createEndCampCare(action, uuid, shelter, report) {
@@ -329,8 +351,10 @@ export function createEndCampCare(action, uuid, shelter, report) {
         || clouds.some(cloud => withinDragonBreath(cloud, dog.pos))) return false;
     const stock = await action('get_inventory');
     if (!stock?.slots || dogMealCount(stock) < 2) return false;
-    if (dog.distance > 4.1) {
-      if (steps === 4) {
+    // DfpJqy reached the dog at 3.18 blocks and aimed just beyond interaction range.
+    // Cross short turns as long as each new survey gives us a closer approach.
+    if (dog.distance > 2.55) {
+      if (steps === 10) {
         steps = 0;
         nextCheck = player.gameTime + 200;
         return false;
@@ -340,12 +364,16 @@ export function createEndCampCare(action, uuid, shelter, report) {
       const center = [x, y, z].map(Math.floor);
       const view = await action('get_blocks', { center, size: [23, 15, 23], format: 'json' });
       if (!view?.cells || view.stats?.unloadedChunks) return false;
-      const pos = dryWaypoint(view.cells, center, [], dog.pos.map(Math.floor), 'surface', new Set(), obstacles,
-        undefined, { hazardsUseBlockCenters: true, stayOutsideHazards: true, searchSteps: 8 });
-      if (!pos || Math.hypot(pos[0] + 0.5 - dog.pos[0], pos[1] - dog.pos[1], pos[2] + 0.5 - dog.pos[2])
-          >= Math.hypot(x - dog.pos[0], y - dog.pos[1], z - dog.pos[2]) - 0.2) return false;
+      const toward = targets => dryWaypoint(view.cells, center, [], dog.pos.map(Math.floor), 'surface', new Set(), obstacles,
+        targets, { hazardsUseBlockCenters: true, stayOutsideHazards: true, searchSteps: 8 });
+      // A short detour is safe only when the survey shows the whole path to feeding range.
+      const route = dog.distance <= 8 && toward(feedingPositions(view.cells, dog.pos));
+      const pos = route || toward();
+      if (!pos || (!route && Math.hypot(pos[0] + 0.5 - dog.pos[0], pos[1] - dog.pos[1], pos[2] + 0.5 - dog.pos[2])
+          >= Math.hypot(x - dog.pos[0], y - dog.pos[1], z - dog.pos[2]) - 0.2)) return false;
       const walk = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
-      if (walk?.arrived) nextCheck = player.gameTime;
+      if (walk?.arrived || (walk?.position && Math.hypot(...walk.position.map((value, i) => value - dog.pos[i]))
+          < dog.distance - 0.5)) nextCheck = player.gameTime;
       return true;
     }
     steps = 0;
