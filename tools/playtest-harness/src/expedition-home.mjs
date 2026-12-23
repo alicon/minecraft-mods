@@ -2551,6 +2551,13 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
   return 'unreachable';
 }
 
+// ZaUzJL: if the bridge stops waiting mid-chop, finish and verify that log before aiming at the next one.
+export async function chopLog(action, pos, maxTicks = 100) {
+  const result = await action('break_block', { pos, maxTicks });
+  if (!result && await finishObservedBreak(action, pos)) return { broken: true };
+  return result;
+}
+
 async function finishObservedBreak(action, pos, stillThere = block => WOOD_LOGS.includes(block.replace(/^minecraft:/, ''))) {
   const target = String(pos);
   let player = await action('observe');
@@ -2615,7 +2622,7 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       if (!player?.inWorld || player.dead || !player.onGround || player.health < 8
           || await retreatFromNearbyMob(action, player, visited, rejectedSteps)) return false;
     }
-    let mined = await harvest('break_block', { pos, maxTicks: 100 });
+    let mined = await chopLog(harvest, pos);
     const clearedCover = new Map();
     while (mined?.status === 'blocked' && mined.blockedAt) {
       const player = await harvest('observe');
@@ -2660,8 +2667,9 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
         }
         break;
       }
-      const cleared = await harvest('break_block', { pos: blocker, maxTicks: plannedLog || woodenCover ? 100 : 30 });
-      if (!cleared?.broken && !(plannedLog && !cleared && await finishObservedBreak(harvest, blocker))) {
+      const cleared = plannedLog ? await chopLog(harvest, blocker)
+        : await harvest('break_block', { pos: blocker, maxTicks: woodenCover ? 100 : 30 });
+      if (!cleared?.broken) {
         if (cleared) mined = cleared;
         break;
       }
@@ -2671,9 +2679,9 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       } else {
         clearedCover.set(blockerKey, woodenCover);
       }
-      mined = await harvest('break_block', { pos, maxTicks: 100 });
+      mined = await chopLog(harvest, pos);
     }
-    if (mined?.broken || (!mined && await finishObservedBreak(harvest, pos))) {
+    if (mined?.broken) {
       pendingLogs.delete(String(pos));
       progressing = true;
       continue;
@@ -4910,7 +4918,7 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
     }
     if (!visibleLog || !await selectBreakingTool(action, tree.name)) continue;
     const stock = count(await action('get_inventory'), tree.name);
-    if (!(await action('break_block', { pos: visibleLog, maxTicks: 100 }))?.broken) continue;
+    if (!(await chopLog(action, visibleLog))?.broken) continue;
     // A canopy drop can start outside the player's pickup area and fall into it.
     for (let check = 0; check < 4; check++) {
       const drops = await action('get_entities', { type: 'item', radius: 7 });
