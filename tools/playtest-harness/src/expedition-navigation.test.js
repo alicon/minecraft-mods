@@ -8817,6 +8817,37 @@ test('a wool scout leaves a dry walking loop by crossing to surveyed new ground'
   assert.equal(x, 29.5);
 });
 
+test('zNBQFY: a wool scout too hungry to sprint can swim to a surveyed bank', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[102, 63, 60], [101, 63, 61], [101, 63, 63], [100, 63, 63],
+    [96, 63, 63], [99, 63, 63], [99, 63, 60]];
+  const shore = [];
+  for (let x = 96; x <= 147; x++) shore.push(cell(x, 62, 60, x > 103 && x < 144 ? 'water' : 'sand'));
+  async function firstMove(food, terrain = shore) {
+    const stop = new Error('First move off the tip of the sandbar');
+    let move;
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, air: 300, food, timeOfDay: 9560, position: { x: 103.603, y: 63, z: 60.501 } };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_blocks') return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((v, i) =>
+        Math.abs(v - args.center[i]) < args.size[i] / 2)) };
+      if (name === 'look') return {};
+      if (name !== 'go_to' && name !== 'move') assert.fail(name);
+      move = { name, ...args };
+      throw stop;
+    };
+    await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail), e => e === stop);
+    return move;
+  }
+  const stroke = await firstMove(6);
+  assert.equal(stroke.name, 'move');
+  assert.ok(stroke.forward && !stroke.sprint && Math.abs(stroke.yaw + 90) < 1);
+  assert.equal((await firstMove(0)).name, 'go_to');
+  assert.equal((await firstMove(6, shore.filter(c => c.x < 144))).name, 'go_to', 'no surveyed landing');
+});
+
 test('a4DwBy: a wool scout takes a fresh bank when the dry backtrack leads into searched ground', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const trail = [

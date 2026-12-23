@@ -1832,9 +1832,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const turnsBack = pos && previous && dryStepKey(center, pos) === dryStepKey(center, previous);
   // AA40uI: before doubling back on a pursuit, swim to a surveyed bank closer to the goal.
   if (turnsBack && destination && rejectedClimbs && !avoid && !exactTargets && !stayNear
-      && player.onGround && !player.inWater && player.air >= 270 && player.health >= 12 && player.food > 6
-      && !isBedtime(player) && !scoutHazardPositions.length && !player.threats?.some(t => t.distance <= 12)
-      && !volume.stats?.unloadedChunks) {
+      && canStartSurveyedSwim(player) && !scoutHazardPositions.length && !volume.stats?.unloadedChunks) {
     const acceptBank = tile => distance(tile) < distance(center) && !visited.some(step => String(step) === String(tile));
     if (waterExitWaypoint(volume.cells, center, y + 6, { fromShore: true, toward: destination, acceptBank })?.waypoint) {
       return swimToDryGround(action, player, true, destination, { acceptBank });
@@ -3633,6 +3631,13 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
   }
 }
 
+// dM8FSW, zNBQFY: a surveyed crossing uses ordinary forward strokes even when hunger prevents sprinting.
+export function canStartSurveyedSwim(player) {
+  return player?.inWorld && player.onGround && !player.inWater && !player.onFire && !player.dead
+    && player.health >= 12 && player.food > 0 && player.air >= 270
+    && !isBedtime(player) && !player.threats?.some(threat => threat.distance <= 12);
+}
+
 export async function leaveSearchedShore(action, player, acceptBank, toward, survey, { openSea = false } = {}) {
   // HXnLYp: look down the full hillside on land. A swimmer's view can miss the water entirely from a ridge.
   const shoreWidth = 35;
@@ -3824,8 +3829,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   };
   const crossScoutingShore = async (player, toward, acceptBank) => {
     const tile = feet(player);
-    if (!player.onGround || player.inWater || player.health < 12 || player.food <= 6 || isBedtime(player)
-        || player.threats?.some(threat => threat.distance <= 12)
+    if (!canStartSurveyedSwim(player)
         || attemptedShoreDepartures.some(([x, , z]) => Math.hypot(tile[0] - x, tile[2] - z) < 8)) return false;
     attemptedShoreDepartures.push(tile);
     // xA0Fgn: favor a shore entry in the direction of the known scouting target.
@@ -3899,7 +3903,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const emergencyFood = 'minecraft:rotten_flesh';
     // ewQ7hf: use the emergency ration when its four food points let a wounded scout regenerate.
     const canStartHealing = player.health <= 14 && player.food >= 14 && player.food < 18;
-    // Qi7svg, b7o04S: save the last meal for Mushroom while the scout can still sprint and cross water.
+    // Qi7svg, b7o04S: save the last meal for Mushroom while the scout can still sprint.
     const reserveMeal = player.health >= (player.maxHealth ?? 20) && player.food > 6 && dogMealCount(inventory) === 1;
     const meal = reserveMeal ? undefined : [...PREPARED_FOOD, GOLDEN_CARROT, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
       ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
