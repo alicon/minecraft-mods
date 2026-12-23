@@ -76,12 +76,22 @@ const walkTicks = (from, to) => 30 + 8 * Math.ceil(range(from, to));
 // ORJ0LN: require surveyed headroom on every leg of a camp errand, including the walk home.
 function walkLegs(survey, from, to, plannedRoute) {
   const legs = [];
-  for (let here = from; String(here) !== String(to); legs.push(here)) {
+  for (let here = from, turns = 0; String(here) !== String(to); turns++) {
     // 0OeSns: five minutes at the bed with the quarry just dug 6 blocks away, because the stair back to it
     // turned more than three times. The errand's distance limits the walk; the turns don't.
     // Twelve matches the steps dryWaypoint searches.
-    here = legs.length < 12 && dryWaypoint(survey.cells, here, [], undefined, 'surface', new Set(), undefined, [to], { maxDrop: 1, plannedRoute, survey });
-    if (!here) return;
+    let route;
+    const next = turns < 12 && dryWaypoint(survey.cells, here, [], undefined, 'surface', new Set(), undefined,
+      [to], { maxDrop: 1, survey, plannedRoute: steps => { route = steps; } });
+    if (!next) return;
+    plannedRoute?.(route);
+    // H0rFGh: keep each surveyed stair when a straight walk could cross the roof above the landing.
+    if (next[1] + 2 < here[1] && survey.cells.some(({ x, y, z, b }) =>
+      x === next[0] && z === next[2] && y > next[1] + 1 && y < here[1] && hasDrySupport(b))) {
+      legs.push(...route.slice(0, route.indexOf(next)));
+    }
+    legs.push(next);
+    here = next;
   }
   return legs;
 }
@@ -451,9 +461,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       for (const [index, leg] of legs.entries()) {
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
         const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });
-        // jgL8ko: finish stepping down onto the surveyed floor before calling the route blocked.
-        const arrived = step?.arrived || (step?.reason?.startsWith('landed at y ')
-          && await settleOnDryStep(action, leg, undefined, false, 14));
+        // H0rFGh, jgL8ko: a horizontal arrival can still be on the rim. Land before the next step.
+        const high = step?.arrived && step.position?.[1] > leg[1];
+        const arrived = high || step?.reason?.startsWith('landed at y ')
+          ? await settleOnDryStep(action, leg, undefined, false, 14) : step?.arrived;
         // mzHDHK: turn around at the first dangerous stair, before the paths to different ore split.
         if (!arrived || (index + 1 < legs.length && !clearApproach(leg, await action('observe')))) {
           if (arrived) await walkBack(leg, walkLegs(view, leg, home) ?? [origin, ...legs.slice(0, index)].reverse());

@@ -2714,6 +2714,49 @@ test('HWZq7H: take stone beside the quarry stairs and keep every tread on the ro
   assert.ok(dryWaypoint(left, landing, [], undefined, 'surface', new Set(), undefined, [home]));
 });
 
+test('H0rFGh: take the stairs into the quarry instead of walking over its roof', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6539, { timeOfDay: 6539, position: { x: -137.25, y: 66, z: -18.37 } });
+  const cells = [[-138, 65, -19], [-138, 65, -20], [-138, 64, -21], [-139, 63, -21], [-140, 62, -21],
+    [-141, 61, -21], [-142, 60, -21], [-142, 59, -20], [-142, 64, -21], [-142, 63, -20]]
+    .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:dirt' }));
+  cells.push({ x: -143, y: 60, z: -20, b: 'minecraft:stone' });
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, damage: 1, maxDamage: 131 };
+  let aimed, landing;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [pick], mainHand: pick, selectedSlot: 0 };
+    if (name === 'select_slot') return { mainHand: pick };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      assert.ok(!landing, 'finish landing before moving on');
+      assert.ok(player.position.y - y <= 1, 'do not skip stairs under the roof');
+      if (player.position.y === 66 && y === 65) {
+        // The second trip reported arrival on the rim. The first trip settled two observations later.
+        player.position = { x: -137.35, y: 66, z: -20.44 };
+        landing = [66, 65.54, 65];
+      } else player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true, position: Object.values(player.position) };
+    }
+    if (name === 'observe') {
+      if (landing) {
+        player.position.y = landing.shift();
+        if (!landing.length) landing = undefined;
+      }
+      return { ...player, onGround: player.position.y !== 65.54, crosshair: { pos: aimed, block: 'minecraft:stone' } };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, [-143, 60, -20]);
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [-137.5, 66, -18.5],
+    due: 12542, tried: new Set(['look', 'no-tree', 'coal']) });
+  assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
+  assert.deepEqual(player.position, { x: -137.5, y: 66, z: -18.5 });
+});
+
 test('jgL8ko: a repeated high arrival can still land and mine before returning to bed', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const { checkStepArrival } = await import('./expedition-target-reach.mjs');
