@@ -7907,6 +7907,20 @@ test('the wool scout takes the lower route toward a distant flock (D8Xfyh)', asy
   assert.equal(await gatherWool(action, async () => false), 'white');
 });
 
+test('nb61ym: follow the checked descent toward a lower flock before retracing the rim', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-12, 79, -20];
+  const rim = [[-8, 81, -20], [-9, 80, -20], [-10, 80, -20], [-11, 80, -20], start];
+  const descent = [[-13, 77, -20], [-13, 78, -19], [-14, 75, -19], [-14, 76, -18],
+    [-15, 73, -18], [-16, 72, -18], [-17, 72, -18], [-18, 72, -18], [-19, 71, -18]];
+  const walk = (steps, height) => dryWaypoint([...rim, ...steps].map(([x, y, z]) => cell(x, y - 1, z)),
+    start, [rim[0], start], [-7, height, -68], 'surface', undefined, undefined, undefined,
+    { maxDrop: 3, checkDropExit: true, longDryRoute: true });
+  assert.deepEqual(walk(descent, 68), descent[0]);
+  assert.deepEqual(walk(descent.slice(0, 2), 68), rim[3], 'no way out of the drop');
+  assert.deepEqual(walk(descent, 79), rim[3], 'the flock is level with the rim');
+});
+
 test('the wool scout descends to sheep on a shelf with a dry exit (PXDxs5)', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const sheep = { id: 1297, type: 'minecraft:sheep', pos: [22.5, 84, -166.72] };
