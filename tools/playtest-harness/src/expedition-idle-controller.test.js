@@ -2924,6 +2924,44 @@ test('j7PHVo: cut reachable oak while cooking when pickup takes one dry turn', a
   assert.equal(job?.broken, true);
 });
 
+test('a3g0hC: step down before turning to collect oak beside a stump while cooking', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4648, { timeOfDay: 4648, food: 20, position: { x: 11.508, y: 72, z: -141.88 } });
+  const log = [9, 72, -145];
+  const cells = [
+    [12, 72, -143, 'furnace'], [9, 71, -145, 'oak_log'], [...log, 'oak_log'], [9, 74, -144, 'oak_leaves'],
+    ...[-142, -143, -144, -145].map(z => [10, 70, z, 'grass_block']),
+  ].map(([x, y, z, block]) => ({ x, y, z, b: 'minecraft:' + block }));
+  const item = { id: 'minecraft:oak_log', count: 1 };
+  const entities = [], walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_inventory') return { slots: walks.length === 2 ? [item] : [] };
+    if (name === 'observe') return { ...player, crosshair: { pos: log, block: item.id } };
+    if (name === 'look') return;
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, log);
+      cells.splice(cells.findIndex(c => c.b === item.id && c.y === 72), 1);
+      entities.push({ id: 1, pos: [9.12, 72, -144.45], item });
+      return { broken: true };
+    }
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    const [x, y, z] = args.pos;
+    player.position = { x: x + 0.5, y, z: z + 0.5 };
+    return { arrived: true };
+  };
+  const wait = { activity: 'cooking', anchor: [12.5, 72, -142.5], due: 5149, tried: new Set(['look']) };
+  assert.equal(await doIdleWork(action, player, wait), undefined, 'require a way back up');
+  cells.push({ x: 11, y: 71, z: -142, b: 'minecraft:grass_block' });
+  assert.equal((await doIdleWork(action, player, wait))?.broken, true);
+  assert.equal(await doIdleWork(action, player, wait), undefined, 'leave a drop outside pickup reach');
+  entities[0].pos = [9.5, 72, -144.5];
+  assert.equal((await doIdleWork(action, player, wait))?.gathered, 1);
+  assert.deepEqual(walks, [[10, 71, -142], [10, 71, -145]]);
+});
+
 test('wF5ZOC: collect a log within reach from the edge of the crafting table while cooking', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const cells = [
