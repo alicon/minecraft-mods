@@ -587,12 +587,13 @@ test('zZt6OW: take a clear gap through the group before resuming the harvest', a
     [-367.85, 63, -357.85], [-364.19, 63, -370.85], [-375.01, 63, -365.5], [-371.93, 62.48, -372.95]]
     .map((pos, id) => ({ id, pos, type: 'minecraft:pillager', hostile: true, distance: [3.9, 4.7, 4.7, 6.6, 7.5, 7.7, 9.6][id] }));
   const player = { position: { x: -367.53, y: 63, z: -364.49 }, health: 13.33, onGround: true,
-    timeOfDay: 394, threats: entities.slice(0, 6).map(({ id, type, distance }) => ({ id, type, distance, lineOfSight: true })) };
+    inWorld: true, timeOfDay: 394, threats: entities.slice(0, 6).map(({ id, type, distance }) => ({ id, type, distance, lineOfSight: true })) };
   // Every first step loses clearance. One short step south leaves room to turn east.
   const cells = [cell(-368, 62, -365), ...[-368, -367, -366].map(x => cell(x, 62, -364)),
     ...[-366, -365, -364, -363, -362, -361, -360].map(x => cell(x, 62, -363))];
   const walks = [];
   const action = async (name, args) => {
+    if (name === 'observe') return player;
     if (name === 'get_entities') return { entities };
     if (name === 'set_reflexes') return {};
     if (name === 'get_blocks') return { cells: args.size[0] >= 17 ? cells : [] };
@@ -632,6 +633,240 @@ test('UZLpFJ: a surrounded scout can leave through the gap between pillagers', a
   assert.ok(await stepOut(action, player, [[4, 87, 13]], [-1, 86, 10], 'surface', new Set(),
     undefined, undefined, 90, { avoidNearbyMobs: true, checkDropExit: true, volume: { cells } }));
   assert.deepEqual(step, [14, 83, 13], 'take the open slope east before turning north into more space');
+});
+
+test('8p7E1d: leave the firing line before turning toward a local gap between pillagers', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const floor = [86, 86, 86, 86, 86, 86, 85, 85, 84, 84, 84, 83, 83, 83, 82, 82, 82, 82];
+  const entities = [[6.4, 85, 19.1], [9.6, 86, 8.3], [13.3, 85, 17.1],
+    [11.8, 85, 7.2], [4.5, 87, 6.3], [-0.9, 87, 14.5]].map((pos, id) => ({
+    id, pos, type: 'minecraft:pillager', hostile: true, lineOfSight: true, distance: [5.7, 5.7, 6.8, 8.5, 8, 8.7][id],
+  }));
+  const scout = { position: { x: 7.5, y: 85, z: 13.53 }, health: 16.17, food: 20, timeOfDay: 500,
+    inWorld: true, onGround: true, threats: entities };
+  const walk = async (creeper, hole) => {
+    const cells = floor.map((y, i) => cell(i - 1, y, 13)).filter(c => c.x !== hole);
+    let step;
+    const action = async (name, args) => {
+      if (name === 'observe') return scout;
+      if (name === 'get_entities') return { entities: [...entities, { type: 'minecraft:creeper', hostile: true, ...creeper }] };
+      if (name === 'set_reflexes' || name === 'look') return {};
+      if (name === 'get_blocks') return { cells };
+      assert.equal(name, 'go_to');
+      step = args.pos;
+      return { arrived: true, position: step };
+    };
+    await retreatFromNearbyMob(action, scout, [[7, 86, 11]], new Set());
+    return step ?? [7, 85, 13];
+  };
+  const distant = { pos: [21.5, 68, 27.5], distance: 26.1 };
+  assert.ok((await walk(distant, 11))[0] < 11, 'never run over a missing support');
+  assert.ok((await walk({ pos: [14, 85, 13], distance: 6.5 }))[0] < 11, 'do not run at the creeper');
+  assert.deepEqual(await walk(distant), [16, 83, 13], 'get past all six archers in one walk');
+});
+
+test('MGYcmg: stay ahead of pursuing crossfire over a ridge when a full dry stride is open', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const visited = [];
+  const steps = [];
+  // The next sprint can carry the player out of range. Stopping to hand-dig here let the group catch up.
+  const run = async (z, visible, distances = [9.8, 11.2, 13.6, 14.1, 15.2], expectFullSurvey = false) => {
+    const entities = distances.map((distance, id) => ({ id, distance, hostile: true,
+      type: 'minecraft:pillager', pos: [-3.5, 77, z + 0.5 - distance], lineOfSight: visible || (z >= 55 && id === 0) }));
+    const scout = { position: { x: -3.5, y: 77, z: z + 0.5 }, inWorld: true, onGround: true,
+      threats: entities.filter(e => e.distance <= 16), timeOfDay: 500, food: z === 55 ? 17 : 20, health: visible ? 20 : 10.17 };
+    if (expectFullSurvey) entities.push({ id: 9, distance: 28, hostile: true,
+      type: 'minecraft:creeper', pos: [10, 57, z - 10] });
+    const cells = [];
+    for (let x = -8; x <= 0; x++) for (let dz = -4; dz <= 11; dz++) for (let y = 73; y < 77; y++) {
+      cells.push(cell(x, y, z + dz, y === 76 ? 'grass_block' : 'dirt'));
+    }
+    await retreatFromNearbyMob(async (name, args) => {
+      if (name === 'observe') return scout;
+      if (name === 'get_entities') return { entities };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'set_reflexes') return {};
+      if (name === 'get_blocks') {
+        if (expectFullSurvey && args.size[0] >= 17) assert.deepEqual(args.size, [23, 19, 23]);
+        return { cells };
+      }
+      assert.equal(name, 'go_to', 'keep moving instead of breaking the turf underfoot');
+      steps.push(args.pos);
+      return { arrived: true, position: args.pos };
+    }, scout, visited, new Set());
+  };
+  await run(35, true);
+  await run(45, false);
+  // H9ydDo: only one of the archers still fits the short threat list.
+  // The fresh entity survey places the rest just beyond it and still chasing.
+  await run(55, false, [13.3, 16.2, 17.2, 17.3, 18.1]);
+  // 82JKJw: the same four shooters still appear in the next full entity survey.
+  await run(65, false, [13.3, 16.2, 17.2, 17.3, 18.1], true);
+  assert.deepEqual(steps, [[-4, 77, 45], [-4, 77, 55], [-4, 77, 65], [-4, 77, 75]]);
+});
+
+test('RTcAA2: run behind a ridge even when one flanking pillager still has a shot', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const entities = [[0.5, 79, -4.5], ...[-1, 0, 1, 2].map(x => [x + 0.5, 79, 11.5])]
+    .map((pos, id) => ({ id, pos, type: 'minecraft:pillager', hostile: true, lineOfSight: true,
+      distance: Math.hypot(pos[0] - 0.5, pos[2] - 0.5) }));
+  const player = { position: { x: 0.5, y: 79, z: 0.5 }, inWorld: true, onGround: true,
+    health: 10.17, threats: entities, timeOfDay: 500, food: 20 };
+  const floor = Array.from({ length: 19 }, (_, i) => cell(i - 8, 78, 0));
+  const walk = async side => {
+    const cells = [...floor];
+    for (let x = 1; x <= 10; x++) {
+      for (let y = 78; y <= 81; y++) cells.push(cell(side * x, y, 2, 'stone'));
+    }
+    let step;
+    await retreatFromNearbyMob(async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_entities') return { entities };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'set_reflexes') return {};
+      assert.equal(name, 'go_to');
+      step = args.pos;
+      return { arrived: true, position: step };
+    }, player, [], new Set());
+    return step;
+  };
+  assert.deepEqual(await walk(-1), [-8, 79, 0]);
+  assert.deepEqual(await walk(1), [10, 79, 0]);
+});
+
+test('fE7SnF: take the ten-block escape now instead of crediting distance after a switchback', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const entities = [[5.6, 86.2, -4.5], [9.5, 82.9, -2.6], [6.3, 86, -3.5],
+    [3.1, 87, -5], [5.5, 86.6, -3.6], [4.1, 87, -4.2]].map((pos, id) => ({
+    id, pos, hostile: true, lineOfSight: true, type: 'minecraft:pillager',
+    distance: Math.hypot(pos[0] - 8.71, pos[1] - 79, pos[2] + 16.72),
+  }));
+  const player = { position: { x: 8.71, y: 79, z: -16.72 }, inWorld: true, onGround: true,
+    health: 4.17, threats: entities, timeOfDay: 500, food: 17 };
+  const cells = [cell(2, 82, -16)];
+  for (let i = 0; i <= 11; i++) {
+    cells.push(cell(8, 78, -17 - i));
+    if (i <= 10) cells.push(cell(2, 80, -17 - i));
+    if (i > 0 && i < 6) cells.push(cell(8 - i, i < 5 ? 78 : 79, -17));
+  }
+  let step;
+  await retreatFromNearbyMob(async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'set_reflexes') return {};
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  }, player, [], new Set());
+  assert.deepEqual(step, [8, 79, -27]);
+});
+
+test('RTcAA2: keep the ridge between the player and pursuing pillagers on the next escape walk', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = [];
+  for (let x = 0; x <= 10; x++) cells.push(cell(x, 78, 0));
+  for (let x = 0; x <= 4; x++) {
+    for (let y = 79; y <= 81; y++) cells.push(cell(x, y, 1, 'stone'));
+  }
+  const hiddenEyes = [[0, 80, 4], [1, 80, 5], [2, 80, 6]];
+  const visibleEye = [1, 80, -7];
+  const archers = [...hiddenEyes, visibleEye].map(eye => ({ eye, pos: [eye[0] + 0.5, 79, eye[2] + 0.5] }));
+  const player = { position: { x: 0.5, y: 79, z: 0.5 }, inWorld: true, onGround: true,
+    health: 10.17, timeOfDay: 500 };
+  let step;
+  const moved = await stepOut(async (name, args) => {
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  }, player, [], undefined, undefined, new Set(), undefined,
+  archers.map(({ pos }) => pos), 40, {
+    volume: { cells }, hazardsUseBlockCenters: true,
+    leaveCrossfire: { archers, hiddenEyes, acceptEndpoint: () => true },
+  });
+  assert.ok(moved);
+  assert.deepEqual(step, [5, 79, 0], 'stop on the last tile still shielded by the ridge');
+});
+
+test('C3UyHg: reassess on the low ground before a retreat stride climbs out of the hollow', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = [];
+  for (let x = 0; x <= 10; x++) {
+    cells.push(cell(x, x >= 2 && x <= 7 ? 77 : 78, 0));
+    for (let y = 78; y <= 82; y++) cells.push(cell(x, y, 1, 'stone'));
+  }
+  const hiddenEyes = [[0, 80, 4], [1, 80, 5], [2, 80, 6]];
+  const visibleEye = [1, 80, -7];
+  const archers = [...hiddenEyes, visibleEye].map(eye => ({ eye, pos: [eye[0] + 0.5, 79, eye[2] + 0.5] }));
+  const player = { position: { x: 0.5, y: 79, z: 0.5 }, inWorld: true, onGround: true,
+    health: 10.17, timeOfDay: 500 };
+  let step;
+  const moved = await stepOut(async (name, args) => {
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  }, player, [], undefined, undefined, new Set(), undefined,
+  archers.map(({ pos }) => pos), 40, {
+    volume: { cells }, hazardsUseBlockCenters: true,
+    leaveCrossfire: { archers, hiddenEyes, acceptEndpoint: () => true },
+  });
+  assert.ok(moved);
+  assert.deepEqual(step, [7, 78, 0]);
+});
+
+test('tdtHEu: replan from the actual landing before walking past the outpost wall', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = Array.from({ length: 12 }, (_, z) => cell(0, 86, z));
+  cells.push(cell(-1, 86, 11), cell(-1, 87, 10, 'dark_oak_log'));
+  const player = { position: { x: 0.5, y: 87, z: 11.5 }, inWorld: true, onGround: true,
+    health: 12.17, timeOfDay: 500 };
+  const afterHit = [
+    { ...player, onGround: false, position: { x: -0.06, y: 87.55, z: 11.75 } },
+    { ...player, position: { x: -0.53, y: 87, z: 11.3 } },
+  ];
+  let step;
+  const moved = await stepOut(async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return afterHit.shift() ?? player;
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  }, player, [], undefined, undefined, new Set(), undefined, [[-4.5, 87, 15.5]], 40, {
+    hazardsUseBlockCenters: true,
+    leaveCrossfire: { archers: [{ eye: [-5, 88, 15], pos: [-4.5, 87, 15.5] }], acceptEndpoint: () => true },
+  });
+  assert.ok(moved);
+  assert.deepEqual(step, [0, 87, 11], 'step out beside the log before committing to the north lane');
+});
+
+test('7nmmQp: take the downhill retreat that stays out of close crossfire', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const position = { x: 20.5, y: 79, z: 21.5 };
+  const entities = [[18.59, 79, 27.83], [12.94, 84, 15.05], [16.03, 84, 11.08], [11.86, 84, 10.86]]
+    .map((pos, id) => ({
+      id, pos, hostile: true, lineOfSight: true, type: 'minecraft:pillager',
+      distance: Math.hypot(pos[0] - position.x, pos[1] - position.y, pos[2] - position.z),
+    }));
+  const player = { position, inWorld: true, onGround: true, health: 9.17, threats: entities, timeOfDay: 700, food: 18 };
+  const cells = [cell(20, 78, 21), cell(15, 82, 13), cell(16, 82, 13), cell(15, 82, 14)];
+  for (let x = 21; x <= 31; x++) cells.push(cell(x, x < 27 ? 77 : x < 30 ? 76 : 75, 21));
+  for (let z = 10; z <= 20; z++) cells.push(cell(20, z < 13 ? 78 : 77, z));
+  let step;
+  await retreatFromNearbyMob(async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'set_reflexes' || name === 'look') return {};
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  }, player, [], new Set());
+  assert.deepEqual(step, [30, 76, 21]);
 });
 
 test('zm0774: walk off the two dirt squares onto solid moss while scouting for wool', async () => {

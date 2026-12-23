@@ -14,7 +14,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
   dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  hazardClearance, saferHazardStep, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
+  hazardClearance, saferHazardStep, seesAnyBlock, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -1503,17 +1503,17 @@ export async function stepOut(action, player, visited, destination, preferredGro
     volume: observed, exactTargets, plannedRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks, webSword,
-    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, pursuers, preferShelter, needTorchCoal, bedDye, firstMeal,
+    requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, pursuers, leaveCrossfire, preferShelter, needTorchCoal, bedDye, firstMeal,
   } = {}) {
-  const origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
+  let origin = preferredGround === 'stronghold' ? strongholdFeet(player) : feet(player);
   const repeatedAt = pos => visited.filter(tile => tile.every((coordinate, axis) => coordinate === pos[axis])).length > 2;
   // gzfD9I: survey the full ten-block stride before fleeing down an open lane.
-  const width = preferredGround || chooseRoute || allowRetreatGap ? 23 : 17;
+  const width = preferredGround || chooseRoute || allowRetreatGap || leaveCrossfire ? 23 : 17;
   // fkqggT: survey the supports through the valley, not just the first landing.
   // wAeqYM: back at the same ledge, check support through a full six-step descent.
   // 5mXpB1: recheck the full descent when following a planned route, including the lower exits.
   // ktfGBA: the first few downhill steps can approach a pursuer before the lower path gains clearance.
-  const height = allowRetreatGap || (checkDropExit && maxDrop === 3) ? (longDryRoute || repeatedAt(origin) ? 39 : 19)
+  const height = allowRetreatGap || leaveCrossfire || (checkDropExit && maxDrop === 3) ? (longDryRoute || repeatedAt(origin) ? 39 : 19)
     // Q2aNoq: survey the full climb and its headroom when repeated footing calls for stairs.
     : (rejectedClimbs && repeatedAt(origin))
       || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
@@ -1529,6 +1529,18 @@ export async function stepOut(action, player, visited, destination, preferredGro
     center: [origin[0], origin[1] + lift - lower, origin[2]], size: [width, height + 2 * (lift + lower), width], format: 'json',
   });
   if (!volume) return false;
+  if (leaveCrossfire) {
+    // tdtHEu: a shot moved the scout onto the other side of the outpost
+    // corner during the survey. Anchor the walk on the actual landing.
+    const current = await observeAfterLanding(action);
+    if (!current?.inWorld || current.dead) return false;
+    if (!current.onGround && !current.inWater) {
+      onBlocked?.('waiting for retreat footing');
+      return false;
+    }
+    player = current;
+    origin = feet(player);
+  }
   // 0iXPTo: don't turn away from a ridge because of a mob buried under it.
   if (player.onGround && scoutHazardPositions.length) {
     const { x, y, z } = player.position;
@@ -1536,7 +1548,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
       y - ty < ROCK_CHECK_HEIGHT || !rockBetween(volume, [x, y + 1.3, z], [tx, ty + 1.3, tz]));
   }
   // IKQBsu: use the same terrain survey to take cover before running past a safe spot.
-  if (preferShelter && await shelterUnderRangedFire(action, player, { volume, fled: fledArchers.get(visited) })) return true;
+  if (preferShelter && !leaveCrossfire && await shelterUnderRangedFire(action, player, { volume, fled: fledArchers.get(visited) })) return true;
   const surveyedFeet = (pose, tile) => routeFeet(pose, volume, tile);
   const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
@@ -1635,6 +1647,71 @@ export async function stepOut(action, player, visited, destination, preferredGro
   let pos = escapeHazards && !volume.stats?.unloadedChunks
     ? dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
       { ...footing, escapeHazards }) : null;
+  // 8p7E1d, WzbA3I: look past the first turn to get clear of crossfire.
+  // A mob in a cave beneath the escape lane cannot block that lane.
+  if (leaveCrossfire && !volume.stats?.unloadedChunks) {
+    const dangers = avoid.filter(([tx, ty, tz]) => y - ty < ROCK_CHECK_HEIGHT
+      || !rockBetween(volume, [x, y + 1.3, z], [tx, ty + 1.3, tz]));
+    const from = blockCenter(center);
+    const archers = leaveCrossfire.archers;
+    const outsideArcherRange = archers.every(({ pos }) => hazardClearance(pos, from) >= CLOSE_ARCHER_RANGE);
+    const protection = new Map();
+    let crossfireRoute;
+    let blockAt;
+    const scoreEndpoint = (_step, route, block) => {
+      blockAt = block;
+      const [fx, , fz] = route[0];
+      const turn = route.findIndex(([sx, , sz], i) =>
+        sx !== x + (i + 1) * (fx - x) || sz !== z + (i + 1) * (fz - z));
+      const stride = Math.min(MAX_WALK_SEGMENT, turn < 0 ? route.length : turn);
+      // RTcAA2: the uphill leg gave every pursuer a shot. Count the lines of fire
+      // the terrain blocks along the walk we can take now, before the first turn.
+      // fE7SnF: credit only the separation gained before turning.
+      const landing = blockCenter(route[stride - 1]);
+      let score = Math.min(...dangers.map(hazard => hazardClearance(hazard, landing)));
+      for (let i = 0; i < stride; i++) {
+        const tile = route[i];
+        if (!protection.has(tile)) {
+          const at = blockCenter(tile);
+          // 7nmmQp: the distant endpoint was beyond the archers, but the
+          // executable walk ran toward their open shots before reaching it.
+          protection.set(tile, archers.reduce((value, { pos, eye }) => {
+            if (!seesAnyBlock([eye], block, tile)) return value + 1;
+            return value - Number(outsideArcherRange && hazardClearance(pos, at) < CLOSE_ARCHER_RANGE);
+          }, 0));
+        }
+        score += 1 + protection.get(tile);
+      }
+      return score;
+    };
+    pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, dangers, undefined,
+      { ...footing, stayOutsideHazards: true, minimumHazardClearance: 3.5, minimumRange: CLOSE_ARCHER_RANGE,
+        maxDrop: 2, checkDropExit: true, searchSteps: ARCHER_WARNING_DISTANCE,
+        acceptEndpoint: (step, route) => leaveCrossfire.acceptEndpoint(step, route, center),
+        scoreEndpoint, plannedRoute: route => {
+          crossfireRoute = route;
+          footing.plannedRoute?.(route);
+        } });
+    if (pos && leaveCrossfire.hiddenEyes?.length) {
+      // RTcAA2: once a ridge has blocked the volley, reassess from the last
+      // sheltered tile before the planned walk opens those firing lines again.
+      const screened = leaveCrossfire.hiddenEyes.filter(eye =>
+        !seesAnyBlock([eye], blockAt, center, ARCHER_WARNING_DISTANCE));
+      const stride = crossfireRoute.slice(0, crossfireRoute.indexOf(pos) + 1);
+      let lowest = y;
+      const reassess = stride.findIndex(tile => {
+        // C3UyHg: the shooters moved during the descent. Reobserve from
+        // the hollow before climbing out of it on the same walk.
+        if (screened.length && lowest < y && tile[1] > lowest) return true;
+        lowest = Math.min(lowest, tile[1]);
+        return seesAnyBlock(screened, blockAt, tile, ARCHER_WARNING_DISTANCE);
+      });
+      if (reassess > 0) pos = stride[reassess - 1];
+    }
+  }
+  // MGYcmg: keep a lead over the pursuing archers, but dig when there is no long escape lane.
+  if (leaveCrossfire && !pos && preferShelter
+      && await shelterUnderRangedFire(action, player, { volume, fled: fledArchers.get(visited) })) return true;
   // OH1mQd, wxxGwN: give nearby threats room even when a ridge blocks the view.
   if (!pos && (allowRetreatGap || !avoid && (avoidNearbyMobs || scoutHazardPositions.length))) {
     const hazards = avoid ?? (avoidNearbyMobs || allowRetreatGap ? await scoutHazards(action, player) : []).concat(scoutHazardPositions);
@@ -2033,6 +2110,7 @@ export function mountedThreatTarget(candidate, entities = []) {
 }
 
 const CLOSE_ARCHER_RANGE = 6;
+const MIN_CROSSFIRE_ARCHERS = 3;
 
 export async function readySword(action, inventory) {
   const sword = SWORDS.map(id => inventory?.slots?.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
@@ -2185,6 +2263,23 @@ function needsRangedCover(player, fled) {
   return archers.length >= (player.health <= 14 ? 2 : 3);
 }
 
+function crossfireExit(player, visible, creepers, creeperWarning) {
+  const archers = visible.filter(entity => ARCHER.test(entity.type));
+  if (archers.length < MIN_CROSSFIRE_ARCHERS) return;
+  const acceptEndpoint = (step, route, [x, , z]) => {
+    const dx = step[0] - x;
+    const dz = step[2] - z;
+    const [tx, , tz] = blockCenter(step);
+    return archers.every(({ pos }) => (tx - pos[0]) * dx + (tz - pos[2]) * dz > 0)
+      && creepers.every(({ pos }) => route.every(tile =>
+        Math.hypot(...blockCenter(tile).map((v, axis) => v - pos[axis])) > creeperWarning));
+  };
+  const eyes = archers.map(({ pos: [x, y, z] }) => [Math.floor(x), Math.floor(y + 1.62), Math.floor(z)]);
+  const hiddenEyes = eyes.filter((_, index) =>
+    !player.threats?.some(threat => threat.id === archers[index].id && threat.lineOfSight));
+  return { acceptEndpoint, archers: archers.map(({ pos }, index) => ({ pos, eye: eyes[index] })), hiddenEyes };
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape, destination } = {}) {
   const retreatReach = Math.hypot(8, 8);
@@ -2197,12 +2292,16 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let pursuers;
   let allowRetreatGap;
   let creeperInRange;
+  let leaveCrossfire;
   // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
   const threats = [...(player.threats ?? [])].sort((a, b) => Number(isCloseCreeper(b)) - Number(isCloseCreeper(a)));
   const fled = fledArchers.get(visited) ?? new Set();
-  // JaD80V: losing sight behind a ridge does not finish a retreat from the same archer.
-  for (const id of fled) {
-    if (!threats.some(t => t.id === id && t.distance <= EXTENDED_RETREAT_DISTANCE)) fled.delete(id);
+  const previous = new Set(fled);
+  const trackingCrossfire = previous.size >= MIN_CROSSFIRE_ARCHERS;
+  if (!trackingCrossfire) {
+    for (const id of fled) {
+      if (!threats.some(t => t.id === id && t.distance <= EXTENDED_RETREAT_DISTANCE)) fled.delete(id);
+    }
   }
   for (const threat of threats) {
     const creeper = threat.type === 'minecraft:creeper';
@@ -2224,7 +2323,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (threat.distance > (creeper ? creeperWarning : surveyRange)
         || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
-    const surveyGroup = threats.length > 1 || pursuit || warning > 7 || couldBeMounted;
+    const surveyGroup = threats.length > 1 || pursuit || warning > 7 || couldBeMounted || trackingCrossfire;
     // 7apKmQ: include hazards that could enter warning range during a full retreat.
     const nearby = await action('get_entities', surveyGroup
       ? { radius: (creeper ? creeperWarning : surveyRange) + Math.ceil(retreatReach), max: 96 } : { type: threat.type, radius: 18, max: 16 });
@@ -2244,12 +2343,25 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     exposedToRangedThreat = ranged && woundedUnderFire && threat.lineOfSight === true;
     // LBTaby: retreat from the whole group so backing away from one mob doesn't lead straight into another.
     const group = nearby.entities.filter(isHazard);
+    // 82JKJw: the same shooters remained in the larger survey past the ridge.
+    // Stop tracking one only when that survey no longer confirms it.
+    if (trackingCrossfire) {
+      const confirmed = new Set(group.filter(entity => ARCHER.test(entity.type)).map(entity => entity.id));
+      for (const id of fled) {
+        if (!confirmed.has(id)) fled.delete(id);
+      }
+    }
     hazards = group.map(entity => entity.pos);
-    pursuers = group.filter(entity => threats.some(t => t.id === entity.id && t.lineOfSight)).map(entity => entity.pos);
+    const visible = group.filter(entity => threats.some(t => t.id === entity.id && t.lineOfSight));
+    pursuers = visible.map(entity => entity.pos);
     const creepers = nearby.entities.filter(entity => entity.type === 'minecraft:creeper');
     allowRetreatGap = !creeper && !creepers.length;
     // 7op4to: a creeper beyond warning range can block a running lane, but not a shaft under our feet.
     creeperInRange = creeper || creepers.some(entity => !(entity.distance > creeperWarning));
+    if (!creeperInRange) {
+      const chasing = group.filter(entity => visible.includes(entity) || previous.has(entity.id));
+      leaveCrossfire = crossfireExit(player, chasing, creepers, creeperWarning);
+    }
     break;
   }
   if (!danger) return false;
@@ -2299,12 +2411,12 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const underFire = exposedToRangedThreat || (wounded && fled.has(danger.id)) || needsRangedCover(player);
     const preferShelter = underFire && !creeperInRange && threats.every(t => t.distance > 7);
     const moved = await stepOut(evade, player, visited, bearing, undefined, rejectedSteps, undefined, gaps,
-      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, pursuers, preferShelter, onBlocked: reason => {
+      pursuit ? 40 : 90, { hazardsUseBlockCenters: true, allowRetreatGap, pursuers, leaveCrossfire, preferShelter, onBlocked: reason => {
         // qV6gyL: yield to native retreat movement before resuming the interrupted task.
         nativeFlee = reason === 'interrupted: fleeing a creeper'
           || reason === 'interrupted: retreating from a nearby threat';
         interruptedByCombat = reason.includes('took damage') || reason.includes('committed to')
-          || reason === 'backed away from a creeper';
+          || reason === 'backed away from a creeper' || reason === 'waiting for retreat footing';
       } });
     // EtBCx1: a stop immediately after the native flee took over cut its movement short.
     if (nativeFlee) {
