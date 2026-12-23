@@ -2928,10 +2928,10 @@ function lowBlockAim(stance, [x, y, z]) {
     pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI };
 }
 
-async function clearSnowLayer(action, pos) {
-  const stance = (await action('observe'))?.position;
-  if (!stance) return false;
-  return (await breakVisible(action, pos, lowBlockAim(stance, pos), { expectedBlock: 'minecraft:snow' }))?.broken;
+async function breakSnowLayer(action, pos) {
+  const player = await action('observe');
+  if (!player?.position || !player.onGround) return null;
+  return breakVisible(action, pos, lowBlockAim(player.position, pos), { expectedBlock: 'minecraft:snow' });
 }
 
 async function walkScoutingRoute(action, expected, route, searched) {
@@ -2997,7 +2997,7 @@ export async function cutScoutingFoothold(action, player, detour) {
         if (!fresh?.cells || fresh.stats?.unloadedChunks) return false;
         for (const pos of hidden) {
           const block = fresh.cells.find(({ x, y, z }) => x === pos[0] && y === pos[1] && z === pos[2]);
-          if (block && (block.b !== 'minecraft:snow' || !await clearSnowLayer(action, pos))) return false;
+          if (block && (block.b !== 'minecraft:snow' || !(await breakSnowLayer(action, pos))?.broken)) return false;
         }
         break;
       }
@@ -8397,6 +8397,8 @@ export async function shelterUnderRangedFire(action, player, {
     useEmergencyDugout(action, player, here, volume.cells, plan, material, { report, waitThroughNight, tendShelter, wait }));
 }
 
+const DUGOUT_INTERRUPTION = /^interrupted: (?:defending against|took damage from) /;
+
 // WoY9IX, SjYfE2: a knockback can briefly clear the opening. Wait for quiet before digging in either direction.
 async function quietDugoutFooting(action, footing, wait, minimumHealth) {
   let quiet = 0;
@@ -8448,7 +8450,7 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     if (footing === here && !removed?.broken && removed?.reason?.startsWith('interrupted:')) return false;
     // An arrow can interrupt the cut before knockback lifts the player.
     // Confirm stable footing before the single retry, as on the exit stairs.
-    if (!removed?.broken && /^interrupted: (?:defending against |took damage from )/.test(removed?.reason)) {
+    if (!removed?.broken && DUGOUT_INTERRUPTION.test(removed?.reason)) {
       if (await settleOnDryStep(action, footing, wait, true, 0, dugoutFeet, { allowNudge: false })
           && await quietDugoutFooting(action, footing, wait, 0)) removed = await breakVisible(action, block);
     }
@@ -8741,24 +8743,34 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
   }
 }
 
+// FoRB4Y: find the face first so a hit interrupting even a low cut gets the same grounded retry.
+async function cutDugoutStair(action, block) {
+  const removed = await breakVisible(action, block);
+  if (removed?.broken || removed?.reason?.startsWith('interrupted:')) return removed;
+  const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
+  if (!current?.cells || current.stats?.unloadedChunks) return removed;
+  // Snow can fall away after the preceding cut removes its support.
+  if (!current.cells.length) return { broken: true };
+  if (current.cells[0].b === 'minecraft:snow') return breakSnowLayer(action, block);
+  return removed;
+}
+
 async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = false, canRetreat = false } = {}) {
   let footing = plan.floor;
   if (!reopened) assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
-      let removed = await breakVisible(action, block);
-      if (!removed || (!removed.broken && /^interrupted: (?:defending against|took damage from) minecraft:/.test(removed.reason ?? ''))) {
+      let removed = await cutDugoutStair(action, block);
+      if (!removed || (!removed.broken && DUGOUT_INTERRUPTION.test(removed.reason))) {
         // FymM0x: a hop can lift the crosshair past the next stair. Re-aim once from verified footing.
         if (await settleOnDryStep(action, footing, wait, true, 8, dugoutFeet, { allowNudge: false })) {
-          if (await quietDugoutFooting(action, footing, wait, 8)) removed = await breakVisible(action, block);
+          if (await quietDugoutFooting(action, footing, wait, 8)) removed = await cutDugoutStair(action, block);
         }
       }
       if (removed?.broken) continue;
-      // Snow can fall away after the preceding cut removes its support.
+      // An interrupted cut can still have cleared the stair.
       const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
       if (current?.cells?.length === 0 && !current.stats?.unloadedChunks) continue;
-      if (current?.cells?.[0]?.b === 'minecraft:snow' && !current.stats?.unloadedChunks
-          && await clearSnowLayer(action, block)) continue;
       if (canRetreat && await retreatToDugoutFloor(action, plan, 8, wait)) return 'retreated';
       assert.fail('Could not clear the emergency exit stair');
     }
