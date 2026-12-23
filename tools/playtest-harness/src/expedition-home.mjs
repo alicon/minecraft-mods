@@ -8526,43 +8526,68 @@ export function hasShelterLightingSupplies(stock) {
 }
 
 // SAdMCH: a screened zombie stopped the player lighting a dark step for several arrivals.
-// Permit one hotbar click only. The caller restores the slot and view even on failure.
-export function canLightCoveredStep(player) {
+// Permit one hotbar click only. Crafting still needs quiet.
+export function canLightCoveredStep(player, anyDimension = true) {
   if (!Array.isArray(player?.threats) || player.health < 18 || player.agent?.useTicksLeft > 0) return false;
   const threats = player.threats.filter(t => !(t.type === 'minecraft:zombie'
     && t.lineOfSight === false && t.distance > 4.5));
-  return safeToLightShelter({ ...player, threats }, true, { inPlace: true });
+  return safeToLightShelter({ ...player, threats }, anyDimension, { inPlace: true });
 }
 
-export async function lightCoveredStep(action, player, stock) {
-  const torch = stock.slots.find(s => s.id === 'minecraft:torch' && s.count && Number.isInteger(s.slot)
+export async function lightCoveredStep(action, player, stock, wallTorch) {
+  const torch = stock?.slots?.find(s => s.id === 'minecraft:torch' && s.count && Number.isInteger(s.slot)
     && s.slot >= 0 && s.slot < 9);
   if (!torch || !canLightCoveredStep(player)) return;
   const center = feet(player);
   const area = await action('get_blocks', { center, size: [9, 5, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(c =>
     /:(?:lava|fire|soul_fire|torch|wall_torch|lantern)$/.test(c.b))) return;
-  const pos = nearbyBuildingSpots(area.cells, player.position, false, true)
+  const mark = wallTorch?.(area.cells, center);
+  const pos = wallTorch ? mark?.torch : nearbyBuildingSpots(area.cells, player.position, false, true)
     .find(([x, y, z]) => Math.hypot(x - center[0], y - center[1], z - center[2]) <= 2);
   if (!pos || (await action('select_slot', { slot: torch.slot }))?.mainHand?.id !== torch.id) return;
   const current = await action('observe');
-  if (!canLightCoveredStep(current) || current.dimension !== player.dimension || String(feet(current)) !== String(center)) return;
+  const safe = canLightCoveredStep(current) && current.dimension === player.dimension && String(feet(current)) === String(center);
+  if (mark) {
+    if (current?.mainHand?.id !== torch.id || current.selectedSlot !== torch.slot) return;
+    try {
+      if (safe) return await clickWallTorch(action, mark);
+    } finally {
+      if (Number.isInteger(player.selectedSlot) && player.selectedSlot !== torch.slot) {
+        await action('select_slot', { slot: player.selectedSlot });
+      }
+    }
+    return;
+  }
+  if (!safe) return;
   const result = await action('place_block', { pos });
   if (result?.placed && /^minecraft:(?:wall_)?torch$/.test(result.blockAtPos)) return pos;
+}
+
+async function clickWallTorch(action, mark) {
+  const result = await action('interact_block', { pos: mark.wall, face: mark.face });
+  if (!result?.success) return;
+  await setTimeout(125);
+  const proof = await action('get_blocks', { center: mark.torch, size: [1, 1, 1], format: 'json' });
+  if (proof?.cells.some(block => block.b === 'minecraft:wall_torch')) return mark.torch;
 }
 
 export function lightOverworldShelter(action) {
   return lightPassage(action);
 }
 
-export async function lightPassage(action, { anyDimension = false, reserve = 0, smelt = true, placeTorch } = {}) {
+export async function lightPassage(action, { anyDimension = false, reserve = 0, smelt = true, placeTorch, wallTorch } = {}) {
   const torch = 'minecraft:torch';
   // 8T21t8: place a carried torch under cover. Crafting and smelting still need quiet.
   const canPlace = player => safeToLightShelter(player, anyDimension, { inPlace: true });
   const safe = player => safeToLightShelter(player, anyDimension);
   // KWYPwW: the player can step off a stair during the inventory check. Survey from the landing.
   const player = await observeAfterLanding(action);
-  if (!canPlace(player)) return;
+  if (!canPlace(player)) {
+    // 3eaIDb: a wall marker behind cover needs just the same hotbar click as a stair torch.
+    if (!wallTorch || !canLightCoveredStep(player, anyDimension)) return;
+    return lightCoveredStep(action, player, await action('get_inventory'), wallTorch);
+  }
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ x, y, z, b }) =>
@@ -8606,6 +8631,12 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
     }
   }
   if (nearby || !canPlace(await action('observe')) || !count(await action('get_inventory'), torch)) return;
+  if (wallTorch) {
+    const mark = wallTorch(area.cells, here);
+    if (!mark) return;
+    await hold(action, torch);
+    return clickWallTorch(action, mark);
+  }
   const spot = placeTorch ? await placeTorch(action, here, area.cells)
     : await placeBeside(action, torch, { required: false, canContinue: canPlace });
   if (!spot) return;

@@ -1,6 +1,52 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('3eaIDb: mark the right wall behind cover unless the zombie sees us during the swap', async () => {
+  const { runCaveExpedition } = await import('./expedition-cave.mjs');
+  const camp = [-46, 14, 146];
+  const torch = { id: 'minecraft:torch', slot: 0, count: 46 };
+  for (const exposed of [false, true]) {
+    const cells = [[-46, 13, 146], [-47, 12, 146], [-48, 11, 146], [-47, 16, 146], [-47, 14, 145]]
+      .map(([x, y, z]) => ({ x, y, z, b: 'minecraft:stone' }));
+    let here = camp;
+    let selected = 8;
+    let marked = false;
+    const clicks = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [{ uuid: 'original', sitting: true }] };
+        case 'get_inventory': return { slots: [torch], selectedSlot: selected };
+        case 'get_blocks':
+          if (args.size[0] !== 1) return { cells };
+          assert.deepEqual(args.center, [-47, 14, 146]);
+          return { cells: [{ x: -47, y: 14, z: 146, b: 'minecraft:wall_torch' }] };
+        case 'go_to': here = args.pos; return { arrived: true };
+        case 'look': return {};
+        case 'observe': return {
+          inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20, food: 20, gameTime: 2988,
+          position: { x: here[0] + 0.24, y: here[1], z: 146.5 }, selectedSlot: selected, mainHand: selected === 0 ? torch : {},
+          threats: [{ type: 'minecraft:zombie', distance: 6.2, lineOfSight: exposed && selected === 0 },
+            { type: 'minecraft:creeper', distance: 11.6, lineOfSight: false }],
+        };
+        case 'select_slot': selected = args.slot; return { mainHand: selected === 0 ? torch : {} };
+        case 'interact_block':
+          assert.equal(selected, 0);
+          clicks.push(args);
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    const quiet = () => {};
+    await runCaveExpedition(action, { camp, dog: 'original', targetY: 13 }, (_, text) => {
+      if (text.startsWith('Marked the entry side')) marked = true;
+    }, quiet, quiet);
+    assert.deepEqual(clicks, exposed ? [] : [{ pos: [-47, 14, 145], face: 'south' }]);
+    assert.equal(marked, !exposed);
+    assert.equal(selected, 8);
+    assert.deepEqual(here, camp);
+  }
+});
+
 test('5R2plg: regain the mark from the tile where an ore pickup actually stops', async () => {
   const { returnToCaveMark } = await import('./expedition-cave.mjs');
   const mark = [103, 21, -4];
