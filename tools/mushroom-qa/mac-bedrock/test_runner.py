@@ -473,6 +473,36 @@ class RunnerTest(unittest.TestCase):
         keyboard.assert_called_once_with("key", "enter")
         self.assertEqual(session.progress, "save-closed")
 
+    def test_save_waits_for_the_focus_highlight_before_pressing_down_again(self):
+        session = runner.Session(Path("/qa"), {
+            "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
+        })
+        unfocused = [{"text": "Save & Quit", "selected": False}]
+        focused = [{"text": "Save & Quit", "selected": True}]
+        title = [{"text": "Play", "selected": True}]
+        downs = []
+
+        def ui(kind, key):
+            if key == "down":
+                downs.append(key)
+
+        def frame(proof=None):
+            if any(call.args[1] == "enter" for call in keyboard.call_args_list):
+                return title
+            if not downs:
+                return unfocused
+            # The highlight lands two frames after the key press.
+            frame.reads += 1
+            return focused if frame.reads > 2 else unfocused
+
+        frame.reads = 0
+        with patch.object(session, "ui", side_effect=ui) as keyboard, patch("runner.time.sleep"), \
+                patch.object(session, "attached", side_effect=lambda: set() if any(
+                    call.args[1] == "enter" for call in keyboard.call_args_list) else {session.world}), \
+                patch.object(session, "frame", side_effect=frame), patch("runner.write_json"):
+            session.save()
+        self.assertEqual(downs, ["down"])
+
     def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
         class CroppedHud:
             size = (2400, 1368)

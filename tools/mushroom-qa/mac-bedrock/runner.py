@@ -688,11 +688,27 @@ class Session:
         if not exact_label(frame, "Save & Quit"):
             self.ui("key", "escape")
         self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "Save & Quit was not visible.", seconds=25)
+        def focused(proof=None):
+            return selected(self.read_fixture(proof), "Save & Quit")
+
+        def settled(proof=None):
+            # The highlight redraws a moment after each key. Pressing again on a stale
+            # frame walks focus past Save & Quit, so give each key a bounded chance to land.
+            try:
+                self.waits_for(lambda: focused(proof), "", seconds=4)
+            except Blocked as error:
+                if str(error):
+                    raise
+                return False
+            return True
+
         for key in ("down", "down", "down", "down", "down", "down"):
-            if selected(self.read_fixture(), "Save & Quit"):
+            if focused():
                 break
             self.ui("key", key)
-        if not selected(self.read_fixture("save-menu"), "Save & Quit"):
+            if settled():
+                break
+        if not settled("save-menu"):
             raise Blocked("Keyboard navigation could not verify focus on Save & Quit.")
         self.ui("key", "enter")
         self.wait_for_save_close()
