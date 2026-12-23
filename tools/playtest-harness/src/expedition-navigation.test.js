@@ -815,6 +815,30 @@ test('C3UyHg: reassess on the low ground before a retreat stride climbs out of t
   assert.deepEqual(step, [7, 78, 0]);
 });
 
+test('tdtHEu: replan from the actual landing before walking past the outpost wall', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = Array.from({ length: 12 }, (_, z) => cell(0, 86, z));
+  cells.push(cell(-1, 86, 11), cell(-1, 87, 10, 'dark_oak_log'));
+  const player = { position: { x: 0.5, y: 87, z: 11.5 }, inWorld: true, onGround: true,
+    health: 12.17, timeOfDay: 500 };
+  const afterHit = [
+    { ...player, onGround: false, position: { x: -0.06, y: 87.55, z: 11.75 } },
+    { ...player, position: { x: -0.53, y: 87, z: 11.3 } },
+  ];
+  let step;
+  const moved = await stepOut(async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return afterHit.shift() ?? player;
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  }, player, [], undefined, undefined, new Set(), undefined, [[-4.5, 87, 15.5]], 40, {
+    hazardsUseBlockCenters: true, leaveCrossfire: { eyes: [[-5, 88, 15]], acceptEndpoint: () => true },
+  });
+  assert.ok(moved);
+  assert.deepEqual(step, [0, 87, 11], 'step out beside the log before committing to the north lane');
+});
+
 test('zm0774: walk off the two dirt squares onto solid moss while scouting for wool', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 118, -3];
