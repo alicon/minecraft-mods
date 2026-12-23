@@ -385,10 +385,42 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		});
 		context.waitTicks(45);
 		assertObserved(report, "M7-stay", 0);
-		// After he settles, leaving that spot is still a violation.
-		server.runOnServer(minecraft -> {
-			move(dog(minecraft.overworld(), dogId), DOG);
+		// 9GlbSC: a zombie reached his first resting place before the owner returned.
+		BlockPos shelter = server.computeOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			for (var floor : BlockPos.betweenClosed(DOG.offset(2, -1, -1), AWAY.offset(2, -1, 1))) {
+				level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+				level.setBlockAndUpdate(floor.above(), Blocks.AIR.defaultBlockState());
+				level.setBlockAndUpdate(floor.above(2), Blocks.AIR.defaultBlockState());
+			}
+			var dog = dog(level, dogId);
+			var zombie = Objects.requireNonNull(EntityType.ZOMBIE.create(level, EntitySpawnReason.EVENT));
+			zombie.setNoAi(true);
+			move(zombie, AWAY.east());
+			level.addFreshEntity(zombie);
+			dog.setLastHurtByMob(zombie);
+			dog.setOnGround(true);
+			var escape = new MushroomCampRetreatGoal(dog);
+			escape.start();
+			escape.tick();
+			var destination = dog.getNavigation().getTargetPos();
+			if (dog.getNavigation().isDone() || destination == null || destination.closerThan(AWAY, 3)) {
+				throw new AssertionError("Expected a fresh retreat away from the zombie");
+			}
+			// Finish the actual escape route between samples, with the original hold still in force.
+			escape.stop();
+			move(dog, destination);
+			dog.setOnGround(true);
+			zombie.discard();
 			move(minecraft.getPlayerList().getPlayer(ownerId), AWAY);
+			return destination;
+		});
+		context.waitTicks(25);
+		assertObserved(report, "M7-stay", 0);
+		// After he settles in the new spot, leaving without another retreat is still a violation.
+		server.runOnServer(minecraft -> {
+			move(dog(minecraft.overworld(), dogId), AWAY);
+			move(minecraft.getPlayerList().getPlayer(ownerId), shelter);
 		});
 		context.waitTicks(20);
 		assertObserved(report, "M7-stay", 1);
