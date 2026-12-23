@@ -8337,6 +8337,34 @@ test('71Y1S7: keep moving away from an empty shore after stepping past the retur
     error => error === walked);
 });
 
+test('KxIfr4: a wool scout keeps clear of a zombie while backtracking out of a loop', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const trail = [[6, 93, 3], [6, 91, 4], [6, 91, 5], [10, 87, 12], [10, 87, 12],
+    [10, 88, 8], [10, 88, 8], [7, 88, 8], [7, 89, 7], [8, 90, 7], [8, 91, 5],
+    [10, 91, 5], [10, 91, 4], [6, 91, 4], [5, 91, 4]];
+  const zombie = { id: 91, type: 'minecraft:zombie', hostile: true, lineOfSight: true,
+    pos: [7.39, 85.25, 12.15], distance: 11.2 };
+  const cells = [cell(5, 91, 3), cell(4, 91, 3), cell(5, 90, 4)];
+  for (const threats of [[], [zombie]]) {
+    const walked = new Error('First backtrack step');
+    let step;
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: 5.5, y: 92, z: 3.42 }, threats };
+      if (name === 'get_entities') return { entities: args.type ? [] : threats };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'look') return {};
+      assert.equal(name, 'go_to');
+      step = args.pos;
+      throw walked;
+    };
+    await assert.rejects(gatherWool(action, async () => false, undefined, undefined, undefined, trail),
+      error => error === walked);
+    assert.deepEqual(step, threats.length ? [4, 92, 3] : [5, 91, 4]);
+  }
+});
+
 test('bR8PmR: a wool scout takes a side route when its dry backtrack starts oscillating', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const south = [-2, 108, -36];

@@ -3777,9 +3777,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         }
         // bR8PmR: after returning to the same footing, try a side route before reversing again.
         const avoidReversal = player.onGround ? recentScoutingReversal(detour.walked) : undefined;
+        // KxIfr4: give nearby mobs the same room when backtracking as when scouting ahead.
         const moved = await stepOut(action, player, scoutingDetourVisits(detour, visited), detour.anchor,
           goingUp ? 'uphill' : detour.anchor ? 'elevation' : 'grass', rejectedSteps, undefined, undefined, 90,
-          { leaveCanopy, avoidReversal });
+          { leaveCanopy, avoidReversal, avoidNearbyMobs: true });
         if (moved || await leaveCanopy(player)) continue;
         if (goingUp && await cutScoutingFoothold(action, player, detour)) {
           await reportScouting?.('Cut a dry foothold to climb back out of the ledge.');
