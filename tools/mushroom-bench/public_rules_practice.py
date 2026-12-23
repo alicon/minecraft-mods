@@ -150,7 +150,7 @@ def public_metadata(path, root):
     return receipt if public_receipt(flags, root) else None
 
 
-def witnessed_start(report, root, parts, segment, seed):
+def linux_receipt(report, root):
     attempt = report.parent.parent
     records = []
     for name in ('request.json', 'linux-job.json', 'scored.json'):
@@ -162,23 +162,27 @@ def witnessed_start(report, root, parts, segment, seed):
     job = 'linux-' + sha256(str(attempt).encode()).hexdigest()[:24]
     if submission.get('job') != job or score.get('job') != job or submission.get('request') != request:
         return None
-    if (request.get('revision') != parts[0] or request.get('segment') != segment['id']
-            or request.get('stage') != segment['stage'] or request.get('origin') != 'natural'
-            or type(request.get('seed')) is not int or request['seed'] != seed or request.get('fixture') != parts[2]
-            or request.get('fixture_sha256') is not None or request.get('restore_sha256') is not None):
-        return None
     if (score.get('host') != 'linux' or score.get('platform') != 'linux' or score.get('outcome') != 'pass'
             or type(score.get('returncode')) is not int or score['returncode'] != 0 or score.get('timed_out') is not False
             or score.get('report') != str(report.relative_to(attempt))
             or any(key not in score or score[key] != value for key, value in request.items())):
         return None
+    return request
+
+
+def witnessed_start(report, root, parts, segment, seed):
+    request = linux_receipt(report, root)
+    if (request is None or request.get('revision') != parts[0] or request.get('segment') != segment['id']
+            or request.get('stage') != segment['stage'] or request.get('origin') != 'natural'
+            or type(request.get('seed')) is not int or request['seed'] != seed or request.get('fixture') != parts[2]
+            or request.get('fixture_sha256') is not None or request.get('restore_sha256') is not None):
+        return None
     return request['revision']
 
 
-def nominate(reports, root):
+def public_survival_rows(reports, root):
     eligible = {segment['id']: segment
                 for segment in json.loads(SEGMENTS.read_text()) if segment['id'] in ('S0-adopt', 'S1-stone')}
-    cohorts = defaultdict(set)
     for report in reports:
         if not public_evidence(report, root) or not report.is_dir():
             continue
@@ -208,9 +212,15 @@ def nominate(reports, root):
                     break
         if missing:
             continue
-        sequence = timber_sequence(read_rows(actions))
+        yield revision, stage, int(seed[1]), read_rows(actions)
+
+
+def nominate(reports, root):
+    cohorts = defaultdict(set)
+    for revision, stage, seed, rows in public_survival_rows(reports, root):
+        sequence = timber_sequence(rows)
         if sequence:
-            cohorts[revision, stage, sequence].add(int(seed[1]))
+            cohorts[revision, stage, sequence].add(seed)
     return [dict(drill='log', situation='rules', objective='starter-wood', revision=revision, stage=stage,
                  sequence=list(sequence), starts=len(seeds))
             for (revision, stage, sequence), seeds in sorted(cohorts.items()) if len(seeds) >= 2]
