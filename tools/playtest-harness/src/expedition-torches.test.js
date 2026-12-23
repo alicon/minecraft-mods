@@ -196,6 +196,31 @@ test('z3eaox: stop lighting when the skeleton sees us before or during the torch
   }
 });
 
+test('KWYPwW: light the stair after a dry landing but skip a wet one', async () => {
+  const { lightPassage } = await import('./expedition-home.mjs');
+  const torch = { slot: 0, id: 'minecraft:torch', count: 3 };
+  const falling = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: false,
+    position: { x: 13.4343, y: 59.9216, z: -71.5 }, threats: [] };
+  for (const inWater of [false, true]) {
+    const landed = { ...falling, onGround: true, inWater, position: { x: 13.639, y: 59, z: -71.5 } };
+    const cells = [{ x: 12, y: 59, z: -72, b: 'minecraft:granite' }];
+    let observations = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') return observations++ ? landed : falling;
+      assert.ok(observations >= 2 && !inWater, 'Wait for dry footing before starting torch work');
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_inventory') return { slots: [torch] };
+      if (name === 'select_slot') return { mainHand: torch };
+      assert.equal(name, 'place_block');
+      assert.deepEqual(args.pos, [12, 60, -72]);
+      cells.push({ x: 12, y: 60, z: -72, b: torch.id });
+      return { placed: true, blockAtPos: torch.id };
+    };
+    const lit = await lightPassage(action, { anyDimension: true, reserve: 16, smelt: false });
+    assert.deepEqual(lit, inWater ? undefined : [12, 60, -72]);
+  }
+});
+
 test('WtGZcT: light a narrow staircase from the adjacent tread', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const stack = { slot: 0, id: 'minecraft:torch', count: 8 };

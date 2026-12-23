@@ -8515,7 +8515,8 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
   // 8T21t8: place a carried torch under cover. Crafting and smelting still need quiet.
   const canPlace = player => safeToLightShelter(player, anyDimension, { inPlace: true });
   const safe = player => safeToLightShelter(player, anyDimension);
-  const player = await action('observe');
+  // KWYPwW: the player can step off a stair during the inventory check. Survey from the landing.
+  const player = await observeAfterLanding(action);
   if (!canPlace(player)) return;
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });

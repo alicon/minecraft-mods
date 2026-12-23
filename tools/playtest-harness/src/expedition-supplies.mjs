@@ -32,7 +32,7 @@ import {
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, starterWoodCounter, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
-  canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
+  canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, lightPassage, observeAfterLanding, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, isFreshTimberBank, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
 import {
@@ -433,7 +433,9 @@ async function lightAtWaypoint() {
     && Math.hypot(sample.x - lastPassageTorch.x, sample.y - lastPassageTorch.y, sample.z - lastPassageTorch.z) >= 9;
   if (Math.max(sample.block_light, sample.sky_light) > 7 && (!spaced || sample.sky_light > 7)) return;
 
-  const player = await playerAction('observe');
+  // KWYPwW: walking can report arrival before the player lands on the next step.
+  const player = await observeAfterLanding(playerAction);
+  if (!player?.position) return;
   const nearSample = ['x', 'y', 'z'].every(axis => Math.abs(Math.floor(player.position[axis]) - sample[axis]) <= 2);
   const quick = !safeToLightShelter(player, true, { inPlace: true });
   if (player.dimension !== sample.dimension || !nearSample
