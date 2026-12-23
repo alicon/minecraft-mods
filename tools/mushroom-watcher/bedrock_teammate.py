@@ -51,6 +51,9 @@ class BedrockTeammateBridge:
                 tools.append({'name': 'go_to', 'description': 'Walk to the marked private staging spot. Observe progress after start.',
                               'inputSchema': {'type': 'object', 'required': list(coordinates), 'additionalProperties': False,
                                               'properties': coordinates}})
+            if 'gather_log' in view.get('capabilities', []):
+                tools.append({'name': 'gather_log', 'description': 'Gather one log from the marked oak in the private test world.',
+                              'inputSchema': {'type': 'object', 'additionalProperties': False}})
             return {'tools': tools}
         if method == 'tools/call':
             name = params.get('name')
@@ -66,5 +69,8 @@ class BedrockTeammateBridge:
                     and all(type(value) in (int, float) for value in arguments.values())):
                 coordinates = [f'--{axis}={arguments[axis]}' for axis in 'xyz']
                 receipt = self.invoke('go-to', '--run', self.run, *coordinates, timeout=timeout)
+                return tool_result(receipt, not receipt.get('started'))
+            if name == 'gather_log' and arguments == {}:
+                receipt = self.invoke('gather-log', '--run', self.run, timeout=timeout)
                 return tool_result(receipt, not receipt.get('started'))
         return tool_result({'reason': 'This tool or argument is unavailable in the private Bedrock session.'}, True)

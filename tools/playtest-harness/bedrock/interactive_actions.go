@@ -27,6 +27,7 @@ const (
 type watcherRequest struct {
 	Message string             `json:"message"`
 	GoTo    *observedPosition  `json:"go_to,omitempty"`
+	Gather  bool               `json:"gather_log,omitempty"`
 	Expires time.Time          `json:"-"`
 	Result  chan watcherResult `json:"-"`
 }
@@ -71,6 +72,12 @@ func (s *teammateSession) handleWatcher(conn *minecraft.Conn, request watcherReq
 	if !time.Now().Before(request.Expires) {
 		return watcherResult{Reason: "The watcher request expired."}
 	}
+	if request.Gather {
+		if request.GoTo != nil || request.Message != "" {
+			return watcherResult{Reason: "Send one watcher action per request."}
+		}
+		return s.startWatcherGather(conn, tick)
+	}
 	if request.GoTo != nil {
 		if request.Message != "" || *request.GoTo != stagingSpot {
 			return watcherResult{Reason: "Choose only the marked staging spot."}
@@ -88,6 +95,25 @@ func (s *teammateSession) handleWatcher(conn *minecraft.Conn, request watcherReq
 	}
 	s.watcher.nextChat = tick + watcherChatInterval
 	return watcherResult{Sent: true}
+}
+
+func (s *teammateSession) watcherGatherReady() bool {
+	if !s.watcherReady() || s.gather == nil || s.policy.until != 0 || s.gather.until != 0 ||
+		s.gather.breaking || s.gather.pickedUp || (s.delivery != nil && s.delivery.until != 0) {
+		return false
+	}
+	return s.gather.markerSeen && s.gather.targetSeen && !s.gather.targetChanged && horizontalDistance(s.ownerPosition, gatherCenter) <= 10
+}
+
+func (s *teammateSession) startWatcherGather(conn *minecraft.Conn, tick uint64) watcherResult {
+	if !s.watcherGatherReady() || s.lumberCommand("gather a log", tick) != gatherReply {
+		return watcherResult{Reason: "Gathering requires a nearby owner grant, an idle helper and the marked oak."}
+	}
+	if err := sendTeammateChat(conn, gatherReply); err != nil {
+		s.cancelLumber()
+		return watcherResult{Reason: "The helper could not tell the owner it was starting to gather."}
+	}
+	return watcherResult{Started: true}
 }
 
 func inStagingLane(position mgl32.Vec3) bool {

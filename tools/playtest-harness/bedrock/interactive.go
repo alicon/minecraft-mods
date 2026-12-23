@@ -36,7 +36,7 @@ func validSessionProbe(role, ownerName string, ownerUUID uuid.UUID) bool {
 
 func interactiveOwnerProbe(role string) bool {
 	switch role {
-	case "owner-first", "owner-return", "watcher-owner", "watcher-return", "watcher-staging-owner":
+	case "owner-first", "owner-return", "watcher-owner", "watcher-return", "watcher-staging-owner", "watcher-lumber-owner":
 		return true
 	}
 	return false
@@ -225,7 +225,7 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 					}
 				} else {
 					walk, message, done := interactiveProbeInput(probe, elapsed)
-					if s.gather != nil && !strings.HasPrefix(probe, "watcher-") {
+					if s.gather != nil && (!strings.HasPrefix(probe, "watcher-") || probe == "watcher-lumber-owner") {
 						walk, message, done = s.lumberProbeInput(probe, elapsed, input)
 					}
 					if walk {

@@ -42,3 +42,15 @@ class BedrockWatcherBridgeTest(unittest.TestCase):
             receipt = bridge.call('tools/call', {'name': 'go_to', 'arguments': staging})
             self.assertFalse(receipt['isError'])
             invoke.assert_called_with('go-to', '--run', run, '--x=64.5', '--y=101', '--z=51.5', timeout=12)
+
+    def test_watcher_can_only_request_the_marked_log_without_target_arguments(self):
+        run = '5' * 32
+        bridge = BedrockTeammateBridge(run)
+        with patch.object(bridge, 'invoke') as invoke:
+            invoke.return_value = {'run': run, 'available': True, 'capabilities': ['observe', 'gather_log']}
+            tools = bridge.call('tools/list', {})['tools']
+            self.assertFalse(tools[1]['inputSchema']['additionalProperties'])
+            self.assertTrue(bridge.call('tools/call', {'name': 'gather_log', 'arguments': {'x': 100}})['isError'])
+            invoke.return_value = {'started': True}
+            self.assertFalse(bridge.call('tools/call', {'name': 'gather_log', 'arguments': {}})['isError'])
+            invoke.assert_called_with('gather-log', '--run', run, timeout=12)

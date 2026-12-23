@@ -38,7 +38,8 @@ OBSERVED_WORLDS = {'Headless teammate session', 'Headless teammate lumber sessio
 OBSERVED_TASKS = {'idle', 'follow', 'gather', 'deliver', 'awaiting_pickup', 'go_to'}
 TEST_OWNER = 'PoppyGuest'
 TEST_OWNER_ID = '47a9ed12-565a-47d7-8750-11d7c8283936'
-GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander', 'watcher-owner', 'watcher-return', 'watcher-staging-owner')
+GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander', 'watcher-owner', 'watcher-return',
+               'watcher-staging-owner', 'watcher-lumber-owner')
 WATCHER_CHAT_MESSAGES = ("I'm ready to help.", 'Say Pickles, stop whenever you want me to wait.',
                          'Ask me to gather a log from the marked oak.')
 STAGING_SPOT = {'x': 64.5, 'y': 101, 'z': 51.5}
@@ -364,6 +365,8 @@ def observe(home, directory, checked_at=None):
         if ('chat' in capabilities and not native['lumber'] and native.get('staging_spot') == STAGING_SPOT):
             capabilities.append('go_to')
             action_tools['staging_spot'] = STAGING_SPOT
+        if 'chat' in capabilities and active.get('lumber') is True and native['lumber'] and native.get('gather_log') is True:
+            capabilities.append('gather_log')
         return {'available': True, 'capabilities': capabilities, 'schema': 1, 'run': run,
                 'observed_at': native['observed_at'], 'world': native['world'], 'task': native['task'], 'lumber': native['lumber'],
                 'avatar': {'position': watcher_position(native['avatar']), 'source': 'client prediction corrected by BDS'},
@@ -498,6 +501,7 @@ def main(argv=None):
     move.add_argument('--run', required=True)
     for axis in 'xyz':
         move.add_argument(f'--{axis}', required=True, type=float)
+    actions.add_parser('gather-log', help='ask the idle teammate to gather the marked QA oak').add_argument('--run', required=True)
     join = actions.add_parser('guest', help='join the current private run with a scripted QA client')
     join.add_argument('--run', required=True)
     join.add_argument('--role', choices=GUEST_ROLES, default='walk')
@@ -530,6 +534,8 @@ def main(argv=None):
             result = watcher_chat(args.qa_home, directory, args.run, args.message)
         elif args.action == 'go-to':
             result = watcher_move(args.qa_home, directory, args.run, {axis: getattr(args, axis) for axis in 'xyz'})
+        elif args.action == 'gather-log':
+            result = watcher_action(args.qa_home, directory, args.run, {'gather_log': True})
         else:
             result = status(directory)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
