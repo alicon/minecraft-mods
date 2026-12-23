@@ -21,11 +21,15 @@ export async function upgradeScoutingPickaxe(action, craft, player, inventory) {
   // Keep the planks for the bed, even if we need to make sticks first.
   if (needsTable || wood < planksNeeded + 3) return false;
   if (!await packQuarryCraftingKit(action, craft, { carriedOnly: true })) return false;
+  return craftScoutingTool(action, craft, 'minecraft:stone_pickaxe');
+}
+
+export async function craftScoutingTool(action, craft, item) {
   const table = await placeBeside(action, TABLE, { required: false });
   if (!table) return false;
   try {
     if (!safeToPack(await action('observe')) || !await openWorkbench(action, table)) return false;
-    await craft('minecraft:stone_pickaxe', 1);
+    await craft(item, 1);
     return true;
   } finally {
     await action('stop', { closeScreen: true });

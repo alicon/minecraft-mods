@@ -1,4 +1,5 @@
 import { askReach, needsClearance } from './expedition-target-reach.mjs';
+import { craftScoutingTool } from './expedition-workbench.mjs';
 import { openWorkbench } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -50,6 +51,7 @@ const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
 const COBBLESTONE = 'minecraft:cobblestone';
 const FURNACE = 'minecraft:furnace';
 const CHEST = 'minecraft:chest';
+const SHEARS = 'minecraft:shears';
 const RAW_IRON = 'minecraft:raw_iron';
 const IRON_INGOT = 'minecraft:iron_ingot';
 export const MAX_IRON_QUARRY_STEPS = 64;
@@ -631,12 +633,15 @@ export async function collectItemOnFoot(action, drop, canContinue, maxTicks,
   }
 }
 
-export async function hunt(action, animal, dropMatches, canContinue, clearObstruction, { paired = false, onSighting } = {}) {
+export async function hunt(action, animal, dropMatches, canContinue, clearObstruction, { paired = false, onSighting, shear = false } = {}) {
   const inventory = await action('get_inventory');
   const sword = SWORDS.find(item => count(inventory, item) > 0);
   // Mining tools lose extra durability in combat. Keep the pickaxe for
   // daylight construction even if the player has to finish by hand.
-  if (sword) {
+  if (shear) {
+    if (animal.type !== 'minecraft:sheep' || animal.sheared) return false;
+    await hold(action, SHEARS);
+  } else if (sword) {
     await hold(action, sword);
   } else if (inventory.mainHand?.id === PICKAXE) {
     const empty = Array.from({ length: 9 }, (_, slot) => slot)
@@ -661,7 +666,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   for (let hit = 0; hit < 12;) {
     if (canContinue && !await canContinue()) return false;
     const present = await findPrey();
-    if (!present || !canYieldDrops(present)) return false;
+    if (!present || !canYieldDrops(present) || (shear && present.sheared)) return false;
     const livestock = animal.type === 'minecraft:sheep' || BACKUP_MEAT[animal.type];
     const before = livestock && present.pos ? await action('observe') : undefined;
     // q4um43: even a one-block descent can hide a ravine between us and the animal.
@@ -747,7 +752,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     }
     blockedApproaches = 0;
     // Ty7XzM: switching to a sword resets its charge. A weak first hit sends the animal running.
-    if (livestock && sword) {
+    if (!shear && livestock && sword) {
       for (let check = 0; aimed.attackStrength < 1 && check < 5; check++) {
         aimed = await aimAtEntity(action, animal.id);
         if (aimed?.crosshair?.id !== animal.id || aimed.dead || (canContinue && !await canContinue())) return false;
@@ -756,17 +761,18 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     }
     // QK4niz: a clear view of the sheep doesn't mean it's alone. A wolf can
     // catch up during the chase and get clipped even with the right aim.
-    if (livestock) {
+    if (!shear && livestock) {
       const { entities } = await action('get_entities', { radius: 6, max: 96 });
       const prey = entities.find(entity => entity.id === animal.id);
       if (prey?.pos && entities.some(entity => NEUTRAL_ATTACKER.test(entity.type)
           && entity.health > 0 && Math.hypot(...entity.pos.map((axis, i) => axis - prey.pos[i])) < 2.5)) return false;
     }
-    await action('attack_entity', { entityId: animal.id });
+    await action(shear ? 'interact_entity' : 'attack_entity', { entityId: animal.id });
     hit++;
     await setTimeout(725);
     const { entities } = await action('get_entities', { type: animal.type, radius: 16 });
-    if (!entities.some(entity => entity.id === animal.id)) {
+    // A clip leaves the sheep alive. Only a wool pickup confirms progress.
+    if (shear || !entities.some(entity => entity.id === animal.id)) {
       if (canContinue && !await canContinue()) return false;
       const drops = await action('get_entities', { type: 'item', radius: 6 });
       for (const drop of drops.entities.filter(drop => dropMatches(drop.item?.id))) {
@@ -778,7 +784,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
         }
       }
       await setTimeout(350);
-      return true;
+      return !shear || woolCount(await action('get_inventory')) > woolCount(inventory);
     }
   }
   return false;
@@ -1316,7 +1322,7 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   return false;
 }
 
-const WEB_CUTTERS = ['minecraft:shears', 'minecraft:netherite_sword', 'minecraft:diamond_sword', 'minecraft:iron_sword',
+const WEB_CUTTERS = [SHEARS, 'minecraft:netherite_sword', 'minecraft:diamond_sword', 'minecraft:iron_sword',
   'minecraft:stone_sword', 'minecraft:golden_sword', 'minecraft:wooden_sword'];
 
 export async function cutDetachesPerch(action, player, pos, block) {
@@ -3580,12 +3586,79 @@ async function enterBedShelter(action, player, site) {
   return String(hit?.pos) === String(site.bed) && VANILLA_BED.test(hit.block);
 }
 
+// Spend one scouting round at a time so food, threats and daylight are rechecked between jobs.
+async function prepareScoutingShears(action, craft, player, inventory, round, budget) {
+  const ore = 2 - count(inventory, IRON_INGOT);
+  if (ore <= 0) {
+    await craft(SHEARS, 1);
+    assert.ok(count(await action('get_inventory'), SHEARS), 'Crafted shears did not reach the inventory');
+    return true;
+  }
+  const pick = usableQuarryPickaxe(inventory);
+  const needOre = count(inventory, RAW_IRON) < ore;
+  const needStone = count(inventory, COBBLESTONE) < (pick ? stoneForKit(inventory, false) : 3);
+  if (pick && !needOre && !needStone && !budget.triedSmelting) {
+    const fuel = carriedIronFuel(inventory, ore, 3);
+    if (!fuel && carriedWoodInPlanks(inventory) >= 3 + planksForIron(ore)) {
+      const log = inventory.slots.find(stack => stack.id.endsWith('_log'));
+      if (log) {
+        await craft(log.id.replace(/_log$/, '_planks'), 4);
+        return true;
+      }
+    }
+    if (fuel && !count(inventory, FURNACE) && count(inventory, 'minecraft:crafting_table')
+        && await craftScoutingTool(action, craft, FURNACE)) return true;
+    if (fuel && count(inventory, FURNACE)) {
+      const furnace = await placeBeside(action, FURNACE, { required: false });
+      if (furnace) {
+        budget.triedSmelting = true;
+        try {
+          if (await openFurnace(action, furnace, async () => safeCompanionWait(await action('observe')))) {
+            await smeltExpeditionIron(action, ore, fuel, furnace);
+          }
+        } finally {
+          await action('stop', { closeScreen: true });
+        }
+        await recoverPlacedFurnace(action, furnace);
+        return true;
+      }
+    }
+  }
+  // Recheck after a pickup, otherwise move on. A wooden pick can only earn stone.
+  if ((needStone || (pick && needOre)) && campMiningPick(inventory)
+      && round >= budget.nextCheck && budget.checks < 20) {
+    budget.checks++;
+    budget.nextCheck = round + 4;
+    const wanted = new Set();
+    const drops = new Set();
+    if (needStone) {
+      wanted.add('minecraft:stone');
+      drops.add(COBBLESTONE);
+    }
+    if (pick && needOre) {
+      wanted.add('minecraft:iron_ore');
+      wanted.add('minecraft:deepslate_iron_ore');
+      drops.add(RAW_IRON);
+    }
+    if (await mineVisible(action, feet(player), new Set(), wanted, drops, new Set(), {
+      guardExposures: true,
+      chooseMiningTarget: (_, targets) => targets.find(t => t.block.endsWith('_ore')),
+    })) {
+      budget.nextCheck = round + 1;
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
     { tendShelter, tendSupplies, prepareStoneKit = false } = {}) {
   // 4ZA72r: keep the wheel while dry steps close on a live target. A stalled or abandoned approach can take fresh advice.
   let pursuit;
   let lastClimb;
   let lastStonePickup;
+  let clipped;
+  const shearsBudget = { nextCheck: 0, checks: 0, triedSmelting: false };
   let checkingFreshGround = false;
   const action = Object.assign((...args) => pursuit?.advancing || checkingFreshGround
     ? withControllerWheel(checkingFreshGround ? 'checking fresh scouting ground' : 'closing on a live target for the wool search',
@@ -3851,6 +3924,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     let sheep;
     const reachableSheep = async () => {
       nearby ??= await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
+      // A fresh coat is a new opportunity even on the same footing.
+      if (clipped && nearby.entities.some(e => e.id === clipped.id && e.sheared === false)) {
+        triedAnimals.delete(clipped.id);
+        clipped = undefined;
+      }
       return nearby.entities.filter(entity => canPursue(entity, 8));
     };
     if (player.dimension === 'minecraft:overworld' && player.onGround
@@ -3927,7 +4005,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         radius: Math.max(8, Math.ceil(loose.distance)) });
       continue;
     }
-    if (lookForFood) {
+    // When hunting alone cannot finish the bed from this flock,
+    // take only exposed ore and reserve daylight for the bed and a meal.
+    const shortOfWool = !sheep || (sheep.color && count(inventory, `minecraft:${sheep.color}_wool`)
+      + nearby.entities.filter(e => e.color === sheep.color && !e.sheared && canYieldDrops(e)).length < 3);
+    if (prepareStoneKit && craft && shortOfWool && !lastRetreat && !count(inventory, SHEARS)
+        && player.food > 8 && safeToLightShelter(player) && player.timeOfDay < FIELD_CAMP_WORK_END - 1200) {
+      if (await prepareScoutingShears(action, craft, player, inventory, round, shearsBudget)) continue;
+    }
+    if (lookForFood || (clipped && needMeal)) {
       // gjUrAO: weigh the climb or descent before leaving the wool route for food.
       const urgent = player.food <= 8;
       const food = entities.filter(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20))
@@ -3948,10 +4034,16 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       triedAnimals.set(target.id, { round, distance: target.distance, attempts });
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
       let current = target;
-      const earned = await hunt(action, target, earns, undefined, undefined, {
+      const shear = target === sheep && count(inventory, SHEARS) > 0;
+      const earned = await hunt(action, target, shear ? item => WOOL.test(item) : earns, undefined, undefined, {
+        shear,
         onSighting: animal => { current = animal; },
       });
       pursuit = undefined;
+      if (earned && shear && current.pos) {
+        clipped = { id: target.id, pos: current.pos, round };
+        await reportScouting?.('Collected wool with shears. Keeping the flock alive for another coat.');
+      }
       if (earned) continue;
       const heightGap = player.position.y - target.pos[1];
       // ofhhdz: after a failed descent, wait for a better approach even if this is the only sheep in sight.
@@ -4117,6 +4209,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // A flock can leave the next scan while the player crosses a ridge. Its
     // last position can guide dry walking, but only a fresh entity can be hunted.
     // jh5wzC: with no sheep in view or left to follow, go back to the other flock once.
+    if (clipped && !target && !lastRetreat && round >= clipped.round + 5
+        && !otherFlock && player.timeOfDay < FIELD_CAMP_WORK_END
+        && Math.hypot(...tile.map((axis, i) => axis - clipped.pos[i])) > NEARBY_FLOCK_RANGE) {
+      otherFlock = nearby.entities.find(e => e.id === clipped.id)?.pos ?? clipped.pos;
+      clipped = undefined;
+    }
     if (otherFlock && !target && !lastRetreat && !(sighting?.expires >= round
         && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE)) {
       sighting = { remembered: true, pos: otherFlock, expires: round + SCOUT_SIGHTING_ROUNDS,
