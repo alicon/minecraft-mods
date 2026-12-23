@@ -35,7 +35,8 @@ from java_information import (chat_debug_value, choose_trial, hud_debug_value, j
                               record_java_result, world_identity)
 from java_priority import JavaEvidence
 from thermostat import heat_requests_variety
-from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
+from kb import (KNOWLEDGE_DATABASE, SCENARIO_CATALOG, public_creative_path, public_creative_report,
+                record_creative)
 from ladders import (MAINTENANCE_INTERVAL, from_scratch_ready, load_practice_catalog, load_roster,
                      rung_progress, rung_weights)
 from linux_worker import launch_linux_trial, recover_linux_trial
@@ -386,18 +387,32 @@ class Backlog:
         pending = state.get('creative_imports', {})
         for run_id, path in list(pending.items()):
             path = Path(path)
+            if not public_creative_path(path):
+                # Do not open a protected receipt or write a sidecar in its directory.
+                del pending[run_id]
+                continue
             try:
                 receipt = read_json(path)
                 summary, = receipt['segments'].values()
                 result, = summary['runs']
                 report = Path(result['report'])
+                if (any(row.get('private') or row.get('sealed')
+                        or not isinstance(row.get('environment', {}), dict)
+                        or row.get('environment', {}).get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1'
+                        for row in (receipt, result)) or not public_creative_report(report)):
+                    raise ValueError('Creative intake requires public native evidence')
+                host = result.get('host', 'mac')
+                if (host not in ('mac', 'linux') or receipt.get('hosts', [host]) != [host]
+                        or receipt.get('platform', host) != host):
+                    raise ValueError('Creative evidence has inconsistent native host labels')
                 native = mac_report(report)
                 if native is not None and native.finished_at:
-                    if native.revision != receipt['revision']:
+                    if native.revision != receipt.get('native_revision', receipt['revision']):
                         raise ValueError('The creative report has a different source revision')
                     if native.outcome == 'pass' and result['outcome'] != 'pass':
                         raise ValueError('The launcher passed without the creative case native witness')
-                    recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report])
+                    recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report], host=host,
+                                               baritone_sha256=result.get('baritone_sha256'))
                     write_json(path.with_name('knowledge-import.json'), recorded)
                 else:
                     write_json(path.with_name('knowledge-import.json'),

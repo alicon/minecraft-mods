@@ -145,7 +145,7 @@ beside the test oak on first join. Use a retail build that can open worlds saved
 by the server used for the export. Save during the perch and reopen to observe
 the same squirrel. The action bar marks the climb, perch, descent and landing.
 
-Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks both trick states through completion, a landing that interrupts a trick, the sit order, sleep, and flight follow at dawn. It also uses native Drop Item and checks that the original toy comes back when the owner lands during pursuit or after pickup. Use a rendered Bedrock client to verify the full rotations.
+Add `--verify-flight` to test that a simulated Creative owner can take off, hover and move with Mushroom following. The test checks both trick states through completion, a landing that interrupts a trick and the sit order. When night falls mid-jump, Mushroom must return to his bed, sleep through takeoff and follow again at dawn. The test also uses native Drop Item and checks that the original toy comes back when the owner lands during pursuit or after pickup. Use a rendered Bedrock client to verify the full rotations.
 
 [Importing Add-Ons](https://learn.microsoft.com/en-us/minecraft/creator/documents/gettingstarted?view=minecraft-bedrock-stable) · [Activating Add-Ons on a Realm](https://help.minecraft.net/hc/en-us/articles/24120525083533-How-to-activate-Minecraft-Add-On)
 

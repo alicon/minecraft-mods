@@ -11,6 +11,7 @@ import {
   swimToDryGround,
 } from './expedition-home.mjs';
 import { dryStepKey } from './expedition-navigation.mjs';
+import { recallNearbySeatedCompanion } from './expedition-gear.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 
 const EYE = 'minecraft:ender_eye';
@@ -676,6 +677,12 @@ async function walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, 
         { quarryTrail, waitForBank: true });
       lastSeen = together.pos;
       await report('The original Mushroom is back within reach.');
+      return true;
+    }
+    // EuvGls: a dog waiting below the lip is close enough to call, but will not follow until asked.
+    if (dog.sitting && !dog.sleeping && dog.distance <= 4
+        && await recallNearbySeatedCompanion(action, uuid, { approach: true })) {
+      await report('Called Mushroom to follow before walking back to camp.');
       return true;
     }
     lastTogether = { dog: dogFooting, owner: ownerFooting };
