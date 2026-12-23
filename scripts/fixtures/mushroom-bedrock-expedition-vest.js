@@ -11,6 +11,12 @@ const SAVED_DOG = "vest_saved_dog";
 const SAVED_OWNER = "vest_saved_owner";
 const SAVED_AT = "vest_saved_at";
 
+// Adoption leaves a real dog at the old origin across server restarts (#3143).
+// Keep the full first course in its own chunk, including the waiting player.
+function vestPoint(x, y, z) {
+  return { x, y, z: z + 64 };
+}
+
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -98,10 +104,12 @@ async function acquireDog(players, dog) {
     }
   }
   throw new Error("The player's crosshair missed the dog: " + JSON.stringify({
-    dog: dog.location,
+    dog: dog.location, id: dog.id,
     actors: players.map(player => ({
       name: player.name, at: player.location,
-      viewHits: player.getEntitiesFromViewDirection({ maxDistance: 3 }).map(({ entity }) => entity.typeId),
+      viewHits: player.getEntitiesFromViewDirection({ maxDistance: 3 }).map(({ entity }) => ({
+        type: entity.typeId, id: entity.id, at: entity.location,
+      })),
     })),
   }));
 }
@@ -118,7 +126,7 @@ async function offerTogether(owner, guest, dog) {
 async function use(player, dog, item, { obstruction, bystander } = {}) {
   // #3064: a guest beside the dog can block native Use even when the ray sees only the dog.
   // Keep the waiting player on the far half of the fenced test floor for each solo turn.
-  if (bystander) bystander.teleport({ x: dog.location.x < 8.5 ? 12.5 : 4.5, y: 231, z: 8.5 });
+  if (bystander) bystander.teleport(vestPoint(dog.location.x < 8.5 ? 12.5 : 4.5, 231, 8.5));
   await aim([player], dog, item, obstruction);
   const offered = inventory(player).getItem(0);
   let used;
@@ -200,8 +208,8 @@ async function reopen() {
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
-    const from = { x: 1, y: 230, z: 1 };
-    const to = { x: 15, y: 236, z: 15 };
+    const from = vestPoint(1, 230, 1);
+    const to = vestPoint(15, 236, 15);
     // The wearer can wander into a neighboring chunk before shutdown (#1574).
     const saved = world.getDynamicProperty(SAVED_AT);
     const area = saved ? {
@@ -213,9 +221,9 @@ world.afterEvents.worldLoad.subscribe(async () => {
     world.gameRules.doMobSpawning = false;
     world.setTimeOfDay(1000);
     buildVestFloor(dimension, from, to);
-    const owner = spawnSimulatedPlayer({ dimension, x: 8.5, y: 231, z: 7.5 }, "VestOwner", GameMode.Survival);
-    const guest = spawnSimulatedPlayer({ dimension, x: 8.5, y: 231, z: 10.5 }, "VestGuest", GameMode.Survival);
-    const dog = dimension.spawnEntity(YORKIE, { x: 8.5, y: 231, z: 9.0 });
+    const owner = spawnSimulatedPlayer({ dimension, ...vestPoint(8.5, 231, 7.5) }, "VestOwner", GameMode.Survival);
+    const guest = spawnSimulatedPlayer({ dimension, ...vestPoint(8.5, 231, 10.5) }, "VestGuest", GameMode.Survival);
+    const dog = dimension.spawnEntity(YORKIE, vestPoint(8.5, 231, 9));
     await system.waitTicks(6);
     expect(dog.getComponent("minecraft:tameable")?.tame(owner), "Taming did not register");
     await system.waitTicks(6);
