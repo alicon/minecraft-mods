@@ -2,6 +2,7 @@
 """Qualify and promote Bedrock QA lanes from green origin/main commits."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import importlib.util
@@ -271,15 +272,43 @@ def maybe_stage_rejoin(lane, revision, files, existing_rejoin):
     return revision
 
 
+@contextmanager
+def staged_benchmark_imports(source_root):
+    """Keep a staged worker separate from the single-threaded coordinator's gate."""
+    folders = ('mushroom-bench', 'mushroom-pool')
+    installed = {release.REPO / 'tools' / name for name in folders}
+    staged = [Path(source_root) / 'tools' / name for name in folders]
+    original_path = sys.path[:]
+
+    def local_modules(roots):
+        return {name: module for name, module in tuple(sys.modules.items())
+                if getattr(module, '__file__', None) and Path(module.__file__).parent in roots}
+
+    # bedrock_gate has already loaded results, gate and their dependencies. A
+    # sys.path change alone leaves those cached at the installed revision.
+    cached = local_modules(installed | set(staged))
+    try:
+        for name in cached:
+            del sys.modules[name]
+        sys.path[:] = [str(p) for p in staged] + [p for p in original_path if Path(p) not in installed]
+        yield
+    finally:
+        sys.path[:] = original_path
+        for name in local_modules(staged):
+            del sys.modules[name]
+        sys.modules.update(cached)
+
+
 def run_linux_smoke(home, revision, bundle_path, bundle_sha, addon_sha, source_root, log_path):
     rejoin, gameplay, runner = load_background_modules()
     lane = home / 'background-bedrock'
     settings = {'revision': revision, 'source_root': str(source_root), 'addon_sha256': addon_sha}
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    code = gameplay.run_linux(
-        lane, settings, bundle_sha, SMOKE_CASE, SMOKE_SEED, SMOKE_SECONDS, log_path,
-        archive_path=bundle_path, work_type='exam', gate_priority=True,
-    )
+    with staged_benchmark_imports(source_root):
+        code = gameplay.run_linux(
+            lane, settings, bundle_sha, SMOKE_CASE, SMOKE_SEED, SMOKE_SECONDS, log_path,
+            archive_path=bundle_path, work_type='exam', gate_priority=True,
+        )
     if code == gameplay.WORKER_UNAVAILABLE:
         raise gameplay.WorkerUnavailable(f'The {rejoin.WORKER} SSH connection is unavailable')
     output = log_path.read_text(errors='replace')

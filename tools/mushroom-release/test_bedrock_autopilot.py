@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -168,6 +169,44 @@ class BedrockAutopilotTests(unittest.TestCase):
             state = release.load(directory / 'background-bedrock.json')
             self.assertEqual(state['state'], 'retrying')
             self.assertEqual(state['attempts'], 1)
+
+    def test_smoke_uses_staged_benchmark_even_after_loading_an_older_promotion_gate(self):
+        # Production already has results and the pool cached when staging a new worker.
+        installed_results = sys.modules['results']
+        installed_pool = sys.modules['pool_supervisor']
+        modules = autopilot.load_background_modules()
+        gameplay = modules[1]
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            bench = home / 'tools/mushroom-bench'
+            pool = home / 'tools/mushroom-pool'
+            bench.mkdir(parents=True)
+            pool.mkdir()
+            (bench / 'results.py').write_text('staged_result = "new"\n')
+            (pool / 'pool_supervisor.py').write_text('staged_pool = "pool"\n')
+            (bench / 'bench_mix.py').write_text('from contextlib import nullcontext as request_work\n')
+            (bench / 'worker.py').write_text(
+                'from results import staged_result\n'
+                'from pool_supervisor import staged_pool\n'
+                'def admit_workers(*args, **kwargs): pass\n'
+            )
+            before_path = list(sys.path)
+            before_modules = {name: sys.modules.get(name) for name in ('worker', 'bench_mix')}
+            def stop_before_ssh(*args):
+                self.assertEqual(sys.modules['results'].staged_result, 'new')
+                self.assertEqual(sys.modules['pool_supervisor'].staged_pool, 'pool')
+                self.assertEqual(Path(sys.modules['worker'].__file__).parent, bench)
+                raise gameplay.CapacityUnavailable('no seat')
+
+            with (patch.object(autopilot, 'load_background_modules', return_value=modules),
+                  patch.object(gameplay.rejoin, 'linux_worker', side_effect=stop_before_ssh)):
+                with self.assertRaisesRegex(gameplay.CapacityUnavailable, 'no seat'):
+                    autopilot.run_linux_smoke(home, 'b'*40, home / 'bundle', 'c'*64, 'd'*64, home, home / 'log')
+            self.assertEqual(sys.path, before_path)
+            self.assertIs(sys.modules['results'], installed_results)
+            self.assertIs(sys.modules['pool_supervisor'], installed_pool)
+            for name, module in before_modules.items():
+                self.assertIs(sys.modules.get(name), module)
 
     def test_busy_linux_worker_retries_without_spending_a_native_attempt(self):
         base, rev = 'a' * 40, 'b' * 40
