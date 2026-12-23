@@ -160,7 +160,7 @@ def responding(port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("snapshot", "start", "stop", "login-on", "login-off",
-                                           "qa-open", "qa-start", "qa-stop", "budget-set", "teammate-start", "teammate-stop"))
+                                           "qa-open", "qa-start", "qa-stop", "budget-set", "teammate-start", "teammate-stop", "teammate-demo"))
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
     services = WebServices(QA_HOME, Path.home() / "Library/LaunchAgents")
@@ -168,7 +168,7 @@ def main():
     if args.action == "budget-set":
         watch_spend.set_limit(QA_HOME, args.value)
         return
-    if args.value is not None and args.action not in ("teammate-start", "teammate-stop"):
+    if args.value is not None and args.action not in ("teammate-start", "teammate-stop", "teammate-demo"):
         parser.error("Only budget-set and private teammate controls accept a value.")
     if args.action == "snapshot":
         try:
@@ -182,6 +182,10 @@ def main():
                           "watcher_budget": watch_spend.snapshot(QA_HOME), "teammate": teammate.snapshot()}))
         return
     lock = QA_HOME / "menu-bar/services.lock"
+    if args.action == "teammate-demo":
+        # The bounded guest has its own run lock. Keep the menu Stop action available.
+        teammate.run_demo(args.value)
+        return
     lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with lock.open("a") as lease:
         fcntl.flock(lease, fcntl.LOCK_EX)

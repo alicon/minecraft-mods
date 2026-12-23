@@ -53,6 +53,9 @@ struct PrivateTeammateState: Decodable, Sendable {
     let owner: String?
     let lumber: Bool?
     let observe: Bool?
+    let supervised: Bool?
+    let canDemo: Bool?
+    let demoStatus: String?
     let approval: String?
     let run: String?
     let canStart: Bool
@@ -91,6 +94,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     }
     private var timer: Timer?
     private var settingsWindow: NSWindow?
+    private var demoWorking = false
     private var loggedStatus: String?
     private var confirmedStart: String?
 
@@ -214,7 +218,14 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
             if teammate.canStop {
                 row("Stop Private Bedrock QA", command: "teammate-stop", enabled: !working)
             } else {
-                row("Start Private Bedrock QA…", command: "teammate-start", enabled: !working && teammate.canStart)
+                row(teammate.supervised == true ? "Start Supervised QA…" : "Start Private Bedrock QA…",
+                    command: "teammate-start", enabled: !working && teammate.canStart)
+            }
+            if teammate.canDemo == true || demoWorking {
+                row(demoWorking ? "Running Scripted QA Owner…" : "Run Scripted QA Owner Demo",
+                    command: "teammate-demo", enabled: !demoWorking && !working && teammate.canDemo == true)
+            } else if let demoStatus = teammate.demoStatus {
+                row(demoStatus)
             }
             if teammate.canStop { row(teammate.joinRequirement) }
         }
@@ -526,15 +537,22 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
                   let approval = teammate.approval else { return }
             let alert = NSAlert()
             alert.messageText = "Start a private Bedrock QA session?"
-            let mode = teammate.lumber == true ? "Tagged lumber is enabled. " : ""
-            let observe = teammate.observe == true ? "Read-only watcher observations are enabled. " : ""
-            alert.informativeText = "Approved offline player \(owner). \(mode)\(observe)\(teammate.joinRequirement)"
+            if teammate.supervised == true {
+                alert.informativeText = "Offline QA profile \(owner). The local watcher waits for in-game requests. \(teammate.joinRequirement)"
+            } else {
+                let mode = teammate.lumber == true ? "Tagged lumber is enabled. " : ""
+                let observe = teammate.observe == true ? "Read-only watcher observations are enabled. " : ""
+                alert.informativeText = "Approved offline player \(owner). \(mode)\(observe)\(teammate.joinRequirement)"
+            }
             alert.addButton(withTitle: "Start Private Session")
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() == .alertFirstButtonReturn { update("teammate-start:\(approval)") }
         case "teammate-stop":
             guard let teammate = snapshot?.teammate, teammate.canStop, let run = teammate.run else { return }
             update("teammate-stop:\(run)")
+        case "teammate-demo":
+            guard let teammate = snapshot?.teammate, teammate.canDemo == true, let run = teammate.run else { return }
+            runDemo(run)
         case let pick where pick.hasPrefix("avatar:"): setAvatarPolicy(String(pick.dropFirst("avatar:".count)))
         case let pick where pick.hasPrefix("strategy:"): setStrategy(String(pick.dropFirst("strategy:".count)))
         case let pick where pick.hasPrefix("trial-mix:"): setTrialMix(String(pick.dropFirst("trial-mix:".count)))
@@ -587,6 +605,21 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         }
     }
 
+    private func runDemo(_ run: String) {
+        guard !demoWorking, !working, let script else { return }
+        demoWorking = true
+        render()
+        Task {
+            let result = await Task.detached { Result { try Self.run("teammate-demo:\(run)", script: script) } }.value
+            demoWorking = false
+            if case .failure(let error) = result {
+                problem = error.localizedDescription
+            }
+            render()
+            update("snapshot")
+        }
+    }
+
     nonisolated private static func run(_ command: String, script: URL) throws -> Data {
         let process = Process()
         let output = Pipe()
@@ -598,6 +631,8 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
             action = ["teammate-start", String(command.dropFirst("teammate-start:".count))]
         } else if command.hasPrefix("teammate-stop:") {
             action = ["teammate-stop", String(command.dropFirst("teammate-stop:".count))]
+        } else if command.hasPrefix("teammate-demo:") {
+            action = ["teammate-demo", String(command.dropFirst("teammate-demo:".count))]
         } else {
             action = [command]
         }

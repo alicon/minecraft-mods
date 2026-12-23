@@ -50,11 +50,16 @@ The Mac menu shows **Private Bedrock QA** after an operator explicitly approves 
   "addon": "/absolute/path/to/mushroom.mcaddon",
   "seconds": 900,
   "lumber": false,
-  "observe": false
+  "observe": false,
+  "supervise": false
 }
 ```
 
 Removing approval hides the entry after the session stops. The menu keeps the stop control for the run it started while that session is running. If the selected run has already changed, refresh before stopping the current session.
+
+An isolated QA profile can explicitly select `"supervise": true` with the fixed offline `PoppyGuest` identity shown above. **Start Supervised QA…** starts the marked-lumber world and the offline watcher using the confirmed file digests. The supervised profile waits up to 900 seconds under ordinary admission. Set `"admission_seconds"` to choose another wait within 30–900 seconds. Release work keeps priority.
+
+After that exact menu-owned run is ready, **Run Scripted QA Owner Demo** joins the fixed test avatar inside the private Linux job. The avatar sends help, stop, delivery and dismissal through normal Bedrock chat. **Stop Private Bedrock QA** remains available while the demo runs. The client receipt is `menu-demo.json` in that run's evidence directory. This receipt is for isolated QA. It does not establish human owner approval, retail client input, or Switch joining.
 
 For watcher development, add `--observe` on start or explicitly approve `"observe": true` in the menu configuration, then read `python3 tools/mushroom-qa/application.py teammate observe`. The read-only response exposes the current private run, helper position estimate, visible owner position, original Mushroom actor and visibility, and the helper's active task. Owner position disappears on departure. The coordinator reports unavailable when the session is unapproved for observation, ended, or the sample is stale. It retains no chat text in the observation and advertises only the `observe` capability. This surface uses the local command and the existing private worker connection.
 
