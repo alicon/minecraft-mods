@@ -253,8 +253,60 @@ def title_for(reason, runs):
     return f"Recurring failure: {short[:90]} ({len(runs)} runs, {', '.join(rungs[:2])}{'…' if len(rungs) > 2 else ''})"
 
 
+def coverage_lane(issue):
+    """Recognize only the coverage issues emitted by this job, including old reason-based keys."""
+    if not re.search(r'^Triage key: `[0-9a-f]{10}`$', issue.get('body') or '', re.M):
+        return None
+    return next((lane for lane in BEDROCK_LANES
+                 if issue.get('title', '').startswith(f'{lane} coverage stalled: ')), None)
+
+
+def initial_observation(entry, issue):
+    """A migrated ticket already describes the observation in its body."""
+    if 'since' in entry:
+        return
+    body = issue.get('body') or ''
+    start = re.search(r'^- Last covered or first observed without coverage: (.+)$', body, re.M)
+    reason = re.search(r'^- Reason: (.+)$', body, re.M)
+    if start and reason and (since := finished(start.group(1))) > 0:
+        entry.update(since=since, symptoms=[key_of(reason.group(1))])
+
+
+def coverage_key(lane):
+    return key_of(f'{lane} coverage')
+
+
+def coverage_entry(filed, issues, stall):
+    """Follow one lane through changes in the reported blocker, even after losing local state."""
+    lane = stall['host']
+    key = coverage_key(lane)
+    old = key_of(f"{lane} coverage {stall['reason']}")
+    if key not in filed and old in filed:
+        filed[key] = filed.pop(old)
+    entry = filed.get(key)
+    if not entry or entry.get('state') != 'open':
+        issue = tracking(issues, key) or next((item for item in issues if coverage_lane(item) == lane), None)
+        if issue:
+            entry = filed[key] = {'issue': issue['number'], 'state': 'open', 'counted': 1, 'mine': True}
+            initial_observation(entry, issue)
+    return entry
+
+
+def note_coverage(entry, stall, github):
+    """Keep one observation of each normalized symptom per uninterrupted gap."""
+    symptom = key_of(stall['reason'])
+    seen = entry.get('symptoms', []) if entry.get('since') == stall['since'] else []
+    if symptom in seen:
+        return False
+    if github:
+        github.call(f"/repos/{REPO}/issues/{entry['issue']}/comments",
+                    {'body': f"Coverage update.\n\n{evidence([stall])}\n\n_triage.py (#428)_"})
+    entry.update(since=stall['since'], symptoms=seen + [symptom])
+    return True
+
+
 def triage_once(github, state, now, results, dry_run=False, notify=None, *, stalls=()):
-    found = [(key_of(f"{stall['host']} coverage {stall['reason']}"), [stall]) for stall in stalls]
+    found = [(coverage_key(stall['host']), [stall]) for stall in stalls]
     found.extend(patterns(failed_runs(results, now)))
     filed = state.setdefault('filed', {})
     issues = github.open_issues() if github and not dry_run and found else []
@@ -264,12 +316,15 @@ def triage_once(github, state, now, results, dry_run=False, notify=None, *, stal
     for key, runs in found:
         reason = runs[0]['reason']
         coverage = runs[0].get('coverage')
-        entry = filed.get(key)
-        if entry is None and (issue := tracking(issues, key, '' if coverage else reason)):
+        entry = coverage_entry(filed, issues, runs[0]) if coverage else filed.get(key)
+        if entry is None and not coverage and (issue := tracking(issues, key, reason)):
             entry = filed[key] = {'issue': issue['number'], 'state': 'open', 'counted': len(runs)}
             actions.append(f"#{issue['number']} already tracks {key}")
         if entry and entry.get('state') == 'open':
-            if len(runs) >= 2 * entry.get('counted', 1) and github and not dry_run:
+            if coverage:
+                if github and not dry_run and note_coverage(entry, runs[0], github):
+                    actions.append(f"#{entry['issue']} updated with a new coverage observation")
+            elif len(runs) >= 2 * entry.get('counted', 1) and github and not dry_run:
                 github.call(f"/repos/{REPO}/issues/{entry['issue']}/comments",
                             {'body': f'Still happening, and more often.\n\n{evidence(runs)}\n\n_triage.py (#428)_'})
                 entry['counted'] = len(runs)
@@ -285,6 +340,8 @@ def triage_once(github, state, now, results, dry_run=False, notify=None, *, stal
                     github.call(f"/repos/{REPO}/issues/{entry['issue']}/comments",
                                 {'body': f'Reopened: still failing since this closed.\n\n{evidence(since)}\n\n_triage.py (#428)_'})
                     entry.update(state='open', counted=len(since))
+                    if coverage:
+                        note_coverage(entry, runs[0], None)
             continue
         if new >= MAX_NEW or open_mine >= MAX_OPEN:
             continue
@@ -299,6 +356,8 @@ def triage_once(github, state, now, results, dry_run=False, notify=None, *, stal
                 f'\n\n**Failure:** `{normalize(reason)}`\n\n{evidence(runs)}\n\nTriage key: `{key}`')
         issue = github.call(f'/repos/{REPO}/issues', {'title': title, 'body': body})
         filed[key] = {'issue': issue['number'], 'state': 'open', 'counted': len(runs), 'mine': True}
+        if coverage:
+            note_coverage(filed[key], runs[0], None)
         if notify:
             detail = 'a prolonged Bedrock coverage gap' if coverage else f'a failure repeating across {len(runs)} runs'
             subprocess.run(['codex', 'queue', '--thread', notify, '--message',
@@ -310,7 +369,9 @@ def triage_once(github, state, now, results, dry_run=False, notify=None, *, stal
 
 def refresh(github, state):
     """Learn which tracked issues were closed or reopened by someone else."""
-    for entry in state.get('filed', {}).values():
+    filed = state.get('filed', {})
+    coverage = defaultdict(list)
+    for key, entry in list(filed.items()):
         try:
             issue = github.call(f"/repos/{REPO}/issues/{entry['issue']}")
         except urllib.error.HTTPError:
@@ -318,6 +379,17 @@ def refresh(github, state):
         entry['state'] = issue['state']
         if issue.get('closed_at'):
             entry['closed_at'] = finished(issue['closed_at'])
+        lane = coverage_lane(issue)
+        if lane:
+            initial_observation(entry, issue)
+            coverage[coverage_key(lane)].append(key)
+    # A lane could have several old tickets. Prefer a live one or respect the latest closure.
+    for canonical, keys in coverage.items():
+        if canonical in filed and canonical not in keys:
+            continue  # incomplete refresh
+        entries = [filed.pop(key) for key in keys]
+        filed[canonical] = max(entries, key=lambda row: (
+            row['state'] == 'open', row.get('closed_at', 0) if row['state'] == 'closed' else 0, row['issue']))
 
 
 def main():
