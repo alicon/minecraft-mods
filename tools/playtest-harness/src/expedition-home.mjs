@@ -5992,7 +5992,8 @@ export async function prepareQuarryCareMeal(action, companionForage, alreadyFed,
     if (campBed && player?.health >= 14 && player.dimension === 'minecraft:overworld'
         && !player.threats?.some(threat => threat.distance <= 12)) {
       const distance = Math.hypot(...feet(player).map((coordinate, axis) => coordinate - campBed[axis]));
-      if (distance > 7 && distance <= 32
+      const maxCampDistance = player.timeOfDay < 10_500 ? 64 : 32;
+      if (distance > 7 && distance <= maxCampDistance
           && await safeRoutineMealDelay(action, player, companionUuid, { radius: 10, minimumHealth: 9 })) return 'camp';
     }
   }

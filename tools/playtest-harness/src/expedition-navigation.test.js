@@ -20139,6 +20139,12 @@ test('a failed quarry meal search returns the original dog to a nearby camp for 
   };
   const options = { companionUuid: original.uuid };
   assert.equal(await prepareQuarryCareMeal(action, options, true, [-56, 72, -30]), 'camp');
+  // gE7J5t: in daylight, a healthy player with a >=9 HP Mushroom 51 blocks from camp returns to camp instead of aborting.
+  assert.equal(await prepareQuarryCareMeal(action, options, true, [-95, 72, -30]), 'camp');
+  // At dusk/night, keep the tighter 32-block camp return cap.
+  const duskPlayer = { ...player, timeOfDay: 11_000 };
+  const duskAction = async (name, args) => name === 'observe' ? duskPlayer : action(name, args);
+  await assert.rejects(prepareQuarryCareMeal(duskAction, options, true, [-95, 72, -30]), /Could not gather a meal/);
   await assert.rejects(prepareQuarryCareMeal(action, options, true, [-48, 73, -13]), /Could not gather a meal/);
   dog = { ...original, health: 8 };
   await assert.rejects(prepareQuarryCareMeal(action, options, true, [-56, 72, -30]), /Could not gather a meal/);
