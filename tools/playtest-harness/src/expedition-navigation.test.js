@@ -5678,6 +5678,24 @@ test('dBRLLv: turn onto fresh grass before walking back down the same slope', as
   assert.deepEqual(scout(), [488, 58, -361]);
 });
 
+test('T7w5yc: turn toward fresh pasture before following a longer bare beach', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  // The two walks from survey 620, reduced to their supporting blocks.
+  const trail = [[-127, 69, 156], [-117, 67, 156], [-107, 64, 156]];
+  const beach = [cell(-107, 63, 156), ...Array.from({ length: 11 }, (_, i) => cell(-106 + i, 63, 156, 'sand'))];
+  const turn = [63, 64, 65, 66, 65, 64].map((y, i) => cell(-107, y, 157 + i, 'sand'));
+  const shore = [64, 64, 64, 63, 63, 62].map((y, i) => cell(-106 + i, y, 162, 'sand'));
+  const pasture = [...beach, ...turn, ...shore, cell(-108, 64, 162), cell(-109, 64, 162), cell(-109, 63, 163),
+    cell(-109, 62, 164), cell(-110, 63, 163), cell(-110, 63, 164), cell(-111, 63, 164)];
+  const scout = (cells, goal) => dryWaypoint(cells, trail.at(-1), trail, goal, 'grass', undefined, undefined, undefined,
+    { preferPasture: true, minimumRange: 4 });
+  assert.deepEqual(scout(beach), [-97, 64, 156], 'keep moving if only sand is reachable');
+  assert.deepEqual(scout(pasture, [-96, 64, 156]), [-97, 64, 156], 'follow a sighting down the beach');
+  trail.push(scout(pasture));
+  assert.deepEqual(trail.at(-1), [-107, 65, 162]);
+  assert.deepEqual(scout(pasture), [-109, 65, 162], 'complete the turn onto grass');
+});
+
 test('6omImc: a wool scout leaves the ice for the unsearched bank', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [70, 63, -98];
