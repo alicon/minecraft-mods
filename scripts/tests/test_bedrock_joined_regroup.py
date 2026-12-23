@@ -138,3 +138,38 @@ class RegroupUpgradeBootTests(unittest.TestCase):
         marker = regroup["loaded_pack_marker"]("0.1.0")
         self.assertEqual(regroup["loaded_behavior_pack"](observed, marker), pack)
         self.assertEqual(lines.get_nowait(), "NARWHAL_JOINED_READY")
+
+
+class CombinedUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.assets = {
+            "upgradeFrom": regroup["NARWHAL_PREVIOUS_SHA256"],
+            "narwhal": regroup["RELEASE_PACKS"]["narwhal"],
+            "priorCops": regroup["RELEASE_PACKS"]["cops"],
+            "priorMushroom": "408d7f38461abfc5ed41ec7d7897536972e2637a869a8c6fe7c4bfa48f022852",
+            "cops": "13be175b18643f5da6a7c5d34615f8c73b148709ac4c82fa196c0985f531c6ad",
+            "mushroom": "1afe9aa7e63235b2625d2c76b3fb5ec70569a2f6763fbd3b890cced53049bb13",
+        }
+
+    def stacks(self):
+        return [
+            [f"[12:34 INFO] Pack Stack - [01] Cops and Robbers (Behavior) (id: 4da49bba-bf03-4104-be22-002c8de79336, "
+             f"version: {cops}) @ behavior_packs/narwhal_together_companion_1",
+             f"[12:34 INFO] Pack Stack - [02] Mushroom the Yorkie (Behavior) (id: 39cd5d27-46ff-4535-8858-c031b7eee2f7, "
+             f"version: {mushroom}) @ behavior_packs/narwhal_together_companion_2"]
+            for cops, mushroom in (("0.1.4", "0.1.19"), ("0.1.5", "0.1.29"))
+        ]
+
+    def test_requires_all_six_archives_including_the_qa_build_of_mushroom(self):
+        regroup["verify_stack_archives"](self.assets)
+        for key in self.assets:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                regroup["verify_stack_archives"]({**self.assets, key: regroup["RELEASE_PACKS"]["mushroom"]})
+
+    def test_tracks_original_and_upgraded_companions_per_boot(self):
+        old, new = self.stacks()
+        regroup["verify_companion_boots"]([old, new])
+        for boots in ([old], [new, old], [old, [new[0], old[1]]], [old, [old[0], new[1]]],
+                      [old, new + [new[0]]], [old, [new[0], new[1].replace("companion_2", "companion_1")]]):
+            with self.subTest(boots=boots), self.assertRaises(RuntimeError):
+                regroup["verify_companion_boots"](boots)

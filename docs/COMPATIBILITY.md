@@ -66,6 +66,15 @@ The fixture stocks one Regroup Charm at first join. Add `--craft` to have the gu
 one copper ingot and craft the charm at a workbench in Survival. Both modes verify that the guest uses
 the same inventory item before and after a server save and restart. The outcome includes each player's
 action-bar message, the guest's change in position, and the saved identity, position and inventory.
+For a three-pack save upgrade, give the command the new archives and append
+`--ride --upgrade-from old-narwhal.mcaddon --upgrade-companions-from old-cops.mcaddon old-mushroom.mcaddon`.
+This opens a disposable world with NARwhal 0.1.0, Cops 0.1.4 and Mushroom 0.1.19. After the guest regroups
+from a cruiser and both players leave, the server saves and stops. Reopen with NARwhal 0.1.1, Cops 0.1.5
+and the QA build of Mushroom 0.1.29. Check all six archive hashes, both server pack stacks, the original
+host and guest, the charm, the cruiser and the host's healthy Yorkie. The two Mushroom 0.1.29 builds differ.
+The upgrade requires the QA archive pinned in `COMPANION_UPGRADE`. The plain `--ride` control still uses
+the public Mushroom download, Cops 0.1.4 and NARwhal 0.1.1 from `RELEASE_PACKS`.
+
 Use a retail device for rendering and controller or touch menu checks. The Realm check uses its own join route.
 
 Use the [Bedrock release checklist](RELEASING.md#release-a-bedrock-add-on) to record client and Realm evidence alongside server results.
