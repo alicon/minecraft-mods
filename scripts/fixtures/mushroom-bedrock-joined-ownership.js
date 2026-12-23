@@ -1,5 +1,7 @@
 import { BlockVolume, GameMode, ItemStack, system, world } from "@minecraft/server";
-import { daycare, frozenDaycareClock } from "./meadow-profile.js";
+import * as profile from "./meadow-profile.js";
+
+const { daycare, frozenDaycareClock } = profile;
 
 const OWNER = "MeadowOwner";
 const GUEST = "MeadowGuest";
@@ -257,7 +259,7 @@ async function nativeDaycare(dimension, owner, guest, saved) {
   return { visit: saved ? 2 : 1, before, after, overlap, carried, clock: clock() };
 }
 
-world.afterEvents.worldLoad.subscribe(async () => {
+if (!profile.walkInterruption) world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
     const from = { x: 46, y: 100, z: 50 };
@@ -311,3 +313,6 @@ world.afterEvents.worldLoad.subscribe(async () => {
     console.warn("MUSHROOM_TEST_FAIL " + error + " " + (error.stack ?? ""));
   }
 });
+
+export { OWNER, GUEST, DOG, EGG, HARNESS, start, inventory, items, playerState, dogState,
+  holder, seated, harnessed, tamedTo, cue, waitFor, walk, approach, adoptPair, distance };

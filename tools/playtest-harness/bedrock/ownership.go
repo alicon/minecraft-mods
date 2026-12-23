@@ -18,12 +18,13 @@ import (
 )
 
 const (
-	ownershipWorld   = "Headless Mushroom Meadow"
-	daycareWorld     = "Headless Mushroom Daycare"
-	ownershipDog     = "mushroom_yorkie:mushroom_yorkie"
-	ownershipEgg     = "mushroom_yorkie:adoption_tag"
-	ownershipHarness = "mushroom_yorkie:yorkie_harness"
-	ownershipBall    = "mushroom_yorkie:yorkie_ball"
+	ownershipWorld     = "Headless Mushroom Meadow"
+	ownershipWalkWorld = "Headless Mushroom Reciprocal Walk"
+	daycareWorld       = "Headless Mushroom Daycare"
+	ownershipDog       = "mushroom_yorkie:mushroom_yorkie"
+	ownershipEgg       = "mushroom_yorkie:adoption_tag"
+	ownershipHarness   = "mushroom_yorkie:yorkie_harness"
+	ownershipBall      = "mushroom_yorkie:yorkie_ball"
 )
 
 type ownershipCue struct {
@@ -41,23 +42,31 @@ type ownershipActor struct {
 }
 
 type ownershipVisit struct {
-	role           string
-	daycare        bool
-	runtimeID      uint64
-	position       mgl32.Vec3
-	teleported     bool
-	itemIDs        map[string]int32
-	items          [9]protocol.ItemInstance
-	knownInventory bool
-	inventory      *packet.ContainerOpen
-	patchID        uint32
-	patch          protocol.BlockPos
-	dogs           map[int64]ownershipActor
-	cue            ownershipCue
-	requested      bool
-	sent           bool
-	feedback       []string
-	actions        []string
+	role             string
+	daycare          bool
+	walkInterruption bool
+	sneaking         bool
+	cueTicks         int
+	deathReported    bool
+	deathTicks       int
+	respawnRequested bool
+	respawnReady     bool
+	respawn          []*packet.Respawn
+	runtimeID        uint64
+	position         mgl32.Vec3
+	teleported       bool
+	itemIDs          map[string]int32
+	items            [9]protocol.ItemInstance
+	knownInventory   bool
+	inventory        *packet.ContainerOpen
+	patchID          uint32
+	patch            protocol.BlockPos
+	dogs             map[int64]ownershipActor
+	cue              ownershipCue
+	requested        bool
+	sent             bool
+	feedback         []string
+	actions          []string
 }
 
 func newOwnershipVisit(data minecraft.GameData, role, world string) (ownershipVisit, error) {
@@ -75,7 +84,7 @@ func newOwnershipVisit(data minecraft.GameData, role, world string) (ownershipVi
 		return ownershipVisit{}, errors.New("the disposable daycare world does not register the Yorkie Ball")
 	}
 	v := ownershipVisit{role: role, daycare: world == daycareWorld, runtimeID: data.EntityRuntimeID, position: data.PlayerPosition,
-		itemIDs: ids, dogs: make(map[int64]ownershipActor), patch: protocol.BlockPos{53, 100, 58}}
+		walkInterruption: world == ownershipWalkWorld, itemIDs: ids, dogs: make(map[int64]ownershipActor), patch: protocol.BlockPos{53, 100, 58}}
 	if role == "guest" {
 		v.patch[0] = 59
 	}
@@ -84,6 +93,21 @@ func newOwnershipVisit(data minecraft.GameData, role, world string) (ownershipVi
 
 func (v *ownershipVisit) observe(pk packet.Packet) {
 	switch data := pk.(type) {
+	case *packet.DeathInfo:
+		if v.walkInterruption {
+			v.deathReported = true
+			fmt.Fprintf(os.Stderr, "Meadow %s received native death %s\n", v.role, data.Cause)
+		}
+	case *packet.ActorEvent:
+		if v.walkInterruption && data.EntityRuntimeID == v.runtimeID && data.EventType == packet.ActorEventDeath {
+			v.deathReported = true
+		}
+	case *packet.Respawn:
+		if v.walkInterruption && v.deathReported && (data.EntityRuntimeID == 0 || data.EntityRuntimeID == v.runtimeID) {
+			v.respawn = append(v.respawn, data)
+			fmt.Fprintf(os.Stderr, "Meadow %s received respawn state %d for runtime %d at %v\n",
+				v.role, data.State, data.EntityRuntimeID, data.Position)
+		}
 	case *packet.AddActor:
 		if data.EntityType == ownershipDog {
 			v.dogs[data.EntityUniqueID] = ownershipActor{runtimeID: data.EntityRuntimeID, position: data.Position}
@@ -157,6 +181,7 @@ func (v *ownershipVisit) observe(pk packet.Packet) {
 			if json.Unmarshal([]byte(raw), &cue) == nil && cue != v.cue &&
 				cue.X >= 45 && cue.X <= 75 && cue.Z >= 49 && cue.Z <= 85 && int(cue.Slot) < len(v.items) {
 				v.cue, v.requested, v.sent = cue, false, false
+				v.cueTicks = 0
 				fmt.Fprintf(os.Stderr, "Meadow %s received %s, patch %d, selected item %d\n",
 					v.role, cue.Stage, v.patchID, v.items[cue.Slot].Stack.NetworkID)
 			}
@@ -210,6 +235,10 @@ func (v *ownershipVisit) perform(conn *minecraft.Conn, input *packet.PlayerAuthI
 		item = ownershipBall
 		aimGatherInput(input, direction)
 	case "touch", "release":
+	case "crouch-touch":
+		if !v.walkInterruption || v.cueTicks < 4 {
+			return nil
+		}
 	default:
 		return nil
 	}
@@ -279,6 +308,55 @@ func (v *ownershipVisit) perform(conn *minecraft.Conn, input *packet.PlayerAuthI
 	}})
 }
 
+func (v *ownershipVisit) applyCrouch(input *packet.PlayerAuthInput) {
+	crouched := v.cue.Action == "crouch-touch" || v.cue.Action == "crouch"
+	if crouched {
+		input.InputData.Set(packet.InputFlagSneakDown)
+		input.InputData.Set(packet.InputFlagSneaking)
+		input.InputData.Set(packet.InputFlagSneakCurrentRaw)
+	}
+	if crouched && !v.sneaking {
+		input.InputData.Set(packet.InputFlagStartSneaking)
+		input.InputData.Set(packet.InputFlagSneakPressedRaw)
+	} else if !crouched && v.sneaking {
+		input.InputData.Set(packet.InputFlagStopSneaking)
+		input.InputData.Set(packet.InputFlagSneakReleasedRaw)
+	}
+	v.sneaking = crouched
+}
+
+func (v *ownershipVisit) advanceRespawn(conn *minecraft.Conn) error {
+	v.deathTicks++
+	if v.deathTicks < 12 {
+		return nil
+	}
+	for _, state := range v.respawn {
+		switch state.State {
+		case packet.RespawnStateSearchingForSpawn:
+			if v.respawnRequested {
+				continue
+			}
+			if err := conn.WritePacket(&packet.Respawn{EntityRuntimeID: v.runtimeID, Position: state.Position,
+				State: packet.RespawnStateClientReadyToSpawn}); err != nil {
+				return err
+			}
+			v.respawnRequested = true
+			fmt.Fprintf(os.Stderr, "Meadow %s accepted the native respawn offer\n", v.role)
+		case packet.RespawnStateReadyToSpawn:
+			if v.respawnRequested && !v.respawnReady {
+				if err := conn.WritePacket(&packet.PlayerAction{EntityRuntimeID: v.runtimeID, ActionType: protocol.PlayerActionRespawn}); err != nil {
+					return err
+				}
+				v.respawnReady = true
+				v.position = state.Position
+				fmt.Fprintf(os.Stderr, "Meadow %s pressed respawn at the server's offered position %v\n", v.role, v.position)
+			}
+		}
+	}
+	v.respawn = nil
+	return conn.Flush()
+}
+
 func (v *ownershipVisit) play(ctx context.Context, conn *minecraft.Conn, proof map[string]any) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -299,6 +377,13 @@ func (v *ownershipVisit) play(ctx context.Context, conn *minecraft.Conn, proof m
 		case pk := <-packets:
 			v.observe(pk)
 		case <-ticker.C:
+			if v.deathReported && !v.respawnReady {
+				if err := v.advanceRespawn(conn); err != nil {
+					return err
+				}
+				tick++
+				continue
+			}
 			if v.cue.Action == "done" {
 				visible := make([]string, 0, len(v.dogs))
 				for id := range v.dogs {
@@ -307,10 +392,19 @@ func (v *ownershipVisit) play(ctx context.Context, conn *minecraft.Conn, proof m
 				sort.Strings(visible)
 				proof["role"], proof["member"], proof["dogs"] = v.role, true, visible
 				proof["actions"], proof["feedback"] = v.actions, v.feedback
+				if v.walkInterruption {
+					proof["playerID"] = fmt.Sprint(conn.GameData().EntityUniqueID)
+					proof["uuid"] = conn.IdentityData().Identity
+					proof["deathReported"], proof["respawnRequested"], proof["respawnReady"] = v.deathReported, v.respawnRequested, v.respawnReady
+				}
 				return nil
 			}
 			tick++
+			v.cueTicks++
 			input := walkInput(tick)
+			if v.walkInterruption {
+				v.applyCrouch(input)
+			}
 			if v.teleported {
 				input.InputData.Set(packet.InputFlagHandledTeleport)
 				v.teleported = false
