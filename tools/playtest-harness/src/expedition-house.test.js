@@ -119,7 +119,7 @@ test('starter architecture fits the original bed and constrains model choices to
   assert.deepEqual(surveyHouseSites(scan(blocks), bed), []);
 });
 
-test('the builder closes a working door, preserves both bed halves and attests the shell and light', async t => {
+async function buildCottage(t, interruption, stopAt = 1) {
   const { buildStarterHouse, surveyHouseSites } = await import('./expedition-house.mjs');
   const report = await mkdtemp(join(tmpdir(), 'mushroom-house-'));
   t.after(() => rm(report, { recursive: true, force: true }));
@@ -135,11 +135,20 @@ test('the builder closes a working door, preserves both bed halves and attests t
   let uses = 0;
   const camp = { bed, table: [-7, 65, -7] };
   let tableOpen = false;
+  let hole;
+  const dug = [];
   const action = async (name, args) => {
     if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
       food: 18, timeOfDay: 3000, threats: [], crosshair: { pos: lookedAt },
       position: { x: feet[0] + 0.5, y: feet[1], z: feet[2] + 0.5 } };
-    if (name === 'get_blocks') return scan(blocks, args.center, args.size);
+    if (name === 'get_blocks') {
+      const view = scan(blocks, args.center, args.size);
+      if (hole && !blocks.has(String(hole)) && args.size[0] > 1 && stopAt === 4) {
+        const [x, y, z] = hole;
+        view.cells.push({ x, y, z, b: 'minecraft:air' });
+      }
+      return view;
+    }
     if (name === 'get_inventory') return { slots: items.flatMap((id, slot) => inventory.get(id) > 0
       ? [{ id, slot, count: inventory.get(id) }] : []) };
     if (name === 'select_slot') {
@@ -148,7 +157,13 @@ test('the builder closes a working door, preserves both bed halves and attests t
     }
     if (name === 'break_block') {
       assert.notEqual(blocks.get(String(args.pos)), bedItem);
+      assert.ok(blocks.has(String(args.pos)), 'never mine a missing tile twice');
+      dug.push(String(args.pos));
       blocks.delete(String(args.pos));
+      if (interruption && dug.length === stopAt) {
+        hole = args.pos;
+        throw new Error('client disconnected after digging');
+      }
       return { broken: true };
     }
     if (name === 'place_block') {
@@ -194,9 +209,19 @@ test('the builder closes a working door, preserves both bed halves and attests t
     inventory.set(plank, inventory.get(plank) - 6);
     inventory.set(door, 3);
   };
-  const candidate = await buildStarterHouse(action, craft, camp, report, {
+  const run = () => buildStarterHouse(action, craft, camp, report, {
     design: async () => ({ siteId: plan.id, name: 'The morning porch', wall: plank, roof: plank, provider: 'test' }),
   });
+  if (interruption) {
+    await assert.rejects(run(), /client disconnected/);
+    interruption(blocks, hole);
+  }
+  const candidate = await run();
+  return { candidate, blocks, doorOpen, uses, report, dug, hole, run };
+}
+
+test('the builder closes a working door, preserves both bed halves and attests the shell and light', async t => {
+  const { candidate, blocks, doorOpen, uses, report } = await buildCottage(t);
   assert.equal(candidate?.home, 'The morning porch');
   assert.equal(doorOpen, false);
   assert.equal(uses, 2);
@@ -205,4 +230,30 @@ test('the builder closes a working door, preserves both bed halves and attests t
   const evidence = JSON.parse(await readFile(join(report, 'house-build.json'), 'utf8'));
   assert.equal(evidence.status, 'verified');
   assert.ok(Object.values(evidence.features).every(Boolean));
+});
+
+test('a restart between digging and laying a floorboard finishes the original cottage', async t => {
+  for (const board of [1, 2, 3, 4]) {
+    const { candidate, blocks, dug, hole, uses } = await buildCottage(t, () => {}, board);
+    assert.equal(candidate?.home, 'The morning porch');
+    assert.equal(blocks.get(String(hole)), plank);
+    assert.equal(new Set(dug).size, 4);
+    assert.equal(dug.length, 4);
+    assert.equal(uses, 2);
+  }
+});
+
+test('a resumed floor repair leaves a changed block alone and requires intact backing', async t => {
+  const occupied = await buildCottage(t, (blocks, pos) => blocks.set(String(pos), 'minecraft:chest'));
+  assert.equal(occupied.candidate, undefined);
+  assert.equal(occupied.blocks.get(String(occupied.hole)), 'minecraft:chest');
+  assert.equal(occupied.dug.length, 1);
+  const gap = await buildCottage(t, (blocks, [x, y, z]) => blocks.delete(String([x, y - 1, z])));
+  assert.equal(gap.candidate, undefined);
+  assert.equal(gap.blocks.has(String(gap.hole)), false);
+  assert.equal(gap.dug.length, 1);
+  const [x, y, z] = gap.hole;
+  gap.blocks.set(String([x, y - 1, z]), 'minecraft:stone');
+  assert.equal((await gap.run())?.home, 'The morning porch');
+  assert.equal(gap.dug.length, 4);
 });

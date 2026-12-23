@@ -141,7 +141,6 @@ export async function buildStarterHouse(action, craft, camp, report, { design, n
   if (!plan || !site) return;
   const { door, entrance, doorstep, walls, roof, window, inside } = houseGeometry(site.door, site.forward);
   const entries = { site, plan };
-  await note('building', entries);
   await narrate?.('Design', `${plan.name}. ${plan.intent}`);
   const blocks = () => survey(action, site.bed).then(view => view?.cells && !view.stats?.unloadedChunks ? volumeMap(view) : null);
   const read = async pos => {
@@ -159,6 +158,13 @@ export async function buildStarterHouse(action, craft, camp, report, { design, n
 
   const current = await blocks();
   if (!site.bedTiles.every(tile => current?.get(tile) === site.bedItem)) return;
+  // Refill only the tile we were replacing before a disconnect, before walking across the floor.
+  const pending = saved?.pendingFloor;
+  if (pending && site.floor.some(pos => same(pos, pending)) && (current.get(key(pending)) ?? air) === air) {
+    if (!hasDrySupport(site.foundation?.[key(pending)]) || !hasDrySupport(await read(up(pending, -1)))
+        || !safe(await action('observe')) || await read(pending) !== air
+        || !await place(pending, await chooseWood(plan.wall))) return;
+  }
   if (saved?.status === 'awaiting light') {
     await lightOverworldShelter(action, craft);
     const updated = await blocks();
@@ -167,6 +173,7 @@ export async function buildStarterHouse(action, craft, camp, report, { design, n
     else await note('awaiting light', saved);
     return saved.camp;
   }
+  await note('building', entries);
   let carriedDoor = [...stock.keys()].find(item => woodenDoor.test(item));
   if (!carriedDoor && !woodenDoor.test(current?.get(key(door)) ?? '')) {
     const recipe = [...stock].filter(([item, n]) => plank.test(item) && n >= 6)
@@ -198,11 +205,14 @@ export async function buildStarterHouse(action, craft, camp, report, { design, n
     if (before !== (site.foundation?.[key(pos)] ?? before) || !hasDrySupport(before)
         || !hasDrySupport(await read(up(pos, -1)))) return;
     const material = await chooseWood(plan.wall);
-    if (!material || !(await action('break_block', { pos, maxTicks: 80 }))?.broken) return;
+    if (!material) return;
+    await note('building', { ...entries, pendingFloor: pos });
+    if (!(await action('break_block', { pos, maxTicks: 80 }))?.broken) return;
     if (!await place(pos, material)) {
       await place(pos, before === 'minecraft:grass_block' ? 'minecraft:dirt' : before);
       return;
     }
+    await note('building', entries);
   }
   if (!await step(doorstep)) return;
   const glazing = [...stock.keys()].find(item => glass.test(item));
