@@ -362,12 +362,30 @@ def score_lines(score, previous):
     return [' · '.join(tokens[i:i + 3]) for i in range(0, len(tokens), 3)], before
 
 
+def prior_ladder_revisions(roster, pin):
+    """Only walk the pin's first-parent history, never an unmerged experiment."""
+    results = roster.root / 'results'
+    if not REVISION.fullmatch(pin) or not results.is_dir() or results.is_symlink():
+        return []
+    available = {path.name for path in results.iterdir()
+                 if REVISION.fullmatch(path.name) and path.name != pin and path.is_dir() and not path.is_symlink()}
+    if not available:
+        return []
+    try:
+        history = subprocess.run(['git', 'rev-list', '--first-parent', pin], cwd=ROOT, text=True,
+                                 capture_output=True, check=True, timeout=15).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [revision for revision in history if revision in available]
+
+
 def ladder_facts(qa_home, host, pin, at, core_score):
     core = {segment['id']: segment for segment in read_json(SEGMENTS)}
     _, rungs = rung_specs(core)
     measured = {}
     calibration = {}
     calibration_revision = None
+    earlier = {}
     try:
         roster = available_roster(qa_home, host, core)
         if roster:
@@ -377,10 +395,24 @@ def ladder_facts(qa_home, host, pin, at, core_score):
             calibration_revision = roster.calibration_revision
             if calibration_revision and calibration_revision != pin:
                 calibration = baseline_scores(roster, calibration_revision, at, bridge=bridge)
+            missing = set(rungs) - measured.keys() - calibration.keys()
+            for previous in prior_ladder_revisions(roster, pin):
+                if not missing:
+                    break
+                if previous == calibration_revision:
+                    continue
+                try:
+                    scores = baseline_scores(roster, previous, at, bridge=bridge)
+                except (OSError, KeyError, TypeError, ValueError):
+                    continue
+                for name in missing.intersection(scores):
+                    earlier[name] = previous, scores[name]
+                    missing.remove(name)
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f'Ladder scoreboard unavailable for {host}. {error}', file=sys.stderr)
     return [{'parent': rung['parent'], 'level': rung['level'], 'label': rung['label'],
-             'score': measured.get(name) or calibration.get(name),
+             'score': measured.get(name) or calibration.get(name) or (earlier[name][1] if name in earlier else None),
+             'earlier': earlier[name][0] if name in earlier else None,
              'calibration': calibration_revision if name not in measured and name in calibration else None}
             for name, rung in rungs.items()]
 
@@ -393,6 +425,8 @@ def ladder_line(host, rows):
         count = f'{score["pass"]}/{score["scored"]}' if score else 'unmeasured'
         if rung.get('calibration'):
             count += f' (calibration `{rung["calibration"][:8]}`)'
+        elif rung.get('earlier'):
+            count += f' (earlier build `{rung["earlier"][:8]}`)'
         scores.append(f'{segment}.{rung["level"]} {rung["label"]} {count}')
     return f'**{host} ladders** ' + ' · '.join(scores)
 

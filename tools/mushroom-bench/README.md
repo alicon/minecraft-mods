@@ -79,6 +79,12 @@ The standing visible roster and test fixtures keep their existing cadence.
 
 ### Difficulty ladder measurements
 
+The weekly memo shows current rung scores first, then an explicitly configured
+calibration if present. For an unmeasured rung it can show an earlier result
+from the production pin’s first-parent history. The memo labels the earlier
+build and rechecks its frozen roster, native reports and applicable bridge.
+Those historical counts never enter the current score or promotion gate.
+
 `ladders.json` defines each rung, its frozen parent and the native witness
 that qualifies a pass. A sealed roster at `bench/ladders/HOST/v1/roster.json`
 contains `version`, `host`, `core_sha256` (from `segments.json`),
