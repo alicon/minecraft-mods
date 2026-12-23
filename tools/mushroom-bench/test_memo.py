@@ -116,6 +116,57 @@ class MemoTests(unittest.TestCase):
         settled(20, 'pass')
         self.assertEqual(owner_memo(self.qa, at=AT)[0].read_text(), first)
 
+    def test_group_unmeasured_rungs_in_new_memos_without_rewriting_a_frozen_memo(self):
+        rows = [dict(parent='S3-portal', level=i, label=f'Cast through the lava bank {i}', score=None)
+                for i in range(1, 38)]
+        rows[0].update(score={'pass': 8, 'scored': 10}, earlier='c' * 40)
+        rows[1].update(score={'pass': 0, 'scored': 10}, calibration='d' * 40)
+        rows[2].update(score={'pass': 3, 'scored': 10})
+        with patch('memo.ladder_facts', return_value=rows):
+            output, _ = owner_memo(self.qa, at=AT)
+        path = output.parent / '.receipts' / output.stem / 'facts.json'
+        facts = read_json(path)
+        self.assertEqual(facts['ladders']['Mac'], rows)
+        line = next(line for line in output.read_text().splitlines() if line.startswith('**Mac ladders**'))
+        self.assertLess(len(line), 270)
+        self.assertIn('S3.1 Cast through the lava bank 1 8/10 (earlier build `cccccccc`)', line)
+        self.assertIn('S3.2 Cast through the lava bank 2 0/10 (calibration `dddddddd`)', line)
+        self.assertIn('S3.3 Cast through the lava bank 3 3/10', line)
+        self.assertIn('34 unmeasured', line)
+        self.assertEqual(line.count('unmeasured'), 1)
+        facts.pop('group_unmeasured_rungs')
+        legacy = render(self.qa, facts)
+        self.assertIn('S3.37 Cast through the lava bank 37 unmeasured', legacy)
+        write_json(path, facts)
+        output.write_text(legacy)
+        self.assertEqual(owner_memo(self.qa, at=AT)[0].read_text(), legacy)
+
+    def test_reopening_pre_curriculum_receipts_keeps_the_published_text(self):
+        with writer(self.database) as db:
+            cycle(db, AT, qa_home=self.qa)
+        output, _ = owner_memo(self.qa, at=AT)
+        path = output.parent / '.receipts' / output.stem / 'facts.json'
+        facts = read_json(path)
+        for field in ('forward_promotions', 'main_deployments', 'latest_pairs', 'ladders', 'group_unmeasured_rungs'):
+            facts.pop(field)
+        facts['improvement'].pop('dojo_belts', None)
+        facts['improvement'].pop('dojo_recommendations', None)
+        self.assertTrue(facts['improvement']['dojo_focus'])
+        body = render(self.qa, facts)
+        self.assertIn('**What shipped** No gated Mac promotion recorded this week.', body)
+        self.assertNotIn('**Dojo focus**', body)
+        write_json(path, facts)
+        output.write_text(body)
+        self.assertEqual(owner_memo(self.qa, at=AT)[0].read_text(), body)
+        facts['promotion'] = {'revision': PIN, 'effect': 'One more arrival'}
+        self.assertIn(f'**What shipped** `{PIN[:12]}` · One more arrival', render(self.qa, facts))
+
+    def test_all_unmeasured_rungs_need_only_one_count(self):
+        rows = [dict(parent='S3-portal', level=i, label='Build a portal', score=None) for i in range(1, 38)]
+        with patch('memo.ladder_facts', return_value=rows):
+            output, _ = owner_memo(self.qa, at=AT)
+        self.assertIn('**Mac ladders** 37 unmeasured\n', output.read_text())
+
     def test_one_screen_uses_scored_denominators_and_single_publication(self):
         first, receipt = owner_memo(self.qa, at=AT, publish=True)
         text = first.read_text()
