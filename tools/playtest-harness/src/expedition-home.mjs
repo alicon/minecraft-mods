@@ -1500,7 +1500,7 @@ async function takeTorchCoal(action, { ore, pos, ceiling }) {
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
-    volume: observed, exactTargets, plannedRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
+    volume: observed, exactTargets, plannedRoute, selectRoute, onBlocked, allowTwoBlockDrop, maxDrop, checkDropExit, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute, checkBranches,
     preferInland, preferPasture, waterHorizon, explorationSector, hazardsUseBlockCenters, stayOutsideHazards,
     guardProgress = false, finalGoal, onProgress, onDryArrival, escapeHazards = false, rejectedClimbs, avoidReversal, salvagePlanks, webSword,
     requireStoneFace, avoidNearbyMobs, scoutHazardPositions = [], allowRetreatGap, pursuers, preferShelter, needTorchCoal, bedDye, firstMeal,
@@ -1707,7 +1707,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
     pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, ground);
     if (pos) routeFooting = ground;
   }
-  pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
+  pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets,
+    selectRoute && !volume.stats?.unloadedChunks ? { ...footing, selectRoute } : footing);
   // YI071W: if the entire survey is roofed, keep walking until there's a way outside.
   if (!pos && avoidOverheadCover && (preferPasture || preferredGround === 'elevation')) {
     routeFooting = { ...footing, avoidOverheadCover: false };

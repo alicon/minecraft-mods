@@ -1381,7 +1381,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       stayNear, longDryRoute = false, preferInland = false, checkBranches = false,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
       stayOutsideHazards = false, smoothFrom, recenter = false,
-      searchSteps = 12, minimumRange = 0, plannedRoute, onReach, acceptEndpoint, knownAir, strongholdFrontier,
+      searchSteps = 12, minimumRange = 0, plannedRoute, onReach, selectRoute, acceptEndpoint, knownAir, strongholdFrontier,
       preferFreshRoute = false, escapeHazards = false, minimumHazardClearance = 0, checkDropExit = false, requireStoneFace = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
@@ -1605,6 +1605,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const sectorTurn = openExplore ? (explorationSector === undefined
     ? Math.floor(explorationState.calls++ / 24) * 1.15 : explorationSector * GOLDEN_ANGLE) : 0;
   const exploreAngle = (explorationState?.baseAngle ?? 0) + (explorationState?.attempt ?? 0) * GOLDEN_ANGLE + sectorTurn;
+  const candidates = selectRoute ? [] : undefined;
   let best = [];
   let bestScore = -Infinity;
   let bestTrailGap = 0;
@@ -1802,6 +1803,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             + (seesAnyBlock(ores, block, step, 4.15) ? 35 : 0)
             + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz)
           + (strongholdFrontier ? frontierScore(step) : 0);
+        candidates?.push(route);
         // 9VfwyN: when two walks tie, take the one farther from the old trail.
         if (score > bestScore || (score === bestScore && gapFromTrail > bestTrailGap)) {
           bestTrailGap = gapFromTrail;
@@ -1811,6 +1813,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       }
     }
   }
+  if (candidates?.length) best = selectRoute(start, candidates) ?? best;
   const [first] = best;
   if (!first) return null;
   plannedRoute?.(best);

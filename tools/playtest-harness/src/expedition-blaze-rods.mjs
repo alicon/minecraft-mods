@@ -7,6 +7,7 @@ import { ARCHER, ARCHER_WARNING_DISTANCE, breakVisible, dogMealCount, eatExpedit
 import { askCompanionToStay, COMPANION_USE_RANGE, markExpeditionCamp, recallNearbySeatedCompanion, safeInteractionFooting,
   showCompanionRecallFood, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { createScoutingBearing, dryStepKey, dryWaypoint, gap, hasDrySupport, MAX_WALK_SEGMENT, nearestCover } from './expedition-navigation.mjs';
+import { fortressTrace } from './fortress-trace.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 
 const ROD = 'minecraft:blaze_rod';
@@ -323,6 +324,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
   const rejected = new Set();
   const trail = [exit.landing];
   const bearing = createScoutingBearing();
+  let trace;
   let backtrack;
   let nextMeal = 0;
   let blocked = 0;
@@ -511,7 +513,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
     visited.push(here);
     // Dni1cK: when scouting stops gaining ground, change direction like a surface search.
-    if (!fortress && !scentLead) bearing.observe(here);
+    if (!fortress && !scentLead && bearing.observe(here)) trace = undefined;
     // c7gDPx, euMmJh, RCFJ0M: move at escort pace while a mob can hit us, even from across a ledge.
     // rbgRQN: a full stride can put us within melee reach before we look again.
     const underThreat = threats.some(t => t.lineOfSight && (t.distance <= MAX_WALK_SEGMENT + 3 || rangedThreat(t)));
@@ -524,9 +526,13 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
       if (detour?.anchor) backtrack = detour;
     }
     backtrack?.walked.push(here);
+    if (underThreat || scentLead || backtrack || escortNextWalk) trace = undefined;
+    else trace ??= fortressTrace();
+    const previous = visited.findLast(([x, , z]) => x !== here[0] || z !== here[2]);
     if (await stepOut(action, player, backtrack?.walked ?? visited, fortress ?? (scentLead ? lastDogPosition : backtrack?.anchor),
       backtrack ? 'uphill' : undefined, rejected, undefined, undefined, underThreat || escortNextWalk ? ESCORT_TICKS : 90,
-      { avoidNearbyMobs: underThreat, explorationSector: bearing.sector || undefined })) {
+      { avoidNearbyMobs: underThreat, explorationSector: bearing.sector || undefined,
+        selectRoute: trace?.(previous, fortress) })) {
       blocked = 0;
       escortNextWalk = false;
     } else if (++blocked >= 4) break;
