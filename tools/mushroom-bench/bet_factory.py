@@ -355,6 +355,24 @@ def claims(row, *, prepared=False):
     return ['--claim', f'metric:dumb-share:{row["segment"]}' if prepared else row['segment']]
 
 
+def blocked_reason(error):
+    """Keep the outcome and test budget in the queue without copying every local test path."""
+    if not isinstance(error, (subprocess.TimeoutExpired, subprocess.CalledProcessError)):
+        return str(error)
+    args = error.cmd
+    if (not isinstance(args, (tuple, list)) or len(args) < 3 or args[1] != '--test'
+            or Path(args[0]).name != 'node'
+            or not all(str(test).endswith(('.test.js', '.test.mjs')) for test in args[2:])):
+        return str(error)
+    count = len(args) - 2
+    if isinstance(error, subprocess.TimeoutExpired):
+        # communicate() can report a fractional remaining timeout after launching the process.
+        cause = f'timed out after {round(error.timeout)} seconds'
+    else:
+        cause = f'exited with status {error.returncode}'
+    return f"node --test {cause} ({count} test {'file' if count == 1 else 'files'})"
+
+
 def worker(home, repo, issue):
     from converge import settings
     from convergence_filing import github_client
@@ -373,7 +391,7 @@ def worker(home, repo, issue):
                     with writer(home / KNOWLEDGE_DATABASE) as db:
                         db.execute("UPDATE candidate_bet SET state='blocked', updated_at=? "
                                    "WHERE issue=? AND state='passed'", (now(), issue))
-                        db.execute('UPDATE candidate_job SET reason=? WHERE issue=?', (str(error), issue))
+                        db.execute('UPDATE candidate_job SET reason=? WHERE issue=?', (blocked_reason(error), issue))
                     return
             rebaseline(home, repo, current(home, issue))
 
@@ -420,7 +438,7 @@ def worker(home, repo, issue):
             with writer(home / KNOWLEDGE_DATABASE) as db:
                 db.execute("""UPDATE candidate_bet SET state='blocked', updated_at=?
                     WHERE issue=? AND state IN ('building','gating','passed')""", (now(), issue))
-                db.execute('UPDATE candidate_job SET reason=? WHERE issue=?', (str(error), issue))
+                db.execute('UPDATE candidate_job SET reason=? WHERE issue=?', (blocked_reason(error), issue))
             raise
         if state['state'] == 'passed' and not needs_private_recheck(home, state):
             select(state)
