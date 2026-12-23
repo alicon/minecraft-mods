@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from kb import KNOWLEDGE_DATABASE, writer
-from postmortem import review
+from postmortem import archive_review, review
 from postmortem_metrics import collect_recent, record_trial
 from thermostat import cycle
 
@@ -365,6 +365,36 @@ class FilmEvidenceTests(unittest.TestCase):
             tags = review(root)['verified_tags']
             self.assertEqual(tags['dark-no-light']['at'], at(10))
             self.assertEqual(tags['death:lava']['line'], 2)
+
+    def test_refresh_preserves_only_the_same_completed_film(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            trace = root / 'actions.jsonl'
+            trace.write_text(json.dumps(observe(1, 0)) + '\n')
+            frames = root / 'progress-screenshots'
+            frames.mkdir()
+            photo = frames / '90-timeline-gameplay-1796518104.png'
+            photo.write_bytes(b'png')
+            opinion = dict(first_frame=photo.name, cause='Underground without light.', tag='dark-no-light',
+                           confidence=.95, seconds_from_first_frame=0)
+            cached = root / 'postmortem.json'
+            def refresh(**override):
+                previous = dict(run=root.name, version=1, actions=1, film_review=opinion,
+                                verified_tags={'death:lava': {'line': 1}})
+                cached.write_text(json.dumps({**previous, **override}))
+                archive_review(root, review(root))
+                updated = json.loads(cached.read_bytes())
+                self.assertEqual(updated['verified_tags'], {})
+                return updated.get('film_review')
+            self.assertEqual(refresh(), opinion)
+            self.assertIsNone(refresh(run='other'))
+            self.assertIsNone(refresh(actions=2))
+            self.assertIsNone(refresh(film_review={**opinion, 'confidence': 3}))
+            self.assertIsNone(refresh(film_review={**opinion, 'first_frame': '../outside.png'}))
+            photo.unlink()
+            self.assertIsNone(refresh())
+            photo.symlink_to(trace)
+            self.assertIsNone(refresh())
 
     def test_legacy_frame_without_recent_stock_is_not_verified(self):
         from contact_sheet import write_png

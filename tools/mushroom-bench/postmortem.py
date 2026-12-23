@@ -644,6 +644,44 @@ def merge_spans(findings):
     return [{'seconds': end - start} for start, end in merged]
 
 
+def prior_film_review(directory, report):
+    """A rules refresh can replace measurements but cannot repeat a visual review."""
+    path = directory / 'postmortem.json'
+    try:
+        if (path.is_symlink() or not path.is_file() or path.stat().st_size > 8 * 1024 * 1024
+                or path.stat().st_mtime_ns < (directory / 'actions.jsonl').stat().st_mtime_ns):
+            return None
+        old = json.loads(path.read_bytes())
+        if (not isinstance(old, dict) or directory.name != old.get('run') or report.get('run') != directory.name
+                or old.get('actions') != report.get('actions')):
+            return None
+        note = old.get('film_review')
+        if not isinstance(note, dict):
+            return None
+        name, tag, cause = note.get('first_frame'), note.get('tag'), note.get('cause')
+        if (not isinstance(name, str) or not re.fullmatch(r'(?:95-deep-\d{4,8}|90-timeline-gameplay-\d{10})\.png', name)
+                or not isinstance(tag, str) or len(tag) > 64 or not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', tag)
+                or not isinstance(cause, str) or not cause.strip() or len(cause) > 500 or len(cause.splitlines()) != 1):
+            return None
+        frame = directory / 'progress-screenshots' / name
+        if frame.parent.is_symlink() or frame.is_symlink() or not frame.is_file() or not frame.stat().st_size:
+            return None
+        result = dict(first_frame=name, tag=tag, cause=cause)
+        if 'confidence' in note:
+            confidence = note['confidence']
+            if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+                return None
+            result['confidence'] = confidence
+        elif not name.startswith('95-deep-'):
+            return None
+        seconds = note.get('seconds_from_first_frame')
+        if type(seconds) in (int, float) and 0 <= seconds < 86400:
+            result['seconds_from_first_frame'] = seconds
+        return result
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 def archive_review(directory, report):
     # Image decoding failures should never prevent the action-log review from being saved.
     try:
@@ -652,6 +690,9 @@ def archive_review(directory, report):
         sheet, report['contact_sheet_error'] = None, str(failure)[:200]
     if sheet:
         report['contact_sheet'] = sheet.name
+    report.pop('film_review', None)
+    if note := prior_film_review(directory, report):
+        report['film_review'] = note
     write_json(directory / 'postmortem.json', report)
 
 

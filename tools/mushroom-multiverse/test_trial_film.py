@@ -137,6 +137,63 @@ class TrialFilmTest(unittest.TestCase):
         for name in ('../' + self.name, 'other.png', 'game.log'):
             self.assertIsNone(film.frame(self.qa, self.run, name))
 
+    def test_imported_unscored_practice_requires_original_public_receipt(self):
+        revision = 'a' * 40
+        attempt = '20261206T004352.218260Z-standing-mac'
+        report = self.qa / 'bench/runs' / revision / 'stage/seed-123' / attempt / self.run
+        report.parent.mkdir(parents=True)
+        self.report.rename(report)
+        (report / 'status').write_text('failed')
+        with sqlite3.connect(self.db) as db:
+            db.execute('DELETE FROM run_postmortem')
+        audit = self.qa / 'multiverse/audit.sqlite3'
+        audit.parent.mkdir()
+        with sqlite3.connect(audit) as db:
+            db.execute('CREATE TABLE imports(source PRIMARY KEY)')
+            db.execute('INSERT INTO imports VALUES (?)', (str(report),))
+        receipt = self.qa / 'bench/results' / revision / (attempt + '.json')
+        receipt.parent.mkdir(parents=True)
+        trial = dict(host='mac', outcome='fail-harness', report=str(report))
+        data = dict(revision=revision, run_id=attempt, standing_backlog='prepared-practice',
+                    finished_at='2026-12-06T01:00:33Z', segments={'stage': dict(runs=[trial])})
+        self.assertIsNone(film.manifest(self.qa, self.run))
+        receipt.write_text(json.dumps(data))
+        self.assertEqual(film.frame(self.qa, self.run, self.name), self.png)
+        flag = report.parent / '.mushroom-text-only'
+        flag.touch()
+        self.assertIsNone(film.manifest(self.qa, self.run))
+        flag.unlink()
+        for invalid in (dict(scope='held-out'), dict(standing_backlog='other'), dict(revision='b' * 40),
+                        dict(run_id='different'), dict(finished_at=''), dict(segments=None),
+                        dict(segments={'stage': dict(runs=[{**trial, 'report': 'different'}])})):
+            receipt.write_text(json.dumps({**data, **invalid}))
+            self.assertIsNone(film.manifest(self.qa, self.run), invalid)
+        target = receipt.rename(self.qa / 'other.json')
+        target.write_text(json.dumps(data))
+        receipt.symlink_to(target)
+        self.assertIsNone(film.manifest(self.qa, self.run))
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM run_postmortem').fetchone()[0], 0)
+
+    def test_independent_review_of_an_archived_timeline_frame(self):
+        # lHZYY4 predates deep recording. Its original timeline images are still playable.
+        for frame in self.frames.glob('95-deep-*.png'):
+            frame.unlink()
+        photo = self.frames / '90-timeline-gameplay-1796518104.png'
+        photo.write_bytes(self.png)
+        shot = self.report / 'screenshots' / '0000_expedition-survival-failure.png'
+        shot.parent.mkdir()
+        shot.write_bytes(self.png)
+        note = dict(first_frame=photo.name, cause='Tunnel unlit.', tag='dark-no-light', confidence=.95)
+        def cause(item):
+            (self.report / 'postmortem.json').write_text(json.dumps(dict(run=self.run, film_review=item)))
+            return film.manifest(self.qa, self.run).get('cause')
+        self.assertEqual(cause(note)['first_frame'], photo.name)
+        self.assertIsNone(cause({**note, 'first_frame': shot.name}))
+        self.assertIsNone(cause({**note, 'confidence': False}))
+        (self.frames / self.name).write_bytes(self.png)
+        self.assertIsNone(cause(note))
+
     def test_cause_matches_the_current_review_frame_and_run(self):
         path = self.report / 'postmortem.json'
         note = dict(first_frame=self.name, cause='The player dug in darkness.', tag='missed-lighting',
