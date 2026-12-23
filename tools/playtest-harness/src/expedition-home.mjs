@@ -5034,6 +5034,10 @@ export function starterWoodCounter(reportProgress) {
   };
 }
 
+export function stickRecipe() {
+  return { planks: 2, yields: 4 };
+}
+
 export function quarryCraftingSupplies(inventory, placedTable = false) {
   const needsTable = !placedTable && !count(inventory, 'minecraft:crafting_table');
   const needsSticks = count(inventory, 'minecraft:stick') < 2;
@@ -10556,10 +10560,11 @@ async function quarryStoneKit(playerAction, craft, camp,
   await withControllerWheel('finishing the stone kit', async () => {
     const makePickaxe = needsPickaxe(materials);
     if (makePickaxe && count(materials, 'minecraft:stick') < 2) {
-      // TfCtiE: one carried stick plus one plank already makes the two sticks a pickaxe needs.
-      const spare = count(await action('get_inventory'), 'minecraft:stick');
-      await ensurePlanks(action, craft, spare ? 1 : 2);
-      await craft('minecraft:stick', spare ? 2 : 4);
+      // 4q9rhO: the stick recipe always takes two planks and yields four; one plank cannot make any,
+      // so a carried stick doesn't lower the plank need.
+      const { planks, yields } = stickRecipe();
+      await ensurePlanks(action, craft, planks);
+      await craft('minecraft:stick', yields);
     }
     let fieldTable;
     let nearbyTable;

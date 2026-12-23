@@ -176,3 +176,11 @@ test('2gHMao: three oak planks plus stripped oak logs can supply the starter tab
   assert.ok(await ensurePlanks(action, craft, 4));
   assert.equal(slots[1].count, 2);
 });
+
+test('4q9rhO one carried stick plus one plank cannot craft sticks; the recipe needs two planks', async () => {
+  const { stickRecipe, quarryCraftingSupplies } = await import('./expedition-home.mjs');
+  // Real inventory at the failure: 1 stick, 1 oak plank, 1 oak log.
+  const stock = { slots: [{ id: 'minecraft:stick', count: 1 }, { id: 'minecraft:oak_planks', count: 1 }, { id: 'minecraft:oak_log', count: 1 }] };
+  assert.deepEqual(stickRecipe(), { planks: 2, yields: 4 });
+  assert.equal(quarryCraftingSupplies(stock, true).planksNeeded, 2);
+});
