@@ -74,6 +74,9 @@ async function start(clock) {
     drop(item) {
       callbacks.drop({ entity: player, items: [item] });
     },
+    load(item) {
+      callbacks.load({ entity: item });
+    },
     assertEligibility(item, eligible) {
       const pickup = { item, cancel: false };
       callbacks.pickup(pickup);
@@ -93,6 +96,7 @@ function looseItem(held) {
   const tags = new Set();
   return {
     id: "ball",
+    typeId: "minecraft:item",
     isValid: true,
     getComponent: () => ({ itemStack: held }),
     getDynamicProperty: key => properties.get(key),
@@ -123,6 +127,7 @@ test("a loose ball saved during grace is eligible after restart with the clock s
   game.assertEligibility(item, false);
 
   const restarted = await start({ ...clock });
+  restarted.load(item);
   restarted.assertEligibility(item, true);
 });
 
