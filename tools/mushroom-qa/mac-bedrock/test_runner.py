@@ -172,6 +172,81 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(failure.exception.invariant, "M2-identity")
         session.ui.assert_not_called()
 
+    def test_generated_routes_exhaust_six_real_trails_and_yield_to_assigned_work(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            client = {"version": "retail"}
+            fixtures = {retail_scenarios.TRAIL: {"fixture": "trail.mcworld", "sha256": "fixture"}}
+            config = {"worlds": tmp, "profile_directory": tmp, "client": "Mac test", "scenario_fixtures": fixtures}
+            runner.write_json(home / "config.json", config)
+            runner.write_json(home / "rotation.json", {"preflight": client})
+            assigned = retail_scenarios.Assignment("direct", "adopt", "Adopt", 12345, home / "assigned", "other")
+            clock = 100000
+            with (patch("runner.executable", return_value="true true"), patch("runner.client_pid", return_value=2),
+                  patch.object(runner.Session, "client_identity", return_value=client),
+                  patch("runner.verified_revision", return_value="rev") as revision,
+                  patch("runner.pending_assignment", return_value=None) as pending,
+                  patch("runner.exercise_adoption", return_value={}) as play,
+                  patch("time.time_ns", side_effect=range(7, 200, 6)), patch("time.time", side_effect=lambda: clock)):
+                results = []
+                for _ in range(6):
+                    runner.tick(home)
+                    results.append(runner.read_json(home / "rotation.json")["result"])
+                    clock += 60
+                # The shipped probe uses only these two residues to set its waypoints.
+                routes = {(5 + r["seed"] % 3, 7 + r["seed"] % 2) for r in results}
+                self.assertEqual(len(routes), 6)
+                for i, result in enumerate(results):
+                    self.assertEqual(result["draw"], {"axis": "trail-route", "seed": 1})
+                    self.assertEqual(result["seed"], 1 + (1 + i) % 6)
+                    self.assertEqual(sum(result["expected_novelty"].values()), 6 - i)
+                    self.assertEqual(result["expected_novelty"][str(result["seed"])], 1)
+                runner.tick(home)
+                self.assertEqual(play.call_count, 6)
+                self.assertEqual(runner.read_json(home / "status.json")["status"], "awaiting_work")
+                pending.return_value = assigned
+                runner.tick(home)
+                self.assertEqual(play.call_args.args[1], assigned)
+                clock += 60
+                pending.return_value = None
+                runner.tick(home)
+                self.assertEqual(play.call_count, 7, "the direct assignment must not reset the trail history")
+                clock += 6 * 3600
+                runner.tick(home)
+                self.assertEqual(play.call_count, 8)
+                self.assertEqual(play.call_args.args[1].seed, results[0]["seed"])
+                clock += 60
+                revision.return_value = "new"
+                runner.tick(home)
+                self.assertEqual(play.call_args.args[1].seed, results[0]["seed"])
+
+    def test_trail_block_does_not_count_as_play_and_changed_fixture_reopens_the_draw(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            fixtures = {retail_scenarios.TRAIL: {"fixture": "trail.mcworld", "sha256": "fixture"}}
+            config = {"worlds": tmp, "profile_directory": tmp, "client": "Mac test", "scenario_fixtures": fixtures}
+            runner.write_json(home / "config.json", config)
+            runner.write_json(home / "rotation.json", {"preflight": "retail"})
+            with (patch("runner.executable", return_value="true true"), patch("runner.client_pid", return_value=2),
+                  patch.object(runner.Session, "client_identity", return_value="retail"),
+                  patch("runner.pending_assignment", return_value=None),
+                  patch("runner.exercise_adoption", side_effect=[retail_scenarios.Blocked("capture"),
+                        retail_scenarios.GameplayFailure("care", "M6-care"), {}, {}]),
+                  patch("time.time_ns", return_value=7)):
+                results = []
+                for i in range(4):
+                    if i == 3:
+                        fixtures[retail_scenarios.TRAIL]["sha256"] = "changed"
+                        runner.write_json(home / "config.json", config)
+                    with patch("time.time", return_value=100000 + i * 1000):
+                        runner.tick(home)
+                    results.append(runner.read_json(home / "rotation.json")["result"])
+                self.assertEqual([r["status"] for r in results], ["blocked", "failed", "passed", "passed"])
+                self.assertEqual(results[0]["seed"], results[1]["seed"])
+                self.assertNotEqual(results[1]["seed"], results[2]["seed"])
+                self.assertEqual(results[0]["seed"], results[3]["seed"])
+                self.assertEqual(results[1]["mushroom_invariant"], "M6-care")
+
     def test_terminal_retail_receipt_keeps_the_fixture_invariant(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)

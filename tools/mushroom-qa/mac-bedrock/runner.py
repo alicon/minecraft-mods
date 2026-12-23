@@ -21,7 +21,8 @@ import time
 from uuid import UUID, uuid5
 import zipfile
 
-from retail_scenarios import Blocked, GameplayFailure, TRAIL, exercise_adoption, generated_trail, pending_assignment
+from retail_scenarios import (Blocked, GameplayFailure, TRAIL, exercise_adoption, generated_trail,
+                              pending_assignment, trail_history)
 
 try:
     from bedrock_source import verified_revision
@@ -830,6 +831,7 @@ def tick(home):
         return
     preflight = previous.get("preflight")
     managed = bool(session.config.get("scenario_fixtures"))
+    history = trail_history(previous, session.config, session.revision, now)
     identity = None
     if managed:
         try:
@@ -839,9 +841,12 @@ def tick(home):
             if identity is not None and preflight == identity:
                 session.assignment = pending_assignment(home, session.config["scenario_fixtures"])
                 if session.assignment is None:
-                    session.assignment = generated_trail(session.config["scenario_fixtures"])
+                    session.assignment = generated_trail(session.config["scenario_fixtures"], history)
                 if session.assignment is None:
-                    session.publish("awaiting_work", "Retail client ready for a shared QA assignment.")
+                    reason = ("All six trail routes played recently. Ready for a shared QA assignment."
+                              if TRAIL in session.config["scenario_fixtures"] else
+                              "Retail client ready for a shared QA assignment.")
+                    session.publish("awaiting_work", reason)
                     return
         except (Blocked, OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as error:
             session.publish("blocked", f"Retail assignment preflight could not finish. {error}")
@@ -919,8 +924,10 @@ def tick(home):
     if session.revision:
         result['revision'] = session.revision
     write_json(session.out / "mac-bedrock-result.json", result)
+    if assignment and assignment.draw and status in ("passed", "failed"):
+        history["played"][str(assignment.seed)] = time.time()
     write_json(rotation, dict(failures=failures, retry_at=retry, result=result, preflight=preflight,
-                              retry_guard=retry_guard, failed_checkpoints=failed_checkpoints))
+                              trail_history=history, retry_guard=retry_guard, failed_checkpoints=failed_checkpoints))
     session.publish(status, reason, retry_at=retry, **({"retry_guard": retry_guard}
                     if retry_guard.get("attempts", 0) >= RETRY_LIMIT else {}))
     # Keep recent screenshots and failures without growing the test evidence indefinitely.
