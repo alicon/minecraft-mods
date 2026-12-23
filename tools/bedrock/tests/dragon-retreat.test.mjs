@@ -22,7 +22,7 @@ async function retreat({ dragon, breath = true, arena, owner, creeper } = {}) {
         ? y === Math.floor(arena.cloud.y) - 1 && Math.abs(x - Math.floor(arena.cloud.x)) <= 8
           && Math.abs(z - Math.floor(arena.cloud.z)) <= 8
         : y === 71 && x >= 2 && x <= 8 && z === 0;
-      if (arena?.mat && x === arena.mat.x && y === arena.mat.y && z === arena.mat.z) {
+      if (arena?.mat && !arena.removedMat && x === arena.mat.x && y === arena.mat.y && z === arena.mat.z) {
         return { typeId: "mushroom_yorkie:camp_mat", y, location: { x, y, z } };
       }
       const typeId = x === 4 && y === 71 && this.obstacle ? this.obstacle : floor ? "minecraft:end_stone" : "minecraft:air";
@@ -347,18 +347,18 @@ test("after a low pass the dog can rejoin its distant owner (#3033)", async () =
   assert.equal(dog.goal, "idle", "remained in camp with a safe owner across the pad");
 });
 
-for (const lastingOrder of ["breath", "creeper", "marked mat"]) {
+for (const lastingOrder of ["breath", "creeper", "marked mat", "moved mat"]) {
   test(`a temporary dodge preserves retreat after ${lastingOrder} (#3033)`, async () => {
     const { start, body, head, dragon, floor, owner } = padEdgeOwnerRetreat();
     let hazard = false;
     const cloud = { x: 5.5, y: 72.5, z: -0.5 };
-    const mat = lastingOrder === "marked mat" ? { x: 4, y: 72, z: 1 } : undefined;
+    const mat = lastingOrder.endsWith("mat") ? { x: 4, y: 72, z: 1 } : undefined;
     const creeper = { id: "creeper", location: { x: 6.5, y: 72, z: -1.5 },
       getHeadLocation: () => ({ x: 6.5, y: 72.5, z: -1.5 }), getComponent: () => ({ currentValue: 20 }) };
     const dog = await retreat({
       dragon, owner, breath: () => hazard && lastingOrder === "breath",
       creeper: () => hazard && lastingOrder === "creeper" ? [creeper] : [],
-      arena: { cloud, start: { ...start }, floor, mat },
+      arena: { cloud, start: { ...start }, floor, mat, removedMat: lastingOrder === "moved mat" },
     });
     dog.step();
     assert.equal(dog.goal, "camp");

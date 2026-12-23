@@ -75,9 +75,10 @@ In Java Survival, Mushroom checks where his next stride would land as he
 walks. At a cliff bend, he can stop and bark before momentum carries him off
 the ledge, even as he changes direction or stops following. Give him supported
 footing to continue.
-In Bedrock, build his retreat path on one level. Return to
-within two blocks to call him back when it is safe. In Java, you can also use
-an empty hand to recall him from a few steps away.
+In Bedrock, build his retreat path on one level. Return to within two blocks
+to call him back from camp when it is safe. If a low Dragon pass makes him
+dodge with no nearby camp marked, he resumes following you once it clears.
+In Java, you can also use an empty hand to recall him from a few steps away.
 
 He barks at crossings with a drop on both sides. Widen the bridge or take a
 safer route. He can warn the player holding his lead as well.

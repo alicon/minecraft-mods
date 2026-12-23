@@ -136,8 +136,7 @@ function visibleCreeper(dog) {
   });
 }
 
-function campRefuge(dog, hazards, attacker) {
-  const marked = savedCamp(dog);
+function campRefuge(dog, marked, hazards, attacker) {
   return marked && blockAt(dog.dimension, marked)?.typeId === CAMP_MAT
     && isRetreatRefuge(dog.dimension, hazards, attacker, marked) ? marked : undefined;
 }
@@ -154,7 +153,7 @@ function sendToMat(dog) {
   const retreat = retreats.get(dog.id) ?? { nextPlan: 0, route: [] };
   const hazards = dragonHazards(dog);
   const attacker = visibleCreeper(dog)?.location ?? activeAttackerLocation(dog, retreat);
-  const mat = campRefuge(dog, hazards, attacker);
+  const mat = campRefuge(dog, savedCamp(dog), hazards, attacker);
   if (!mat) {
     owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_no_mat" });
     return;
@@ -244,9 +243,10 @@ function updateRetreat(dog, tick) {
     }
     if (!exposed) return;
   }
-  const camp = campRefuge(dog, hazards, attackerLocation);
+  const marked = savedCamp(dog);
+  const camp = campRefuge(dog, marked, hazards, attackerLocation);
   const arrived = camp && !exposed && distanceSquared(dog.location, camp) < 0.6 ** 2;
-  const temporarySwoop = !camp && retreat.swoopUntil !== undefined;
+  const temporarySwoop = !marked && retreat.swoopUntil !== undefined;
   if (!threatened && (!camp || arrived || !retreat.route.length) && owner?.dimension.id === dog.dimension.id
       && owner.getComponent("minecraft:health")?.currentValue > 0
       && outsideClouds(hazards, owner.location)
