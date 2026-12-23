@@ -656,6 +656,23 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(pressed[-1], "enter")
         self.assertEqual(pressed.count("left"), 5)
 
+    def test_enter_is_repeated_when_the_focused_world_tile_stays_on_screen(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        tile = [{"text": runner.TITLE, "x": .10, "y": .677, "selected": True}]
+        waits = [runner.Blocked("late"), runner.Blocked("late"), True]
+        def waits_for(*_a, **_k):
+            result = waits.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        with patch.object(session, "waits_for", side_effect=waits_for), \
+                patch.object(session, "frame", return_value=tile), \
+                patch.object(session, "fixture_row", side_effect=lambda rows: rows[0]), \
+                patch.object(session, "ui") as keyboard:
+            session.open_focused_world()
+        self.assertEqual(keyboard.call_count, 2)
+        keyboard.assert_called_with("key", "enter")
+
     def test_worlds_header_does_not_start_title_keyboard_navigation(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
