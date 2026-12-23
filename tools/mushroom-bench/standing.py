@@ -24,6 +24,7 @@ import time
 from uuid import UUID
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
+from creative_recurrence import next_replay, replay_case
 from creative_rotation import CreativeRotation, NATIVE_PROOF
 from display_profile import display_runtime
 from gate_runtime import prepare_linux_revisions
@@ -43,6 +44,7 @@ from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import MAC_DISK_CEILING_PERCENT, discard_mac_fixture_copy, volume_has_room
 from postmortem_metrics import record_trial
 from regression_guards import END_ENTRY, GUARDS, regression_guards
+from replay import SEGMENT as REPLAY_SEGMENT, reproduction
 from results import record_chat_condition, record_hud_condition, summarize
 from review_backpressure import ReviewBackpressure
 from windows_worker import collect_windows_trial, launch_windows_trial
@@ -115,8 +117,14 @@ def creative_eligibility(qa, plan):
     bridge = sha256(jar)
     new_inputs_only = plan.get('new_inputs_only', False)
     managed = {name: rotation.stage(name) for name in rotation.adapters if rotation.stage(name) in NATIVE_PROOF}
+    try:
+        replay = next_replay(qa)
+    except (OSError, KeyError, ValueError, sqlite3.Error) as error:
+        print(f'Creative checkpoint preparation deferred: {type(error).__name__}', file=sys.stderr)
+        replay = None
+    replay_input = {'replay': replay} if replay else {}
     if plan.get('information_value') and plan.get('world_variety', True):
-        return {'managed': list(rotation.adapters), 'eligible': list(managed), 'fingerprints': {}}
+        return {'managed': list(rotation.adapters), 'eligible': list(managed), 'fingerprints': {}, **replay_input}
     available, heartbeat, inputs = [], [], {}
     with samples(qa, write=True) as db:
         due = heartbeat_ready(db, 'Mac · Java', time.time())
@@ -139,7 +147,7 @@ def creative_eligibility(qa, plan):
                     break
                 if due and score['settled'] and not score['known_failure'] and name not in heartbeat:
                     heartbeat.append(name)
-    return {'managed': list(managed), 'eligible': available or heartbeat, 'fingerprints': inputs}
+    return {'managed': list(managed), 'eligible': available or heartbeat, 'fingerprints': inputs, **replay_input}
 
 
 class Backlog:
@@ -252,6 +260,10 @@ class Backlog:
 
     def creative_trial(self, scenario, seed=None, kit_cycle=None):
         creative = self.creative
+        if checkpoint := replay_case(self.qa, scenario):
+            return Trial('creative-scout', creative.revision, 20, checkpoint.metadata['stage'],
+                         ('saved-checkpoint', checkpoint.metadata['seed'], checkpoint.fixture),
+                         creative=scenario, exploration=True)
         seed = creative.seed if seed is None else seed
         return Trial('creative-scout', creative.revision, 20, creative.stage(scenario),
                      (f'seed-{seed}', seed, None), creative=scenario, exploration=True, kit_cycle=kit_cycle if scenario in creative.kits else None)
@@ -411,8 +423,21 @@ class Backlog:
                         raise ValueError('The creative report has a different source revision')
                     if native.outcome == 'pass' and result['outcome'] != 'pass':
                         raise ValueError('The launcher passed without the creative case native witness')
+                    verified = None
+                    if checkpoint := replay_case(self.qa, receipt['scenario']):
+                        verified = reproduction(checkpoint.fixture, checkpoint.metadata['category'], {
+                            **receipt, 'revision': native.revision,
+                            'segments': {REPLAY_SEGMENT: {'runs': [{
+                                **result, 'category': native.category, 'outcome': native.outcome,
+                            }]}},
+                        })
+                        if not verified['native_restore_verified']:
+                            raise ValueError('The Creative replay did not verify the original checkpoint')
+                        write_json(path.with_name('reproduction.json'), verified)
+                        if verified['reproduced'] is None:
+                            raise ValueError('The Creative replay has no conclusive native verdict')
                     recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report], host=host,
-                                               baritone_sha256=result.get('baritone_sha256'))
+                                               baritone_sha256=result.get('baritone_sha256'), archived_replay=verified)
                     write_json(path.with_name('knowledge-import.json'), recorded)
                 else:
                     write_json(path.with_name('knowledge-import.json'),
@@ -486,12 +511,14 @@ class Backlog:
             if selected is None:
                 # The next scout update changes the activity. In the meantime its approved case can use another world.
                 selected = self.creative.next_selection(-1)
+                if selected and replay_case(self.qa, selected[0]):
+                    selected = None
 
         def candidate_entries():
             if selected:
                 scenario, cycle = selected
                 entry = {'creative': scenario, 'cycle': cycle}
-                if variety:
+                if variety and not replay_case(self.qa, scenario):
                     preset = self.creative.preset(scenario)
                     group = self.creative.natural_groups.get(scenario) or ('peaks' if preset == 'mountain-climb' else None)
                     entry['seed'] = fresh_seed(seen, biomes, group=group, village=preset == 'near-village')
@@ -810,6 +837,8 @@ class Backlog:
                         index = state['next']
                         share = self.target_creative_share() if creative else None
                         selected = creative.next_selection(state.get('creative_cycle', -1)) if creative else None
+                        if selected and host != 'mac' and replay_case(self.qa, selected[0]):
+                            selected = None
                         run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + f'-standing-{host}'
                         if information:
                             if time.monotonic() < information_retry_at:

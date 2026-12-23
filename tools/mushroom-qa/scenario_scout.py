@@ -142,16 +142,19 @@ def creative_cycle(home, now):
     path = home / 'meta-supervisor/creative-scout.json'
     existing = read_json(path)
     policy = standing_eligibility(home)
+    replay = None
     if policy:
         managed, eligible = set(policy['managed']), set(policy['eligible'])
         cases = [case for case in cases if case['id'] not in managed or case['id'] in eligible]
-        selection_input = hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:16]
+        replay = policy.get('replay')
+        selection_input = hashlib.sha256(json.dumps(
+            {key: value for key, value in policy.items() if key != 'replay'}, sort_keys=True).encode()).hexdigest()[:16]
     else:
         selection_input = None
     if existing.get('catalog_version') == version and existing.get('cycle') == cycle:
         if existing.get('selection_input') == selection_input:
             return existing
-    if not cases:
+    if not cases and replay is None:
         selection = {'catalog_version': version, 'cycle': cycle, 'selection_input': selection_input,
                      'scenario': None, 'reason': 'No unsettled creative case is due'}
         write_json(path, selection)
@@ -159,7 +162,9 @@ def creative_cycle(home, now):
     # Reserve three turns for Noelle-style play and keep the fourth for the wider catalog.
     noelle = [case for case in cases if case['id'].startswith('noelle-')]
     turn, offset = divmod(cycle, 4)
-    if noelle and offset < 3:
+    if replay and (not cases or offset == 3):
+        case = replay
+    elif noelle and offset < 3:
         case = noelle[(3 * turn + offset) % len(noelle)]
     else:
         case = cases[(turn if noelle else cycle) % len(cases)]

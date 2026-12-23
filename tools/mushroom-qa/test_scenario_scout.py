@@ -51,6 +51,24 @@ class CreativeScenarioTests(unittest.TestCase):
             self.assertIsNone(tick(home, 0, creative_only=True))
             self.assertFalse((home / 'meta-supervisor/creative-scout.json').exists())
 
+    def test_verified_checkpoint_uses_a_wider_catalog_turn(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            scenario = 'creative-replay-' + 'a' * 24
+            replay = {'id': scenario, 'title': 'Replay a native failure',
+                      'player_goal': 'Resume the public checkpoint', 'checks': ['Keep the same dog'],
+                      'creative': {'failure_kind': 'missing dog', 'capability': 'checkpoint'},
+                      'lanes': {CREATIVE_PLATFORM: {'adapter': 'java:category-replay', 'variants': ['saved-checkpoint']}}}
+            with patch('scenario_scout.standing_eligibility',
+                       return_value={'managed': [], 'eligible': [], 'replay': replay}):
+                for cycle in range(3):
+                    selection = tick(home, cycle * CREATIVE_CYCLE_SECONDS, creative_only=True)
+                    self.assertTrue(selection['scenario'].startswith('noelle-'))
+                selected = tick(home, 3 * CREATIVE_CYCLE_SECONDS, creative_only=True)
+                self.assertEqual(selected['scenario'], scenario)
+                self.assertEqual(selected['adapter'], 'java:category-replay')
+                self.assertEqual(tick(home, 3 * CREATIVE_CYCLE_SECONDS + 300, creative_only=True), selected)
+
     def test_hard_biome_cases_share_the_resource_adapter_and_failure_kind(self):
         with TemporaryDirectory() as directory:
             home = Path(directory)

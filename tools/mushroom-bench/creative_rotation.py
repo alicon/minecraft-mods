@@ -2,6 +2,7 @@
 
 import re
 
+from creative_recurrence import ADAPTER as CHECKPOINT_ADAPTER, replay_case
 from fixtures import read_json
 from kb import SCENARIO_CATALOG
 
@@ -26,6 +27,7 @@ NATIVE_PROOF = {
 
 class CreativeRotation:
     def __init__(self, qa, plan):
+        self.qa = qa
         self.selection_path = qa / 'meta-supervisor/creative-scout.json'
         self.revision = plan['revision']
         self.seed = plan['seed']
@@ -64,12 +66,19 @@ class CreativeRotation:
         selected = read_json(self.selection_path)
         scenario = selected.get('scenario')
         cycle = selected.get('cycle')
-        adapter = self.adapters.get(scenario)
         if (selected.get('platform') != PLATFORM or selected.get('catalog_version') != self.version
-                or type(cycle) is not int or cycle <= previous or adapter is None
-                or adapter != selected.get('adapter') or self.stage(scenario) not in NATIVE_PROOF):
+                or not isinstance(scenario, str) or type(cycle) is not int or cycle <= previous):
             return None
-        return scenario, cycle
+        adapter = self.adapters.get(scenario)
+        if selected.get('adapter') == CHECKPOINT_ADAPTER:
+            try:
+                if replay_case(self.qa, scenario):
+                    return scenario, cycle
+            except (OSError, KeyError, ValueError):
+                return None
+        elif adapter and adapter == selected.get('adapter') and self.stage(scenario) in NATIVE_PROOF:
+            return scenario, cycle
+        return None
 
     def stage(self, scenario):
         return self.adapters[scenario].removeprefix('java:')
@@ -95,6 +104,12 @@ class CreativeRotation:
                 'MUSHROOM_EXPEDITION_KIT_ROLL': str(roll)}
 
     def definition(self, stage, scenario=None, *, kit_cycle=None):
+        if checkpoint := replay_case(self.qa, scenario):
+            if checkpoint.metadata['stage'] != stage:
+                raise ValueError('The archived Creative replay has a different stage')
+            return {'id': scenario, 'stage': stage, 'start': {'kind': 'archive', 'origin': checkpoint.metadata['origin']},
+                    'max_ticks': 12000, 'environment': {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1'},
+                    'pass': {'status': 'finished', 'native_markers': [], 'log_markers': []}}
         proof = NATIVE_PROOF[stage]
         preset = self.preset(scenario) if scenario else None
         kit = self.kit_conditions(scenario, kit_cycle)

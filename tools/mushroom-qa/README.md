@@ -122,9 +122,11 @@ Configure another provider under `providers` with an `argv` array. The adapter r
 Each game or mod supplies scenario setup, a gameplay driver or policy, and assertions based on observed outcomes. Creative, Survival, device, and multiplayer scenarios can share a runner when they use the same ownership and status contract. A strategy model can choose a focused experiment. An implementation model can work on the gameplay driver in an isolated candidate checkout, with its own disposable world and pinned build. Run the candidate and compare independent evidence before promoting it. The control API handles lifecycle on the installed version while that development proceeds.
 
 Set `rotate_creative_scenarios` to `true` in the supervisor config to have
-the scenario scout propose one Mac Java stress scenario from the Multiverse
-catalog per six-hour cycle. Each proposal keeps its ID across retries. The
-scout records the chosen adapter and failure kind in
+the scenario scout propose one Mac Java stress scenario per 15-minute cycle.
+With a standing Java plan configured, a verified recurring native failure can
+use the wider catalog turn to replay its closed Survival checkpoint. Each
+proposal keeps its ID across retries. The scout records the chosen adapter and
+failure kind in
 `meta-supervisor/creative-scout.json`. Proposals enter the existing review
 queue. Run `scenario_scout.py --qa-home PATH --creative-cycle` to exercise
 one cycle against a disposable QA home.

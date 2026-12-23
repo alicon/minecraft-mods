@@ -54,13 +54,15 @@ def read_checkpoint(manifest, world, report):
     return None
 
 
-def checkpoint_for(report):
+def checkpoint_for(report, *, permitted=None):
     failed = report / 'saved-world'
     paths = [(report / 'saved-world.restore.json', failed, 'failure-save'),
              (failed / 'restore.json', failed, 'failure-save')]
     paths.extend((path, path.parent / 'world', 'preceding-checkpoint')
                  for path in sorted(report.glob('campaign-checkpoint-*/restore.json'), reverse=True))
     for manifest, world, start in paths:
+        if permitted and not permitted(manifest, world):
+            continue
         data = read_checkpoint(manifest, world, report)
         if data is not None:
             return manifest, world, start, data
@@ -146,7 +148,7 @@ def replay_metadata(fixture):
     return data
 
 
-def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=False):
+def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=False, permitted=None):
     target = root / hashlib.sha256(category.encode()).hexdigest()
     if target.exists():
         return target
@@ -156,7 +158,7 @@ def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=Fal
         report = Path(report_name)
         seed = seed_start(report) if use_seed else None
         checkpoint = None if use_seed else (
-            external_checkpoint(checkpoint_path, report) if checkpoint_path else checkpoint_for(report))
+            external_checkpoint(checkpoint_path, report) if checkpoint_path else checkpoint_for(report, permitted=permitted))
         if seed is None and checkpoint is None:
             continue
         root.mkdir(parents=True, exist_ok=True)
@@ -182,16 +184,22 @@ def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=Fal
 
 
 def reproduction(fixture, category, result):
+    from worker import clean_source_build
+
     trials = result['segments'][SEGMENT]['runs']
     if len(trials) != 1:
         raise ValueError('The replay did not return its single scheduled trial')
     row = trials[0]
     report = Path(row['report'])
     metadata = replay_metadata(fixture)
-    actual_revision = read_log(report, 'source-build.txt').strip().split(',', 1)[0]
+    revision, baritone = result['revision'], row.get('baritone_sha256')
+    if baritone:
+        source_verified = clean_source_build(report, revision, baritone)
+    else:
+        source_verified = read_log(report, 'source-build.txt').strip().split(',', 1)[0] == f'Revision {revision}'
     game = read_log(report, 'game.log')
     ready = NATIVE_READY.search(game)
-    verified = (row.get('seed') == metadata['seed'] and actual_revision == f'Revision {result["revision"]}'
+    verified = (row.get('seed') == metadata['seed'] and source_verified
                 and ready is not None and int(ready[1]) == metadata['seed'])
     mode = SEED_MODES.get(metadata['start'])
     restored = None

@@ -215,7 +215,8 @@ def public_creative_report(path):
     return public_creative_path(path) and path.is_dir() and not any(item.is_symlink() for item in path.iterdir())
 
 
-def record_creative(database, scenario, paths, *, host='mac', baritone_sha256=None):
+def record_creative(database, scenario, paths, *, host='mac', baritone_sha256=None, archived_replay=None):
+    from creative_recurrence import replay_case
     from worker import clean_source_build
 
     if host not in ('mac', 'linux'):
@@ -225,16 +226,26 @@ def record_creative(database, scenario, paths, *, host='mac', baritone_sha256=No
         raise ValueError('Creative evidence requires an exact Baritone digest')
     catalog = read_json(SCENARIO_CATALOG)
     case = next((row for row in catalog['cases'] if row['id'] == scenario and 'creative' in row), None)
-    lane = case['lanes'].get('Mac · Java') if case else None
-    if not lane or not lane['adapter'].startswith('java:'):
-        raise ValueError(f'{scenario} has no Mac Java creative adapter')
-    stage = lane['adapter'].removeprefix('java:')
+    checkpoint = replay_case(database.parent.parent, scenario)
+    if checkpoint:
+        case, stage = checkpoint.description, checkpoint.metadata['stage']
+    else:
+        lane = case['lanes'].get('Mac · Java') if case else None
+        if not lane or not lane['adapter'].startswith('java:'):
+            raise ValueError(f'{scenario} has no Mac Java creative adapter')
+        stage = lane['adapter'].removeprefix('java:')
     scenario_sha = hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
     reports = []
     for path in paths:
         if not public_creative_report(path):
             raise ValueError('Creative intake requires public native evidence')
         report = path.resolve(strict=True)
+        if checkpoint and (not archived_replay or archived_replay.get('native_restore_verified') is not True
+                           or type(archived_replay.get('reproduced')) is not bool
+                           or archived_replay.get('report') != str(report)
+                           or archived_replay.get('fixture') != str(checkpoint.fixture)
+                           or archived_replay.get('category') != checkpoint.metadata['category']):
+            raise ValueError('Creative checkpoint intake requires the matching native restore receipt')
         run = mac_report(report)
         if (run is None or run.segment != stage or not run.finished_at or not REVISION.fullmatch(run.revision or '')
                 or not clean_source_build(report, run.revision, baritone_sha256)):
