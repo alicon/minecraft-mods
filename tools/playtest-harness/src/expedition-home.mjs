@@ -10405,6 +10405,7 @@ async function quarryStoneKit(playerAction, craft, camp,
   let bestCobblestone = count(initial, COBBLESTONE);
   let stalledQuarries = 0;
   let nextSleepCheck = 0;
+  let wornPickaxeRetired = false;
   for (let attempt = 0; attempt < 70; attempt++) {
     const inventory = await action('get_inventory');
     const needed = cobblestoneNeeded(inventory);
@@ -10417,8 +10418,16 @@ async function quarryStoneKit(playerAction, craft, camp,
       nextSleepCheck = player.gameTime + 300;
       if (await sleepNearby(action, player)) continue;
     }
-    const miningPick = (forIron && usableQuarryPickaxe(inventory))
+    let miningPick = (forIron && usableQuarryPickaxe(inventory))
       || inventory.slots.find(stack => stack.id === PICKAXE && durability(stack) > 5);
+    // TfCtiE: a mesa has no trees. When a fresh pickaxe cannot be made, spend the last uses of the worn one.
+    if (!miningPick && !forIron) {
+      const worn = inventory.slots.find(stack => stack.id === PICKAXE && durability(stack) > 0);
+      if (worn && (wornPickaxeRetired || !await ensurePlanks(action, craft, 7).catch(() => false))) {
+        wornPickaxeRetired = true;
+        miningPick = worn;
+      }
+    }
     if (!miningPick) {
       progressing = false;
       const needsSticks = count(inventory, 'minecraft:stick') < 2;
@@ -10526,8 +10535,10 @@ async function quarryStoneKit(playerAction, craft, camp,
   await withControllerWheel('finishing the stone kit', async () => {
     const makePickaxe = needsPickaxe(materials);
     if (makePickaxe && count(materials, 'minecraft:stick') < 2) {
-      await ensurePlanks(action, craft, 2);
-      await craft('minecraft:stick', 4);
+      // TfCtiE: one carried stick plus one plank already makes the two sticks a pickaxe needs.
+      const spare = count(await action('get_inventory'), 'minecraft:stick');
+      await ensurePlanks(action, craft, spare ? 1 : 2);
+      await craft('minecraft:stick', spare ? 2 : 4);
     }
     let fieldTable;
     let nearbyTable;
