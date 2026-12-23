@@ -9,7 +9,7 @@ import re
 import stat
 from time import time
 
-from visual_review import FRAME, MARKERS, public_trial
+from visual_review import FRAME, MARKERS, public_trial, validate
 
 
 def rows(path):
@@ -60,7 +60,7 @@ def mac_score(report, revision, root, cutoff):
         return score
 
 
-def cleared(home, report, revision, released, cutoff):
+def cleared(home, report, revision, released, cutoff, reviewed=False):
     linux = report.parent.name == 'reports'
     run = report.parent.parent if linux else report.parent
     root = run.parents[3]
@@ -88,15 +88,17 @@ def cleared(home, report, revision, released, cutoff):
         score = mac_score(report, revision, root, cutoff)
         if not score:
             return False
-    return f"seed-{score.get('seed')}" == run.parent.name and clean_pass(home, report, score, cutoff)
+    return f"seed-{score.get('seed')}" == run.parent.name and clean_pass(home, report, score, cutoff, reviewed)
 
 
-def clean_pass(home, report, score, cutoff):
+def clean_pass(home, report, score, cutoff, reviewed=False):
     digest = hashlib.sha256(os.fsencode(report)).hexdigest()
     key = digest[:24]
-    if (home / 'tight-loop/claims' / (key + '.json')).exists() or any(
-            (report / name).exists() for name in ('visual-review.json', 'mushroom-violations.jsonl',
-            'mushroom-violation.json', 'saved-world', 'saved-world.restore.json', 'preserve', 'KEEP')):
+    if not reviewed and ((home / 'tight-loop/claims' / (key + '.json')).exists()
+                         or (report / 'visual-review.json').exists()):
+        return False
+    if any((report / name).exists() for name in ('mushroom-violations.jsonl', 'mushroom-violation.json',
+            'saved-world', 'saved-world.restore.json', 'preserve', 'KEEP', 'violation-snapshots', 'native-frame-archive.json')):
         return False
     if not all(cold(report / name, cutoff) for name in (
             'contact-sheet.png', 'status', 'postmortem.json', 'actions.jsonl', 'playtest.log')):
@@ -104,13 +106,54 @@ def clean_pass(home, report, score, cutoff):
     post = json.loads((report / 'postmortem.json').read_bytes())
     return (isinstance(post, dict)
             and score.get('outcome') == 'pass' and score.get('returncode') == 0 and score.get('timed_out') is False
-            and post.get('run') == report.name and post.get('findings') == []
+            and post.get('run') == report.name
+            and (post.get('findings') == [] or reviewed and isinstance(post.get('findings'), list))
             and post.get('contact_sheet') == 'contact-sheet.png' and intact(report / 'contact-sheet.png')
             and (report / 'status').read_text().strip() == 'finished'
             and 'Verification | The native game test passed.' in (report / 'playtest.log').read_text(errors='replace'))
 
 
-def thin(report, cutoff, earlier=None):
+def reviewed_evidence(home, report, row, cutoff):
+    """Keep coaching runs until the claim is done and the chief and visual reviewer have both read them."""
+    digest = hashlib.sha256(os.fsencode(report)).hexdigest()
+    claim = home / 'tight-loop/claims' / (digest[:24] + '.json')
+    ack = home / 'chief-of-staff/standing-reviews' / digest
+    review = report / 'visual-review.json'
+    sheet = home / 'tight-loop/sheets' / (report.suffix[1:] + '.png')
+    documents = (claim, ack, review, sheet)
+    if not all(p.resolve() == p and cold(p, cutoff) for p in documents) or not intact(sheet):
+        return
+    stamps = {p: p.lstat() for p in documents}
+    job = json.loads(claim.read_bytes())
+    if (not isinstance(job, dict) or job.get('claim') != digest[:24] or job.get('state') != 'done'
+            or job.get('trial') != str(report) or job.get('evidence') != str(report) or job.get('sheet') != str(sheet)
+            or job.get('revision') != row['revision'] or job.get('id') != row['id'] or row['id'] != report.suffix[1:]
+            or not row['rung'] or job.get('rung') != row['rung']):
+        return
+    proof = validate(json.loads(review.read_bytes()), report)
+    directory = report / 'progress-screenshots'
+    cited = {n: hashlib.sha256((directory / n).read_bytes()).hexdigest() for n in proof['evidence_frames']}
+    return stamps, cited
+
+
+def reviewed_sample(report, frames, cited):
+    # Preserve the sources of both 12-frame sheets, with and without a final native screenshot.
+    names = [name for name, _ in frames]
+    count = len(names)
+    kept = set(names[:2] + names[-3:]) | set(cited)
+    for i in range(12):
+        kept.add(names[round(i * (count - 1) / 11)])
+        kept.add(names[i * (count - 1) // 11])
+        if i < 11:
+            kept.add(names[i * count // 11])
+    for path in report.glob('*.json'):
+        if path.is_symlink():
+            return []
+        kept.update(re.findall(FRAME, path.read_text(errors='replace')))
+    return sorted(kept) if kept.issubset(names) else []
+
+
+def thin(report, cutoff, earlier=None, review=None):
     directory = report / 'progress-screenshots'
     if directory.resolve() != directory:
         return
@@ -120,7 +163,13 @@ def thin(report, cutoff, earlier=None):
                                for _, s in frames):
         return
     keep = [frames[i][0] for i in (0, len(frames) // 2, -1)]
-    if not all(intact(directory / name) for name in keep):
+    if review:
+        stamps, cited = review
+        if any(hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest
+               for name, digest in cited.items()):
+            return
+        keep = reviewed_sample(report, frames, cited)
+    if not keep or len(keep) >= len(frames) or not all(intact(directory / name) for name in keep):
         return
     digest = hashlib.sha256((report / 'contact-sheet.png').read_bytes()).hexdigest()
     if earlier and (digest != earlier.get('sheet_sha256') or [name for name, _ in frames] != earlier['kept']):
@@ -129,13 +178,18 @@ def thin(report, cutoff, earlier=None):
     try:
         if any(os.stat(name, dir_fd=fd, follow_symlinks=False) != info for name, info in frames):
             return
+        if review and any(path.lstat() != info for path, info in stamps.items()):
+            return
         for name, _ in frames:
             if name not in keep:
                 os.unlink(name, dir_fd=fd)
     finally:
         os.close(fd)
-    return dict(at=time(), original=len(frames), kept=keep, removed=len(frames) - len(keep),
-                bytes=sum(s.st_blocks * 512 for name, s in frames if name not in keep), sheet_sha256=digest)
+    entry = dict(at=time(), original=len(frames), kept=keep, removed=len(frames) - len(keep),
+                 bytes=sum(s.st_blocks * 512 for name, s in frames if name not in keep), sheet_sha256=digest)
+    if review:
+        entry['evidence'] = cited
+    return entry
 
 
 def trim_cleared_passes(home, limit, stop):
@@ -145,7 +199,8 @@ def trim_cleared_passes(home, limit, stop):
     if audit.is_symlink():
         return
     # Match the six-hour judgment window. Keep every claimed trial regardless of age.
-    cutoff = time() - 6 * 3600
+    now = time()
+    cutoff = now - 6 * 3600
     released, collected = set(), {}
     for row in rows(bench / 'linux-collected.jsonl'):
         if row.get('at', cutoff) >= cutoff or not isinstance(row.get('job'), str):
@@ -167,9 +222,9 @@ def trim_cleared_passes(home, limit, stop):
             else:
                 done.add(path)
 
-    def retain(report):
+    def retain(report, before=cutoff, review=None):
         with audit.open('a') as log:
-            entry = thin(report, cutoff, earlier.get(str(report)))
+            entry = thin(report, before, earlier.get(str(report)), review)
             if not entry:
                 return 0
             entry['report'] = str(report.relative_to(home))
@@ -180,19 +235,31 @@ def trim_cleared_passes(home, limit, stop):
     for row in rows(home / 'tight-loop/ledger.jsonl'):
         if limit <= 0:
             break
-        if (row.get('event') != 'trial' or row.get('status') != 'finished' or row.get('outcome') != 'pass'
-                or row.get('reason') != 'quick pass' or row.get('why', True) is not None):
+        if row.get('event') != 'trial' or row.get('status') != 'finished' or row.get('outcome') != 'pass':
+            continue
+        quick = row.get('reason') == 'quick pass' and row.get('why', True) is None
+        reviewed = row.get('reason') in ('slow', 'sampled pass') and row.get('why') == row['reason']
+        if not (quick or reviewed):
             continue
         try:
-            if row['trial'] in done or datetime.fromisoformat(row['completed_at']).timestamp() >= cutoff:
+            # Coaching material stays intact for at least three days, including the review itself.
+            before = cutoff if quick else now - 72 * 3600
+            if row['trial'] in done or datetime.fromisoformat(row['completed_at']).timestamp() >= before:
                 continue
             report = Path(row['trial'])
-            if not cleared(home, report, row['revision'], released, cutoff):
+            if not cleared(home, report, row['revision'], released, before, reviewed):
                 continue
+            proof = None
+            if reviewed:
+                if row['trial'] in earlier:
+                    continue
+                proof = reviewed_evidence(home, report, row, before)
+                if not proof:
+                    continue
             if stop():
                 return
-            limit -= retain(report)
-        except (KeyError, ValueError, TypeError, IndexError, FileNotFoundError):
+            limit -= retain(report, before, proof)
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError, FileNotFoundError):
             continue
 
     # The release worker has a native verdict instead of a standing judgment.

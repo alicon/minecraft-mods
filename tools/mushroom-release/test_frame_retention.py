@@ -130,6 +130,91 @@ class PublicFramesTest(unittest.TestCase):
     def frames(self, report):
         return sorted(path.name for path in (report / 'progress-screenshots').iterdir())
 
+    def reviewed_trial(self):
+        self.old = time.time() - 4 * 86400
+        self.ledger.write_bytes(b'')
+        self.report = report = self.trial(2)
+        row = json.loads(self.ledger.read_text())
+        self.write(self.ledger, dict(row, reason='slow', why='slow', id='public2', rung='circle'))
+        self.write(report / 'postmortem.json', dict(run=report.name, contact_sheet='contact-sheet.png',
+                   findings=[{'category': 'pacing', 'frame': '95-deep-0026.png'}]))
+        for index in range(7, 80):
+            self.write(report / 'progress-screenshots' / f'95-deep-{index:04}.png', self.png)
+        digest = hashlib.sha256(os.fsencode(report)).hexdigest()
+        claim = self.home / 'tight-loop/claims' / (digest[:24] + '.json')
+        ack = self.home / 'chief-of-staff/standing-reviews' / digest
+        review = report / 'visual-review.json'
+        sheet = self.home / 'tight-loop/sheets/public2.png'
+        self.write(claim, dict(state='done', trial=str(report), claim=digest[:24], revision=self.revision,
+                   id='public2', rung='circle', evidence=str(report), sheet=str(sheet)))
+        self.write(review, {'class': 'slow', 'rule': 'Look up', 'player_would': 'Climb', 'confidence': 1,
+                            'evidence_frames': ['95-deep-0005.png']})
+        self.write(ack, b'')
+        self.write(sheet, self.png)
+        return claim, ack, review, sheet
+
+    def test_reviewed_pass_keeps_both_sheet_sources_and_every_named_frame(self):
+        claim, ack, review, sheet = self.reviewed_trial()
+        original = {p: p.read_bytes() for p in (claim, ack, review, sheet, self.report / 'contact-sheet.png')}
+        ship.reclaim_public_frames(self.home)
+        frames = self.frames(self.report)
+        self.assertLess(len(frames), 81)
+        sources = {i * n // 11 for i in range(12) for n in (79, 80) if i * n // 11 < 80}
+        for index in sources | {0, 1, 5, 26, 78, 79}:
+            self.assertIn(f'95-deep-{index:04}.png', frames)
+        self.assertIn('final.png', frames)
+        self.assertEqual({p: p.read_bytes() for p in original}, original)
+        ship.reclaim_public_frames(self.home)
+        record = json.loads(self.audit.read_text())
+        self.assertEqual(record['kept'], [n for n in frames if n != 'final.png'])
+        self.assertEqual(record['evidence'], {'95-deep-0005.png': hashlib.sha256(self.png).hexdigest()})
+
+    def test_reviewed_pass_requires_a_settled_matching_completed_claim_and_valid_evidence(self):
+        claim, ack, review, sheet = self.reviewed_trial()
+        for p, changes in ((claim, [{'state': 'claimed'}, {'state': 'expired'}, {'state': 'escalated'},
+                                    {'trial': 'elsewhere'}, {'evidence': 'elsewhere'}, {'claim': 'unrelated'},
+                                    {'revision': 'b' * 40}, {'id': 'other'}, {'rung': 'other'}]),
+                           (review, [{'evidence_frames': []}, {'evidence_frames': ['95-deep-1001.png']}]),
+                           (self.ledger, [{'why': 'stuck'}, {'status': 'failed'}, {'outcome': 'fail-bot'}])):
+            original = json.loads(p.read_text())
+            for change in changes:
+                with self.subTest(change=change):
+                    self.write(p, dict(original, **change))
+                    ship.reclaim_public_frames(self.home)
+                    self.assertEqual(len(self.frames(self.report)), 81)
+            self.write(p, original)
+        for p in (self.report / 'KEEP', self.report / 'mushroom-violations.jsonl', self.report / 'saved-world',
+                  self.report.parent / '.mushroom-private-benchmark'):
+            self.write(p, b'')
+            ship.reclaim_public_frames(self.home)
+            self.assertEqual(len(self.frames(self.report)), 81)
+            p.unlink()
+        for p in (claim, ack, review, sheet, self.report / 'progress-screenshots/95-deep-0025.png'):
+            old = p.read_bytes()
+            p.unlink()
+            if not p.name.startswith('95-deep-'):
+                ship.reclaim_public_frames(self.home)
+                self.assertEqual(len(self.frames(self.report)), 81)
+            self.write(p, old)
+            os.utime(p, (time.time() - 86400,) * 2)
+            ship.reclaim_public_frames(self.home)
+            self.assertEqual(len(self.frames(self.report)), 81)
+            self.write(p, old)
+        self.assertFalse(self.audit.exists() and self.audit.stat().st_size)
+
+    def test_reopened_claim_stops_retention_at_the_last_check(self):
+        claim, _, _, _ = self.reviewed_trial()
+        import frame_retention
+        plan = frame_retention.reviewed_sample
+
+        def reopen(*args):
+            claim.write_text('{"state":"claimed"}')
+            return plan(*args)
+
+        with patch.object(frame_retention, 'reviewed_sample', side_effect=reopen):
+            ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(self.report)), 81)
+
     def earlier_sample(self, report, **overrides):
         record = dict(at=self.old, report=str(report.relative_to(self.home)), evidence={},
                       kept=self.frames(report)[:-1], sheet_sha256=hashlib.sha256(self.png).hexdigest())
