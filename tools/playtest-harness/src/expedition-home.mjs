@@ -1652,8 +1652,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (leaveCrossfire && !volume.stats?.unloadedChunks) {
     const dangers = avoid.filter(([tx, ty, tz]) => y - ty < ROCK_CHECK_HEIGHT
       || !rockBetween(volume, [x, y + 1.3, z], [tx, ty + 1.3, tz]));
-    const eyes = leaveCrossfire.eyes;
-    const coverage = new Map();
+    const from = blockCenter(center);
+    const archers = leaveCrossfire.archers;
+    const outsideArcherRange = archers.every(({ pos }) => hazardClearance(pos, from) >= CLOSE_ARCHER_RANGE);
+    const protection = new Map();
     let crossfireRoute;
     let blockAt;
     const scoreEndpoint = (_step, route, block) => {
@@ -1669,8 +1671,16 @@ export async function stepOut(action, player, visited, destination, preferredGro
       let score = Math.min(...dangers.map(hazard => hazardClearance(hazard, landing)));
       for (let i = 0; i < stride; i++) {
         const tile = route[i];
-        if (!coverage.has(tile)) coverage.set(tile, eyes.filter(eye => !seesAnyBlock([eye], block, tile)).length);
-        score += 1 + coverage.get(tile);
+        if (!protection.has(tile)) {
+          const at = blockCenter(tile);
+          // 7nmmQp: the distant endpoint was beyond the archers, but the
+          // executable walk ran toward their open shots before reaching it.
+          protection.set(tile, archers.reduce((value, { pos, eye }) => {
+            if (!seesAnyBlock([eye], block, tile)) return value + 1;
+            return value - Number(outsideArcherRange && hazardClearance(pos, at) < CLOSE_ARCHER_RANGE);
+          }, 0));
+        }
+        score += 1 + protection.get(tile);
       }
       return score;
     };
@@ -2267,7 +2277,7 @@ function crossfireExit(player, visible, creepers, creeperWarning) {
   const eyes = archers.map(({ pos: [x, y, z] }) => [Math.floor(x), Math.floor(y + 1.62), Math.floor(z)]);
   const hiddenEyes = eyes.filter((_, index) =>
     !player.threats?.some(threat => threat.id === archers[index].id && threat.lineOfSight));
-  return { acceptEndpoint, eyes, hiddenEyes };
+  return { acceptEndpoint, archers: archers.map(({ pos }, index) => ({ pos, eye: eyes[index] })), hiddenEyes };
 }
 
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,

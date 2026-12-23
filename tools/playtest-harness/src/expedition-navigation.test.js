@@ -773,6 +773,7 @@ test('RTcAA2: keep the ridge between the player and pursuing pillagers on the ne
   }
   const hiddenEyes = [[0, 80, 4], [1, 80, 5], [2, 80, 6]];
   const visibleEye = [1, 80, -7];
+  const archers = [...hiddenEyes, visibleEye].map(eye => ({ eye, pos: [eye[0] + 0.5, 79, eye[2] + 0.5] }));
   const player = { position: { x: 0.5, y: 79, z: 0.5 }, inWorld: true, onGround: true,
     health: 10.17, timeOfDay: 500 };
   let step;
@@ -782,9 +783,9 @@ test('RTcAA2: keep the ridge between the player and pursuing pillagers on the ne
     step = args.pos;
     return { arrived: true, position: step };
   }, player, [], undefined, undefined, new Set(), undefined,
-  [...hiddenEyes, visibleEye].map(([x, , z]) => [x + 0.5, 79, z + 0.5]), 40, {
+  archers.map(({ pos }) => pos), 40, {
     volume: { cells }, hazardsUseBlockCenters: true,
-    leaveCrossfire: { eyes: [...hiddenEyes, visibleEye], hiddenEyes, acceptEndpoint: () => true },
+    leaveCrossfire: { archers, hiddenEyes, acceptEndpoint: () => true },
   });
   assert.ok(moved);
   assert.deepEqual(step, [5, 79, 0], 'stop on the last tile still shielded by the ridge');
@@ -799,6 +800,7 @@ test('C3UyHg: reassess on the low ground before a retreat stride climbs out of t
   }
   const hiddenEyes = [[0, 80, 4], [1, 80, 5], [2, 80, 6]];
   const visibleEye = [1, 80, -7];
+  const archers = [...hiddenEyes, visibleEye].map(eye => ({ eye, pos: [eye[0] + 0.5, 79, eye[2] + 0.5] }));
   const player = { position: { x: 0.5, y: 79, z: 0.5 }, inWorld: true, onGround: true,
     health: 10.17, timeOfDay: 500 };
   let step;
@@ -808,9 +810,9 @@ test('C3UyHg: reassess on the low ground before a retreat stride climbs out of t
     step = args.pos;
     return { arrived: true, position: step };
   }, player, [], undefined, undefined, new Set(), undefined,
-  [...hiddenEyes, visibleEye].map(([x, , z]) => [x + 0.5, 79, z + 0.5]), 40, {
+  archers.map(({ pos }) => pos), 40, {
     volume: { cells }, hazardsUseBlockCenters: true,
-    leaveCrossfire: { eyes: [...hiddenEyes, visibleEye], hiddenEyes, acceptEndpoint: () => true },
+    leaveCrossfire: { archers, hiddenEyes, acceptEndpoint: () => true },
   });
   assert.ok(moved);
   assert.deepEqual(step, [7, 78, 0]);
@@ -834,10 +836,37 @@ test('tdtHEu: replan from the actual landing before walking past the outpost wal
     step = args.pos;
     return { arrived: true, position: step };
   }, player, [], undefined, undefined, new Set(), undefined, [[-4.5, 87, 15.5]], 40, {
-    hazardsUseBlockCenters: true, leaveCrossfire: { eyes: [[-5, 88, 15]], acceptEndpoint: () => true },
+    hazardsUseBlockCenters: true,
+    leaveCrossfire: { archers: [{ eye: [-5, 88, 15], pos: [-4.5, 87, 15.5] }], acceptEndpoint: () => true },
   });
   assert.ok(moved);
   assert.deepEqual(step, [0, 87, 11], 'step out beside the log before committing to the north lane');
+});
+
+test('7nmmQp: take the downhill retreat that stays out of close crossfire', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const position = { x: 20.5, y: 79, z: 21.5 };
+  const entities = [[18.59, 79, 27.83], [12.94, 84, 15.05], [16.03, 84, 11.08], [11.86, 84, 10.86]]
+    .map((pos, id) => ({
+      id, pos, hostile: true, lineOfSight: true, type: 'minecraft:pillager',
+      distance: Math.hypot(pos[0] - position.x, pos[1] - position.y, pos[2] - position.z),
+    }));
+  const player = { position, inWorld: true, onGround: true, health: 9.17, threats: entities, timeOfDay: 700, food: 18 };
+  const cells = [cell(20, 78, 21), cell(15, 82, 13), cell(16, 82, 13), cell(15, 82, 14)];
+  for (let x = 21; x <= 31; x++) cells.push(cell(x, x < 27 ? 77 : x < 30 ? 76 : 75, 21));
+  for (let z = 10; z <= 20; z++) cells.push(cell(20, z < 13 ? 78 : 77, z));
+  let step;
+  await retreatFromNearbyMob(async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'set_reflexes' || name === 'look') return {};
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  }, player, [], new Set());
+  assert.deepEqual(step, [30, 76, 21]);
 });
 
 test('zm0774: walk off the two dirt squares onto solid moss while scouting for wool', async () => {
