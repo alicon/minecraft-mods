@@ -4745,9 +4745,25 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
         visibleLog = target.pos;
         break;
       }
-      // Qx41Ql: take the boards covering the log before walking off to look for more wood.
-      if (options.planksNeeded && target?.block?.endsWith('_planks')
-          && await finishWithNearbyPlanks(action, options.planksNeeded)) return;
+      // cw1YPw: uncover the log in front of us. A different board might span an open shaft.
+      if (!camp && target?.block?.endsWith('_planks') && target.pos
+          && target.pos[0] === tree.pos[0] && target.pos[2] === tree.pos[2] && target.pos[1] === tree.pos[1] + 1
+          && safeCompanionWait(pose)) {
+        if (isBelowFootprint(pose.position, ...target.pos)) {
+          // rdYpVS: get both feet onto the neighboring block first. Check the stance again after moving.
+          const here = feet(pose);
+          const [x, y, z] = here;
+          if (x === target.pos[0] && z === target.pos[2]) break;
+          const view = await action('get_blocks', { center: here, size: [3, 3, 3], format: 'json' });
+          if (view?.stats?.unloadedChunks || !view?.cells?.some(c =>
+            c.x === x && c.y === y - 1 && c.z === z && hasDrySupport(c.b))) break;
+          const yaw = Math.atan2(pose.position.x - x - 0.5, z + 0.5 - pose.position.z) * 180 / Math.PI;
+          await action('move', { forward: true, sneak: true, yaw, ticks: 5 });
+          continue;
+        }
+        if ((await breakVisible(action, target.pos, undefined, { expectedBlock: target.block }))?.broken) continue;
+        break;
+      }
       // X7OFtt: Clear soft vegetation from the line to a log and aim again.
       if (!target?.pos || !SOFT_VEGETATION.test(target.block)
           || !(await action('break_block', { pos: target.pos, maxTicks: 30 }))?.broken) break;
@@ -4768,41 +4784,21 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
   }
 }
 
-async function ensureLog(action, slots, camp, timberSite, planksNeeded) {
+async function ensureLog(action, slots, camp, timberSite) {
   const carried = items => items.find(stack => stack.id.endsWith('_log') && stack.count > 0)?.id;
   // swfjbj: even an unsuccessful walk to the next tree can pick up logs from the last one.
-  return carried(slots) ?? await harvestReachableLog(action, camp, timberSite, { planksNeeded })
+  return carried(slots) ?? await harvestReachableLog(action, camp, timberSite)
     ?? carried((await action('get_inventory')).slots);
-}
-
-const plankCount = slots => slots.reduce((total, stack) =>
-  total + (stack.id.endsWith('_planks') ? stack.count : 0), 0);
-
-// cw1YPw: a beam in reach can supply the missing boards even when the log below it is buried.
-async function finishWithNearbyPlanks(action, needed) {
-  const rejected = new Set();
-  let stock = plankCount((await action('get_inventory')).slots);
-  while (stock < needed) {
-    const player = await action('observe');
-    if (!safeCompanionWait(player)) return false;
-    const here = feet(player);
-    const volume = await action('get_blocks', { center: here, size: [11, 13, 11], format: 'json' });
-    if (!volume?.cells || !await salvageNearbyMaterial(action, player, here, volume, [], rejected, false)) return false;
-    const after = plankCount((await action('get_inventory')).slots);
-    if (after <= stock) return false;
-    stock = after;
-  }
-  return true;
 }
 
 export async function ensurePlanks(action, craft, needed, timberSite, { camp } = {}) {
   for (let batch = 0; batch <= Math.ceil(needed / 4); batch++) {
     const { slots } = await action('get_inventory');
-    if (plankCount(slots) >= needed) return true;
+    const planks = slots.filter(stack => stack.id.endsWith('_planks')).reduce((total, stack) => total + stack.count, 0);
+    if (planks >= needed) return true;
     if (batch === Math.ceil(needed / 4)) break;
-    const log = await ensureLog(action, slots, camp, timberSite, camp ? undefined : needed);
+    const log = await ensureLog(action, slots, camp, timberSite);
     if (!log && camp) return false;
-    if (!log && await finishWithNearbyPlanks(action, needed)) return true;
     assert.ok(log, 'Could not collect a reachable log for more planks');
     await craft(log.replace(/_log$/, '_planks'), 4);
   }

@@ -16774,39 +16774,54 @@ test('a blocked trunk base leaves upper logs to collect from dry footing (GjwYE9
   }
 });
 
-test('cw1YPw: finish a bed set from exposed planks when the logs under them cannot be reached', async () => {
+test('cw1YPw: stand clear and lift the plank covering a log before heading out for more wood', async () => {
   const { ensurePlanks } = await import('./expedition-home.mjs');
   const plank = 'minecraft:dark_oak_planks';
-  const beam = [[181, 87, -106], [182, 87, -106], [183, 87, -106], [183, 87, -107]];
-  for (const floor of ['terracotta', 'water']) {
+  const log = 'minecraft:dark_oak_log';
+  const tree = [181, 86, -107];
+  const cap = [181, 87, -107];
+  for (const shifted of [true, false]) {
     const slots = [{ id: 'minecraft:white_wool', count: 3 }];
-    const cells = [cell(180, 87, -107, 'dark_oak_planks'), cell(180, 86, -107, 'stone'),
-      ...beam.flatMap(([x, y, z]) => [cell(x, y, z, 'dark_oak_planks'), cell(x, y - 3, z, floor)])];
-    let aim, left;
-    let cuts = 0;
+    const cells = [cell(180, 87, -107, 'terracotta'), cell(...cap, 'dark_oak_planks'),
+      cell(...tree, 'dark_oak_log'), cell(181, 85, -107, 'dark_oak_log'),
+      cell(182, 87, -107, 'dark_oak_planks'), cell(182, 84, -107, 'terracotta')];
+    let x = 180.86, aim, left;
+    const cuts = [];
     const action = async (name, args) => {
       if (name === 'get_inventory') return { slots };
       if (name === 'observe') return { inWorld: true, health: 20, onGround: true,
-        position: { x: 180.86, y: 88, z: -106.7 }, crosshair: { type: 'block', block: plank, pos: aim } };
-      if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:dark_oak_log', positions: [[181, 86, -107]] }] };
+        position: { x, y: 88, z: -106.7 }, crosshair: aim };
+      if (name === 'scan_blocks') return { matches: [{ name: log, positions: [tree] }] };
       if (name === 'go_to') {
-        if (String(args.pos) !== '181,86,-107') left = true;
+        if (String(args.pos) !== String(tree)) left = true;
         return { arrived: true };
       }
-      if (name === 'get_blocks') return { cells: left ? [] : [...cells, cell(180, 87, -108), cell(180, 87, -109)] };
+      if (name === 'get_blocks') return { cells: left ? [] : cells };
       if (name === 'get_entities') return { entities: [] };
-      if (name === 'look') { aim = args.at[1] === 86 ? [181, 87, -107] : args.at; return {}; }
+      if (name === 'look') {
+        const pos = cuts.length || String(args.at) !== String(tree) ? args.at : cap;
+        aim = { type: 'block', pos, block: String(pos) === String(tree) ? log : plank };
+        return {};
+      }
+      if (name === 'move') {
+        assert.ok(args.forward && args.sneak && Math.sin(args.yaw * Math.PI / 180) > 0);
+        if (shifted) x = 180.5;
+        return {};
+      }
       assert.equal(name, 'break_block');
-      assert.equal(floor, 'terracotta');
-      assert.ok(!left, 'Qx41Ql: take exposed boards before walking away from the covered log');
-      assert.deepEqual(args.pos, beam[cuts++]);
-      cells.splice(cells.findIndex(c => String([c.x, c.y, c.z]) === String(args.pos)), 1);
-      slots.push({ id: plank, count: 1 });
+      assert.ok(!left && x <= 180.7, 'do not cut into the footing, even after a blocked step');
+      assert.deepEqual(args.pos, cuts.length ? tree : cap, 'rdYpVS: leave the plank over the open shaft alone');
+      slots.push({ id: cuts.length ? log : plank, count: 1 });
+      cuts.push(args.pos);
       return { broken: true };
     };
-    if (floor === 'water') await assert.rejects(ensurePlanks(action, assert.fail, 3), /reachable log/);
-    else assert.equal(await ensurePlanks(action, assert.fail, 3), true);
-    assert.equal(cuts, floor === 'water' ? 0 : 3);
+    const craft = async (item, count) => {
+      assert.deepEqual([item, count], [plank, 4]);
+      slots.splice(slots.findIndex(s => s.id === log), 1, { id: plank, count });
+    };
+    if (shifted) assert.equal(await ensurePlanks(action, craft, 3), true);
+    else await assert.rejects(ensurePlanks(action, craft, 3), /reachable log/);
+    assert.deepEqual(cuts, shifted ? [cap, tree] : []);
   }
 });
 
