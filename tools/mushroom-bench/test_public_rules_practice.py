@@ -1,5 +1,7 @@
+from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -33,8 +35,18 @@ class PublicRulesPractice(unittest.TestCase):
         report.mkdir(parents=True)
         (report / 'status').write_text('finished')
         (report / 'source-build.txt').write_text(f'Revision {revision}\n')
-        (report / 'game.log').write_text('Expedition Survival adoption passed: dog=fixture\n')
+        (report / 'game.log').write_text('Expedition Survival adoption passed: dog=fixture\n'
+                                         'Expedition Survival adoption reopened: dog=fixture\n')
         (report / 'actions.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in wood_history()))
+        owner = report.parent.parent
+        job = 'linux-' + sha256(str(owner).encode()).hexdigest()[:24]
+        request = dict(revision=revision, segment=stage, stage='adoption', seed=seed, origin='natural',
+                       fixture=f'seed-{seed}', fixture_sha256=None, restore_sha256=None, environment={})
+        (owner / 'request.json').write_text(json.dumps(request))
+        (owner / 'linux-job.json').write_text(json.dumps(dict(job=job, request=request)))
+        score = dict(request, job=job, returncode=0, timed_out=False, outcome='pass', host='linux', platform='linux',
+                     report=str(report.relative_to(owner)))
+        (owner / 'scored.json').write_text(json.dumps(score))
         return report
 
     def test_wood_is_walked_to_cut_and_carried(self):
@@ -86,3 +98,29 @@ class PublicRulesPractice(unittest.TestCase):
         (symlink / 'actions.jsonl').symlink_to(protected / 'actions.jsonl')
         with patch('public_rules_practice.read_rows', side_effect=AssertionError('unverified evidence opened')):
             self.assertEqual(nominate([protected, not_verified, symlink], self.root), [])
+
+    def test_rejects_copied_attempts_mismatched_builds_and_missing_reopen(self):
+        copied = self.report(14)
+        source = copied.parent.parent
+        renamed = source.parent.parent / 'seed-15' / source.name
+        shutil.copytree(source, renamed)
+        wrong_build = self.report(16)
+        (wrong_build / 'source-build.txt').write_text(f'Revision {"b" * 40}\n')
+        no_reopen = self.report(17)
+        (no_reopen / 'game.log').write_text('Expedition Survival adoption passed: dog=fixture\n')
+        with patch('public_rules_practice.read_rows', side_effect=AssertionError('unverified evidence opened')):
+            self.assertEqual(nominate([renamed / copied.relative_to(source), wrong_build, no_reopen], self.root), [])
+
+    def test_rejects_private_metadata_before_reading_game_or_actions(self):
+        for index, (name, changes) in enumerate((
+            ('request.json', {'environment': {'MUSHROOM_EXPEDITION_PRIVATE_RUN': 'True'}}),
+            ('linux-job.json', {'scope': 'held-out'}),
+            ('scored.json', {'origin': 'text-only'}),
+            ('scored.json', {'heldout': True}),
+        ), 21):
+            with self.subTest(file=name, changes=changes):
+                report = self.report(index)
+                metadata = report.parent.parent / name
+                metadata.write_text(json.dumps(dict(json.loads(metadata.read_text()), **changes)))
+                with patch('public_rules_practice.read_rows', side_effect=AssertionError('private evidence opened')):
+                    self.assertEqual(nominate([report], self.root), [])

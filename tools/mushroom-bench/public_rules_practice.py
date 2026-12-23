@@ -1,7 +1,8 @@
-"""Nominate timber practice from explicitly selected, completed public native reports."""
+"""Nominate timber practice from explicitly selected, completed public Linux reports."""
 
 import argparse
 from collections import defaultdict
+from hashlib import sha256
 from math import dist, isfinite
 from pathlib import Path
 import json
@@ -12,7 +13,7 @@ from postmortem import position_of, read_rows
 from skill_chunks import MUTATIONS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-dojo'))
-from curriculum import public_evidence
+from curriculum import public_evidence, public_receipt
 
 
 SEGMENTS = Path(__file__).with_name('segments.json')
@@ -133,34 +134,83 @@ def timber_sequence(rows):
     return None
 
 
+def public_metadata(path, root):
+    if not public_evidence(path, root) or not path.is_file():
+        return None
+    try:
+        receipt = json.loads(path.read_text())
+    except (ValueError, OSError):
+        return None
+    if not isinstance(receipt, dict):
+        return None
+    if any(receipt.get(key) for key in ('heldout', 'held_out', 'held-out', 'held_out_roster', 'text_only', 'text-only')):
+        return None
+    # The remote score links a report relative to the admitted job. Verify that link below.
+    flags = {key: value for key, value in receipt.items() if key != 'report'}
+    return receipt if public_receipt(flags, root) else None
+
+
+def witnessed_start(report, root, parts, segment, seed):
+    attempt = report.parent.parent
+    records = []
+    for name in ('request.json', 'linux-job.json', 'scored.json'):
+        metadata = public_metadata(attempt / name, root)
+        if metadata is None:
+            return None
+        records.append(metadata)
+    request, submission, score = records
+    job = 'linux-' + sha256(str(attempt).encode()).hexdigest()[:24]
+    if submission.get('job') != job or score.get('job') != job or submission.get('request') != request:
+        return None
+    if (request.get('revision') != parts[0] or request.get('segment') != segment['id']
+            or request.get('stage') != segment['stage'] or request.get('origin') != 'natural'
+            or type(request.get('seed')) is not int or request['seed'] != seed or request.get('fixture') != parts[2]
+            or request.get('fixture_sha256') is not None or request.get('restore_sha256') is not None):
+        return None
+    if (score.get('host') != 'linux' or score.get('platform') != 'linux' or score.get('outcome') != 'pass'
+            or type(score.get('returncode')) is not int or score['returncode'] != 0 or score.get('timed_out') is not False
+            or score.get('report') != str(report.relative_to(attempt))
+            or any(key not in score or score[key] != value for key, value in request.items())):
+        return None
+    return request['revision']
+
+
 def nominate(reports, root):
-    eligible = {segment['id']: segment['pass']['native_markers']
+    eligible = {segment['id']: segment
                 for segment in json.loads(SEGMENTS.read_text()) if segment['id'] in ('S0-adopt', 'S1-stone')}
     cohorts = defaultdict(set)
     for report in reports:
         if not public_evidence(report, root) or not report.is_dir():
             continue
         parts = report.relative_to(root).parts
-        if len(parts) != 6 or parts[4] != 'reports' or parts[1] not in eligible:
+        if (len(parts) != 6 or parts[4] != 'reports' or parts[1] not in eligible
+                or not re.fullmatch(r'[a-f0-9]{40}', parts[0])):
             continue
         stage = parts[1]
         seed = re.fullmatch(r'seed-(-?\d+)', parts[2])
         if not seed:
+            continue
+        revision = witnessed_start(report, root, parts, eligible[stage], int(seed[1]))
+        if revision is None:
             continue
         actions, status, native, build = (report / name for name in ('actions.jsonl', 'status', 'game.log', 'source-build.txt'))
         if not all(public_evidence(path, root) and path.is_file() for path in (actions, status, native, build)):
             continue
         if status.read_text().strip() != 'finished':
             continue
-        revision = re.search(r'^Revision ([a-f0-9]{40})\b', build.read_text(), re.M)
-        if not revision:
+        if re.findall(r'^Revision ([a-f0-9]{40})\b', build.read_text(), re.M) != [revision]:
             continue
+        missing = set(eligible[stage]['pass']['native_markers'])
         with native.open(encoding='utf-8', errors='replace') as log:
-            if not any(marker in line for line in log for marker in eligible[stage]):
-                continue
+            for line in log:
+                missing = {marker for marker in missing if marker not in line}
+                if not missing:
+                    break
+        if missing:
+            continue
         sequence = timber_sequence(read_rows(actions))
         if sequence:
-            cohorts[revision[1], stage, sequence].add(int(seed[1]))
+            cohorts[revision, stage, sequence].add(int(seed[1]))
     return [dict(drill='log', situation='rules', objective='starter-wood', revision=revision, stage=stage,
                  sequence=list(sequence), starts=len(seeds))
             for (revision, stage, sequence), seeds in sorted(cohorts.items()) if len(seeds) >= 2]
