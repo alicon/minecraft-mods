@@ -5532,7 +5532,9 @@ export async function forageExpeditionMeal(action, {
       onStall: original => { stalledDog = original; },
     });
   });
-  let attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? 3 : camp || toward ? 48 : 28);
+  // FhSsKa: allow a harvest and a separate pickup for each nearby meal we need to pack.
+  const nearbyAttempts = Math.max(3, minimum * 2);
+  let attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? nearbyAttempts : camp || toward ? 48 : 28);
   let closestMeal = Infinity;
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
     const inventory = await action('get_inventory');

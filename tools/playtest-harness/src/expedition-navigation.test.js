@@ -19643,6 +19643,44 @@ test('packing a nearby meal keeps the player and Mushroom together without start
   assert.deepEqual(walked, ['daylight']);
 });
 
+test('FhSsKa: make time to pick up the second young root while packing two meals', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original-dog', health: 12, distance: 3, pos: [3, 64, 0] };
+  const potato = 'minecraft:potato';
+  for (const maxAttempts of [undefined, 3]) {
+    const crops = [[0, 64, -2], [-1, 64, -2]];
+    const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+      timeOfDay: 1_000, position: { x: 0.5, y: 64, z: 0.5 } };
+    let drop;
+    let packed = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return player;
+        case 'get_inventory': return { slots: packed ? [{ id: potato, count: packed }] : [] };
+        case 'get_entities': return { entities: args.type === 'mushroom_yorkie:mushroom_yorkie' ? [dog] : drop ? [drop] : [] };
+        case 'get_blocks': return { cells: crops.map(pos => cell(...pos, 'potatoes')), stats: { unloadedChunks: 0 } };
+        case 'look':
+          player.crosshair = seeYoungPotatoes(player.position, crops[0], args);
+          return {};
+        case 'break_block':
+          assert.equal(drop, undefined);
+          assert.deepEqual(args.pos, crops.shift());
+          drop = { id: 307 + packed, item: { id: potato }, distance: 2, pos: args.pos };
+          return { broken: true };
+        case 'go_to':
+          assert.equal(args.entityId, drop.id);
+          drop = undefined;
+          packed++;
+          return { arrived: false, reason: 'target entity is gone' };
+        default: assert.fail(name);
+      }
+    };
+    const result = await forageExpeditionMeal(action, { nearbyCompanion: dog.uuid, minimum: 2, maxAttempts });
+    assert.equal(result, maxAttempts === undefined);
+    assert.equal(packed, maxAttempts === undefined ? 2 : 1);
+  }
+});
+
 test('a disappearing food drop is checked in inventory before a second nearby hunt', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original-dog', health: 12, distance: 3, pos: [3, 64, 0] };
