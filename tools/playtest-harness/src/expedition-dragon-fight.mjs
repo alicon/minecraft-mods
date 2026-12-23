@@ -1,8 +1,8 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { eatExpeditionMeal, hold, breakVisible, PREPARED_PLAYER_FOOD, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
-import { hasDrySupport, hazardClearance } from './expedition-navigation.mjs';
+import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, breakVisible, PREPARED_PLAYER_FOOD, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
+import { dryWaypoint, hasDrySupport, hazardClearance } from './expedition-navigation.mjs';
 import { dragonBreathThreat, endCampHazard, endermanThatHit, enterEndermanRefuge, moveAwayFromEndCamp, retreatFromDragonThreat, settleInEndWater, sidestepDragonSweep, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { endWaterInReach, keepLandingBucketOnHotbar, refillEndBucket, swimOutOfEndRunoff, swimToEndBank } from './expedition-end-water.mjs';
@@ -306,6 +306,58 @@ export function chooseEndWater(scan, player, fountain, triedWater,
     && !breathBlocksWalk(player, pos, clouds));
 }
 
+// rJWdwl: even a seated Mushroom can take a dragon hit through the roof.
+// Cross only one surveyed stretch at a time so each step rechecks the fight.
+export function createEndCampCare(action, uuid, shelter, report) {
+  let nextCheck = 0;
+  let steps = 0;
+  return async (player, dragon, clouds) => {
+    if (!uuid || !shelter || !dragon || dragon.perched || !dragon.pos || !(dragon.distance >= 24)
+        || !player.onGround || player.inWater || player.onFire || player.health < 14 || player.screen
+        || player.gameTime < nextCheck || player.threats?.some(threat => threat.distance < 7)) return false;
+    const { x, y, z } = player.position;
+    const base = shelter.map(value => value + 0.5);
+    if (Math.hypot(x - base[0], y - base[1], z - base[2]) > 22
+        || Math.hypot(...dragon.pos.map((value, i) => value - base[i])) < 25
+        || clouds.some(cloud => withinDragonBreath(cloud, base))) return false;
+    nextCheck = player.gameTime + 60;
+    const findDog = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
+      ?.find(entity => entity.uuid === uuid && entity.health > 0);
+    const dog = await findDog();
+    if (!dog?.pos || dog.health > 4 || !Number.isFinite(dog.distance)
+        || Math.hypot(...dog.pos.map((value, i) => value - base[i])) > 4
+        || clouds.some(cloud => withinDragonBreath(cloud, dog.pos))) return false;
+    const stock = await action('get_inventory');
+    if (!stock?.slots || dogMealCount(stock) < 2) return false;
+    if (dog.distance > 4.1) {
+      if (steps === 4) {
+        steps = 0;
+        nextCheck = player.gameTime + 200;
+        return false;
+      }
+      steps++;
+      const obstacles = [...clouds, { pos: dog.pos, radius: 0.5 }];
+      const center = [x, y, z].map(Math.floor);
+      const view = await action('get_blocks', { center, size: [23, 15, 23], format: 'json' });
+      if (!view?.cells || view.stats?.unloadedChunks) return false;
+      const pos = dryWaypoint(view.cells, center, [], dog.pos.map(Math.floor), 'surface', new Set(), obstacles,
+        undefined, { hazardsUseBlockCenters: true, stayOutsideHazards: true, searchSteps: 8 });
+      if (!pos || Math.hypot(pos[0] + 0.5 - dog.pos[0], pos[1] - dog.pos[1], pos[2] + 0.5 - dog.pos[2])
+          >= Math.hypot(x - dog.pos[0], y - dog.pos[1], z - dog.pos[2]) - 0.2) return false;
+      const walk = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
+      if (walk?.arrived) nextCheck = player.gameTime;
+      return true;
+    }
+    steps = 0;
+    nextCheck = player.gameTime + 200;
+    const fed = await feedAdoptedDog(action, uuid, shelter, 1, { inPlace: true });
+    const after = fed && await findDog();
+    if (after?.health > dog.health) await report('companion_meal', { before: dog.health, after: after.health });
+    // Refresh pose and inventory after taking control, including a missed interaction.
+    return true;
+  };
+}
+
 export async function fightEndDragon(action, report, progress = {},
     { useCarriedPickaxe = false, nativeWaterLanding = false, shootWhileFlying = false, stopAfterRefuge = false,
       campShelter } = {}) {
@@ -367,6 +419,7 @@ export async function fightEndDragon(action, report, progress = {},
   for (const pos of await prepareEndWaterWell(action, start, fountain, stock, report)) {
     knownWater.set(String(pos), pos);
   }
+  const careForCompanion = createEndCampCare(action, action.idleCompanion?.(), campShelter, report);
   const recentBreath = new Map();
   const retreatTrail = [];
   let rearming = false;
@@ -520,6 +573,7 @@ export async function fightEndDragon(action, report, progress = {},
         continue;
       }
     }
+    if (!sheltered && player.gameTime >= refugeUntil && await careForCompanion(player, dragon, approachClouds)) continue;
     // Walk around the fountain on the way out of camp when we can fight from range.
     // Active breath and water refuge recoveries keep their usual exits.
     const campExitHazards = shots > 0 && !player.inWater ? [...approachClouds, fountainApproach] : approachClouds;

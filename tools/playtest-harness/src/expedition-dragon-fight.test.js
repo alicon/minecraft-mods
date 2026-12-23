@@ -1251,3 +1251,119 @@ test('zXCNd2: climb the dry side of the fountain before jumping over its bedrock
   await recallAndExitEnd(action, dog.uuid, dog.pos, [[2, 62, 1], [2, 62, -1]], () => {});
   assert.deepEqual(steps, ['climb', 'jump']);
 });
+
+test('rJWdwl: take the original dog a spare meal during safe flight time and verify health', async () => {
+  const { createEndCampCare } = await import('./expedition-dragon-fight.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:the_end', position: { x: 5.5, y: 63, z: 1.5 },
+    onGround: true, food: 20, health: 20, gameTime: 5330, threats: [], pitch: 0 };
+  const dragon = { pos: [40, 76, 1], distance: 37, perched: false };
+  const dog = { id: 7, uuid: 'original', pos: [7.3, 63, 2.4], distance: 2.1, health: 2 };
+  const events = [];
+  let meat = 8;
+  let target = 7;
+  let healed = true;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, crosshair: { id: target } };
+      case 'get_entities':
+        assert.equal(args.type, 'mushroom_yorkie:mushroom_yorkie');
+        return { entities: [{ ...dog, uuid: 'not-ours', id: 4 }, { ...dog }] };
+      case 'get_inventory': {
+        const stack = { slot: 2, id: 'minecraft:cooked_beef', count: meat };
+        return { slots: [stack], mainHand: stack };
+      }
+      case 'look': return { yaw: 0, pitch: 0 };
+      case 'interact_entity':
+        assert.equal(args.entityId, 7);
+        meat--;
+        if (healed) dog.health += 4;
+        return { success: true };
+      default: throw new Error(name);
+    }
+  };
+  const care = createEndCampCare(action, 'original', [7, 63, 1], async (...event) => events.push(event));
+  assert.equal(await care(player, dragon, []), true);
+  assert.equal(meat, 7);
+  assert.equal(dog.health, 6);
+  assert.deepEqual(events, [['companion_meal', { before: 2, after: 6 }]]);
+  player.gameTime += 500;
+  assert.equal(await care(player, dragon, []), false);
+  assert.equal(meat, 7);
+  dog.health = 2;
+  target = 4;
+  player.gameTime += 500;
+  await care(player, dragon, []);
+  assert.equal(meat, 7, 'never spend a meal on another target');
+  target = 7;
+  healed = false;
+  player.gameTime += 500;
+  await care(player, dragon, []);
+  assert.equal(events.length, 1, 'a consumed portion alone is not proof of care');
+  await care(player, dragon, []);
+  assert.equal(meat, 6, 'do not spend a second portion immediately');
+});
+
+test('End camp care yields to live threats and stays away from a healthy or missing dog', async () => {
+  const { createEndCampCare } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: 2.3, y: 64, z: -15.8 }, onGround: true,
+    gameTime: 5330, health: 20, food: 20, threats: [] };
+  const dragon = { pos: [30, 76, -25], distance: 32, perched: false };
+  const camp = [7, 63, 1];
+  const reject = async name => assert.fail(name);
+  for (const args of [
+    [player, { ...dragon, perched: true }, []],
+    [player, { ...dragon, distance: 14 }, []],
+    [player, { ...dragon, pos: [7, 74, 2] }, []],
+    [{ ...player, health: 6 }, dragon, []],
+    [{ ...player, inWater: true }, dragon, []],
+    [{ ...player, threats: [{ distance: 4 }] }, dragon, []],
+    [player, dragon, [{ pos: [7, 63, 1], radius: 5 }]],
+  ]) assert.equal(await createEndCampCare(reject, 'original', camp, reject)(...args), false);
+  for (const dog of [{ uuid: 'other', health: 2 }, { uuid: 'original', health: 0 }, { uuid: 'original', health: 12 }]) {
+    const action = async name => {
+      assert.equal(name, 'get_entities');
+      return { entities: [{ ...dog, pos: [7, 63, 2], distance: 18.9 }] };
+    };
+    assert.equal(await createEndCampCare(action, 'original', camp, reject)(player, dragon, []), false);
+  }
+});
+
+test('rJWdwl: return on surveyed dry stone only while flight leaves time to feed', async () => {
+  const { createEndCampCare } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: -4.5, y: 63, z: 1.6 }, onGround: true, health: 20, gameTime: 5722 };
+  const dragon = { distance: 40, pos: [-33, 88, -2], perched: false };
+  const shelter = [7, 63, 1];
+  const dog = { uuid: 'original', pos: [7.3, 63, 2.4], distance: 11.9, health: 2 };
+  const cells = [];
+  for (let x = -16; x <= 6; x++) for (let z = -10; z <= 12; z++) {
+    cells.push({ x, y: 62, z, b: 'minecraft:end_stone' });
+  }
+  let count = 8;
+  let volume = { cells };
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [dog] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:cooked_beef', count }] };
+      case 'get_blocks': return volume;
+      case 'go_to': moves.push(args); return { arrived: true };
+      default: throw new Error(name);
+    }
+  };
+  const rescue = createEndCampCare(action, 'original', shelter, assert.fail);
+  assert.equal(await rescue(player, dragon, []), true);
+  assert.equal(moves.length, 1);
+  assert.equal(moves[0].maxTicks, 35);
+  assert.ok(moves[0].pos[0] > -5 && moves[0].pos[0] < 6);
+  assert.equal(await rescue(player, { ...dragon, distance: 12 }, []), false);
+  count = 1;
+  assert.equal(await rescue(player, dragon, []), false);
+  player.gameTime += 100;
+  count = 8;
+  volume = { cells, stats: { unloadedChunks: 1 } };
+  assert.equal(await rescue(player, dragon, []), false);
+  player.gameTime += 100;
+  volume = { cells: [] };
+  assert.equal(await rescue(player, dragon, []), false);
+  assert.equal(moves.length, 1);
+});
