@@ -4248,9 +4248,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (!liveTarget) pursuit = undefined;
     // G6DD7W, YGXUiM: finish a closing approach. Only a new closest block to the same sheep earns another step.
     if (gainedGround && liveTarget === sheep) {
-      if (!finishingFlock && round + 1 === roundLimit) {
+      // pFQCBQ: leave room for the last few steps to go sideways around a bank.
+      const finishBy = round + 1 + WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
+      if (!finishingFlock && finishBy > roundLimit) {
         finishingFlock = { id: sheep.id, closest: pursuit.blocksAway };
-        roundLimit += WOOL_SCOUT_FINISH_FLOCK_ROUNDS;
+        roundLimit = finishBy;
         await reportScouting?.('Getting closer to the sheep. Finishing the approach before ending the search.');
       } else if (finishingFlock && finishingFlock.id === sheep.id && pursuit.blocksAway < finishingFlock.closest) {
         finishingFlock.closest = pursuit.blocksAway;

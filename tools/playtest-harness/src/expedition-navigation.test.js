@@ -6578,6 +6578,33 @@ test('OCEhid: try the nearby sheep again only after closing the gap', async () =
   }
 });
 
+test('pFQCBQ: one sidestep at the scouting limit does not erase the walk toward a flock', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 7999, type: 'minecraft:sheep', color: 'brown', pos: [-266, 80, -439] };
+  let rounds = 0;
+  const steps = [[-251, 63, -363], [-251, 63, -364], [-250, 63, -364]];
+  let walks = 0;
+  const action = async (name, args) => {
+    const [x, y, z] = steps[walks];
+    switch (name) {
+      case 'get_inventory': return { slots: rounds > 400 ? [{ id: 'minecraft:brown_wool', count: 3 }] : [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6, threats: [],
+        position: { x: x + 0.5, y, z: z + 0.5 } };
+      case 'get_entities': return { entities: args.type === 'sheep' ? [{ ...sheep, distance: 80 - walks }] : [] };
+      case 'get_blocks': return { cells: steps.slice(walks, walks + 2).map(([a, b, c]) => cell(a, b - 1, c)) };
+      case 'go_to':
+        assert.deepEqual(args.pos, steps[++walks]);
+        return { arrived: true, position: [args.pos[0] + 0.5, y, args.pos[2] + 0.5], player: { onGround: true } };
+      default: assert.fail(name);
+    }
+  };
+  const result = await gatherWool(action, async () => false, undefined, undefined, undefined, [], {
+    tendSupplies: async () => ++rounds <= 398 || rounds > 400,
+  });
+  assert.equal(result, 'brown');
+  assert.equal(walks, 2);
+});
+
 test('YGXUiM: short steps toward a visible sheep outlast a fixed finish window, but a retreating flock does not', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   for (const retreating of [false, true]) {
