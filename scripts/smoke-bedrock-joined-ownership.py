@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -16,6 +17,7 @@ from bedrock_smoke import (
 SCRIPTS = Path(__file__).resolve().parent
 WORLD = SmokeWorld("Headless Mushroom Meadow", "mushroom_yorkie",
                    "4471186b-3ffc-4813-a970-1d78d687b3b1", "780de24e-8afc-4a8c-b459-e4129c288981")
+DAYCARE_WORLD = replace(WORLD, name="Headless Mushroom Daycare")
 PRIOR_MUSHROOM_SHA256 = "408d7f38461abfc5ed41ec7d7897536972e2637a869a8c6fe7c4bfa48f022852"
 PUBLIC_MUSHROOM_SHA256 = "b8a98a2aa1c5fc5bc31c3a0b9b85bc9af8732f97dd0a4465e029654b11c23798"
 PLAYERS = {"owner": "MeadowOwner", "guest": "MeadowGuest"}
@@ -103,6 +105,48 @@ def verify(visits):
         raise RuntimeError("The guest must pick up their released lead before saving and retain it after rejoin")
 
 
+def verify_daycare(visits):
+    if not isinstance(visits, list) or len(visits) != 2:
+        raise RuntimeError("Daycare requires two native visits separated by a server restart")
+    initial = visits[0]["server"]["before"]
+    dog_ids = sorted(initial[role]["dog"]["id"] for role in PLAYERS)
+    if not all(dog_ids) or len(set(dog_ids)) != 2 or len({initial[role]["player"]["id"] for role in PLAYERS}) != 2:
+        raise RuntimeError("Daycare requires two distinct owners and their original dogs")
+    for index, visit in enumerate(visits, 1):
+        server = visit["server"]
+        overlap = server["overlap"]
+        throws = overlap["throws"]
+        if (server["visit"] != index or not all(throws[role]["id"] for role in PLAYERS)
+                or len({throws[role]["id"] for role in PLAYERS}) != 2
+                or any(not 0 <= overlap[key] <= 12 for key in ("ownerToGuestBall", "guestToOwnerBall"))):
+            raise RuntimeError("Both balls must be present together within reach of the other owner's dog")
+        for role, player_name in PLAYERS.items():
+            name = f"Meadow {role.title()} Ball"
+            player_id = initial[role]["player"]["id"]
+            dog_id = initial[role]["dog"]["id"]
+            health = initial[role]["dog"]["health"]
+            client = visit[role]
+            if (not player_id or not math.isfinite(health) or health <= 0
+                    or client["member"] is not True or client["role"] != role or client["dogs"] != dog_ids
+                    or client["gameVersion"] != PINNED_BDS_VERSION.rsplit(".", 1)[0]
+                    or client["world"] != DAYCARE_WORLD.name or client["route"] != "loopback NetherNet"
+                    or "daycare-throw" not in client["actions"]
+                    or not {"mushroom.fetch.found", "mushroom.fetch.returned"} <= set(client["feedback"])):
+                raise RuntimeError("Both independent owners must use a real ball and receive native fetch feedback")
+            for stage in ("before", "after"):
+                witness = server[stage][role]
+                player, dog, balls = witness["player"], witness["dog"], witness["balls"]
+                if (player["name"] != player_name or player["id"] != player_id or player["survival"] is not True
+                        or dog["id"] != dog_id or dog["owner"] != player_id or dog["health"] != health
+                        or len(balls) != 1 or balls[0]["name"] != name or balls[0]["amount"] != 1):
+                    raise RuntimeError("Each member must retain their original healthy dog and own single ball")
+            carried = server["carried"][role]
+            if (throws[role]["name"] != name
+                    or throws[role]["credited"] not in (None, player_id)
+                    or carried["dog"] != dog_id or carried["ball"] != name or carried["tick"] < overlap["tick"]):
+                raise RuntimeError("Only the correct dog may fetch each owner's own thrown ball")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
@@ -112,7 +156,13 @@ def main():
     parser.add_argument("--mushroom-sha256", default=PUBLIC_MUSHROOM_SHA256)
     parser.add_argument("--upgrade-from", type=Path, help="start the disposable save on this prior Mushroom archive")
     parser.add_argument("--prior-sha256", default=PRIOR_MUSHROOM_SHA256)
+    parser.add_argument("--daycare", action="store_true", help="play two-owner fetch on the validated Mushroom package")
+    parser.add_argument("--daycare-frozen-clock", action="store_true", help="compare fetch with the daylight cycle disabled")
     args = parser.parse_args()
+    if args.daycare and args.upgrade_from:
+        parser.error("Daycare requires a fresh disposable world")
+    if args.daycare_frozen_clock and not args.daycare:
+        parser.error("The frozen-clock comparison requires the daycare fixture")
 
     private = runpy.run_path(str(SCRIPTS / "run-bedrock-teammate.py"))
     private["require_loopback_network"]()
@@ -130,16 +180,22 @@ def main():
     print("MEADOW_LOOPBACK_ASSETS " + json.dumps(assets), flush=True)
     with TemporaryDirectory(prefix="mushroom-joined-ownership-") as directory:
         server_dir = Path(directory)
-        prepare_server(args.archive, server_dir, WORLD, transport="nethernet")
-        install_probe(server_dir, WORLD, SCRIPTS / "fixtures/mushroom-bedrock-joined-ownership.js")
-        install_addon(args.upgrade_from or args.mushroom, server_dir, WORLD)
+        world = DAYCARE_WORLD if args.daycare else WORLD
+        prepare_server(args.archive, server_dir, world, transport="nethernet")
+        profile = server_dir / "meadow-profile.js"
+        profile.write_text(f"export const daycare = {json.dumps(args.daycare)};\n"
+                           f"export const frozenDaycareClock = {json.dumps(args.daycare_frozen_clock)};\n")
+        install_probe(server_dir, world, SCRIPTS / "fixtures/mushroom-bedrock-joined-ownership.js", support_scripts=(profile,))
+        install_addon(args.upgrade_from or args.mushroom, server_dir, world)
         settings = (server_dir / "server.properties").read_text().replace("allow-list=true", "allow-list=false")
         settings += ("online-mode=false\nserver-ip=127.0.0.1\nserver-public-ip=198.18.0.44\n"
                      "default-player-permission-level=member\nlevel-type=FLAT\n")
+        if args.daycare:
+            settings += "level-seed=15029\n"
         client = str(args.client.resolve())
         for index in (1, 2):
             if index == 2 and args.upgrade_from:
-                install_addon(args.mushroom, server_dir, WORLD)
+                install_addon(args.mushroom, server_dir, world)
             pack_sha = assets.get("upgradeFrom", assets["mushroom"]) if index == 1 else assets["mushroom"]
             print(f"MEADOW_BOOT_ASSET {index} {pack_sha}", flush=True)
             port = private["configure_loopback_port"](server_dir, settings)
@@ -148,7 +204,10 @@ def main():
                 players = {}
                 for role, name in PLAYERS.items():
                     log = stack.enter_context((args.artifacts / f"{index}-{role}.log").open("w"))
-                    players[role] = private["start_client"](stack, [client, "-bds-port", str(port), "-pet-ownership-role", role], log)
+                    argv = [client, "-bds-port", str(port), "-pet-ownership-role", role]
+                    if args.daycare:
+                        argv.append("-pet-daycare")
+                    players[role] = private["start_client"](stack, argv, log)
                     expect_line(lines, f"MEADOW_JOINED_PLAYER {name}", startup_timeout=65)
                 marker = "MEADOW_JOINED_VISIT "
                 line = expect_line(lines, marker, startup_timeout=100)
@@ -163,7 +222,7 @@ def main():
                 sys.stdout.write("MEADOW_JOINED_CLIENT_VISIT " + json.dumps(result) + "\n")
                 sys.stdout.flush()
             (args.artifacts / "joined-ownership.json").write_text(json.dumps(proof, indent=2) + "\n")
-    verify(proof["visits"])
+    (verify_daycare if args.daycare else verify)(proof["visits"])
     print("MEADOW_JOINED_PASS", flush=True)
 
 

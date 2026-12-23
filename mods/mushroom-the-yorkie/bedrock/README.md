@@ -73,6 +73,19 @@ Have two players adopt one dog each, take turns walking each other's dogs, then 
 
 Record the add-on version, Minecraft version, device, and join route with any issue. Capture a short Bedrock clip of the daycare, lead handoff, and a fetch return. Use the Java family short in the creator portfolio. Show only actions available in the Bedrock build in the Marketplace footage.
 
+For the independent two-owner fetch replay, use [the public 0.1.29 archive](https://github.com/alicon/minecraft-mods/releases/tag/mushroom-the-yorkie-bedrock-v0.1.29), SHA-256 `b8a98a2aa1c5fc5bc31c3a0b9b85bc9af8732f97dd0a4465e029654b11c23798`, and official Linux BDS 1.26.70.3. Run within the existing disposable QA network with loopback and its dummy ICE interface.
+
+```shell
+go build -C tools/playtest-harness/bedrock -o /tmp/daycare-bedrock-client .
+python3 scripts/smoke-bedrock-joined-ownership.py /path/to/bedrock-server.zip \
+  /path/to/mushroom-the-yorkie-bedrock-0.1.29.mcaddon \
+  /tmp/daycare-bedrock-client /path/to/new/daycare-evidence --daycare
+```
+
+Two non-operator Survival protocol clients adopt and throw distinct named balls into a shared area. The server checks both balls are within reach of both dogs and records each dog carrying its own owner's ball. Each owner receives their one ball and both clients repeat the exchange after a clean restart with the same dogs. `MEADOW_JOINED_PASS` confirms the two visits, with details in `joined-ownership.json`. This covers server behavior and protocol input. Use device playtesting to check rendered poses, controls and Realm delivery.
+
+To verify a locally built add-on, supply its archive and `--mushroom-sha256` with the archive's SHA-256. Repeat with `--daycare-frozen-clock` to check fetch with the daylight cycle disabled, using a fresh evidence directory.
+
 ### Full test pass
 
 - Confirm that the packaged add-on imports with both packs and that Mushroom has his expected textures, name, walk and sit poses.
