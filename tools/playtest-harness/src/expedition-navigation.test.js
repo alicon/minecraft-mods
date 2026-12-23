@@ -19366,6 +19366,45 @@ test('JVZFzu: a wounded player walls off an archer that still sees them after on
   assert.equal(walks, before, 'no further walk in view');
 });
 
+test('VWYzcp: one log completes the arrow screen when three dirt blocks would leave a gap', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const skeleton = { id: 2139, type: 'minecraft:skeleton', pos: [520.03, 73, 369.3],
+    distance: 11.6, hostile: true, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, position: { x: 524.4, y: 72, z: 358.5 },
+    health: 5, timeOfDay: 9866, threats: [skeleton] };
+  const slots = [{ slot: 0, id: 'minecraft:spruce_log', count: 4 }, { slot: 2, id: 'minecraft:dirt', count: 3 }];
+  const placed = [];
+  let mainHand;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [skeleton] };
+    if (name === 'get_blocks') return { cells: [cell(524, 71, 358), cell(523, 71, 358), cell(524, 71, 359)] };
+    if (name === 'get_inventory') return { slots };
+    if (name === 'craft') {
+      assert.deepEqual(args, { item: 'minecraft:spruce_planks', count: 4 });
+      slots[0].count--;
+      slots.push({ id: args.item, count: args.count, slot: 4 });
+      return { success: true };
+    }
+    if (name === 'select_slot') {
+      mainHand = slots.find(stack => stack.slot === args.slot);
+      return { mainHand };
+    }
+    if (name === 'place_block') {
+      if (!mainHand?.count) return { error: 'nothing in hand' };
+      mainHand.count--;
+      placed.push(args.pos);
+      return { placed: true, blockAtPos: mainHand.id };
+    }
+    return { arrived: false, reason: 'took damage', position: [524.4, 72, 358.5] };
+  };
+  const visited = [];
+  await retreatFromNearbyMob(action, player, visited, new Set());
+  await retreatFromNearbyMob(action, player, visited, new Set());
+  assert.deepEqual(placed, [[523, 72, 358], [523, 73, 358], [524, 72, 359], [524, 73, 359]]);
+  assert.equal(slots[0].count, 3);
+});
+
 test('Rpqsv1: cut a visible bed niche with the pick and switch back to the bed before placement', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const bed = { id: 'minecraft:white_bed', count: 1, slot: 4 };

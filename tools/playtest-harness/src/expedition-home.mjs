@@ -9720,7 +9720,14 @@ function buildingMaterial(inventory, beneath) {
 async function holdBuildingBlock(action, beneath, needed = 1) {
   const stock = await action('get_inventory');
   const enough = needed > 1 ? stock.slots.filter(stack => stack.count >= needed) : stock.slots;
-  const block = buildingMaterial({ slots: enough }, beneath) ?? buildingMaterial(stock, beneath);
+  let block = buildingMaterial({ slots: enough }, beneath);
+  // VWYzcp: finish the wall from a log before starting with too little dirt and exposing a corner.
+  if (!block && needed > 1) {
+    const item = stock.slots.filter(stack => stack.count * 4 >= needed)
+      .map(stack => planksFromWood(stack.id)).find(Boolean);
+    if (item && (await action('craft', { item, count: Math.ceil(needed / 4) * 4 }))?.success) block = item;
+  }
+  block ??= buildingMaterial(stock, beneath);
   return Boolean(block) && hold(action, block, { allowConsumed: true }).catch(() => false);
 }
 const ledgeReleases = new Map();
