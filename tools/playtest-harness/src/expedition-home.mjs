@@ -5130,18 +5130,33 @@ export async function observeAfterLanding(action, player) {
   return player;
 }
 
+function campCookingPlan(supplies, timeOfDay) {
+  // DmaFZQ: keep one raw portion for Mushroom and size the fuel to the spare portions.
+  const batch = Math.min(2, count(supplies, MUTTON) - 1);
+  const fuel = campCookingFuel(supplies.slots, batch);
+  const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
+  // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
+  const cookingTicks = FIELD_CAMP_WORK_END - timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
+  const daylightMeals = Math.floor(cookingTicks / FURNACE_COOK_TICKS);
+  return { batch, fuel, log, daylightMeals, shortOnFuel: (fuel?.meals ?? 0) < batch };
+}
+
+// ZSfwtp: while dinner cooks, turn a spare log into fuel if the next batch would come up short.
+export function spareCookingFuel(stock, readyAt) {
+  if (!stock?.slots || !count(stock, STONE_PICKAXE) || carriedWoodInPlanks(stock) < 8) return;
+  const { batch, log, daylightMeals, shortOnFuel } = campCookingPlan(stock, readyAt);
+  if (shortOnFuel && log && batch <= daylightMeals) return { item: planksFromWood(log.id), count: 4 };
+}
+
 async function cookAtCamp(action, craft, { morningBed, readyFuelOnly = false } = {}) {
   const player = await observeAfterLanding(action);
   // 7wheaF: a furnace menu can keep the player exposed to a nearby pursuer.
   if (!safeCampCooking(player)) return;
   const supplies = await action('get_inventory');
-  // DmaFZQ: keep one raw portion for Mushroom and size the fuel to the spare portions.
-  const batch = Math.min(2, count(supplies, MUTTON) - 1);
+  const { batch, fuel, log, daylightMeals, shortOnFuel } = campCookingPlan(supplies, player.timeOfDay);
   if (batch < 1 || !count(supplies, STONE_PICKAXE) || !count(supplies, FURNACE)) return;
-  const fuel = campCookingFuel(supplies.slots, batch);
-  const log = supplies.slots.find(stack => stack.id.endsWith('_log'));
   // f9WaGq: short on fuel with daylight to spare, take one nearby log before setting out the furnace.
-  if (morningBed && !log && (fuel?.meals ?? 0) < batch && player.timeOfDay < CAMP_DEPARTURE_CUTOFF
+  if (morningBed && !log && shortOnFuel && player.timeOfDay < CAMP_DEPARTURE_CUTOFF
       && !player.raining && safeCompanionWait(player) && withinBedReach(player, morningBed)) {
     await harvestReachableLog(action, morningBed, undefined, { attempts: 1, detours: 0 });
     const here = await observeAfterLanding(action);
@@ -5153,11 +5168,8 @@ async function cookAtCamp(action, craft, { morningBed, readyFuelOnly = false } =
     }
     return cookAtCamp(action, craft);
   }
-  const makePlanks = !readyFuelOnly && (fuel?.meals ?? 0) < batch && log;
+  const makePlanks = !readyFuelOnly && shortOnFuel && log;
   const meals = makePlanks ? batch : (fuel?.meals ?? 0);
-  // QocMey: Cook if the batch, furnace setup and pack-up fit before dusk.
-  const cookingTicks = FIELD_CAMP_WORK_END - player.timeOfDay - CAMP_FURNACE_HANDLING_TICKS;
-  const daylightMeals = Math.floor(cookingTicks / FURNACE_COOK_TICKS);
   if (!meals || !(meals <= daylightMeals)) return;
   if (makePlanks) {
     await craft(planksFromWood(log.id), 4);

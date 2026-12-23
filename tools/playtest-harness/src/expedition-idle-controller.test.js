@@ -242,6 +242,40 @@ test('HgGWMO: pack the workbench one recipe at a time while three meals cook', a
   assert.equal(crafts.length, 2, 'yield to the finishing batch');
 });
 
+test('ZSfwtp: prepare fuel while dinner cooks so the next two portions can cook together', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const { campCookingFuel } = await import('./expedition-furnace.mjs');
+  const player = pose(8337, { timeOfDay: 8337, food: 19, position: { x: 149.499, y: 116, z: 284.555 } });
+  const wait = { activity: 'cooking', anchor: [148.5, 116, 285.5], due: 8851, tried: new Set(['look']) };
+  const stock = { spruce_log: 3, stick: 2, stone_pickaxe: 1, crafting_table: 1, mutton: 3, cooked_mutton: 2 };
+  const slots = () => Object.entries(stock).map(([id, count]) => ({ id: 'minecraft:' + id, count }));
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [{ x: 148, y: 116, z: 285, b: 'minecraft:furnace' }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: slots() };
+    if (name === 'observe') return player;
+    assert.equal(name, 'craft');
+    assert.deepEqual(args, { item: 'minecraft:spruce_planks', count: 4 });
+    stock.spruce_log--;
+    stock.spruce_planks = 4;
+    return { success: true, crafted: 4 };
+  };
+  const work = () => doIdleWork(action, player, wait);
+  assert.equal(campCookingFuel(slots(), stock.mutton - 1).meals, 1);
+  assert.deepEqual(await work(), { job: 'camp-fuel', item: 'minecraft:spruce_planks', crafted: 4 });
+  const fuel = campCookingFuel(slots(), stock.mutton - 1);
+  assert.deepEqual([fuel.stack.id, fuel.items, fuel.meals], ['minecraft:spruce_planks', 2, 2]);
+  assert.equal(await work(), undefined, 'one craft covers the batch');
+  delete stock.spruce_planks;
+  player.timeOfDay = 10_500;
+  assert.equal(await work(), undefined, 'count the time left on the current batch before dusk');
+  player.timeOfDay = 8337;
+  stock.mutton = 1;
+  assert.equal(await work(), undefined, 'keep Mushroom’s portion raw');
+  Object.assign(stock, { mutton: 3, spruce_log: 1 });
+  assert.equal(await work(), undefined, 'save the last log for camp');
+});
+
 test('HtPCO2: clear the nearer tuft before aiming through it at the far side of the bed', async () => {
   const player = pose(2749, { timeOfDay: 2749, position: { x: 14.776, y: 69, z: -176.601 } });
   const cells = [12, 13].map(x => ({ x, y: 69, z: -176, b: 'minecraft:short_grass' }));
