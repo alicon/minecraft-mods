@@ -182,6 +182,11 @@ public final class FetchPersistenceGameTests {
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena")
+	public void expeditionGuardsOwnerWithoutChasingDistantZombie(GameTestHelper helper) {
+		ExpeditionCampScenarios.guardsOwnerWithoutChasingDistantZombie(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena")
 	public void expeditionLeavesHiddenHostileToOwner(GameTestHelper helper) {
 		ExpeditionCampScenarios.leavesHiddenHostileToOwner(helper);
 	}
