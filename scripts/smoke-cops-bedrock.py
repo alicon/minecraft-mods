@@ -19,6 +19,7 @@ VEHICLE_PROBE_SOURCE = PROBE_SOURCE.with_name("cops-bedrock-vehicles-probe.js")
 PATROL_PROBE_SOURCE = PROBE_SOURCE.with_name("cops-bedrock-patrol-probe.js")
 FIRE_PROBE_SOURCE = PROBE_SOURCE.with_name("cops-bedrock-fire-probe.js")
 JAIL_PROBE_SOURCE = PROBE_SOURCE.with_name("cops-bedrock-jail-probe.js")
+DOOR_PROBE_SOURCE = PROBE_SOURCE.with_name("cops-bedrock-doors-probe.js")
 
 
 def main():
@@ -32,6 +33,7 @@ def main():
     parser.add_argument("--verify-patrol", action="store_true")
     parser.add_argument("--verify-fire", action="store_true")
     parser.add_argument("--verify-jail", action="store_true")
+    parser.add_argument("--verify-doors", action="store_true", help="check collision and Survival traversal of the five kit doors")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="cops-bedrock-smoke-") as directory:
         server_dir = Path(directory)
@@ -47,6 +49,9 @@ def main():
             install_addon(args.addon, server_dir, WORLD)
         exercise_world(server_dir, "COPS_KITS_PERSISTED")
         print("All three Bedrock kits placed and persisted across a server restart.")
+        if args.verify_doors:
+            shutil.copyfile(DOOR_PROBE_SOURCE, probe)
+            exercise_world(server_dir, "COPS_DOORS_PASS", timeout=120)
         if args.verify_vehicles:
             shutil.copyfile(VEHICLE_PROBE_SOURCE, probe)
             exercise_world(server_dir, "COPS_VEHICLES_PLAYABLE")
