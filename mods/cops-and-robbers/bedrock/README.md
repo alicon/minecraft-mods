@@ -60,3 +60,17 @@ python3 scripts/smoke-cops-bedrock.py /path/to/bedrock-server.zip build/bedrock/
 The server checks the registered templates, then exercises native placement with two simulated players. It covers obstructed and uneven ground, another player in the footprint, rotation, survival item use, vault contents, crew counts, and save/reopen. GameTest is enabled in the disposable test world. Device visuals, controller and touch inputs, and Realm placement need separate checks.
 
 Pass `--upgrade-from` with a prior archive to verify the placed kits survive the update. The vehicle test checks two seats, driver-only signals, steering, stopping, a wall collision, safe ejection, and saved vehicle identities and signal settings. The patrol test uses two simulated players at the bank, restarts during capture, checks jail and gold return, and reopens independent patrols after replay. The fire test checks bank dispatch, a walking firefighter, and a driven truck's range and line of sight. The jail test loads saved sentences, checks normal release and nighttime escape, and verifies the state of the vault and station. Verify the dismount button and the visible and audible feedback on each client.
+
+Run a separate two-player patrol smoke on an admitted Linux Bedrock worker inside a disposable network.
+Use the pinned dedicated server, the checksum-verified Cops 0.1.4 draft, the two companion add-ons, and a Linux build of
+`tools/playtest-harness/bedrock`.
+
+```shell
+python3 scripts/smoke-bedrock-joined-patrol.py /path/to/bedrock-server.zip /path/to/cops.mcaddon \
+  /path/to/narwhal.mcaddon /path/to/mushroom.mcaddon /path/to/bedrock-visit /path/to/new-artifacts
+```
+
+The fixture places the bank and station and stocks the vault. The two Survival clients mount, check which
+seat controls the cruiser, use the signals, start the chase, and capture the robber. The passenger dismounts
+before the save and rejoin, then returns the gold after the driver reaches the jail. Use retail devices to
+check rendered controls, audio, touch or controller input, and the advertised join routes.
