@@ -17,7 +17,7 @@ def inventory(eggs=1, harnesses=0, leads=0, guides=1):
 
 def player(role, items=None):
     return dict(name=SMOKE["PLAYERS"][role], id=role, survival=True, position=dict(x=1, y=101, z=2),
-                inventory=inventory() if items is None else items)
+                inventory=inventory(leads=2 if role == "guest" else 0) if items is None else items)
 
 
 def dog(role, *, harnessed=True, seated=False, holder=None, z=0):
@@ -31,7 +31,11 @@ def players_and_dogs(*, seated=False):
 
 
 def client(role, index):
-    actions = ["duplicate-adoption", "guest-harness-refused", "guest-attaches-lead", "guest-releases-lead"]
+    actions = ["adopt", "duplicate-adoption"]
+    if role == "guest":
+        actions += ["guest-harness-refused", "guest-equips-own-harness", "guest-attaches-lead", "guest-releases-lead"]
+    else:
+        actions += ["owner-equips-harness"]
     if index:
         actions = [f"{role}-orders-own-dog-after-rejoin"]
     return dict(role=role, member=True, dogs=["dog-guest", "dog-owner"], world=SMOKE["WORLD"].name,
@@ -44,11 +48,11 @@ def sample_visits():
         visit=1, before=dict(owner=player("owner", inventory(2, 1, 0, 0)),
                              guest=player("guest", inventory(2, 1, 2, 0)), dogs=0),
         adopted=dict(owner=dog("owner", harnessed=False), guest=dog("guest", harnessed=False)),
-        duplicates=dict(owner=inventory(), guest=inventory(), pets=["dog-guest", "dog-owner"]),
-        refused=dict(attempted=True, ownerDog=dog("owner", harnessed=False), guest=inventory(harnesses=1)),
+        duplicates=dict(owner=inventory(harnesses=1), guest=inventory(harnesses=1, leads=2), pets=["dog-guest", "dog-owner"]),
+        refused=dict(attempted=True, ownerDog=dog("owner", harnessed=False), guest=inventory(harnesses=1, leads=2)),
         harnesses=dict(owner=dog("owner"), guest=dog("guest")),
         lead=dict(start=dog("owner", holder="guest"), end=dog("owner", holder="guest", z=4),
-                  guestMoved=7, ownerMoved=0),
+                  guestMoved=7, ownerMoved=0, recovered=2),
         atSave=players_and_dogs(),
     )
     second = dict(visit=2, entry=players_and_dogs(), after=players_and_dogs(seated=True))
@@ -66,6 +70,17 @@ class BedrockJoinedOwnershipTests(unittest.TestCase):
 
     def test_rejects_invalid_refusal_ownership_lead_eggs_or_persistence(self):
         for name, path, value in (
+            ("no recorded egg use", (0, "owner", "actions"), ["duplicate-adoption", "owner-equips-harness"]),
+            ("no recorded owner harness", (0, "owner", "actions"), ["adopt", "duplicate-adoption"]),
+            ("adopted with a harness", (0, "server", "adopted", "owner", "harnessed"), True),
+            ("missing starting gear", (0, "server", "before", "guest", "inventory", "harnesses"), 0),
+            ("duplicate lost the field guide", (0, "server", "duplicates", "owner", "guides"), 0),
+            ("lead gone before the walk", (0, "server", "refused", "guest", "leads"), 0),
+            ("harness absent at save", (0, "server", "atSave", "guestDog", "harnessed"), False),
+            ("dog still held at save", (0, "server", "atSave", "guestDog", "holder"), "owner"),
+            ("harness absent after cue", (1, "server", "after", "ownerDog", "harnessed"), False),
+            ("held instead of seated", (1, "server", "after", "ownerDog", "holder"), "guest"),
+            ("dog sitting before the save", (0, "server", "atSave", "ownerDog", "seated"), True),
             ("missing guest harness use", (0, "server", "refused", "attempted"), False),
             ("foreign harness consumed", (0, "server", "refused", "guest", "harnesses"), 0),
             ("foreign harness accepted", (0, "server", "refused", "ownerDog", "harnessed"), True),
@@ -93,14 +108,10 @@ class BedrockJoinedOwnershipTests(unittest.TestCase):
                 node[path[-1]] = value
                 verify(altered)
 
-    def test_upgrade_requires_recovering_the_released_lead_before_save(self):
+    def test_the_released_lead_must_be_recovered_on_both_routes(self):
         visits = sample_visits()
-        first, second = (visit["server"] for visit in visits)
-        first["before"]["guest"]["inventory"]["leads"] = 2
-        first["atSave"]["guest"]["inventory"]["leads"] = 2
-        second["entry"]["guest"]["inventory"]["leads"] = 2
-        first["lead"]["recovered"] = 2
-        verify(visits, require_recovered_lead=True)
-        with self.assertRaisesRegex(RuntimeError, "pick up their released lead"):
-            first["lead"]["recovered"] = 1
-            verify(visits, require_recovered_lead=True)
+        verify(visits)
+        for count in (None, 0, 1, 3):
+            with self.subTest(count=count), self.assertRaisesRegex(RuntimeError, "pick up their released lead"):
+                visits[0]["server"]["lead"]["recovered"] = count
+                verify(visits)

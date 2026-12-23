@@ -175,7 +175,8 @@ python3 scripts/smoke-bedrock-joined-ownership.py /path/to/bedrock-server.zip \
 ```
 
 Two non-operator Survival clients adopt separate dogs, attempt duplicate adoption, equip their own harnesses,
-and share a lead without transferring ownership. Both dogs and the players' inventories are checked after
-a save and restart. Add `--upgrade-from /path/to/prior-mushroom.mcaddon` to save with the prior archive before
+and share a lead without transferring ownership. The guest picks up the released lead before saving.
+Both dogs, both inventories and the owners' sit commands are checked after restart.
+Add `--upgrade-from /path/to/prior-mushroom.mcaddon` to save with the prior archive before
 reopening with the selected one. For rendering, controller or touch inputs, and advertised Realm delivery,
 use the separate retail playtest.

@@ -28,7 +28,7 @@ def digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def verify(visits, *, require_recovered_lead=False):
+def verify(visits):
     if not isinstance(visits, list) or len(visits) != 2:
         raise RuntimeError("The ownership receipt requires exactly two visits")
     first, second = (visit["server"] for visit in visits)
@@ -38,7 +38,7 @@ def verify(visits, *, require_recovered_lead=False):
     if not all(dog_ids) or dog_ids[0] == dog_ids[1] or first["duplicates"]["pets"] != dog_ids:
         raise RuntimeError("The two players must adopt distinct dogs without creating a duplicate")
     refused = first["refused"]
-    if (refused["attempted"] is not True or refused["guest"]["harnesses"] != 1
+    if (refused["attempted"] is not True or refused["guest"] != first["duplicates"]["guest"]
             or refused["ownerDog"]["id"] != first["adopted"]["owner"]["id"]
             or refused["ownerDog"]["owner"] != first["before"]["owner"]["id"] or refused["ownerDog"]["harnessed"] is not False):
         raise RuntimeError("The guest must try and fail to equip the owner's dog with a harness")
@@ -49,9 +49,10 @@ def verify(visits, *, require_recovered_lead=False):
                     or client["gameVersion"] != PINNED_BDS_VERSION.rsplit(".", 1)[0]
                     or client["world"] != WORLD.name or client["route"] != "loopback NetherNet"):
                 raise RuntimeError("Both joined Survival clients must observe the same two dogs")
-            if index == 0 and ("duplicate-adoption" not in client["actions"]
+            equip_action = "owner-equips-harness" if role == "owner" else "guest-equips-own-harness"
+            if index == 0 and (not {"adopt", "duplicate-adoption", equip_action} <= set(client["actions"])
                                or "mushroom.owner.already_adopted" not in client["feedback"]):
-                raise RuntimeError("Both original members must receive the native duplicate-adoption refusal")
+                raise RuntimeError("Both members must adopt, receive the duplicate refusal and equip their dog")
             if index == 1 and f"{role}-orders-own-dog-after-rejoin" not in client["actions"]:
                 raise RuntimeError("Both owners must send the native sit/follow input again after rejoin")
     for role, name in PLAYERS.items():
@@ -65,17 +66,23 @@ def verify(visits, *, require_recovered_lead=False):
         reopened_dog = second["entry"][dog_key]
         saved_position, return_position = ([row["position"][axis] for axis in "xyz"] for row in (at_save, reopened))
         after_dog = second["after"][dog_key]
+        leads = 2 if role == "guest" else 0
+        if (before["inventory"] != dict(eggs=2, harnesses=1, guides=0, leads=leads)
+                or adopted["harnessed"] is not False
+                or first["duplicates"][role] != dict(eggs=1, harnesses=1, guides=1, leads=leads)):
+            raise RuntimeError(f"The {role} must keep the spare egg, guide and original equipment after adoption")
         if (not before["id"] or any(row["name"] != name or row["id"] != before["id"] or row["survival"] is not True
                 for row in (before, at_save, reopened, second["after"][role]))
                 or not 0 <= math.dist(saved_position, return_position) < 0.8
                 or any(row["owner"] != before["id"] or row["id"] != adopted["id"] or not math.isfinite(row["health"])
                        or row["health"] <= 0 for row in (adopted, equipped, saved_dog, reopened_dog, after_dog))
-                or before["inventory"]["eggs"] != 2 or first["duplicates"][role]["eggs"] != 1
                 or equipped["harnessed"] is not True or at_save["inventory"] != reopened["inventory"]
                 or at_save["inventory"]["eggs"] != 1 or at_save["inventory"]["harnesses"] != 0
                 or at_save["inventory"]["guides"] != 1
-                or reopened_dog["harnessed"] is not True or reopened_dog["holder"] is not None
+                or any(row["harnessed"] is not True or row["holder"] is not None
+                       for row in (saved_dog, reopened_dog, after_dog))
                 or reopened_dog["health"] != saved_dog["health"]
+                or saved_dog["seated"] is not reopened_dog["seated"]
                 or any(type(row["seated"]) is not bool for row in (reopened_dog, after_dog))
                 or reopened_dog["seated"] is after_dog["seated"]):
             raise RuntimeError(f"The original {role}, inventory and living dog must survive restart and respond to their owner")
@@ -87,14 +94,13 @@ def verify(visits, *, require_recovered_lead=False):
             or row["id"] != first["adopted"]["owner"]["id"] for row in (lead["start"], lead["end"]))
             or not math.isfinite(lead_movement) or lead_movement < 3
             or not math.isfinite(lead["guestMoved"]) or lead["guestMoved"] < 5 or not 0 <= lead["ownerMoved"] <= 0.5
-            or first["atSave"]["ownerDog"]["holder"] is not None
             or not {"guest-harness-refused", "guest-attaches-lead", "guest-releases-lead"} <= set(visits[0]["guest"]["actions"])):
         raise RuntimeError("The guest must guide and release the original dog without gaining its ownership")
-    if require_recovered_lead and not (
+    if not (
         first["before"]["guest"]["inventory"]["leads"] == lead.get("recovered")
         == first["atSave"]["guest"]["inventory"]["leads"] == second["entry"]["guest"]["inventory"]["leads"]
     ):
-        raise RuntimeError("The guest must pick up their released lead before the upgrade and retain it after rejoin")
+        raise RuntimeError("The guest must pick up their released lead before saving and retain it after rejoin")
 
 
 def main():
@@ -157,7 +163,7 @@ def main():
                 sys.stdout.write("MEADOW_JOINED_CLIENT_VISIT " + json.dumps(result) + "\n")
                 sys.stdout.flush()
             (args.artifacts / "joined-ownership.json").write_text(json.dumps(proof, indent=2) + "\n")
-    verify(proof["visits"], require_recovered_lead=bool(args.upgrade_from))
+    verify(proof["visits"])
     print("MEADOW_JOINED_PASS", flush=True)
 
 
