@@ -1700,3 +1700,41 @@ test('cPfklW: a support above a frame retires the old approach even when the rin
   await assert.rejects(findStrongholdPortalRoom(action, 'original'), finished);
   assert.deepEqual(targets, [[0,64,3], [3,64,0]]);
 });
+
+test('dSeDrU: cross an old stair to reach a surveyed side passage without reversing the walk', async () => {
+  const { findStrongholdPortalRoom } = await import('./expedition-end-entry.mjs');
+  const { recordStrongholdDrop } = await import('./expedition-home.mjs');
+  const { walkHandoff } = await import('./walk-progress.mjs');
+  const landing = [-3, 64, 10];
+  const cells = [...frame, cell(0, 62, 0, 'lava'),
+    ...[7, 8, 9, 10].map(z => cell(-3, 63, z, 'stone')),
+    ...[7, 8, 9, 10, 11].map(z => cell(-3, 66, z, 'stone')),
+    cell(-3, 65, 12, 'stone'), cell(-3, 63, 11, 'torch'),
+    cell(-3, 62, 11, 'stone'), cell(-3, 61, 12, 'stone'),
+    ...[61, 62, 63].map(y => cell(-2, y, 12, 'stone_bricks')),
+    cell(-1, 61, 12, 'stone'), cell(-1, 62, 11, 'stone'),
+    ...Array.from({ length: 8 }, (_, i) => cell(-1, 63, i + 3, 'stone_bricks'))];
+  let position = { x: -2.5, y: 64, z: 7.5 };
+  const walks = [];
+  const reached = new Error('Reached the passage');
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+      health: 20, position, gameTime: 1 };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', health: 12, distance: 2 }] };
+    if (name === 'get_blocks') {
+      if (!walks.length) recordStrongholdDrop(walkHandoff().rejected, landing, { reason: 'drop of more than 3 blocks' });
+      return { cells: cells.filter(({ x, y, z }) => [x, y, z].every((n, i) =>
+        Math.abs(n - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    }
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      assert.ok(walks.length < 5, 'turned around on the stair');
+      if (args.pos[2] === 12) throw reached;
+      position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+      return { arrived: true, position: Object.values(position) };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(findStrongholdPortalRoom(action, 'original'), error => error === reached);
+  assert.deepEqual(walks, [landing, [-3, 63, 11], [-3, 62, 12]]);
+});
