@@ -28087,6 +28087,34 @@ test('o14kV2: finish a weak attacker under the sword before backing toward a dro
   }
 });
 
+test('j9Xq4U: a stalled timber scout checks the bottom of a steep descent before walking back uphill', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const here = [1, 104, 0];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+    position: { x: 1.5, y: 104, z: 0.5 } };
+  const slope = [103, 101, 98, 96, 93, 90, 87, 84, 81, 78, 76]
+    .map((y, i) => cell(1, y, -i));
+  const landing = [0, -1, -2, -3, -4].map(x => cell(x, 76, -10));
+  const choose = async floor => {
+    const walks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return player;
+      if (name === 'get_blocks') {
+        const bottom = args.center[1] - Math.floor(args.size[1] / 2);
+        return { cells: [...slope, ...floor].filter(c => c.y >= bottom), stats: { unloadedChunks: 0 } };
+      }
+      if (name === 'go_to') { walks.push(args.pos); return { arrived: false }; }
+      if (name === 'look') return {};
+      assert.fail(name);
+    };
+    await stepOut(action, player, [here, here, here], [-16, 76, 1], 'surface', new Set(),
+      undefined, undefined, 90, { checkDropExit: true, maxDrop: 3 });
+    return walks;
+  };
+  assert.deepEqual(await choose(landing), [[1, 102, -1]]);
+  assert.deepEqual(await choose([]), []);
+});
+
 test('wAeqYM: look down the whole slope before giving up on a lower tree', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [16, 82, -48];

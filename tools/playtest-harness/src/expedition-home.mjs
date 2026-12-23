@@ -1504,8 +1504,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // vsPvA1: look as far up as ahead for a roof, without enlarging the underground scan.
   const extraAbove = avoidOverheadCover && preferPasture ? Math.max(0, (width - height) / 2) : 0;
   const lift = Math.ceil(extraAbove / 2);
+  // j9Xq4U: a row of safe drops can continue below the survey. Look down to the
+  // support at the far edge of a descent without losing sight of the headroom.
+  const downhill = preferredGround === 'downhill' || destination?.[1] < origin[1];
+  const depth = checkDropExit && maxDrop === 3 && downhill ? Math.floor(width / 2) * maxDrop + 1 : 0;
+  const lower = Math.max(0, Math.ceil((depth - Math.floor(height / 2)) / 2));
   const volume = observed ?? await action('get_blocks', {
-    center: [origin[0], origin[1] + lift, origin[2]], size: [width, height + 2 * lift, width], format: 'json',
+    center: [origin[0], origin[1] + lift - lower, origin[2]], size: [width, height + 2 * (lift + lower), width], format: 'json',
   });
   if (!volume) return false;
   // 0iXPTo: don't turn away from a ridge because of a mob buried under it.
