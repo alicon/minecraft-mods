@@ -23,6 +23,21 @@ python3 scripts/smoke-narwhal-bedrock.py /path/to/bedrock-server.zip build/bedro
 
 The disposable server test reopens a saved charm and exercises native use with simulated Survival players. Pass `--upgrade-from` with an older archive to test a pack upgrade in the same save. Controller, touch, crafting menus, and Realm delivery need client playtests. [Device controls](https://github.com/alicon/minecraft-mods/issues/139) · [Multiplayer regroup](https://github.com/alicon/minecraft-mods/issues/140)
 
+### Two-client Survival upgrade
+
+Rebuild the 0.1.0 archive from repository commit `44fe52406` and the 0.1.1 archive from `e8972f222d65514876f61cb452bfdfb034e24cc1`. The 0.1.0 SHA-256 is `3c3b893cbe47393bac8f449729acc18ce2b71ff1db98e419e30f7769abb9cfbd`. Use the server, companion add-ons and protocol client from the replay below. Run in the same private QA network and use a new evidence directory.
+
+```shell
+python3 scripts/smoke-bedrock-joined-regroup.py /path/to/bedrock-server.zip \
+  /path/to/narwhal-together-bedrock-0.1.1.mcaddon \
+  /path/to/cops-and-robbers-bedrock-0.1.4.mcaddon \
+  /path/to/mushroom-the-yorkie-bedrock-0.1.29.mcaddon \
+  /tmp/regroup-bedrock-client /path/to/new/upgrade-evidence --craft \
+  --upgrade-from /path/to/narwhal-together-bedrock-0.1.0.mcaddon
+```
+
+The guest crafts the charm at a workbench and uses it to join the host. The server then saves and loads 0.1.1 in the same world. Both original players rejoin, and the guest uses their saved charm again. `joined-regroup.json` records both server pack versions, the ingredient counts, and the independent clients' feedback.
+
 ### Two-client Regroup from a cruiser
 
 This replay pins the following three archives on Linux Bedrock Dedicated Server **1.26.70.3**.

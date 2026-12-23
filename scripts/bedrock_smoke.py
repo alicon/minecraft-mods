@@ -221,7 +221,7 @@ class BedrockServicesUnavailable(RuntimeError):
     pass
 
 
-def expect_line(lines, marker, *, startup_timeout=180, timeout=150, heartbeat=None):
+def expect_line(lines, marker, *, startup_timeout=180, timeout=150, heartbeat=None, observed=None):
     started = heartbeat is not None
     deadline = time.monotonic() + (timeout if started else startup_timeout)
     next_progress = time.monotonic() + 60 if heartbeat else float("inf")
@@ -236,6 +236,8 @@ def expect_line(lines, marker, *, startup_timeout=180, timeout=150, heartbeat=No
             break
         if line is None:
             raise RuntimeError(f"Server exited while waiting for {marker!r}")
+        if observed is not None:
+            observed.append(line)
         if not started and "ERROR] Could not connect to Minecraft services." in line:
             raise BedrockServicesUnavailable(line.strip())
         if "_TEST_FAIL" in line:
@@ -256,6 +258,14 @@ def expect_line(lines, marker, *, startup_timeout=180, timeout=150, heartbeat=No
     if started:
         raise RuntimeError(f"Server did not report {marker!r} within {timeout}s after startup")
     raise RuntimeError(f"Server did not start or report {marker!r} within {startup_timeout}s")
+
+
+def loaded_behavior_pack(startup, marker):
+    matches = [line.strip() for line in startup
+               if " INFO] Pack Stack - [" in line and line.strip().endswith(marker)]
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one BDS startup Pack Stack entry for {marker}")
+    return matches[0]
 
 
 def exercise_world(server_dir, marker, *, timeout=150, play_seconds=None):

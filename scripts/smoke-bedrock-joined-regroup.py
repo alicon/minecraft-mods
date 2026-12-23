@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from bedrock_smoke import (
     PINNED_BDS_SHA256, PINNED_BDS_VERSION, SmokeWorld, expect_line, install_addon,
-    install_companion_addons, install_probe, prepare_server,
+    install_companion_addons, install_probe, loaded_behavior_pack, prepare_server,
 )
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -20,6 +20,8 @@ WORLD = SmokeWorld("Headless NARwhal Regroup", "narwhal_together",
 CRAFT_WORLD = replace(WORLD, name="Headless NARwhal Craft")
 RIDE_WORLD = replace(WORLD, name="Headless NARwhal Ride")
 PLAYERS = {"host": "NarwhalHost", "guest": "NarwhalGuest"}
+NARWHAL_BEHAVIOR_ID = "346db46b-3734-44f5-83e2-11d0d98f339c"
+NARWHAL_PREVIOUS_SHA256 = "3c3b893cbe47393bac8f449729acc18ce2b71ff1db98e419e30f7769abb9cfbd"
 RELEASE_PACKS = {
     "mushroom": "b8a98a2aa1c5fc5bc31c3a0b9b85bc9af8732f97dd0a4465e029654b11c23798",
     "cops": "5e72e97782909ab0b93947d18a86ff34d2ac5ad25642bf4243d49e66437ff2fe",
@@ -50,6 +52,27 @@ def distance(first, second):
 
 def separation(players):
     return distance(players["host"], players["guest"])
+
+
+def upgrade_steps(assets):
+    if assets.get("upgradeFrom") != NARWHAL_PREVIOUS_SHA256 or assets.get("narwhal") != RELEASE_PACKS["narwhal"]:
+        raise RuntimeError("The upgrade requires the exact NARwhal 0.1.0 and 0.1.1 archives")
+    return ((assets["upgradeFrom"], "0.1.0"), (assets["narwhal"], "0.1.1"))
+
+
+def loaded_pack_marker(version):
+    return f"(id: {NARWHAL_BEHAVIOR_ID}, version: {version}) @ behavior_packs/{WORLD.addon_folder}"
+
+
+def verify_upgrade_boots(proof):
+    steps = upgrade_steps(proof["sha256"])
+    boots = proof.get("narwhalBoots") or []
+    if len(boots) != len(steps) or any(
+        boot.get("sha256") != digest or " INFO] Pack Stack - [" not in boot.get("packStack", "")
+        or not boot["packStack"].endswith(loaded_pack_marker(version))
+        for boot, (digest, version) in zip(boots, steps)
+    ):
+        raise RuntimeError("BDS must load the original and upgraded NARwhal packs in order")
 
 
 def verify_ride(visits):
@@ -134,6 +157,7 @@ def main():
     parser.add_argument("mushroom", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("artifacts", type=Path)
+    parser.add_argument("--upgrade-from", type=Path, help="start the disposable world on the exact NARwhal 0.1.0 archive")
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument("--craft", action="store_true", help="craft in Survival from two normally picked-up ingredients")
     profiles.add_argument("--ride", action="store_true", help="regroup from a Cops cruiser with the exact three release packs")
@@ -147,9 +171,14 @@ def main():
         raise RuntimeError("The dedicated server archive differs from the Bedrock CI pin")
     if args.ride and any(assets[role] != digest for role, digest in RELEASE_PACKS.items()):
         raise RuntimeError("The mixed ride requires the exact versioned Mushroom, Cops and NARwhal archives")
+    if args.upgrade_from:
+        assets["upgradeFrom"] = sha256(args.upgrade_from)
+        steps = upgrade_steps(assets)
 
     args.artifacts.mkdir(exist_ok=False)
     proof = {"sha256": assets, "visits": []}
+    if args.upgrade_from:
+        proof["narwhalBoots"] = []
     print("NARWHAL_LOOPBACK_ASSETS " + json.dumps(assets), flush=True)
     with TemporaryDirectory(prefix="narwhal-regroup-native-") as directory:
         server_dir = Path(directory)
@@ -159,15 +188,24 @@ def main():
         profile.write_text(f"export const crafting = {json.dumps(args.craft)};\n"
                            f"export const riding = {json.dumps(args.ride)};\n")
         install_probe(server_dir, world, SCRIPTS / "fixtures/narwhal-bedrock-joined-regroup.js", support_scripts=(profile,))
-        install_addon(args.narwhal, server_dir, world)
+        install_addon(args.upgrade_from or args.narwhal, server_dir, world)
         install_companion_addons((args.cops, args.mushroom), server_dir, world)
         settings = (server_dir / "server.properties").read_text().replace("allow-list=true", "allow-list=false")
         settings += ("online-mode=false\nserver-ip=127.0.0.1\nserver-public-ip=198.18.0.44\n"
                      "default-player-permission-level=member\nlevel-type=FLAT\n")
         client = str(args.client.resolve())
         for visit in (1, 2):
+            if visit == 2 and args.upgrade_from:
+                install_addon(args.narwhal, server_dir, world)
             port = private["configure_loopback_port"](server_dir, settings)
-            with private["running_server"](server_dir) as lines, ExitStack() as stack:
+            startup = [] if args.upgrade_from else None
+            with private["running_server"](server_dir, startup_log=startup) as lines, ExitStack() as stack:
+                if args.upgrade_from:
+                    digest, version = steps[visit - 1]
+                    loaded = loaded_behavior_pack(startup, loaded_pack_marker(version))
+                    boot = {"sha256": digest, "packStack": loaded}
+                    proof["narwhalBoots"].append(boot)
+                    print("NARWHAL_UPGRADE_BOOT " + json.dumps(boot), flush=True)
                 expect_line(lines, "NARWHAL_JOINED_READY", startup_timeout=35)
                 players = {}
                 for role, name in PLAYERS.items():
@@ -192,6 +230,8 @@ def main():
                 print("NARWHAL_JOINED_VISIT " + json.dumps(result), flush=True)
             (args.artifacts / "joined-regroup.json").write_text(json.dumps(proof, indent=2) + "\n")
     verify_visits(proof["visits"], crafting=args.craft, riding=args.ride)
+    if args.upgrade_from:
+        verify_upgrade_boots(proof)
     print("NARWHAL_JOINED_PASS", flush=True)
 
 

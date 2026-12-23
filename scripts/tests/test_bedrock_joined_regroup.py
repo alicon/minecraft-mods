@@ -1,5 +1,7 @@
+import copy
 import json
 from pathlib import Path
+from queue import Queue
 import runpy
 import sys
 import unittest
@@ -95,3 +97,44 @@ class MixedRegroupReceiptTests(unittest.TestCase):
         server["mixed"]["before"]["car"]["riders"] = ["replacement-guest"]
         with self.assertRaisesRegex(RuntimeError, "Original player"):
             self.verify()
+
+
+class RegroupUpgradeBootTests(unittest.TestCase):
+    def setUp(self):
+        prior = regroup["NARWHAL_PREVIOUS_SHA256"]
+        target = regroup["RELEASE_PACKS"]["narwhal"]
+        self.proof = {
+            "sha256": {"upgradeFrom": prior, "narwhal": target},
+            "narwhalBoots": [
+                {"sha256": digest, "packStack": "[2026-12-23 06:00:00:000 INFO] Pack Stack - [00] "
+                 + "NARwhal Together (Behavior) " + regroup["loaded_pack_marker"](version)}
+                for digest, version in ((prior, "0.1.0"), (target, "0.1.1"))
+            ],
+        }
+
+    def test_requires_the_exact_old_then_new_pack(self):
+        regroup["verify_upgrade_boots"](self.proof)
+        self.proof["sha256"]["upgradeFrom"] = self.proof["sha256"]["narwhal"]
+        with self.assertRaisesRegex(RuntimeError, "exact NARwhal"):
+            regroup["verify_upgrade_boots"](self.proof)
+
+    def test_rejects_missing_or_stale_startup_evidence(self):
+        for stale in ([], self.proof["narwhalBoots"][:1], list(reversed(self.proof["narwhalBoots"]))):
+            with self.subTest(stale=stale):
+                with self.assertRaisesRegex(RuntimeError, "must load"):
+                    regroup["verify_upgrade_boots"]({**self.proof, "narwhalBoots": stale})
+        proof = copy.deepcopy(self.proof)
+        proof["narwhalBoots"][1]["packStack"] = proof["narwhalBoots"][0]["packStack"]
+        with self.assertRaisesRegex(RuntimeError, "must load"):
+            regroup["verify_upgrade_boots"](proof)
+
+    def test_pack_stack_evidence_is_captured_before_the_server_ready_marker(self):
+        lines = Queue()
+        pack = self.proof["narwhalBoots"][0]["packStack"]
+        for line in (pack, "[2026-12-23 06:00:01:000 INFO] Server started.", "NARWHAL_JOINED_READY"):
+            lines.put(line)
+        observed = []
+        regroup["expect_line"](lines, "Server started.", observed=observed)
+        marker = regroup["loaded_pack_marker"]("0.1.0")
+        self.assertEqual(regroup["loaded_behavior_pack"](observed, marker), pack)
+        self.assertEqual(lines.get_nowait(), "NARWHAL_JOINED_READY")
