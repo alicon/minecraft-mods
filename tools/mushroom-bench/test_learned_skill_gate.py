@@ -83,6 +83,28 @@ class LearnedSkillGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exact registered profile'):
             verify_registration({'collect_log': dict(ENTRY, params=OLD_PARAMS)}, {KEY: {1, 2}}, checked, transfer)
 
+    def test_registry_rejects_null_other_malformed_entries_and_removal(self):
+        self.assertEqual(registry_delta({}, {}), {})
+        for before, after in (({}, {'collect_log': ENTRY, 'new_null': None}),
+                              ({'old_null': None}, {'old_null': None, 'collect_log': ENTRY}),
+                              ({}, {'collect_log': dict(ENTRY, unverified_winner=True)}),
+                              ({}, {'collect_log': dict(ENTRY, params={'knob': float('nan')})})):
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                registry_delta(before, after)
+        with self.assertRaisesRegex(ValueError, 'cannot remove'):
+            registry_delta({'collect_log': ENTRY}, {})
+
+    def test_registry_detects_nested_type_change_and_checks_winning_profile_type(self):
+        before = dict(ENTRY, params={'nested': [{'knob': 1}]})
+        after = dict(ENTRY, params={'nested': [{'knob': True}]})
+        declared = registry_delta({'collect_log': before}, {'collect_log': after})
+        self.assertEqual(list(declared), ['collect_log'])
+        digests = dict(base='a', candidate='b')
+        checked = {'log': ([before['params']], digests)}
+        transfer = {'log': dict(sha256=digests, mean_gain=4, improvement_p=0.01)}
+        with self.assertRaisesRegex(ValueError, 'exact registered profile'):
+            verify_registration(declared, {KEY: {1, 2}}, checked, transfer)
+
     def test_tampered_score_wrong_build_and_protected_report(self):
         base, _, _ = self.arm(BASE, OLD_PARAMS, 41)
         challenger, rows, report = self.arm(CANDIDATE, NEW_PARAMS, 64)
@@ -111,6 +133,29 @@ class LearnedSkillGate(unittest.TestCase):
         challenger, _, _ = self.arm(other, NEW_PARAMS, 64, private=True)
         with self.assertRaisesRegex(ValueError, 'admitted drill and build'):
             checked_registry_arms([(base, challenger)], self.home, BASE, other, 'linux')
+
+    def test_native_receipt_and_rows_do_not_exchange_booleans_for_integers(self):
+        base, _, _ = self.arm(BASE, OLD_PARAMS, 41)
+        challenger, rows, report = self.arm(CANDIDATE, {'nested': [{'knob': 1}]}, 1)
+        with self.subTest(field='params'):
+            changed = [dict(row, params={'nested': [{'knob': True}]}) for row in rows]
+            write_rows(challenger, changed)
+            with self.assertRaisesRegex(ValueError, 'native course outcome'):
+                checked_registry_arms([(base, challenger)], self.home, BASE, CANDIDATE, 'linux')
+        with self.subTest(field='score'):
+            write_rows(challenger, [dict(row, score=True) for row in rows])
+            with self.assertRaisesRegex(ValueError, 'native course outcome'):
+                checked_registry_arms([(base, challenger)], self.home, BASE, CANDIDATE, 'linux')
+        write_rows(challenger, rows)
+        attempt = report.parent.parent
+        for name, value in (('request.json', 1), ('linux-job.json', 1), ('scored.json', True)):
+            path = attempt / name
+            payload = json.loads(path.read_text())
+            target = payload['request'] if name == 'linux-job.json' else payload
+            target['witnessed_conditions'] = {'knob': value}
+            write_json(path, payload)
+        with self.assertRaisesRegex(ValueError, 'admitted drill and build'):
+            checked_registry_arms([(base, challenger)], self.home, BASE, CANDIDATE, 'linux')
 
     def test_a_winning_guard_does_not_register_a_losing_or_unmatched_skill(self):
         digests = dict(base='a', candidate='b')

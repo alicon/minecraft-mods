@@ -9,6 +9,7 @@ import json
 import re
 import sys
 
+from fixtures import canonical_json
 from postmortem import position_of, read_rows
 from skill_chunks import MUTATIONS
 
@@ -35,6 +36,13 @@ def stock(slots):
 
 def horizontal(position):
     return position[::2]
+
+
+def native_position(row):
+    position = position_of(row)
+    if position and all(type(value) in (int, float) for value in position):
+        return position
+    return None
 
 
 def log_center(row):
@@ -85,14 +93,14 @@ def timber_sequence(rows):
             else:
                 empty = True
         elif name == 'observe':
-            feet = position_of(row)
+            feet = native_position(row)
             if (feet and observation.get('inWorld') is True and observation.get('onGround') is True
                     and not any(observation.get(flag) for flag in ('inWater', 'dead', 'onFire'))):
                 pose = (feet, at)
             else:
                 pose = walk = cut = None
         elif name == 'go_to':
-            feet, view = position_of(row), observation.get('player')
+            feet, view = native_position(row), observation.get('player')
             if (not feet or not isinstance(view, dict) or view.get('onGround') is not True
                     or not pose or not 0 <= at - pose[1] <= 10):
                 pose = walk = cut = None
@@ -139,6 +147,7 @@ def public_metadata(path, root):
         return None
     try:
         receipt = json.loads(path.read_text())
+        canonical_json(receipt)
     except (ValueError, OSError):
         return None
     if not isinstance(receipt, dict):
@@ -160,12 +169,13 @@ def linux_receipt(report, root):
         records.append(metadata)
     request, submission, score = records
     job = 'linux-' + sha256(str(attempt).encode()).hexdigest()[:24]
-    if submission.get('job') != job or score.get('job') != job or submission.get('request') != request:
+    if (submission.get('job') != job or score.get('job') != job
+            or canonical_json(submission.get('request')) != canonical_json(request)):
         return None
     if (score.get('host') != 'linux' or score.get('platform') != 'linux' or score.get('outcome') != 'pass'
             or type(score.get('returncode')) is not int or score['returncode'] != 0 or score.get('timed_out') is not False
             or score.get('report') != str(report.relative_to(attempt))
-            or any(key not in score or score[key] != value for key, value in request.items())):
+            or canonical_json({key: score[key] for key in request if key in score}) != canonical_json(request)):
         return None
     return request
 

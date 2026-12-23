@@ -7,6 +7,7 @@ from math import isfinite
 from pathlib import Path
 import re
 
+from fixtures import canonical_json
 from public_rules_practice import linux_receipt, public_evidence, public_receipt, public_survival_rows, timber_sequence
 from skill_chunks import candidates
 from curriculum import PRACTICE
@@ -15,6 +16,7 @@ REGISTRY = 'tools/playtest-harness/src/learned-skills.json'
 RULES_TIMBER = {('go_to', 'mine_block'), ('go_to', 'mine_block', 'go_to')}
 SHA = re.compile(r'[a-f0-9]{40}')
 SKILL = re.compile(r'[a-z][a-z0-9_]{1,47}')
+ENTRY_FIELDS = {'drill', 'evidence_revision', 'stage', 'situation', 'objective', 'sequence', 'params'}
 FIELDS = ('drill', 'mode', 'arm', 'origin', 'committed_profile', 'session_seed', 'arena', 'level',
           'fingerprint', 'params', 'production_control', 'score')
 
@@ -27,9 +29,8 @@ def registry_delta(before, after):
         raise ValueError('A registration gate cannot remove an existing earned skill')
     changed = {}
     for name, entry in after.items():
-        if before.get(name) == entry:
-            continue
-        if not isinstance(name, str) or not SKILL.fullmatch(name) or not isinstance(entry, dict):
+        if (not isinstance(name, str) or not SKILL.fullmatch(name)
+                or not isinstance(entry, dict) or entry.keys() != ENTRY_FIELDS):
             raise ValueError('Invalid learned-skill registry entry')
         revision, stage, mode, objective, sequence, params = (entry.get(key) for key in (
             'evidence_revision', 'stage', 'situation', 'objective', 'sequence', 'params'))
@@ -44,7 +45,9 @@ def registry_delta(before, after):
             drill = PRACTICE.get(tuple(sequence))
         if not drill or entry.get('drill') != drill:
             raise ValueError(f'{name} does not declare the practiced Dojo drill')
-        changed[name] = entry
+        encoded = canonical_json(entry)
+        if name not in before or canonical_json(before[name]) != encoded:
+            changed[name] = entry
     return changed
 
 
@@ -68,6 +71,7 @@ def native_dojo_rows(report, root, revision, drill):
     if (request is None or request.get('origin') != 'assisted' or request.get('stage') != 'dojo'
             or request.get('revision') != revision or request.get('environment', {}).get('MUSHROOM_DOJO_DRILL') != drill
             or len(parts) != 6 or parts[0] != revision or parts[4] != 'reports'
+            or type(request.get('seed')) is not int or type(request.get('fps_cap')) is not int
             or parts[2] != f"seed-{request.get('seed')}" or request.get('fixture') != parts[2]):
         raise ValueError('Registry Dojo evidence does not match the admitted drill and build')
     results, game, build, status = (report / key for key in ('dojo-results.jsonl', 'game.log', 'source-build.txt', 'status'))
@@ -123,8 +127,10 @@ def checked_arm(path, qa, revision):
             receipts[report, drill] = native_dojo_rows(report, runs, revision, drill)
         request, native = receipts[report, drill]
         observed = native.get(identity)
-        if (observed is None or any(row.get(key) != observed.get(key) for key in FIELDS)
-                or any(row.get(key) != request.get(key) for key in ('bridge_sha256', 'fps_cap', 'tick_rate'))
+        if (observed is None or not all(key in row and key in observed for key in FIELDS)
+                or canonical_json([row[key] for key in FIELDS]) != canonical_json([observed[key] for key in FIELDS])
+                or canonical_json([row.get(key) for key in ('bridge_sha256', 'fps_cap', 'tick_rate')]) !=
+                canonical_json([request.get(key) for key in ('bridge_sha256', 'fps_cap', 'tick_rate')])
                 or any(request['environment'].get(flag) not in ('0', '1')
                        or row.get(key) is not (request['environment'][flag] == '1')
                        for key, flag in (('hud_debug', 'MUSHROOM_EXPEDITION_HUD_DEBUG'),
@@ -167,7 +173,8 @@ def verify_registration(registrations, starts, checked, transfer):
         stats = transfer[drill]
         profiles, digests = checked[drill]
         gain, p = stats.get('mean_gain'), stats.get('improvement_p')
-        if (stats.get('sha256') != digests or not profiles or any(profile != entry['params'] for profile in profiles)
+        profile_key = canonical_json(entry['params'])
+        if (stats.get('sha256') != digests or not profiles or any(canonical_json(profile) != profile_key for profile in profiles)
                 or type(gain) not in (int, float) or not isfinite(gain) or gain <= 0
                 or type(p) not in (int, float) or not 0 <= p < 0.05):
             raise ValueError(f'{name} did not win its own drill on the exact registered profile')
