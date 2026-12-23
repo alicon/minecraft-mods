@@ -2,14 +2,15 @@
 
 import argparse
 from contextlib import ExitStack
-from hashlib import file_digest
 import json
+import math
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
 
 from bedrock_smoke import (
-    PINNED_BDS_SHA256, SmokeWorld, expect_line, install_addon, install_companion_addons, install_probe, prepare_server,
+    PINNED_BDS_SHA256, PINNED_BDS_VERSION, SmokeWorld, expect_line, install_addon,
+    install_companion_addons, install_probe, prepare_server,
 )
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -19,30 +20,55 @@ PLAYERS = {"host": "NarwhalHost", "guest": "NarwhalGuest"}
 
 
 def sha256(path):
+    from hashlib import file_digest
+
     with path.open("rb") as source:
         return file_digest(source, "sha256").hexdigest()
 
 
+def confirms_feedback(client, role):
+    key, peer = ("arrived", PLAYERS["guest"]) if role == "host" else ("teleported", PLAYERS["host"])
+    try:
+        message = json.loads(client.get("actionBar"))
+    except (ValueError, TypeError):
+        return False
+    return message == {"rawtext": [{"translate": f"message.narwhal_together.{key}",
+                                    "with": {"rawtext": [{"text": peer}]}}]}
+
+
+def separation(players):
+    return math.dist(*(tuple(players[role]["position"][axis] for axis in "xyz") for role in PLAYERS))
+
+
 def verify_visits(visits):
+    if not isinstance(visits, list) or len(visits) != 2:
+        raise RuntimeError("Expected two Regroup visits in the same world before and after server restart")
+    client_version = PINNED_BDS_VERSION.rsplit(".", 1)[0]
     for index, visit in enumerate(visits):
         server = visit["server"]
-        if (server["online"] != sorted(PLAYERS.values()) or not server["beforeDistance"] > 10
-                or not 0.85 <= server["afterDistance"] <= 5):
+        if (server["online"] != sorted(PLAYERS.values()) or separation(server["before"]) <= 10
+                or not 0.85 <= separation(server["after"]) <= 5
+                or any(not math.isclose(separation(server[stage]), server[stage + "Distance"])
+                       for stage in ("before", "after"))):
             raise RuntimeError("The real guest did not close the gap to the sole online host")
         for role, name in PLAYERS.items():
             before, after, entry = (server[point][role] for point in ("before", "after", "entry"))
             client = visit[role]
-            if (any(row["name"] != name or row["id"] != entry["id"] or not row["survival"]
+            if (not entry["id"] or any(row["name"] != name or row["id"] != entry["id"] or row["survival"] is not True
                     or row["dimension"] != "minecraft:overworld" for row in (before, after, entry))
-                    or server["saved"][role] != bool(index)
-                    or not client["member"] or client["role"] != role
+                    or server["saved"][role] is not bool(index) or (index == 0 and entry["charms"] != 0)
+                    or client["member"] is not True or client["role"] != role or client["dimension"] != 0
+                    or client["gameVersion"] != client_version
                     or client["world"] != WORLD.name or client["route"] != "loopback NetherNet"
                     or any(abs(client["position"][axis] - after["position"][key]) > 0.75
                            for axis, key in ((0, "x"), (2, "z")))):
                 raise RuntimeError("The same non-operator Survival client must supply both server and client evidence")
+            if not confirms_feedback(client, role):
+                raise RuntimeError(f"Missing native Regroup feedback addressed to the {role}")
         if (server["before"]["host"]["id"] == server["before"]["guest"]["id"]
                 or server["before"]["guest"]["charms"] != 1 or server["after"]["guest"]["charms"] != 1
-                or visit["host"]["usedCharm"] or not visit["guest"]["usedCharm"] or not visit["guest"]["retainedCharm"]):
+                or visit["host"]["usedCharm"] is not False or visit["guest"]["usedCharm"] is not True
+                or visit["guest"]["retainedCharm"] is not True):
             raise RuntimeError("The distinct guest must use and retain a single real charm")
         if index:
             for role in PLAYERS:
