@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { askCompanionToStay, recallNearbySeatedCompanion, retryCompanionStay, showCompanionRecallFood } from './expedition-gear.mjs';
 import {
-  breakVisible, climbQuarry, eatExpeditionMeal, hold, lightPassage, mineVisible, observeAfterLanding, reachQuarryLanding, settleOnDryStep, swimToDryGround, waitForForagingCompanion,
+  breakVisible, climbQuarry, eatExpeditionMeal, hold, isScreenedThreat, lightPassage, mineVisible, observeAfterLanding, reachQuarryLanding, settleOnDryStep, swimToDryGround, waitForForagingCompanion,
 } from './expedition-home.mjs';
 import {
   feet, offset, ORE_BLOCKS, ORE_DROPS, sameTile, stockAmount, walkFlat,
@@ -113,7 +113,7 @@ export async function returnToCaveMark(action, mark, player, retried = false) {
 // VoaVUq, xqEr8h: mobs behind stone are not in the passage. A fuse or a
 // nearby Warden still means turn back. Each walk also checks the next step.
 function caveThreats(player) {
-  return (player.threats ?? []).filter(mob => mob.lineOfSight !== false || mob.hissing || mob.type === 'minecraft:warden');
+  return (player.threats ?? []).filter(mob => !isScreenedThreat(mob));
 }
 
 const withinSwordReach = mob => mob.distance <= 3.4 && mob.health !== 0;
