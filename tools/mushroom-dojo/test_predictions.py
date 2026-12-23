@@ -19,7 +19,7 @@ import sleep
 class PredictionTest(unittest.TestCase):
     def test_recommendation_checks_report_privacy_before_opening_or_voting(self):
         now = datetime.now(timezone.utc)
-        with tempfile.TemporaryDirectory() as temp, sqlite3.connect(':memory:') as db:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, sqlite3.connect(':memory:') as db:
             home = Path(temp).resolve()
             root = home / 'Library/Application Support/MushroomQA/bench/runs'
             public = root / 'seed-1' / 'trial'
@@ -29,7 +29,8 @@ class PredictionTest(unittest.TestCase):
             outside = home / 'other' / 'seed-5' / 'trial'
             linked = root / 'seed-6' / 'trial'
             linked_file = root / 'seed-7' / 'trial'
-            for report in (public, private, text_only, held_out, outside, linked_file):
+            variants = [root / kind / 'seed-8' / 'trial' for kind in ('Private', 'heldout', 'Sealed', 'text_only')]
+            for report in (public, private, text_only, held_out, outside, linked_file, *variants):
                 report.mkdir(parents=True)
             private.parent.joinpath('.mushroom-private-benchmark').touch()
             text_only.parent.joinpath('.mushroom-text-only').symlink_to('missing-flag-target')
@@ -38,7 +39,7 @@ class PredictionTest(unittest.TestCase):
             public.joinpath('postmortem.json').write_text(json.dumps({'skill_predictions': {'go_to': [1, 2]}}))
             db.execute('CREATE TABLE run (id, revision, source, outcome, category, finished_at, segment, report)')
             db.execute('CREATE TABLE run_postmortem (revision, segment, finished_at, report)')
-            for n, report in enumerate((public, private, text_only, held_out, outside, linked, linked_file)):
+            for n, report in enumerate((public, private, text_only, held_out, outside, linked, linked_file, *variants)):
                 for delta in range(11 if n else 1):
                     db.execute("INSERT INTO run VALUES (?,'pin','bench',?,?,?,'S1-stone',?)",
                                (n * 20 + delta, 'fail-mushroom' if n else 'pass',
@@ -65,7 +66,7 @@ class PredictionTest(unittest.TestCase):
         rows = [dict(at=now.isoformat(), action='prediction_error', name='go_to', mismatch=m)
                 for m in (False, True, None)]
         self.assertGreater(cortisol.level(rows, now.timestamp())[0], cortisol.level(rows[:1], now.timestamp())[0])
-        with tempfile.TemporaryDirectory() as temp, sqlite3.connect(':memory:') as db:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, sqlite3.connect(':memory:') as db:
             report = Path(temp).resolve()
             (report / 'actions.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
             (report / 'status').write_text('finished')
@@ -86,7 +87,7 @@ class PredictionTest(unittest.TestCase):
 
     def test_sequence_recurrence_needs_two_different_starts_and_a_matching_exercise(self):
         now = datetime.now(timezone.utc)
-        with tempfile.TemporaryDirectory() as temp, sqlite3.connect(':memory:') as db:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, sqlite3.connect(':memory:') as db:
             root = Path(temp).resolve()
             db.execute('CREATE TABLE run (id, revision, source, outcome, category, finished_at, segment, report)')
             for i, seed in enumerate([1, 1, 2]):
@@ -106,7 +107,7 @@ class PredictionTest(unittest.TestCase):
 
     def test_weekly_recommendation_does_not_pool_one_start_from_each_build(self):
         now = datetime.now(timezone.utc)
-        with tempfile.TemporaryDirectory() as temp, sqlite3.connect(':memory:') as db:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, sqlite3.connect(':memory:') as db:
             root = Path(temp).resolve()
             db.execute('CREATE TABLE run (id, revision, source, outcome, category, finished_at, segment, report)')
             for seed, pin in enumerate(('linux-pin', 'mac-pin', 'linux-pin')):

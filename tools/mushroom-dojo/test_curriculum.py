@@ -10,7 +10,7 @@ from curriculum import DRILLS, board, recommend
 
 class CurriculumTest(unittest.TestCase):
     def test_mastery_uses_distinct_current_production_courses(self):
-        with TemporaryDirectory() as path:
+        with TemporaryDirectory(dir=Path.cwd()) as path:
             root = Path(path).resolve()
             folder = root / 'eat'
             folder.mkdir()
@@ -30,11 +30,18 @@ class CurriculumTest(unittest.TestCase):
                     output.write(json.dumps({**row, 'fingerprint': f'{n + 20:016x}', 'completed': False}) + '\n')
             self.assertEqual(board(root, {'mac': revision})[0]['mastered'], 1)
             self.assertEqual(board(root, {'mac': 'b' * 40}), [])
+            for fields in ({'scope': 'heldout'}, {'origin': 'Private'}, {'scope': 'TEXT_ONLY'},
+                           {'scope': 'sealed'}, {'report': {}}, {'report': None}, {'report': ''},
+                           {'environment': {'MUSHROOM_EXPEDITION_PRIVATE_RUN': True}},
+                           {'environment': {'MUSHROOM_EXPEDITION_PRIVATE_RUN': 'TRUE'}}):
+                with self.subTest(fields=fields):
+                    file.write_text(''.join(json.dumps({**row, **fields}) + '\n' for row in native))
+                    self.assertEqual(board(root, {'mac': revision}), [])
             (folder / '.mushroom-text-only').touch()
             self.assertEqual(board(root, {'mac': revision}), [])
 
     def test_real_failures_route_to_lessons_by_pin(self):
-        with TemporaryDirectory() as path, sqlite3.connect(':memory:') as db:
+        with TemporaryDirectory(dir=Path.cwd()) as path, sqlite3.connect(':memory:') as db:
             root = Path(path).resolve()
             db.execute('CREATE TABLE run (id, revision, source, outcome, category, finished_at, segment, report)')
             for n, (pin, category) in enumerate([('base', 'companion-drowning'), ('old', 'crab-walk')]):

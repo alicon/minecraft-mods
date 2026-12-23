@@ -15,8 +15,12 @@ MINIMUM = CONFIG['mastery']['minimum']
 MASTERED = CONFIG['mastery']['rate']
 SHA = re.compile(r'[a-f0-9]{40}')
 FINGERPRINT = re.compile(r'[a-f0-9]{16}')
-PRIVATE_PARTS = {'held-out', 'sealed'}
+PRIVATE_PARTS = {'private', 'private-run', 'private-benchmark', 'heldout', 'held-out', 'sealed', 'text-only'}
 PRIVATE_MARKERS = ('.mushroom-private-benchmark', '.mushroom-text-only')
+
+
+def private_kind(value):
+    return isinstance(value, str) and value.strip().casefold().lstrip('.').replace('_', '-') in PRIVATE_PARTS
 
 
 def public_evidence(path, root):
@@ -25,7 +29,7 @@ def public_evidence(path, root):
         path = Path(path)
         if not path.is_absolute() or not path.is_relative_to(root) or '..' in path.parts:
             return False
-        if PRIVATE_PARTS.intersection(path.parts) or path.resolve(strict=True) != path:
+        if any(private_kind(part) for part in path.parts) or path.resolve(strict=True) != path:
             return False
         if not path.is_file() and not path.is_dir():
             return False
@@ -56,18 +60,24 @@ def success(row):
 
 def public_receipt(row, root):
     env = row.get('environment', {})
-    if (row.get('private') or row.get('sealed') or row.get('origin') in PRIVATE_PARTS
-            or row.get('scope') in PRIVATE_PARTS or not isinstance(env, dict)
-            or env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1'):
+    if (row.get('private') or row.get('sealed') or private_kind(row.get('origin'))
+            or private_kind(row.get('scope')) or not isinstance(env, dict)):
         return False
-    report = row.get('report')
-    if not isinstance(report, str):
+    private_run = env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN')
+    if isinstance(private_run, str):
+        private_run = private_run.strip().casefold()
+    if private_run not in (None, False, '', '0', 'false'):
+        return False
+    if 'report' not in row:
         return True
+    report = row['report']
+    if not isinstance(report, str) or not report.strip():
+        return False
     path = Path(report)
     if path.is_absolute():
         return any(public_report(path, root.parent / folder) for folder in ('bench/runs', 'mac-java-reports'))
     # Standalone Dojo receipts retain a report name without its local directory.
-    return len(path.parts) == 1 and path.name not in PRIVATE_PARTS | {'..'}
+    return len(path.parts) == 1 and path.name != '..' and not private_kind(path.name)
 
 
 def rows_in(path, *, public_root=None):
