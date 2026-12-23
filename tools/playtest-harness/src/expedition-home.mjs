@@ -1407,6 +1407,9 @@ async function salvageNearbyMaterial(action, player, here, volume, visited, reje
   if (volume.stats?.unloadedChunks || !safeCompanionWait(player)) return false;
   const materials = volume.cells.filter(({ b }) => webSword ? b === 'minecraft:cobweb' : b.endsWith('_planks'));
   if (!materials.length) return false;
+  // Aim at the near face before boards behind it or below the ledge.
+  const reach = ({ x, y, z }) => blockReachDistance(player.position, [x, y, z]);
+  materials.sort((a, b) => reach(a) - reach(b));
   const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
   // 8pbUtq: rails leave room for both the player and a falling plank above the solid floor.
@@ -1429,10 +1432,12 @@ async function salvageNearbyMaterial(action, player, here, volume, visited, reje
       for (const stance of adjacent) {
         const [sx, sy, sz] = stance;
         const attempt = `salvage-${b}:${stance}>${pos}`;
-        if (rejectedSteps.has(attempt) || !hasDrySupport(at(sx, sy - 1, sz))
-            || !clear(at(sx, sy, sz)) || !clear(at(sx, sy + 1, sz))) continue;
+        if (rejectedSteps.has(attempt)) continue;
+        // MfOMSV: the grounded player can work from a half step. Check support and clearance before walking elsewhere.
         if (String(stance) !== String(here)) {
-          stances.push(stance);
+          if (hasDrySupport(at(sx, sy - 1, sz)) && clear(at(sx, sy, sz)) && clear(at(sx, sy + 1, sz))) {
+            stances.push(stance);
+          }
           continue;
         }
         // NRRe5Z: a sword drops string while shears just lift the web.
