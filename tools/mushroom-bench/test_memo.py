@@ -152,6 +152,13 @@ class MemoTests(unittest.TestCase):
         settled(linux, 'future', when=AT + timedelta(minutes=1), execution_platform='linux')
         settled(linux, 'prior-week', when=AT - timedelta(days=7), execution_platform='linux')
         settled('Mac · Bedrock', 'pass')
+        settled('Mac · Bedrock', 'unmarked-private', private=True)
+        settled('Mac · Bedrock', 'unmarked-sealed', sealed=True)
+        for scope in ('held-out', 'text-only', 'private'):
+            settled('Mac · Bedrock', 'scope-' + scope, scope=scope)
+        protected = settled('Mac · Bedrock', 'private-packet')
+        blocked_packet = self.qa / 'bench/results' / PIN / f'bedrock-mac-bedrock-{protected.parent.name}.json'
+        write_json(blocked_packet, dict(read_json(blocked_packet), private=True))
         marked = settled('Mac · Bedrock', 'marked')
         (marked.parent / '.mushroom-private-benchmark').touch()
         linked = settled('Mac · Bedrock', 'linked')
@@ -179,7 +186,7 @@ class MemoTests(unittest.TestCase):
         with patch('memo.read_json', side_effect=read_json) as reads:
             memo, _ = owner_memo(self.qa, at=AT)
         opened = {entry.args[0] for entry in reads.call_args_list}
-        self.assertEqual(opened.intersection({marked, linked, hard_link, marked_shared_path, watched}), set())
+        self.assertEqual(opened.intersection({marked, linked, hard_link, marked_shared_path, watched, protected}), set())
         text = memo.read_text()
         self.assertIn('Switch Bedrock** 2/2 passed', text)
         self.assertIn('Mac Bedrock** 1/1 passed', text)

@@ -256,10 +256,21 @@ def exploration_lines(rows):
         yield f'**{host.title()} exploration this week** ' + ' · '.join(parts) + ' · all builds'
 
 
+RESTRICTED_BEDROCK = {'held-out', 'heldout', 'sealed', 'private', 'private-run', 'private-benchmark', 'text-only'}
+
+
+def public_bedrock_metadata(row):
+    if not isinstance(row, dict) or any(row.get(key) for key in (
+            'private', 'sealed', 'held_out', 'text_only', 'watcher_enabled', 'observer_handoff')):
+        return False
+    return all(str(row.get(key)).casefold().strip().replace('_', '-') not in RESTRICTED_BEDROCK
+               for key in ('origin', 'scope'))
+
+
 def public_bedrock_path(home, path, *, directory=False):
     """Check the public receipt layout without following a linked file or directory."""
     relative = path.relative_to(home)
-    if any(part in {'..', 'held-out', 'private'} for part in relative.parts):
+    if any(part == '..' or part.casefold().replace('_', '-') in RESTRICTED_BEDROCK for part in relative.parts):
         return False
     try:
         folders = list(path.parents)[:len(relative.parts)]
@@ -299,13 +310,13 @@ def weekly_bedrock(qa_home, since, until):
                 stamp = utc(receipt['finished_at'])
                 if (receipt.get('scope') != 'bedrock' or receipt.get('platform') != platform
                         or receipt.get('revision') != revision.name or receipt.get('run_id') != run
-                        or not since <= stamp <= until or receipt.get('watcher_enabled') or receipt.get('observer_handoff')
+                        or not since <= stamp <= until or not public_bedrock_metadata(receipt)
                         or not public_bedrock_path(qa_home, native)):
                     continue
                 source = read_json(native)
                 if (source.get('run', run) != run or source.get('revision') != revision.name
                         or source.get('status') not in {'passed', 'failed', 'blocked'}
-                        or source.get('watcher_enabled') or source.get('observer_handoff')
+                        or not public_bedrock_metadata(source)
                         or utc(source.get('finished_utc') or source['observed_at']) != stamp):
                     continue
                 lane = next((packet for packet in bench_receipts(runner, native, source, stamp.timestamp())
