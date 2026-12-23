@@ -5,7 +5,7 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 
 // Default to a narrow causeway with a drop after the first safe tile.
 // An arena uses the 17x17 dry floor from the real Dragon smoke test.
-async function retreat({ dragon, breath = true, arena } = {}) {
+async function retreat({ dragon, breath = true, arena, owner } = {}) {
   const cloud = { location: arena?.cloud ?? { x: 0.5, y: 72.5, z: 0.5 } };
   const dimension = {
     id: "minecraft:the_end",
@@ -16,7 +16,7 @@ async function retreat({ dragon, breath = true, arena } = {}) {
     },
     getBlock({ x, y, z }) {
       x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
-      const floor = arena
+      const floor = arena?.floor ? arena.floor(x, y, z) : arena
         ? y === Math.floor(arena.cloud.y) - 1 && Math.abs(x - Math.floor(arena.cloud.x)) <= 8
           && Math.abs(z - Math.floor(arena.cloud.z)) <= 8
         : y === 71 && x >= 2 && x <= 8 && z === 0;
@@ -37,7 +37,7 @@ async function retreat({ dragon, breath = true, arena } = {}) {
   const velocity = { x: 0, y: 0, z: 0 };
   const dog = {
     dimension, id: "original", location: arena?.start ?? { x: 2.5, y: 72, z: 0.5 }, isOnGround: true,
-    getComponent: id => id === "minecraft:is_tamed" ? {} : undefined,
+    getComponent: id => id === "minecraft:is_tamed" ? { tamedToPlayer: owner } : undefined,
     getDynamicProperty(id) {
       if (id === "expedition_camp" && arena?.mat) return JSON.stringify({ ...arena.mat, dimension: dimension.id });
     },
@@ -59,6 +59,7 @@ async function retreat({ dragon, breath = true, arena } = {}) {
       return this.location.x;
     },
   };
+  if (owner) owner.dimension = dimension;
   const context = createContext({});
   const event = { subscribe() {} };
   const world = {
@@ -117,9 +118,9 @@ test("no sprint while sitting or high above the path", async () => {
 });
 
 test("a low dragon head is dangerous before a cloud or the first hit (#1640)", async () => {
-  // The body can still be more than seven blocks away on the approach.
+  // The body can still be outside its warning range on the approach.
   const dragon = {
-    location: { x: -5.2, y: 73.8, z: 0.5 },
+    location: { x: -11.2, y: 73.8, z: 0.5 },
     getHeadLocation: () => ({ x: 0.5, y: 74.8, z: 0.5 }),
   };
   const dog = await retreat({ dragon, breath: false });
@@ -131,11 +132,12 @@ test("a low dragon head is dangerous before a cloud or the first hit (#1640)", a
 
 test("a high flight leaves a dog alone and the dragon never blocks escape from breath", async () => {
   const head = { x: 0.5, y: 89, z: 0.5 };
-  const dragon = { getHeadLocation: () => head };
+  const dragon = { location: { x: 8.5, y: 88, z: 0.5 }, getHeadLocation: () => head };
   const dog = await retreat({ dragon, breath: false });
   assert.equal(dog.step(), 2.5);
   assert.notEqual(dog.goal, "camp");
   head.y = 74;
+  dragon.location.y = 73;
   dog.sitting = true;
   for (let i = 0; i < 5; i++) assert.equal(dog.step(), 2.5);
 
@@ -143,6 +145,86 @@ test("a high flight leaves a dog alone and the dragon never blocks escape from b
   const exposed = await retreat({ dragon });
   for (let i = 0; i < 17; i++) exposed.step();
   assert.ok(exposed.location.x > 7.5);
+});
+
+// #3025 public Linux control. The dog observations precede these direct
+// Dragon hits by two ticks. Neither head was within the seven-block warning.
+const lowSweep = [
+  {
+    dog: { x: 10.313695907592773, y: 72, z: 0.4214583933353424 },
+    body: { x: 12.038999557495117, y: 73.85689544677734, z: 9.530488014221191 },
+    head: { x: 15.778106689453125, y: 74.85689544677734, z: 5.244845390319824 },
+  },
+  {
+    dog: { x: 10.021028518676758, y: 72.87518310546875, z: -1.1237294673919678 },
+    body: { x: 17.178848266601562, y: 72.15853118896484, z: 3.564161777496338 },
+    head: { x: 19.883731842041016, y: 73.15853118896484, z: -1.4389629364013672 },
+  },
+];
+const horizontalDistance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+for (const [index, pose] of lowSweep.entries()) {
+  test(`a low sweep triggers escape before the distant head at hit ${index + 1} (#3025)`, async () => {
+    const cloud = { x: 10.5, y: 72.5, z: 0.5 };
+    const dragon = { location: pose.body, getHeadLocation: () => pose.head };
+    const dog = await retreat({ dragon, breath: false, arena: { cloud, start: { ...pose.dog } } });
+    assert.ok(horizontalDistance(pose.dog, pose.head) > 7);
+    dog.step(pose.dog.y - 72);
+    assert.equal(dog.goal, "camp");
+    assert.ok(horizontalDistance(dog.location, pose.body) > horizontalDistance(pose.dog, pose.body));
+    for (let i = 0; i < 16; i++) dog.step();
+    assert.ok(horizontalDistance(dog.location, pose.body) > 10);
+  });
+}
+
+test("the dog can clear the low body from underneath on a one-sided dry route (#3025)", async () => {
+  const head = { x: -6.5, y: 74, z: 0.5 };
+  const dragon = { location: { x: 0.5, y: 73, z: 0.5 }, getHeadLocation: () => head };
+  const start = { x: 0.5, y: 72, z: 0.5 };
+  const floor = (x, y, z) => y === 71 && z === 0 && x >= 0 && x <= 12;
+  const dog = await retreat({ dragon, breath: false, arena: { cloud: start, start: { ...start }, floor } });
+  dog.sitting = true;
+  assert.equal(dog.step(), start.x);
+  assert.notEqual(dog.goal, "camp");
+  dog.sitting = false;
+  for (let tick = 0; tick < 32; tick++) {
+    if (tick >= 3) {
+      head.x -= 0.25;
+      dragon.location.x -= 0.05;
+    }
+    dog.step();
+    assert.ok(floor(Math.floor(dog.location.x), 71, Math.floor(dog.location.z)), "left dry footing");
+  }
+  assert.ok(dog.location.x > 8.5, "stopped at the breath search limit");
+  assert.ok(horizontalDistance(dog.location, dragon.location) > 10);
+});
+
+test("the dog resumes normal goals with its owner when the low body leaves (#3025)", async () => {
+  const head = { x: -7.5, y: 88, z: 0.5 };
+  const dragon = { location: { x: -6.5, y: 73, z: 0.5 }, getHeadLocation: () => head };
+  const owner = {
+    getGameMode: () => 0,
+    getComponent: () => ({ currentValue: 20 }),
+    onScreenDisplay: { setActionBar() {} },
+    location: { x: 2.5, y: 72, z: 0.5 },
+  };
+  const dog = await retreat({ dragon, breath: false, owner });
+  // The body warning does not require a low head or a previous hit.
+  assert.ok(dog.step() > 2.5);
+  assert.equal(dog.goal, "camp");
+  dragon.location.y = 87;
+  for (let i = 0; i < 3; i++) dog.step();
+  assert.equal(dog.goal, "idle");
+  const stoppedAt = dog.location.x;
+  assert.equal(dog.step(), stoppedAt);
+});
+
+test("a real cloud still has seven blocks of clearance (#3025)", async () => {
+  const cloud = { x: 0.5, y: 72.5, z: 0.5 };
+  const start = { x: 7.7, y: 72, z: 0.5 };
+  const dog = await retreat({ arena: { cloud, start } });
+  assert.equal(dog.step(), 7.7);
+  assert.notEqual(dog.goal, "camp");
 });
 
 // #3025: the first magic hit came after 24 stationary ticks. The next one
