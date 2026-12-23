@@ -4772,14 +4772,34 @@ async function ensureLog(action, slots, camp, timberSite) {
     ?? carried((await action('get_inventory')).slots);
 }
 
+const plankCount = slots => slots.reduce((total, stack) =>
+  total + (stack.id.endsWith('_planks') ? stack.count : 0), 0);
+
+// cw1YPw: a beam in reach can supply the missing boards even when the log below it is buried.
+async function finishWithNearbyPlanks(action, needed) {
+  const rejected = new Set();
+  let stock = plankCount((await action('get_inventory')).slots);
+  while (stock < needed) {
+    const player = await action('observe');
+    if (!safeCompanionWait(player)) return false;
+    const here = feet(player);
+    const volume = await action('get_blocks', { center: here, size: [11, 13, 11], format: 'json' });
+    if (!volume?.cells || !await salvageNearbyMaterial(action, player, here, volume, [], rejected, false)) return false;
+    const after = plankCount((await action('get_inventory')).slots);
+    if (after <= stock) return false;
+    stock = after;
+  }
+  return true;
+}
+
 export async function ensurePlanks(action, craft, needed, timberSite, { camp } = {}) {
   for (let batch = 0; batch <= Math.ceil(needed / 4); batch++) {
     const { slots } = await action('get_inventory');
-    const planks = slots.filter(stack => stack.id.endsWith('_planks')).reduce((total, stack) => total + stack.count, 0);
-    if (planks >= needed) return true;
+    if (plankCount(slots) >= needed) return true;
     if (batch === Math.ceil(needed / 4)) break;
     const log = await ensureLog(action, slots, camp, timberSite);
     if (!log && camp) return false;
+    if (!log && await finishWithNearbyPlanks(action, needed)) return true;
     assert.ok(log, 'Could not collect a reachable log for more planks');
     await craft(log.replace(/_log$/, '_planks'), 4);
   }

@@ -16774,6 +16774,38 @@ test('a blocked trunk base leaves upper logs to collect from dry footing (GjwYE9
   }
 });
 
+test('cw1YPw: finish a bed set from exposed planks when the logs under them cannot be reached', async () => {
+  const { ensurePlanks } = await import('./expedition-home.mjs');
+  const plank = 'minecraft:dark_oak_planks';
+  const beam = [[181, 87, -106], [182, 87, -106], [183, 87, -106], [183, 87, -107]];
+  for (const floor of ['terracotta', 'water']) {
+    const slots = [{ id: 'minecraft:white_wool', count: 3 }];
+    const cells = [cell(180, 87, -107, 'dark_oak_planks'), cell(180, 86, -107, 'stone'),
+      ...beam.flatMap(([x, y, z]) => [cell(x, y, z, 'dark_oak_planks'), cell(x, y - 3, z, floor)])];
+    let aim;
+    let cuts = 0;
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots };
+      if (name === 'observe') return { inWorld: true, health: 20, onGround: true,
+        position: { x: 180.86, y: 88, z: -106.7 }, crosshair: { type: 'block', block: plank, pos: aim } };
+      if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:dark_oak_log', positions: [[181, 86, -107]] }] };
+      if (name === 'go_to') return { arrived: true };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'look') { aim = args.at[1] === 86 ? [181, 87, -107] : args.at; return {}; }
+      assert.equal(name, 'break_block');
+      assert.equal(floor, 'terracotta');
+      assert.deepEqual(args.pos, beam[cuts++]);
+      cells.splice(cells.findIndex(c => String([c.x, c.y, c.z]) === String(args.pos)), 1);
+      slots.push({ id: plank, count: 1 });
+      return { broken: true };
+    };
+    if (floor === 'water') await assert.rejects(ensurePlanks(action, assert.fail, 3), /reachable log/);
+    else assert.equal(await ensurePlanks(action, assert.fail, 3), true);
+    assert.equal(cuts, floor === 'water' ? 0 : 3);
+  }
+});
+
 test('swfjbj: craft with logs picked up on a blocked walk to the next tree', async () => {
   const { ensurePlanks } = await import('./expedition-home.mjs');
   const log = 'minecraft:mangrove_log';
