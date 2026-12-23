@@ -1035,6 +1035,33 @@ test('rdYpVS: walk down to a falling board only when the floor connects to a dry
   }
 });
 
+test('MfOMSV: take a reachable board from the slab we are standing on', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 29.5, y: 77.5, z: -123.44 }, threats: [] };
+  const volume = { cells: [
+    cell(28, 75, -124, 'spruce_planks'), cell(28, 76, -124, 'spruce_planks'), cell(28, 77, -124, 'spruce_slab'),
+    cell(29, 75, -124, 'spruce_planks'), cell(29, 76, -124, 'spruce_planks'), cell(29, 77, -124, 'spruce_slab'),
+    cell(29, 77, -123, 'spruce_planks'), cell(29, 78, -123, 'spruce_planks'),
+    cell(29, 79, -123, 'spruce_slab'),
+  ], stats: { unloadedChunks: 0 } };
+  const cuts = [];
+  let crosshair;
+  const action = async (name, args) => {
+    if (name === 'observe') return { ...player, crosshair };
+    if (name === 'look' && args.at) crosshair = { type: 'block', pos: args.at, block: 'minecraft:spruce_planks' };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'break_block') {
+      cuts.push(args.pos);
+      return { broken: true };
+    }
+    if (name === 'get_entities') return { entities: [] };
+  };
+  await stepOut(action, player, [], [26, 80, -117], 'timber', new Set(),
+    undefined, undefined, 90, { volume, salvagePlanks: true });
+  assert.deepEqual(cuts, [[29, 78, -123]]);
+});
+
 test('a starter scout takes a reachable plank before stepping down beside it (aPgH8j)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const plank = [-59, 75, -71];
@@ -12349,7 +12376,8 @@ test('cw1YPw: finish a bed set from exposed planks when the logs under them cann
       assert.equal(name, 'break_block');
       assert.equal(floor, 'terracotta');
       assert.ok(!left, 'Qx41Ql: take exposed boards before walking away from the covered log');
-      assert.deepEqual(args.pos, beam[cuts++]);
+      // After the first two cuts, the board directly across is closer than the far corner.
+      assert.deepEqual(args.pos, [beam[0], beam[1], beam[3]][cuts++]);
       cells.splice(cells.findIndex(c => String([c.x, c.y, c.z]) === String(args.pos)), 1);
       slots.push({ id: plank, count: 1 });
       return { broken: true };
