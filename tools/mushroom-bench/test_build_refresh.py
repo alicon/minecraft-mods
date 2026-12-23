@@ -174,3 +174,81 @@ class PublicRefreshTests(unittest.TestCase):
             self.assertEqual(bet_queue.inventory(db), before)
             self.assertEqual(before[0]['state'], 'gating')
             self.assertEqual(before[0]['candidate'], self.pin)
+
+    def trial_patch(self, *, prod_line=1, filename='tools/playtest-harness/src/expedition-navigation.mjs',
+                    alter_after_check=False, change_after_pick=None):
+        # Both revisions are real commits. The candidate adds a case near the
+        # bottom while production moves its line number with an earlier edit.
+        lines = [f'const n{i} = {i};' for i in range(40)]
+        (self.repo / filename).parent.mkdir(parents=True, exist_ok=True)
+        ancestor = self.commit(filename, '\n'.join(lines))
+        changed = lines.copy()
+        changed[31] = 'const n31 = 310;'
+        candidate = self.commit(filename, '\n'.join(changed))
+        self.git('checkout', '-q', '-b', 'production', ancestor)
+        lines.insert(prod_line, '// new production behavior')
+        pin = self.commit(filename, '\n'.join(lines))
+        row = {**self.row, 'base': pin}
+
+        def verify(worktree, home):
+            self.assertEqual(factory.git(worktree, 'rev-parse', 'HEAD'), pin)
+            if alter_after_check:
+                (worktree / filename).write_text('unreviewed edit\n')
+            factory.git(worktree, 'add', '--all')
+            return [filename]
+
+        real_git = factory.git
+
+        def command(directory, *args):
+            result = real_git(directory, *args)
+            if change_after_pick and args[0] == 'cherry-pick':
+                target = directory / (filename if change_after_pick == 'same-file' else 'extra.txt')
+                target.write_text('another change\n')
+                real_git(directory, 'add', str(target))
+            return result
+
+        with patch('bet_factory.focused_tests', side_effect=verify) as checks, patch('bet_factory.git', command):
+            fresh = factory.build(self.home, self.repo, self.job, row, {}, carry=candidate)
+        checks.assert_called_once()
+        self.assertEqual(self.git('rev-parse', fresh + '^'), pin)
+        changed.insert(prod_line, '// new production behavior')
+        self.assertEqual(self.git('show', fresh + ':' + filename), '\n'.join(changed))
+        self.assertEqual(read_json(self.job / 'build.json')['candidate'], fresh)
+
+    def test_independent_edits_in_one_harness_file_rebuild_on_new_pin(self):
+        self.trial_patch()
+
+    def test_changed_nearby_context_rejects_even_a_clean_cherry_pick(self):
+        with self.assertRaisesRegex(ValueError, 'new pin'):
+            self.trial_patch(prod_line=28)
+        self.assertFalse((self.job / 'build.json').exists())
+
+    def test_unrelated_change_in_another_file_type_still_requires_the_original_blob(self):
+        with self.assertRaisesRegex(ValueError, 'new pin'):
+            self.trial_patch(filename='other.js')
+
+    def test_extra_staged_file_cannot_ride_along_on_an_independent_edit(self):
+        with self.assertRaisesRegex(ValueError, 'new pin'):
+            self.trial_patch(change_after_pick='extra-file')
+
+    def test_rebuilt_tree_is_still_bound_to_the_exact_staged_edit_after_testing(self):
+        with self.assertRaisesRegex(ValueError, 'during its rebuild'):
+            self.trial_patch(alter_after_check=True)
+        self.assertFalse((self.job / 'build.json').exists())
+
+    def test_different_change_on_the_same_path_cannot_pass_the_tree_comparison(self):
+        with self.assertRaisesRegex(ValueError, 'new pin'):
+            self.trial_patch(change_after_pick='same-file')
+        self.assertFalse((self.job / 'build.json').exists())
+
+    def test_moved_mode_symlink_and_protected_edits_cannot_use_a_context_exception(self):
+        ordinary = 'tools/playtest-harness/src/expedition-home.mjs'
+        for path, mode in ((ordinary, '100755'), (ordinary, '120000'),
+                           ('tools/playtest-harness/src/dojo-helper.js', '100644'),
+                           ('tools/playtest-harness/src/subdir/extra.js', '100644')):
+            with self.subTest(path=path, mode=mode):
+                before = f':100644 {mode} {self.base} {self.pin} M\t{path}'
+                after = f':100644 {mode} {self.pin} {self.base} M\t{path}'
+                with patch('bet_factory.subprocess.check_output') as patch_read:
+                    self.assertFalse(factory.same_proposal(self.repo, self.base, before, after))
+                    patch_read.assert_not_called()
