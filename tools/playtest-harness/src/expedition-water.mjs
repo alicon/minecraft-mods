@@ -11,6 +11,7 @@ import { recoverWorkbench } from './expedition-workbench.mjs';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const TABLE = 'minecraft:crafting_table';
 const WOODS = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'pale_oak'];
+const TWO_SEAT_BOATS = [...WOODS.map(wood => `minecraft:${wood}_boat`), 'minecraft:bamboo_raft'];
 const WATER = /^minecraft:(?:water|kelp(?:_plant)?|(?:tall_)?seagrass)$/;
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const range = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
@@ -66,8 +67,7 @@ export function surveyVoyages(cells, origin, toward) {
 
 function boatMaterial(stock) {
   const count = id => stock.slots.filter(stack => stack.id === id).reduce((n, stack) => n + stack.count, 0);
-  for (const wood of WOODS) {
-    const boat = `minecraft:${wood}_boat`;
+  for (const boat of TWO_SEAT_BOATS) {
     if (count(boat)) return { boat, carried: true };
   }
   for (const wood of WOODS) {

@@ -82,3 +82,57 @@ test('a stripped log and one matching plank are enough wood to plan a boat at a 
   await traverseWater(action, player, [28, 63, 0.5], undefined, [], { close() {} }, () => {});
   assert.deepEqual(crafts, [{ item: 'minecraft:oak_planks', count: 4 }]);
 });
+
+test('a carried bamboo raft is selected for Mushroom rather than crafting a boat', async () => {
+  const { traverseWater } = await water;
+  const player = { position: { x: 0.5, y: 63, z: 0.5 }, inWorld: true, health: 20, onGround: true, air: 300 };
+  const raft = 'minecraft:bamboo_raft';
+  const stock = [
+    { id: 'minecraft:oak_chest_boat', count: 1, slot: 0 },
+    { id: 'minecraft:bamboo_chest_raft', count: 1, slot: 1 },
+    { id: raft, count: 1, slot: 2 },
+    { id: 'minecraft:crafting_table', count: 1, slot: 3 },
+    { id: 'minecraft:oak_planks', count: 1, slot: 4 },
+    { id: 'minecraft:stripped_oak_log', count: 1, slot: 5 },
+  ];
+  let dogQueries = 0;
+  const calls = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: channel(16) };
+    if (name === 'get_inventory') return { slots: stock };
+    if (name === 'get_entities' && args.type === 'mushroom_yorkie:mushroom_yorkie') {
+      // Verify the normal prelaunch selection, then stop at the missing-dog guard.
+      return { entities: dogQueries++ ? [] : [{ uuid: 'original', health: 12, distance: 2 }] };
+    }
+    if (name === 'observe') return player;
+    calls.push([name, args]);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'select_slot') return { mainHand: stock[args.slot] };
+    return { success: false };
+  };
+  let closed = false;
+  assert.equal(await traverseWater(action, player, [28, 63, 0.5], 'original', [], {
+    close() { closed = true; },
+  }, () => {}), false);
+  assert.deepEqual(calls, [
+    ['get_entities', { type: raft, radius: 8 }],
+    ['select_slot', { slot: 2 }],
+  ]);
+  assert.equal(closed, true);
+});
+
+test('single-seat chest watercraft cannot commit to a long crossing with Mushroom', async () => {
+  const { traverseWater } = await water;
+  const player = { position: { x: 0.5, y: 63, z: 0.5 }, inWorld: true, health: 20, onGround: true, air: 300 };
+  const slots = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'pale_oak']
+    .map(wood => ({ id: `minecraft:${wood}_chest_boat`, count: 1 }));
+  slots.push({ id: 'minecraft:bamboo_chest_raft', count: 1 });
+  const action = async name => {
+    if (name === 'get_blocks') return { cells: channel(16) };
+    if (name === 'get_inventory') return { slots };
+    assert.fail(name);
+  };
+  assert.equal(await traverseWater(action, player, [28, 63, 0.5], 'original', [], {}, () => {
+    assert.fail('A one-seat vessel should not start a two-passenger launch');
+  }), false);
+});
