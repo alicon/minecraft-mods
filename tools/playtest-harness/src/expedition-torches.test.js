@@ -244,6 +244,39 @@ test('WtGZcT: light a narrow staircase from the adjacent tread', async () => {
   assert.deepEqual(await placeBeside(action, stack.id, { required: false }), [-167, 80, -165]);
 });
 
+test('oaqcUm: mark the dark stair with the held torch only while the creeper stays screened', async () => {
+  const { lightPassage } = await import('./expedition-home.mjs');
+  const { rightWallTorch } = await import('./expedition-cave-route.mjs');
+  const torch = { id: 'minecraft:torch', count: 39, slot: 0 };
+  const creeper = { type: 'minecraft:creeper', distance: 5.5, lineOfSight: false };
+  const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+    position: { x: 118.77, y: -20, z: 40.5 }, selectedSlot: 0, mainHand: torch, threats: [creeper] };
+  const wall = { x: 118, y: -19, z: 41, b: 'minecraft:deepslate' };
+  const marker = { x: 118, y: -19, z: 40, b: 'minecraft:wall_torch' };
+  for (const [change, expected] of [[{}, true], [{ lineOfSight: true }, false], [{ lineOfSight: undefined }, false],
+    [{ hissing: true }, false], [{ distance: 4.4 }, false], [{ type: 'minecraft:warden' }, false]]) {
+    let checks = 0;
+    const clicks = [];
+    const action = async (name, args) => {
+      if (name === 'observe') return checks++ ? { ...player, threats: [{ ...creeper, ...change }] } : player;
+      if (name === 'get_inventory') return { slots: [torch] };
+      if (name === 'get_blocks') {
+        assert.deepEqual(args.center, clicks.length ? [118, -19, 40] : [118, -20, 40]);
+        return { cells: clicks.length ? [marker] : [wall] };
+      }
+      if (name === 'interact_block') {
+        clicks.push(args);
+        return { success: true };
+      }
+      assert.fail(name);
+    };
+    const lit = await lightPassage(action, { reserve: 12, smelt: false,
+      wallTorch: (cells, here) => rightWallTorch(cells, here, [1, 0]) });
+    assert.deepEqual(clicks, expected ? [{ pos: [118, -19, 41], face: 'north' }] : []);
+    assert.deepEqual(lit, expected ? [118, -19, 40] : undefined);
+  }
+});
+
 test('SAdMCH: one hotbar click behind cover, recheck sight before placing', async () => {
   const { lightCoveredStep } = await import('./expedition-home.mjs');
   const zombie = { type: 'minecraft:zombie', distance: 5, lineOfSight: false };
@@ -256,7 +289,7 @@ test('SAdMCH: one hotbar click behind cover, recheck sight before placing', asyn
     const action = async (name, args) => {
       if (name === 'get_blocks') return { cells: [{ x: 5, y: 103, z: -21, b: 'minecraft:stone' }] };
       if (name === 'select_slot') return { mainHand: { id: torch } };
-      if (name === 'observe') return { ...player, threats: [{ ...zombie, ...change }] };
+      if (name === 'observe') return { ...player, mainHand: { id: torch }, threats: [{ ...zombie, ...change }] };
       assert.equal(name, 'place_block');
       assert.deepEqual(args.pos, [5, 104, -21]);
       clicks++;

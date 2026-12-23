@@ -8558,18 +8558,24 @@ export function hasShelterLightingSupplies(stock) {
   return count(stock, FURNACE) > 0 && logs >= (needsTorchPlanks(stock) ? 2 : 1);
 }
 
-// SAdMCH: a screened zombie stopped the player lighting a dark step for several arrivals.
-// Permit one hotbar click only. Crafting still needs quiet.
-export function canLightCoveredStep(player, anyDimension = true) {
+export function isScreenedThreat(mob) {
+  return mob.lineOfSight === false && !mob.hissing && mob.type !== 'minecraft:warden';
+}
+
+// oaqcUm: use a torch already in hand while cover keeps threats beyond reach.
+// SAdMCH: only a screened zombie gives us time to switch slots at this range.
+export function canLightCoveredStep(player, anyDimension = true, before = player) {
   if (!Array.isArray(player?.threats) || player.health < 18 || player.agent?.useTicksLeft > 0) return false;
-  const threats = player.threats.filter(t => !(t.type === 'minecraft:zombie'
-    && t.lineOfSight === false && t.distance > 4.5));
+  const held = before.mainHand?.id === 'minecraft:torch' && player.mainHand?.id === 'minecraft:torch';
+  const threats = player.threats.filter(t => !(isScreenedThreat(t) && t.distance > 4.5
+    && (held || t.type === 'minecraft:zombie')));
   return safeToLightShelter({ ...player, threats }, anyDimension, { inPlace: true });
 }
 
 export async function lightCoveredStep(action, player, stock, wallTorch) {
+  const held = player?.mainHand?.id === 'minecraft:torch';
   const torch = stock?.slots?.find(s => s.id === 'minecraft:torch' && s.count && Number.isInteger(s.slot)
-    && s.slot >= 0 && s.slot < 9);
+    && s.slot >= 0 && s.slot < 9 && (!held || s.slot === player.selectedSlot));
   if (!torch || !canLightCoveredStep(player)) return;
   const center = feet(player);
   const area = await action('get_blocks', { center, size: [9, 5, 9], format: 'json' });
@@ -8578,11 +8584,13 @@ export async function lightCoveredStep(action, player, stock, wallTorch) {
   const mark = wallTorch?.(area.cells, center);
   const pos = wallTorch ? mark?.torch : nearbyBuildingSpots(area.cells, player.position, false, true)
     .find(([x, y, z]) => Math.hypot(x - center[0], y - center[1], z - center[2]) <= 2);
-  if (!pos || (await action('select_slot', { slot: torch.slot }))?.mainHand?.id !== torch.id) return;
+  if (!pos) return;
+  if (!held && (await action('select_slot', { slot: torch.slot }))?.mainHand?.id !== torch.id) return;
   const current = await action('observe');
-  const safe = canLightCoveredStep(current) && current.dimension === player.dimension && String(feet(current)) === String(center);
+  if ((held || mark) && (current?.mainHand?.id !== torch.id || current.selectedSlot !== torch.slot)) return;
+  const safe = canLightCoveredStep(current, true, player) && current.dimension === player.dimension
+    && String(feet(current)) === String(center);
   if (mark) {
-    if (current?.mainHand?.id !== torch.id || current.selectedSlot !== torch.slot) return;
     try {
       if (safe) return await clickWallTorch(action, mark);
     } finally {
