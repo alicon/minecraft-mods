@@ -10,7 +10,7 @@ import re
 from fixtures import canonical_json
 from public_rules_practice import linux_receipt, public_evidence, public_receipt, public_survival_rows, timber_sequence
 from skill_chunks import candidates
-from curriculum import PRACTICE
+from curriculum import practice_drill
 
 REGISTRY = 'tools/playtest-harness/src/learned-skills.json'
 RULES_TIMBER = {('go_to', 'mine_block'), ('go_to', 'mine_block', 'go_to')}
@@ -42,7 +42,7 @@ def registry_delta(before, after):
         if mode == 'rules':
             drill = 'log' if tuple(sequence) in RULES_TIMBER and objective == 'starter-wood' else None
         else:
-            drill = PRACTICE.get(tuple(sequence))
+            drill = practice_drill(tuple(sequence), mode, objective)
         if not drill or entry.get('drill') != drill:
             raise ValueError(f'{name} does not declare the practiced Dojo drill')
         encoded = canonical_json(entry)

@@ -218,6 +218,12 @@ PRACTICE = {
 }
 
 
+def practice_drill(sequence, situation, objective):
+    if sequence == WOOD_PICKUP and (situation, objective) != ('skills', 'starter-wood'):
+        return None
+    return PRACTICE.get(sequence)
+
+
 def prediction_rates(db, since, until, pins, revisions, repeats, public_runs):
     """Read bounded summaries, keeping skill learning separate from terminal failure votes."""
     trials = """SELECT report, revision, segment, finished_at FROM run
@@ -249,11 +255,10 @@ def prediction_rates(db, since, until, pins, revisions, repeats, public_runs):
                 if not isinstance(entry, dict) or entry.get('situation') not in ('watcher', 'skills'):
                     continue
                 seq = entry.get('sequence')
-                if (isinstance(seq, list) and all(isinstance(name, str) for name in seq) and tuple(seq) in PRACTICE
-                        and isinstance(entry.get('objective'), str) and type(entry.get('gain')) in (int, float)
-                        and entry['gain'] > 0):
-                    if tuple(seq) == WOOD_PICKUP and (entry['situation'], entry['objective']) != ('skills', 'starter-wood'):
-                        continue
+                if (isinstance(seq, list) and all(isinstance(name, str) for name in seq)
+                        and isinstance(entry.get('objective'), str)
+                        and practice_drill(tuple(seq), entry['situation'], entry['objective'])
+                        and type(entry.get('gain')) in (int, float) and entry['gain'] > 0):
                     repeats[revision, stage, entry['situation'], entry['objective'], tuple(seq)].add(seed)
         values = summary.get('skill_predictions')
         if not isinstance(values, dict):

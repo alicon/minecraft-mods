@@ -94,6 +94,13 @@ class LearnedSkillGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cannot remove'):
             registry_delta({'collect_log': ENTRY}, {})
 
+    def test_wood_pickup_skill_requires_the_matching_objective(self):
+        entry = dict(ENTRY, situation='skills')
+        self.assertEqual(registry_delta({}, {'collect_log': entry}), {'collect_log': entry})
+        for unrelated in (dict(entry, objective='reach-another-goal'), dict(entry, situation='watcher', objective='approach')):
+            with self.subTest(unrelated=unrelated), self.assertRaisesRegex(ValueError, 'practiced Dojo drill'):
+                registry_delta({}, {'collect_log': unrelated})
+
     def test_registry_detects_nested_type_change_and_checks_winning_profile_type(self):
         before = dict(ENTRY, params={'nested': [{'knob': 1}]})
         after = dict(ENTRY, params={'nested': [{'knob': True}]})
