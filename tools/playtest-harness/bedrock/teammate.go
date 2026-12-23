@@ -99,6 +99,7 @@ type teammateSession struct {
 	transcript                []teammateChat
 	gather                    *gatherTask
 	delivery                  *deliveryTask
+	watcherChat               *watcherChat
 	ownerName                 string
 	ownerUUID                 uuid.UUID
 	interactive               bool
@@ -120,6 +121,9 @@ func teammateChatSender(name string) string {
 
 func (s *teammateSession) ownerLeft() {
 	s.policy.leave()
+	if s.watcherChat != nil {
+		s.watcherChat.granted = false
+	}
 	if s.interactive {
 		s.cancelLumber()
 	}
@@ -132,6 +136,9 @@ func (s *teammateSession) observe(pk packet.Packet) {
 	switch data := pk.(type) {
 	case *packet.AddPlayer:
 		if data.UUID == s.ownerUUID && teammateChatSender(data.Username) == s.ownerName {
+			if s.watcherChat != nil && s.ownerRuntimeID != 0 && s.ownerRuntimeID != data.EntityRuntimeID {
+				s.ownerLeft()
+			}
 			s.policy.ownerPresent = !s.interactive || data.GameType == 0 || data.GameType == 5
 			s.ownerRuntimeID = data.EntityRuntimeID
 			s.ownerPosition = data.Position
