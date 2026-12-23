@@ -185,6 +185,33 @@ for (const [backup, expected] of [['wooden_pickaxe', 6], ['stone_axe', 7]]) {
   });
 }
 
+test('6sUhtC: keep the hand empty for Mushroom when a nearby Enderman is neutral', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const companion = { ...dog, id: 80, pos: [-35.5, 60, -8.07], health: 12, distance: 1.23, recentlyHurt: false };
+  const enderman = { id: 83, type: 'minecraft:enderman', pos: [-39.26, 60, -7.75], distance: 2.66,
+    health: 40, recentlyHurt: false, hostile: true };
+  const skeleton = { ...spider, type: 'minecraft:skeleton', pos: [-43, 60, -8], distance: 6.4 };
+  const visible = { id: 83, type: enderman.type, distance: 2.7, lineOfSight: true };
+  for (const [mobs, warnings, events, backup] of [
+    [[enderman], [visible], [], false],
+    [[{ ...enderman, pos: [-43, 60, -8], distance: 6.4, recentlyHurt: true }], [{ ...visible, distance: 6.4 }], [], true],
+    [[enderman], [visible], ['took 5.0 damage from minecraft:enderman #83, health 15.0/20'], true],
+    [[enderman, skeleton], [visible, { ...skeleton, lineOfSight: true }], [], true],
+  ]) {
+    const owner = { ...player, selectedSlot: 0, position: { x: -36.61, y: 60, z: -7.52 },
+      crosshair: { type: 'entity', id: 80 }, threats: warnings, events };
+    const picked = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [companion, ...mobs] };
+      if (name === 'get_inventory') return { slots: [{ slot: 5, id: 'minecraft:diamond_pickaxe' }], selectedSlot: 0 };
+      if (name === 'select_slot') return picked.push(args.slot);
+      assert.fail(name);
+    };
+    assert.equal(await defendCompanion(action, owner, dog.uuid), false);
+    assert.deepEqual(picked, backup ? [5] : []);
+  }
+});
+
 test('SYxk3F: draw a backup without interrupting native creeper evasion', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const creeper = { ...spider, type: 'minecraft:creeper', distance: 3.5, lineOfSight: true };
