@@ -184,16 +184,22 @@ def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=Fal
 
 
 def reproduction(fixture, category, result):
+    from worker import clean_source_build
+
     trials = result['segments'][SEGMENT]['runs']
     if len(trials) != 1:
         raise ValueError('The replay did not return its single scheduled trial')
     row = trials[0]
     report = Path(row['report'])
     metadata = replay_metadata(fixture)
-    actual_revision = read_log(report, 'source-build.txt').strip().split(',', 1)[0]
+    revision, baritone = result['revision'], row.get('baritone_sha256')
+    if baritone:
+        source_verified = clean_source_build(report, revision, baritone)
+    else:
+        source_verified = read_log(report, 'source-build.txt').strip().split(',', 1)[0] == f'Revision {revision}'
     game = read_log(report, 'game.log')
     ready = NATIVE_READY.search(game)
-    verified = (row.get('seed') == metadata['seed'] and actual_revision == f'Revision {result["revision"]}'
+    verified = (row.get('seed') == metadata['seed'] and source_verified
                 and ready is not None and int(ready[1]) == metadata['seed'])
     mode = SEED_MODES.get(metadata['start'])
     restored = None

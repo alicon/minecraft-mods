@@ -94,6 +94,29 @@ class CategoryReplayTests(unittest.TestCase):
         fixture = category_replay(self.database, self.category, checkpoint_path=manifest)
         self.assertEqual(read_json(fixture / 'fixture.json')['start'], 'native-reopen-checkpoint')
 
+    def test_archived_replay_accepts_only_the_attested_baritone_build(self):
+        self.archive('source', 1)
+        fixture = category_replay(self.database, self.category)
+        manifest = read_json(fixture / 'restore.json')
+        report = self.root / 'linux-replay'
+        report.mkdir()
+        digest = 'b' * 64
+        (report / 'source-build.txt').write_text(f'Revision {self.revision}\nBaritone 1.17.0 SHA-256 {digest}\n')
+        launcher = report / 'campaign-launch'
+        launcher.write_text('stage=expedition\nmode=resume\nwalk_driver=baritone\n')
+        (report / 'game.log').write_text(f'Expedition Survival ready: seed=-11 world=Replay owner={manifest["owner"]}\n')
+        write_json(report / 'restored-checkpoint.json', {'campaign': manifest['campaign']})
+        row = {'report': str(report), 'host': 'linux', 'seed': -11, 'outcome': 'fail-bot',
+               'category': self.category, 'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'],
+               'baritone_sha256': digest}
+        result = {'revision': self.revision, 'run_id': 'replay', 'segments': {SEGMENT: {'runs': [row]}}}
+        self.assertIs(reproduction(fixture, self.category, result)['native_restore_verified'], True)
+        row['baritone_sha256'] = 'c' * 64
+        self.assertIs(reproduction(fixture, self.category, result)['native_restore_verified'], False)
+        row['baritone_sha256'] = digest
+        launcher.write_text('stage=expedition\nmode=resume\nwalk_driver=rules\n')
+        self.assertIs(reproduction(fixture, self.category, result)['native_restore_verified'], False)
+
     def test_staged_seed_preserves_archive_game_rule_and_checks_native_mode(self):
         report = self.root / 'staged'
         target = 'Caused by: java.lang.AssertionError: Feeding fixture never observed Mushroom chasing the sheep'
