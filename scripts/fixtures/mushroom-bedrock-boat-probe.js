@@ -9,9 +9,10 @@ const volume = (x1, y1, z1, x2, y2, z2) => new BlockVolume(at(x1, y1, z1), at(x2
 const dock = at(10.5);
 
 async function waitFor(predicate, failure, ticks = 80) {
-  for (let tick = 0; tick < ticks; tick += 2) {
+  // Trail hold can last one tick before Mushroom regains the dry dock.
+  for (let tick = 0; tick < ticks; tick++) {
     if (predicate()) return;
-    await system.waitTicks(2);
+    await system.waitTicks(1);
   }
   throw new Error(failure());
 }
