@@ -37,7 +37,7 @@ class ComparisonRuntimeTest(unittest.TestCase):
             self.assertFalse((work / 'summary.json').exists())
 
 
-    def test_only_a_live_comparison_rebuilds_an_evicted_candidate_runtime(self):
+    def test_live_or_recent_leading_comparison_can_rebuild_an_evicted_candidate_runtime(self):
         with (TemporaryDirectory() as directory,
               patch.object(java_autopilot, 'LinuxBenchmark') as benchmark,
               patch.object(java_autopilot, 'catalog'),
@@ -56,6 +56,18 @@ class ComparisonRuntimeTest(unittest.TestCase):
             prepare.assert_not_called()
             self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, priority=True), expected)
             prepare.assert_called_once_with(home, 'base', ['candidate'])
+
+            prepare.reset_mock()
+            receipt = work / 'iron-seed-42-base.json'
+            for invalid in ('invalid', '2099-01-01T00:00:00Z', '2020-01-01T00:00:00Z'):
+                release.save(receipt, {'finished_at': invalid})
+                self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, resume=True), expected)
+            release.save(receipt, {'finished_at': release.timestamp()})
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence), expected)
+            prepare.assert_not_called()
+            self.assertEqual(java_autopilot.compare(home, work, candidate, evidence, resume=True), expected)
+            prepare.assert_called_once_with(home, 'base', ['candidate'])
+            self.assertEqual(release.load(work / 'summary.json'), expected)
 
     def test_live_comparison_recovers_evicted_arms_from_matching_inputs_only(self):
         with (TemporaryDirectory() as directory,

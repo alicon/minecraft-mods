@@ -250,6 +250,30 @@ while time.monotonic() < deadline:
 
 
 class ComparisonInventoryTest(unittest.TestCase):
+    def test_only_the_leading_recent_pair_can_rebuild_after_cache_pressure(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            queue = home / 'releases'
+            stage = 'reach-portal-room'
+            evidence = {'stages': [stage]}
+            for name, pairs, finished in [('stale', 7, '2020-01-01T00:00:00Z'),
+                                          ('leader', 6, release.timestamp()),
+                                          ('later', 1, release.timestamp()), ('live', 0, None)]:
+                candidate = dict(id=name, target='linux-java', status='live', submitted_at=name,
+                                 based_on='base', revision=name)
+                release.save(queue / name / 'release.json', candidate)
+                release.save(queue / name / 'qualification.json', evidence)
+                if finished:
+                    check = java_autopilot.comparison_work(home, candidate, evidence)
+                    release.save(check / 'summary.json', {stage: dict(pairs=pairs, complete=False)})
+                    release.save(check / f'{stage}-seed-42-base.json', {'finished_at': finished})
+            release.save(queue / 'production-linux-java.json', {'revision': 'live'})
+            with (patch.object(java_autopilot, 'cached_comparison_revisions', return_value={'live'}),
+                  patch.object(java_autopilot, 'compare', return_value={}) as compare):
+                java_autopilot.reconcile(home, 'compare')
+            self.assertEqual([(c.args[2]['id'], c.kwargs['resume'], c.kwargs['priority'])
+                              for c in compare.call_args_list], [('leader', True, False), ('live', False, True)])
+
     def test_evicted_history_is_skipped_once_per_pass_while_live_and_completed_pairs_still_move(self):
         with tempfile.TemporaryDirectory() as scratch:
             home = Path(scratch)

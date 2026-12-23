@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager
+from datetime import datetime
 import fcntl
 import hashlib
 import json
@@ -29,6 +30,7 @@ from bench_mix import mix, waiting
 from fixtures import add_practice_fixtures, practice_cases, sha256, tar_digest, unpack, world_entries
 from ladders import load_practice_catalog
 from linux_benchmark import LinuxBenchmark
+from linux_storage import RUNTIME_IDLE_SECONDS
 from linux_worker import collect_linux_trial, inspect_linux_trial, launch_linux_trial
 from mac_retention import make_room_for_mac_trial
 from mac_disk import MAC_DISK_CEILING_PERCENT, volume_has_room
@@ -338,6 +340,21 @@ def launch_match_arm(home, work, key, segment, case, revision, settings, worker,
     return result
 
 
+def recent_arm(work):
+    """A pressure eviction need not end a pair still inside Linux's normal idle window."""
+    now = time()
+    for path in work.glob('*-seed-*.json'):
+        if not path.name.endswith(('-base.json', '-candidate.json')):
+            continue
+        try:
+            stamp = datetime.fromisoformat(release.load(path)['finished_at'].replace('Z', '+00:00'))
+            if stamp.tzinfo and 0 <= now - stamp.timestamp() < RUNTIME_IDLE_SECONDS:
+                return True
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, OverflowError):
+            continue
+    return False
+
+
 def compare(home, work, candidate, evidence, *, priority=False, resume=False):
     work.mkdir(parents=True, exist_ok=True)
     previous, current = candidate['based_on'], candidate['revision']
@@ -355,15 +372,13 @@ def compare(home, work, candidate, evidence, *, priority=False, resume=False):
     scope = catalog(home)
     settings = release.load(release.pool_config(home))['linux_benchmark']
     worker = LinuxBenchmark(settings)
-    # Only a live plan may restore an evicted arm. A historical plan waits
-    # for cached runtimes, even if it already has some scored pairs.
-    runtimes = {}
-    for revision in (previous, current):
-        runtimes[revision] = worker.worker('runtime', revision)
-        if not priority and not runtimes[revision]:
-            return results
+    # One recently active cohort can outlive a pin cutover and cache pressure.
+    # Its recovery uses the same exact inputs as a live comparison.
+    runtimes = {rev: worker.worker('runtime', rev) for rev in (previous, current)}
     missing = [revision for revision, runtime in runtimes.items() if not runtime]
     if missing:
+        if not priority and not (resume and recent_arm(work)):
+            return results
         inputs = ('bridge_sha256', 'baritone_sha256')
         if previous in missing:
             pin = candidate.get('before_pin') or {}
@@ -406,8 +421,7 @@ def compare(home, work, candidate, evidence, *, priority=False, resume=False):
         arms = [('base', previous), ('candidate', current)]
         if len(pairs) % 2:
             arms.reverse()
-        # Resume applies only to a Linux seat. Runtime recovery and Mac fixture
-        # priority stay with live pins. Always let the second arm finish a pair.
+        # Mac fixture priority stays with live pins. Always let the second arm finish a pair.
         for index, (label, revision) in enumerate(arms):
             trial = launch_match_arm(home, work, f'{name}-{fixture}-{label}', segment, next_case,
                                      revision, settings, worker, priority=priority or resume or index == 1)
@@ -560,7 +574,7 @@ def reconcile(home, mode):
 
     pending.sort(key=comparison_order)
     # Take one inventory for the whole pass instead of probing each evicted build over SSH.
-    # A live comparison can restore its arms and must never be filtered by this snapshot.
+    # The live pins and the leading recent comparison can recover their exact inputs.
     available = None
     if any(live_revisions.get(c['target']) != c['revision'] for c, _, _, _ in pending):
         try:
@@ -578,8 +592,10 @@ def reconcile(home, mode):
         receipt = work / 'post-release.json'
         try:
             priority = live_revisions.get(candidate['target']) == candidate['revision']
+            resume = not priority and not compared and not failed and scores[check] > 0
             if (not priority and available is not None and check not in compared
-                    and not {candidate['based_on'], candidate['revision']} <= available):
+                    and not {candidate['based_on'], candidate['revision']} <= available
+                    and not (available and resume and recent_arm(check))):
                 # A crash after the final pair must not strand a completed local verdict.
                 finish_comparison(receipt, check, evidence['stages'], release.load(check / 'summary.json', {}))
                 continue
@@ -591,9 +607,6 @@ def reconcile(home, mode):
                     publish_stage(home, mode, 'comparing', revision=candidate['revision'],
                                   target=candidate['target'], step=f"pairs:{','.join(evidence['stages'])}",
                                   started_at=started_at)
-                    # Only the leading runnable scored cohort may queue for its next
-                    # first arm after a cutover. Other backfill still needs an idle seat.
-                    resume = not priority and not compared and not failed and scores[check] > 0
                     compared[check] = compare(home, check, candidate, evidence, priority=priority, resume=resume)
             results = compared[check]
             finish_comparison(receipt, check, evidence['stages'], results)
