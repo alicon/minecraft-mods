@@ -71,6 +71,14 @@ function moldAt(site, [x, , z]) {
     || (depth === 1 && across >= -6 && across <= 2);
 }
 
+function castingBankRoutes(site, dry, clearHead) {
+  const departure = portalSiteBlock(site, -7, 0, 1);
+  const stay = key(castingPark(site));
+  // Keep the companion's planned stay outside the walking routes to the lava.
+  return dryRoutes(departure, pos => key(pos) !== stay && dry(pos) && !moldAt(site, pos),
+    AT_MOST_BANK_STEPS, clearHead);
+}
+
 function connectedPools(lava, minimum = CELLS_PER_FRAME) {
   const remaining = new Map(lava.map(pos => [key(pos), pos]));
   const pools = [];
@@ -130,7 +138,7 @@ export function refreshCastingIntakes(view, site, remaining) {
       || !Number.isInteger(remaining) || remaining < 1 || remaining > CELLS_PER_FRAME) return null;
   const { dry, clearHead, lavaPools } = castingTerrain(view);
   const departure = portalSiteBlock(site, -7, 0, 1);
-  const bank = dryRoutes(departure, pos => dry(pos) && !moldAt(site, pos), AT_MOST_BANK_STEPS, clearHead);
+  const bank = castingBankRoutes(site, dry, clearHead);
   const sources = lavaPools(site.origin[1], remaining).map(pool => intakeRoutes(pool, bank))
     .find(routes => routes.length >= remaining);
   return sources ? { ...site, path: [departure], sources } : null;
@@ -154,7 +162,7 @@ export function findPortalCastingSite(view, player, companionPosition) {
       const departure = portalSiteBlock(site, -7, 0, 1);
       const pathToDeparture = approaches.get(key(departure));
       if (!pathToDeparture || pathToDeparture.length > maxApproach) continue;
-      const bank = dryRoutes(departure, pos => dry(pos) && !moldAt(site, pos), AT_MOST_BANK_STEPS, clearHead);
+      const bank = castingBankRoutes(site, dry, clearHead);
       for (const pool of reachable) {
         const sources = intakeRoutes(pool, bank);
         if (sources.length >= CELLS_PER_FRAME) return { ...site, path: pathToDeparture, sources };
