@@ -7408,18 +7408,22 @@ async function collectMineDrop(action, item, bed, protectedGround, triedDrops, c
   const key = `mine-drop:${item.id}`;
   if (triedDrops?.has(key)) return;
   triedDrops?.add(key);
-  // vPtoh9: reach a lower diagonal drop from a supported side step, clearing only headroom.
+  // vPtoh9: center on a supported side step beside a lower diagonal drop, clearing only headroom.
   if (dy < start[1] && Math.abs(dx - start[0]) === 1 && Math.abs(dz - start[2]) === 1
       && safeCompanionWait(approachStart)) {
     const area = await action('get_blocks', { center: start, size: [7, 7, 7], format: 'json' });
     if (!area?.cells || area.stats?.unloadedChunks) return;
     const step = quarryStep(area.cells, start, bed, [], { toward: [dx, dy, dz], protectedGround });
-    if (step?.clear.every(([, y]) => y === start[1] + 1)
-        && pickupNeighbors([dx, dy, dz], item.pos).some(pos => String(pos) === String(step.landing))) {
+    if (step?.clear.every(([, y]) => y === start[1] + 1) && withinPickupWidth(blockCenter(step.landing), item.pos)) {
       for (const pos of step.clear) {
         if (!(await breakVisible(action, pos, undefined, { requireFooting: start }))?.broken) return;
       }
-      return reachQuarryLanding(action, step.landing);
+      if (!await reachQuarryLanding(action, step.landing)) return;
+      const landed = await action('observe');
+      if (safeCompanionWait(landed) && !withinPickupReach(landed.position, item.pos)) {
+        await nudgeOntoDryQuarryTile(action, landed, step.landing, 0);
+      }
+      return;
     }
   }
   const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
