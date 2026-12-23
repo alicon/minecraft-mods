@@ -89,6 +89,22 @@ test('75mJhy retraces the skipped cave stair only while both climbs are safe', a
   assert.equal(caveSurvey([...cells, block([99, 64, -64])]).returnSteps(here, mark), undefined);
 });
 
+test('i8WBac: step back onto the landing and climb twice to the marked cave stair', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const here = [-28, -16, -157];
+  const route = [[-28, -16, -158], [-27, -15, -158], [-26, -14, -158]];
+  const mark = route.at(-1);
+  const steps = [...route, [-25, -13, -158], [-24, -12, -158], [-23, -11, -158]];
+  const cells = [here, ...steps].map(([x, y, z]) => block([x, y - 1, z], 'minecraft:deepslate'));
+  cells.push(block([-26, -13, -158], 'minecraft:wall_torch'));
+  const cave = caveSurvey(cells);
+  assert.deepEqual(cave.returnSteps(here, mark), route);
+  assert.deepEqual(cave.returnSteps(here, steps[4]), steps.slice(0, 5));
+  assert.equal(cave.returnSteps(here, steps[5]), undefined);
+  assert.equal(caveSurvey([...cells, block([-28, -14, -158])]).returnSteps(here, mark), undefined);
+  assert.equal(caveSurvey([...cells, block(route[0], 'minecraft:lava')]).returnSteps(here, mark), undefined);
+});
+
 test('ggbCZF: block a single side spring above a supported stair, never the passage or a flood', async () => {
   const { caveSurvey } = await import('./expedition-cave-route.mjs');
   const from = [4, -13, 31];
