@@ -29,6 +29,7 @@ func run() error {
 	petOwnership := flag.String("pet-ownership-role", "", "play owner or guest in the dedicated loopback Mushroom ownership fixture")
 	patrol := flag.String("patrol-role", "", "play driver or passenger in the dedicated loopback Cops patrol fixture")
 	regroupCraft := flag.Bool("regroup-craft", false, "craft the Regroup Charm on the dedicated disposable crafting layout")
+	regroupRide := flag.Bool("regroup-ride", false, "regroup from a Cops cruiser on the dedicated disposable layout")
 	regroup := flag.String("regroup-role", "", "play host or guest in the disposable Bedrock Regroup fixture")
 	carry := flag.Int("carry-visit", 0, "carry and disconnect (1) or rejoin and set down (2) on disposable loopback BDS")
 	teammate := flag.String("teammate-role", "", "play owner, helper, or bystander in the disposable loopback BDS teammate fixture")
@@ -48,6 +49,9 @@ func run() error {
 	flag.Parse()
 	if *regroupCraft && *regroup == "" {
 		return errors.New("-regroup-craft requires a disposable Regroup role")
+	}
+	if *regroupRide && (*regroup == "" || *regroupCraft) {
+		return errors.New("-regroup-ride requires its own disposable Regroup role")
 	}
 	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber || *sessionObservation != "" || *sessionActions != "" || *sessionSupervised
 	if *regroup != "" && ((*regroup != "host" && *regroup != "guest") || *port <= 0 || *realm != 0 || *setup ||
@@ -204,6 +208,9 @@ func run() error {
 		world := regroupWorld
 		if *regroupCraft {
 			world = regroupCraftWorld
+		}
+		if *regroupRide {
+			world = regroupRideWorld
 		}
 		regroupClient, err = newRegroupVisit(conn.GameData(), *regroup, world)
 		if err != nil {

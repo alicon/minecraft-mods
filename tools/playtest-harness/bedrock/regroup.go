@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	regroupWorld = "Headless NARwhal Regroup"
-	regroupCharm = "narwhal_together:regroup_charm"
-	regroupReady = "NARwhal QA ready"
+	regroupWorld     = "Headless NARwhal Regroup"
+	regroupRideWorld = "Headless NARwhal Ride"
+	regroupCharm     = "narwhal_together:regroup_charm"
+	regroupReady     = "NARwhal QA ready"
 )
 
 type regroupVisit struct {
@@ -26,6 +27,7 @@ type regroupVisit struct {
 	charmID         int32
 	hotbarSlot      byte
 	crafter         *regroupCrafter
+	rider           *patrolVisit
 	hand            protocol.ItemInstance
 	inventory       *packet.ContainerOpen
 	requestedSlot   bool
@@ -54,6 +56,10 @@ func newRegroupVisit(data minecraft.GameData, role, world string) (regroupVisit,
 	if world == regroupCraftWorld && role == "guest" {
 		visit.hotbarSlot = regroupCraftSlot
 		visit.crafter = newRegroupCrafter(items)
+	}
+	if world == regroupRideWorld && role == "guest" {
+		visit.rider = &patrolVisit{role: role, playerID: data.EntityUniqueID,
+			runtimeID: data.EntityRuntimeID, position: data.PlayerPosition}
 	}
 	return visit, nil
 }
@@ -87,6 +93,9 @@ func (title regroupTitle) ready(raw string) bool {
 func (v *regroupVisit) observe(pk packet.Packet) {
 	if v.crafter != nil {
 		v.crafter.observe(pk)
+	}
+	if v.rider != nil {
+		v.rider.observe(pk)
 	}
 	switch data := pk.(type) {
 	case *packet.ContainerOpen:
@@ -168,6 +177,11 @@ func (v *regroupVisit) useAndObserve(ctx context.Context, conn *minecraft.Conn, 
 					if v.crafter != nil {
 						proof["craftedCharm"] = v.crafter.accepted
 					}
+					if v.rider != nil {
+						proof["cruiser"] = fmt.Sprint(v.rider.car.actorID)
+						proof["boardedCruiser"] = v.sent
+						proof["dismountedCruiser"] = v.rider.seat == protocol.EntityLinkRemove
+					}
 				}
 				return nil
 			}
@@ -180,6 +194,12 @@ func (v *regroupVisit) useAndObserve(ctx context.Context, conn *minecraft.Conn, 
 			}
 			if v.ready && v.crafter != nil {
 				if err := v.crafter.advance(v, conn, input); err != nil {
+					return err
+				}
+			}
+			if v.rider != nil {
+				v.rider.stepTicks++
+				if err := v.rider.controlRequest(conn, input); err != nil {
 					return err
 				}
 			}
@@ -196,7 +216,8 @@ func (v *regroupVisit) useAndObserve(ctx context.Context, conn *minecraft.Conn, 
 					return err
 				}
 			} else if v.role == "guest" && v.ready && !v.sent && v.hand.Stack.NetworkID == v.charmID &&
-				v.hand.Stack.Count == 1 && v.hand.StackNetworkID != 0 && (v.crafter == nil || v.crafter.workbench == nil) {
+				v.hand.Stack.Count == 1 && v.hand.StackNetworkID != 0 && (v.crafter == nil || v.crafter.workbench == nil) &&
+				(v.rider == nil || v.rider.seat == protocol.EntityLinkRider) {
 				if err := v.closeInventory(conn); err != nil {
 					return err
 				}
