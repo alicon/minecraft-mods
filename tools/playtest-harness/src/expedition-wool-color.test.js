@@ -14,6 +14,32 @@ test('hunts the color already carried before a nearer sheep of another color', a
   assert.equal(pickWoolSheep(holding(['white_wool', 2]), flock).id, 2647);
 });
 
+test('mQTUiU: stay on the gentler approach to the last brown sheep', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 7406, threats: [],
+    dimension: 'minecraft:overworld', position: { x: 151.59, y: 71, z: -110.5 } };
+  const sheep = [
+    { id: 844, color: 'light_gray', pos: [159.21, 70, -111.21], distance: 7.72 },
+    { id: 843, color: 'brown', pos: [142.12, 62.59, -114.23], distance: 13.2 },
+    { id: 842, color: 'brown', pos: [164.74, 65, -106.28], distance: 15.06 },
+  ];
+  // Grass heights along the east-west path in survey 2535.
+  const cells = [71, 71, 71, 71, 71, 71, 71, 71, 70, 70, 70, 70, 70, 70, 69, 69, 68]
+    .map((y, i) => ({ x: 143 + i, y, z: -111, b: 'minecraft:grass_block' }));
+  const scout = entities => gatherWool(async (name, args) => {
+    if (name === 'get_inventory') return holding(['brown_wool', 2], ['mutton', 4]);
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') return {};
+    assert.equal(name, 'go_to');
+    throw Object.assign(new Error('First walk'), { pos: args.pos });
+  }, async () => false);
+  await assert.rejects(scout(sheep), { pos: [156, 71, -111] });
+  // Without the eastern brown sheep, the closer gray one still cannot finish the bed.
+  await assert.rejects(scout(sheep.slice(0, 2)), { pos: [150, 72, -111] });
+});
+
 test('D4hnVa: take the last wool locally when the flowers in reach can match the bed', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 3552, dimension: 'minecraft:overworld',
