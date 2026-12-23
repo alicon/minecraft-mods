@@ -187,9 +187,21 @@ export function shelterExitBeside(cells, [x, y, z], table) {
 async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   const [x, y, z] = door;
   let blockedByThisDoor = false;
-  const walk = async () => {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt && !await useShelterDoor(action, door)) {
+      // The frame can mask the same threshold while a villager uses its door.
+      if (!blockedByThisDoor) break;
+      continue;
+    }
     // fU8ogt: let the door handler open the way before path recovery can mine the frame.
     const result = await action('go_to', { pos, stopDistance, maxTicks }, { nativeWalkOnly: true });
+    if (result?.arrived) return true;
+    // vftG11: the drop beyond the porch can stop a walk already on the doorstep.
+    // Confirm the landing without another step or another click on the door.
+    if (Array.isArray(result?.position) && String(result.position.map(Math.floor)) === String(pos)) {
+      const { settleOnDryStep } = await import('./expedition-home.mjs');
+      return settleOnDryStep(action, pos, setTimeout, true, 8, undefined, { allowNudge: false });
+    }
     const reason = result?.reason ?? '';
     // SpUjt9: from a path just below floor level the walker reports the sill instead of the door.
     const frame = reason.includes(` at ${x},${y - 1},${z} (feet)`)
@@ -202,13 +214,8 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
     blockedByThisDoor = frame || reason.includes(`_door at ${x},${y},${z} (`)
       || reason.includes(`_door at ${x},${y + 1},${z} (`);
     const couldBeDoorway = frame || reason.includes('_door at') || reason.startsWith('timed out');
-    return result?.arrived || (couldBeDoorway && await walkCenteredDoorway(action, door, pos));
-  };
-  if (await walk()) return true;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (await useShelterDoor(action, door) && await walk()) return true;
-    // The frame can mask the same threshold while a villager uses its door.
-    if (!blockedByThisDoor) break;
+    if (couldBeDoorway && await walkCenteredDoorway(action, door, pos)) return true;
+    if (attempt && !blockedByThisDoor) break;
   }
   return false;
 }

@@ -896,6 +896,38 @@ test('a village door that closes again is retried from the same threshold', asyn
   assert.equal(toggles, 2);
 });
 
+test('vftG11: a cliff stop on the porch counts only after the player stays on the dry step', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [159, 69, -334], entrance = [159, 69, -333];
+  for (const landing of ['porch', 'drifted', 'wet']) {
+    let open = false, walks = 0, checks = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'go_to':
+          assert.deepEqual(args.pos, entrance);
+          walks++;
+          return open ? { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped', position: [159.5, 69, -332.86] }
+            : { arrived: false, reason: 'blocked by minecraft:cobblestone at 159,71,-334 (above head (blocks jumping))',
+              position: [159.51, 69, -333.49] };
+        case 'observe':
+          if (!open) return { inWorld: true, onGround: true, position: { x: 159.51, y: 69, z: -333.49 },
+            crosshair: { pos: [159, 70, -334], block: 'minecraft:spruce_door', face: 'north' } };
+          checks++;
+          return { inWorld: true, health: 20, onGround: true, inWater: landing === 'wet',
+            position: { x: 159.5, y: 69, z: checks === 1 ? -332.86 : landing === 'drifted' ? -331.9 : -332.63 } };
+        case 'interact_block':
+          assert.equal(open, false, 'do not shut the door on the way out');
+          open = true;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await leaveShelter(action, { door, entrance }), landing === 'porch', landing);
+    assert.equal(walks, 2);
+    if (landing === 'porch') assert.ok(checks >= 3, 'wait for the player to stop on the entrance');
+  }
+});
+
 test('ZWOBCo opens the door straight ahead before backing into it under a low header', async () => {
   const { leaveShelter } = await import('./expedition-shelter.mjs');
   const door = [138, 65, 296];
