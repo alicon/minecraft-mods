@@ -1700,3 +1700,43 @@ test('cPfklW: a support above a frame retires the old approach even when the rin
   await assert.rejects(findStrongholdPortalRoom(action, 'original'), finished);
   assert.deepEqual(targets, [[0,64,3], [3,64,0]]);
 });
+
+test('EuvGls: get a clear angle and call the seated Mushroom before walking home with the iron', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const dog = { uuid: 'original', id: 3050, health: 12, pos: [-0.25, 63, 0.5], sitting: true, sleeping: false };
+  const floor = [cell(-1, 62, 0, 'dirt'), cell(0, 64, 0, 'snow'), cell(0, 63, 1, 'grass_block'),
+    ...Array.from({ length: 14 }, (_, x) => cell(x, 63, 0, 'grass_block'))];
+  let position = { x: 0.58, y: 64, z: 0.51 }, crosshair, calls = 0;
+  const action = async (name, args) => {
+    const distance = Math.hypot(position.x - dog.pos[0], position.y - dog.pos[1], position.z - dog.pos[2]);
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+        health: 20, food: 20, gameTime: 100, position, crosshair };
+      case 'get_entities': return { entities: [{ ...dog, id: 71, uuid: 'other', distance: 1 }, { ...dog, distance }] };
+      case 'get_blocks': return { cells: floor.filter(({ x, y, z }) => [x, y, z].every((v, i) =>
+        Math.abs(v - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+      case 'get_inventory': return { slots: [{ slot: 1, id: 'minecraft:raw_iron', count: 1 }], selectedSlot: 0 };
+      case 'look':
+        assert.equal(args.entityId, dog.id);
+        crosshair = position.x < 1 && position.z < 1
+          ? { type: 'block', block: 'minecraft:snow', pos: [0, 64, 0] } : { type: 'entity', id: dog.id };
+        return {};
+      case 'interact_entity':
+        assert.equal(crosshair.id, dog.id);
+        assert.equal(args.entityId, dog.id);
+        calls++;
+        dog.sitting = false;
+        return { success: true };
+      case 'go_to':
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        if (dog.sitting) assert.ok(Math.hypot(position.x + 0.25, position.z - 0.5) <= 3.4, 'left Mushroom sitting');
+        else dog.pos = [position.x - 1, 64, position.z];
+        return { arrived: true, position: Object.values(position) };
+      default: assert.fail(name);
+    }
+  };
+  const arrived = await returnToCampWithCompanion(action, dog.uuid, [13, 64, 0], [], { report: async () => {} });
+  assert.equal(calls, 1);
+  assert.equal(arrived.dog.uuid, dog.uuid);
+  assert.equal(arrived.dog.sitting, false);
+});
