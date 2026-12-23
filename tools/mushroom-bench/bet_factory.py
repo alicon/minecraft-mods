@@ -15,7 +15,7 @@ from bench import DEFINITIONS, production_pin
 from file_violations import filing_lock
 from fixtures import now, read_json, sha256, write_json
 from gate_runtime import prepare_linux
-from kb import KNOWLEDGE_DATABASE, writer
+from kb import KNOWLEDGE_DATABASE, public_creative_path, writer
 from thermostat import CAP
 
 _QA_TOOLS = Path(__file__).resolve().parents[1] / 'mushroom-qa'
@@ -44,6 +44,16 @@ def command(repo, *args, timeout=120, capture=False, env=None):
 
 def git(repo, *args):
     return command(repo, 'git', *args, capture=True)
+
+
+def build_directory(directory, row):
+    if not row.get('build_retry_issue'):
+        return directory
+    retry = directory / 'retry'
+    if not all(public_creative_path(path) for path in (
+            retry, retry / 'source', retry / 'build.json', retry / 'worker.log')):
+        raise ValueError('The retry directory is protected or linked')
+    return retry
 
 
 def assign(db, pins, limits, *, held_out_ready=None, scoped_pins=None):
@@ -146,7 +156,11 @@ def start_workers(home, repo, *, dojo_only=False):
                 publish_transfer(home, row)
             except (OSError, ValueError, sqlite3.Error) as error:
                 print(f'Transfer receipt for #{row["issue"]} is pending: {error}', file=sys.stderr)
-        directory = home / 'knowledge/candidate-jobs' / str(row['issue'])
+        try:
+            directory = build_directory(home / 'knowledge/candidate-jobs' / str(row['issue']), row)
+        except ValueError as error:
+            print(f'Cannot dispatch bet #{row["issue"]}: {error}', file=sys.stderr)
+            continue
         runnable = row['state'] == 'building'
         if row['state'] == 'gating':
             runnable = any((directory / name).is_file() for name in ('build.json', 'private-recheck.json'))
@@ -325,6 +339,8 @@ def build(home, repo, directory, row, config):
         git(worktree, 'push', 'origin', f'HEAD:refs/heads/{tested["branch"]}')
         return candidate
     branch = f'codex/autonomous-bet-{row["issue"]}-{row["base"][:12]}'
+    if row.get('build_retry_issue'):
+        branch += '-retry'
     if not worktree.exists():
         git(repo, 'worktree', 'add', '-b', branch, str(worktree), row['base'])
     if git(worktree, 'rev-parse', 'HEAD') != row['base']:
@@ -347,6 +363,32 @@ def current(home, issue):
         return next(row for row in bet_queue.inventory(db) if row['issue'] == issue)
 
 
+def request_build_retry(home, repo, issue, previous_base, expected_pin):
+    if issue <= 0 or not all(bet_queue.REVISION.fullmatch(sha) for sha in (previous_base, expected_pin)):
+        raise ValueError('A build retry requires one issue and two exact revisions')
+    directory = home / 'knowledge/candidate-jobs' / str(issue)
+    database = home / KNOWLEDGE_DATABASE
+    lock = directory / 'worker.lock'
+    paths = (directory, directory / 'source', lock, database, database.with_suffix('.lock'),
+             *(database.with_name(database.name + suffix) for suffix in ('-wal', '-shm')))
+    if not all(public_creative_path(path) for path in paths) or not directory.is_dir() or not database.is_file():
+        raise ValueError('A build retry requires an existing public job and Knowledge store')
+    with filing_lock(lock), writer(database) as db:
+        row = db.execute('SELECT lane FROM candidate_bet WHERE issue=?', (issue,)).fetchone()
+        lane = row[0] if row else None
+        preserved = (directory / name for name in ('build.json', 'private-recheck.json', 'retry'))
+        if lane not in ('mac', 'linux') or any(path.is_symlink() or path.exists() for path in preserved):
+            raise ValueError('The issue has no eligible public pre-gate build to retry')
+        if not all(public_creative_path(path) for path in (
+                home / 'dads-beast/pool-config.json', home / 'releases' / f'production-{lane}-java.json')):
+            raise ValueError('Could not verify the public production pin')
+        if production_pin(home, lane) != expected_pin:
+            raise ValueError('The selected production pin has changed')
+        git(repo, 'cat-file', '-e', f'{expected_pin}^{{commit}}')
+        bet_queue.retry_legacy_build(db, issue, previous_base, expected_pin, lane, CAP)
+    return {'issue': issue, 'state': 'building', 'lane': lane, 'base': expected_pin}
+
+
 def claims(row, *, prepared=False):
     if row['offer_scope']:
         return ['--claim', f'metric:dumb-share:{row["offer_claim"]}']
@@ -362,9 +404,10 @@ def worker(home, repo, issue):
     from bet_selection import deploy, needs_private_recheck, prepared_version, rebaseline
     from forward_pass import ForwardCheckFailed, ForwardConflict
 
-    directory = home / 'knowledge/candidate-jobs' / str(issue)
-    with filing_lock(directory / 'worker.lock'):
+    job = home / 'knowledge/candidate-jobs' / str(issue)
+    with filing_lock(job / 'worker.lock'):
         row = current(home, issue)
+        directory = build_directory(job, row)
         def select(candidate):
             if candidate['state'] == 'passed':
                 definitions = {item['id']: item for item in read_json(DEFINITIONS)}
@@ -455,12 +498,26 @@ def wake_after_disposition(home, repo, issue):
                           '--qa-home', str(home), '--repo', str(repo), '--check', '--publish'],
                          cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('home', type=Path)
     parser.add_argument('repo', type=Path)
     parser.add_argument('issue', type=int)
-    args = parser.parse_args()
+    parser.add_argument('--retry-build', action='store_true', help='Record one explicit legacy Node timeout retry')
+    parser.add_argument('--expected-base', help='Exact base of the blocked build')
+    parser.add_argument('--expected-pin', help='Exact current production revision for the build lane')
+    args = parser.parse_args(argv)
+    if args.retry_build:
+        if not args.expected_base or not args.expected_pin:
+            parser.error('--retry-build requires --expected-base and --expected-pin')
+        try:
+            retried = request_build_retry(args.home, args.repo, args.issue, args.expected_base, args.expected_pin)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
+            parser.error(str(error))
+        print(json.dumps(retried))
+        return
+    if args.expected_base or args.expected_pin:
+        parser.error('--expected-base and --expected-pin require --retry-build')
     before = current(args.home, args.issue)['state']
     try:
         worker(args.home, args.repo, args.issue)
