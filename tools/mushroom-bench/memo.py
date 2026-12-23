@@ -508,9 +508,14 @@ def ladder_facts(qa_home, host, pin, at, core_score):
             for name, rung in rungs.items()]
 
 
-def ladder_line(host, rows):
+def ladder_line(host, rows, *, group_unmeasured=False):
     scores = []
+    unmeasured = sum(1 for row in rows if not row['score']) if group_unmeasured else 0
+    # Keep a short list of upcoming drills readable by name.
+    summarize = unmeasured > 3
     for rung in rows:
+        if summarize and not rung['score']:
+            continue
         segment = rung['parent'].split('-', 1)[0]
         score = rung['score']
         count = f'{score["pass"]}/{score["scored"]}' if score else 'unmeasured'
@@ -519,6 +524,8 @@ def ladder_line(host, rows):
         elif rung.get('earlier'):
             count += f' (earlier build `{rung["earlier"][:8]}`)'
         scores.append(f'{segment}.{rung["level"]} {rung["label"]} {count}')
+    if summarize:
+        scores.append(f'{unmeasured} unmeasured')
     return f'**{host} ladders** ' + ' · '.join(scores)
 
 
@@ -550,8 +557,13 @@ def render(qa_home, facts):
     else:
         bottom = 'Week-over-week change is unmeasured because there is no production score.'
     shipped = []
+    # Receipts from before the Linux release column reported only Mac promotions.
+    mac_only = 'forward_promotions' not in facts
     if mac := facts['promotion']:
-        shipped.append(f'Mac `{mac["revision"][:12]}` · ' + preview(mac['effect']))
+        prefix = '' if mac_only else 'Mac '
+        shipped.append(prefix + f'`{mac["revision"][:12]}` · ' + preview(mac['effect']))
+    elif mac_only:
+        shipped.append('No gated Mac promotion recorded this week.')
     for row in facts.get('forward_promotions', []):
         host = 'Linux' if row['host'] == 'linux' else 'Mac'
         shipped.append(f'{host} `{row["candidate"][:12]}` → `{row["revision"][:12]}`')
@@ -570,7 +582,8 @@ def render(qa_home, facts):
              *scoreboard,
              (f'{"Active-stage" if omitted else "Headline"} product {float(product):.2%}'
               if product is not None else 'Headline product unavailable'),
-             *(ladder_line(host, rows) for host, rows in facts.get('ladders', {}).items()), '',
+             *(ladder_line(host, rows, group_unmeasured=facts.get('group_unmeasured_rungs', False))
+               for host, rows in facts.get('ladders', {}).items()), '',
              *bedrock,
              '**What shipped** ' + (' · '.join(shipped) or 'No matching gated release receipt this week.'),
              *(paired or ['']), '**What’s stuck**']
@@ -583,7 +596,8 @@ def render(qa_home, facts):
         lines[2:2] = [f'**Gated promotions this week** {improvement["weekly_promotions"]}',
                       f'**Target temperature / measured exploration** {improvement["temperature"]:.0%} / '
                       f'{improvement["entropy"]:.0%}']
-        if focus := improvement.get('dojo_focus'):
+        # Before the curriculum, a stored focus did not appear in the memo.
+        if 'dojo_belts' in improvement and (focus := improvement.get('dojo_focus')):
             ranked = improvement.get('dojo_recommendations', [])
             drills = [focus] if isinstance(focus, str) else [row['drill'] for row in focus]
             drills = list(dict.fromkeys([*drills, *(row['drill'] for row in ranked)]))
@@ -690,6 +704,8 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                                          for row in dojo_reel(qa_home / 'dojo', at.date())],
                      'java_weights': weekly_java_weights(qa_home, pin, at),
                      **knowledge_facts(qa_home / KNOWLEDGE_DATABASE, pin, since, at, confirmed=confirmed)}
+            # Older receipts must still render exactly as they were published.
+            facts['group_unmeasured_rungs'] = True
             facts['ladders'] = {'Mac': ladder_facts(qa_home, 'mac', pin, at, facts['score'])}
             if facts.get('improvement'):
                 try:
