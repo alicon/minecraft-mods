@@ -46,7 +46,7 @@ test('isolated, roofed, and unloaded basins do not qualify as dry casting sites'
 });
 
 test('a partially built frame keeps its bank route after nearby lava is consumed', async () => {
-  const { findPortalCastingSite, portalSiteBlock, refreshCastingIntakes } = await import('./expedition-portal-site.mjs');
+  const { castingPark, findPortalCastingSite, portalSiteBlock, refreshCastingIntakes } = await import('./expedition-portal-site.mjs');
   const original = basin();
   const site = findPortalCastingSite(original, { position: { x: 0.5, y: 64, z: 0.5 } });
   assert.ok(site);
@@ -61,6 +61,7 @@ test('a partially built frame keeps its bank route after nearby lava is consumed
   assert.ok(refreshed.sources.length >= 6);
   assert.ok(refreshed.sources.every(source => remaining.has(String(source.pos))));
   assert.ok(refreshed.sources.every(source => String(source.path[0]) === String(portalSiteBlock(site, -7, 0, 1))));
+  assert.ok(refreshed.sources.every(source => source.path.every(tile => String(tile) !== String(castingPark(site)))));
   assert.equal(refreshCastingIntakes(partial, site, 9), null);
 });
 
@@ -106,4 +107,26 @@ test('choose a casting site that brings Mushroom to an equally safe parking spot
   assert.ok(lavaGap(castingPark(chosen)) >= lavaGap(castingPark(initial)));
   assert.ok(chosen.path.length <= initial.path.length);
   assert.ok(chosen.sources.length >= 10);
+});
+
+for (const [trial, approaching, settled] of [
+  ['JOITRb', [6.25, 64, 7.41], [3.54, 64, 7.56]],
+  ['RYGH0r', [10.52, 64, 3.71], [0.59, 64, 2.93]],
+]) test(`${trial}: lava intake routes leave the companion's casting stay free`, async () => {
+  const { castingPark, findPortalCastingSite } = await import('./expedition-portal-site.mjs');
+  const { clearCastingIntakes, safeNearbyCastingPark } = await import('./expedition-portal-cast.mjs');
+  const view = basin();
+  const player = { position: { x: 0.5, y: 64, z: 0.5 } };
+  const site = findPortalCastingSite(view, player, approaching);
+  assert.ok(site);
+  assert.ok(site.sources.length >= 10);
+  const park = castingPark(site);
+  assert.ok(site.sources.every(source => source.path.every(tile => String(tile) !== String(park))));
+  assert.ok(clearCastingIntakes(site, settled)?.sources.length >= 10);
+  const action = async (name, { center: [x, y, z] }) => {
+    assert.equal(name, 'get_blocks');
+    return { ...view, cells: view.cells.filter(cell =>
+      Math.abs(cell.x - x) <= 4 && Math.abs(cell.y - y) <= 3 && Math.abs(cell.z - z) <= 4) };
+  };
+  assert.equal(await safeNearbyCastingPark(action, site, park, settled), true);
 });

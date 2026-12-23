@@ -412,11 +412,11 @@ export async function safeNearbyCastingPark(action, site, parking, pos) {
   const [dx, dz] = site.front;
   // Keep Mushroom at least as far forward of the mold as the planned stay.
   if (Math.abs(pos[1] - parking[1]) > 0.25 || (x - parking[0]) * dx + (z - parking[2]) * dz < 0) return false;
-  const intakeTiles = new Set((site.sources ?? []).flatMap(source => (source.path ?? []).map(String)));
-  return dryCastingFootprint(action, pos, intakeTiles);
+  // A paw over a spare intake is safe if the caster can discard that route.
+  return Boolean(clearCastingIntakes(site, pos)) && dryCastingFootprint(action, pos);
 }
 
-async function dryCastingFootprint(action, pos, intakeTiles = new Set()) {
+async function dryCastingFootprint(action, pos) {
   const [x, y, z] = [Math.floor(pos[0]), Math.round(pos[1]), Math.floor(pos[2])];
   const terrain = await action('get_blocks', { center: [x, y, z], size: [9, 7, 9], format: 'json' });
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
@@ -428,7 +428,6 @@ async function dryCastingFootprint(action, pos, intakeTiles = new Set()) {
     for (const oz of [-0.4, 0.4]) {
       const bx = Math.floor(px + ox);
       const bz = Math.floor(pz + oz);
-      if (intakeTiles.has(String([bx, y, bz]))) return false;
       const floor = blocks.get(String([bx, y - 1, bz]));
       if (!hasDrySupport(floor)) return false;
       if (LOOSE_FLOOR.test(floor) && !hasDrySupport(blocks.get(String([bx, y - 2, bz])))) return false;
