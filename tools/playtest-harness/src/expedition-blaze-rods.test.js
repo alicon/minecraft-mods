@@ -1600,3 +1600,58 @@ test('h8ix71: leave a repeated low shelf by the dry slope and keep climbing', as
   await assert.rejects(scoutNetherFortress(action, original, { landing: [53, height(53), 0] }), e => e === done);
   assert.ok(moves.at(-2)[0] < 64 && moves.at(-1)[0] < 59, JSON.stringify(moves));
 });
+
+for (const scenario of ['open ground', 'raised reach', 'lava floor', 'unloaded survey', 'short stock', 'missing roof', 'blocked placement']) {
+  test(`fortress refuge on the approach: ${scenario}`, async () => {
+    const { scoutNetherFortress } = await import('./expedition-blaze-rods.mjs');
+    const { nearestCover } = await import('./expedition-navigation.mjs');
+    const landing = [-12, 64, 0];
+    const fortress = [12, 64, 0];
+    const cobble = 'minecraft:cobblestone';
+    const ground = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) =>
+      ({ x, y: 63, z, b: scenario === 'lava floor' && !x && !z ? 'minecraft:lava' : 'minecraft:netherrack' }));
+    const walked = new Error('continued scouting');
+    const placed = [];
+    let raised = false;
+    const action = async (name, args) => {
+      if (name === 'scan_blocks') return { matches: [{ positions: [fortress] }] };
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: raised ? { x: 0.5, y: 65, z: -0.5 } : { x: 0.5, y: 64, z: 0.5 }, gameTime: 100 };
+      if (name === 'get_entities') return { entities: args.type === 'minecraft:fireball' ? [] :
+        [{ uuid: original, health: 12, distance: 1, pos: [-0.5, 64, 0.5] }] };
+      if (name === 'get_inventory') return { slots: [{ slot: 1, id: cobble, count: scenario === 'short stock' ? 5 : 6 }] };
+      if (name === 'get_blocks') return { cells: ground.slice(), stats: { unloadedChunks: scenario === 'unloaded survey' ? 1 : 0 } };
+      if (name === 'select_slot') return { mainHand: { id: cobble } };
+      if (name === 'place_block') {
+        const [x, y, z] = args.pos;
+        assert.ok(x !== -1 || z !== 0, 'keep Mushroom clear');
+        assert.ok(ground.some(c => Math.abs(x - c.x) + Math.abs(y - c.y) + Math.abs(z - c.z) === 1));
+        if (scenario === 'raised reach' && x === 1 && y === 66) {
+          assert.ok(placed.some(([a, b, c]) => !a && b === 64 && c === -1));
+          assert.ok(!placed.some(([a, b, c]) => !a && b === 65 && c === -1));
+          raised = true; // The bridge stepped onto the unfinished wall to see the top face.
+        } else assert.ok(!raised);
+        placed.push(args.pos);
+        if (scenario === 'blocked placement') return {};
+        if (scenario !== 'missing roof' || x || z) ground.push({ x, y, z, b: cobble });
+        return { blockAtPos: cobble };
+      }
+      if (name === 'go_to' && raised) {
+        assert.deepEqual(args.pos, camp);
+        raised = false;
+        return { arrived: true };
+      }
+      if (name === 'go_to') throw walked;
+      assert.fail(name);
+    };
+    const scout = scoutNetherFortress(action, original, { landing, opening: landing });
+    if (scenario === 'open ground' || scenario === 'raised reach') {
+      assert.deepEqual(await scout, { shelter: camp, trail: [landing], fortress });
+      assert.deepEqual(nearestCover(ground, camp), camp);
+      assert.ok(placed.some(([x, y, z]) => x === 1 && y === 65 && !z));
+    } else {
+      await assert.rejects(scout, error => error === walked);
+      assert.equal(placed.length, scenario === 'missing roof' ? 6 : scenario === 'blocked placement' ? 1 : 0);
+    }
+  });
+}

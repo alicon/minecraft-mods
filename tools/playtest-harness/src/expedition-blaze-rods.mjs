@@ -313,6 +313,62 @@ function rangedThreat(threat) {
   return ARCHER.test(threat.type) || threat.type === BLAZE || threat.type === GHAST;
 }
 
+// Build where we already stand. Face the fortress and leave a dry opening for Mushroom and the return walk.
+function refugePlan(cells, player, dog, fortress) {
+  const here = feet(player);
+  const [x, y, z] = here;
+  const blocks = new Map(cells.map(c => [String([c.x, c.y, c.z]), c.b]));
+  const at = pos => blocks.get(String(pos));
+  const empty = pos => !at(pos) || /^minecraft:(?:cave_|void_)?air$/.test(at(pos));
+  const supported = ([bx, by, bz]) => hasDrySupport(at([bx, by - 1, bz]));
+  if (!supported(here) || !empty(here) || !empty([x, y + 1, z])) return;
+  const sides = SIDES.map(([dx, dz]) => [x + dx, y, z + dz]).filter(supported)
+    .sort((a, b) => distance(a, fortress) - distance(b, fortress));
+  const above = ([bx, , bz], height) => [bx, y + height, bz];
+  const dogPose = { x: dog.pos[0], z: dog.pos[2] };
+  for (const front of sides) {
+    for (const flank of sides) {
+      if (front === flank || !sides.some(side => side !== front && side !== flank
+          && empty(side) && empty(above(side, 1)))) continue;
+      // Extend the taller column sideways to support the ceiling over the player.
+      const roof = [x, y + 2, z];
+      // Leave the flank one block high so the bridge can step up to see the top face.
+      const shell = [front, flank, above(front, 1)];
+      if (empty(roof)) shell.push(above(front, 2));
+      shell.push(above(flank, 1), roof);
+      const placements = shell.filter(empty);
+      if (!placements.length || placements.some(([bx, by, bz]) => by < y + 2
+          && (overlapsFootprint(player.position, bx, bz) || overlapsFootprint(dogPose, bx, bz, 0.8)))) continue;
+      const projected = cells.concat(placements.map(([x, y, z]) => ({ x, y, z, b: COBBLESTONE })));
+      if (String(nearestCover(projected, here)) === String(here)) return placements;
+    }
+  }
+}
+
+async function buildFortressRefuge(action, cells, player, dog, fortress, stock) {
+  const plan = refugePlan(cells, player, dog, fortress);
+  if (!plan || !stock.slots.some(stack => stack.id === COBBLESTONE && stack.count >= plan.length)) return false;
+  await hold(action, COBBLESTONE);
+  const here = feet(player);
+  try {
+    for (const pos of plan) {
+      if ((await action('place_block', { pos }))?.blockAtPos !== COBBLESTONE) return false;
+      if (pos[1] === here[1] + 2 && (pos[0] !== here[0] || pos[2] !== here[2])) {
+        const view = await action('observe');
+        if (!view?.onGround || view.onFire || view.health < 10) return false;
+        if (String(feet(view)) !== String(here)) {
+          const back = await action('go_to', { pos: here, stopDistance: 0.3, maxTicks: 28 });
+          if (!back?.arrived || !await settleOnDryStep(action, here, setTimeout, false, 10)) return false;
+        }
+      }
+    }
+    const proof = await action('get_blocks', { center: here, size: [3, 7, 3], format: 'json' });
+    return proof?.cells && !proof.stats?.unloadedChunks && String(nearestCover(proof.cells, here)) === String(here);
+  } finally {
+    await readySword(action, await action('get_inventory'));
+  }
+}
+
 export async function scoutNetherFortress(action, uuid, exit, readFortressScent = async () => false) {
   const first = await observedFortress(action, exit.landing);
   if (first && distance(first, exit.landing) < 21) {
@@ -503,9 +559,15 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
     const fortress = await observedFortress(action, here);
     if (fortress && distance(fortress, here) <= 17) {
       const ground = await action('get_blocks', { center: here, size: [19, 9, 19], format: 'json' });
-      const shelter = ground && nearestCover(ground.cells, here);
+      const surveyed = ground?.cells && !ground.stats?.unloadedChunks;
+      const shelter = surveyed && nearestCover(ground.cells, here);
       if (shelter && distance(shelter, fortress) >= 7 && distance(shelter, exit.opening) >= 6) {
         return { shelter, trail: trail.reverse(), fortress };
+      }
+      if (surveyed && distance(here, fortress) >= 7 && distance(here, exit.opening) >= 6
+          && !threats.some(t => t.lineOfSight && (t.distance <= 9 || rangedThreat(t)))
+          && await buildFortressRefuge(action, ground.cells, player, dog, fortress, stock)) {
+        return { shelter: here, trail: trail.reverse(), fortress };
       }
     }
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
