@@ -85,13 +85,16 @@ async function acquireDog(players, dog) {
       const distance = offset(player);
       player.teleport({ ...current, x: current.x + dx * distance, z: current.z + dz * distance });
     }
-    for (let tick = 0; tick < 2; tick++) {
+    // A guest or a moving paw can leave the crosshair clear for just one frame after a turn.
+    let consecutive = 0;
+    for (let tick = 0; tick < 3; tick++) {
       for (const player of players) lookAtDog(player, dog);
       await system.waitTicks(1);
-    }
-    if (players.every(player => seesDog(player, dog))) {
-      if (dz !== 1) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + players.map(p => p.name).join(","));
-      return;
+      consecutive = players.every(player => seesDog(player, dog)) ? consecutive + 1 : 0;
+      if (consecutive === 2) {
+        if (dz !== 1) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + players.map(p => p.name).join(","));
+        return;
+      }
     }
   }
   throw new Error("The player's crosshair missed the dog: " + JSON.stringify({
@@ -119,6 +122,10 @@ async function use(player, dog, item, obstruction) {
   for (let attempt = 0; attempt < 2; attempt++) {
     used = player.interact();
     const missed = used === false && !seesDog(player, dog);
+    if (used === false) console.warn("MUSHROOM_EXPEDITION_VEST_REFUSAL " + JSON.stringify({
+      tick: system.currentTick, actor: player.name, at: player.location, dog: dog.location, missed,
+      held: offered?.typeId, damage: offered?.getComponent?.("minecraft:durability")?.damage,
+    }));
     await system.waitTicks(6);
     player.stopInteracting();
     if (!missed) break;
