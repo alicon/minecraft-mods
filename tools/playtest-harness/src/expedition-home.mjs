@@ -3601,6 +3601,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
+  let bestMatch = 0;
   let finishingFlock;
   const scanShelter = (player, round, center) => findShelteredBed(action, player, blockedShelters, {
     allowOpen: true, center,
@@ -3653,12 +3654,19 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     return true;
   };
   // The first flock can come into range after several minutes of safe scouting.
-  for (let round = 0; round < roundLimit; round++) {
+  for (let round = 0; round <= roundLimit; round++) {
     const lastRetreat = escapedThreat;
     escapedThreat = undefined;
     const inventory = await action('get_inventory');
     const color = woolColor(inventory);
     if (color) return color;
+    // 8AqFxu: count the last pickup before going home. Finish the flock when the matching set grows.
+    const matching = Math.max(0, ...inventory.slots.filter(({ id }) => WOOL.test(id)).map(({ id }) => count(inventory, id)));
+    if (matching > bestMatch) {
+      bestMatch = matching;
+      roundLimit = Math.max(roundLimit, round + WOOL_SCOUT_FINISH_FLOCK_ROUNDS);
+    }
+    if (round === roundLimit) break;
     const missing = 3 - count(inventory, WHITE_WOOL);
     if (craft && count(inventory, STRING) >= 4 * missing) {
       await craft(WHITE_WOOL, missing);
