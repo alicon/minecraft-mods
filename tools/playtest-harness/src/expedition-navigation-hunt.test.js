@@ -900,6 +900,44 @@ test('QsKBee: track a nearby animal through a missed aim before chasing it', asy
   }
 });
 
+test('2ADM1w: track the next hop from the new footing after closing on a rabbit', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const rabbit = { id: 1722, type: 'minecraft:rabbit', pos: [-251.26, 74.54, 0.35], distance: 3.36 };
+  for (const reacquired of [true, false]) {
+    let looked = 0, advanced = false, struck = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: struck ? [] : [advanced
+          ? { ...rabbit, pos: [-255.95, 76.42, -2.64], distance: 2.48 } : rabbit] };
+        case 'look':
+          assert.equal(args.entityId, rabbit.id);
+          looked++;
+          return {};
+        case 'go_to':
+          assert.equal(args.entityId, rabbit.id);
+          assert.equal(looked, 1);
+          advanced = true;
+          return { arrived: true, ticks: 37, position: [-253.89, 75, -1.73] };
+        case 'observe': return { inWorld: true, health: 20, onGround: true, food: 14,
+          position: advanced ? { x: -254.06, y: 75, z: -1.86 } : { x: -250.25, y: 74, z: 3.5 },
+          crosshair: !advanced ? { type: 'block', block: 'minecraft:sand', pos: [-252, 74, -1] }
+            : reacquired && looked === 3 ? { type: 'entity', id: rabbit.id } : { type: 'miss' } };
+        case 'attack_entity':
+          assert.equal(args.entityId, rabbit.id);
+          struck = true;
+          return {};
+        case 'get_blocks': return { cells: [] };
+        default: assert.fail(name);
+      }
+    };
+    const earned = await hunt(action, rabbit, id => id === 'minecraft:rabbit');
+    assert.equal(looked, 3);
+    assert.equal(struck, reacquired);
+    assert.equal(earned, reacquired);
+  }
+});
+
 test('o8oEDS: after arrival a hunt aims again once before detouring past moving prey', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const rabbit = { id: 4527, type: 'minecraft:rabbit', pos: [327.7, 66.34, 149.8], distance: 1.62 };
