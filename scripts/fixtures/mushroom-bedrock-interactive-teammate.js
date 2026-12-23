@@ -1,5 +1,7 @@
-import { BlockVolume, system, world } from "@minecraft/server";
-import { ownerName, proof, lumber, watcherActions } from "./teammate-profile.js";
+import { BlockVolume, EntityDamageCause, system, world } from "@minecraft/server";
+import * as profile from "./teammate-profile.js";
+
+const { ownerName, proof, lumber, watcherActions, ownerDeath } = profile;
 
 const helperName = "PicklesBot";
 const guestName = "CloverVisitor";
@@ -127,7 +129,29 @@ world.afterEvents.worldLoad.subscribe(async () => {
       player.onScreenDisplay.setActionBar(ready);
     }
 
+    if (ownerDeath) {
+      let fallTriggered = false;
+      world.afterEvents.entityDie.subscribe(({ deadEntity }) => {
+        if (deadEntity.id === ownerId) {
+          console.warn("TEAM_OWNER_DOWN " + JSON.stringify({ tick: system.currentTick, ownerId }));
+        }
+      });
+      system.runInterval(() => {
+        const owner = world.getAllPlayers().find(player => player.id === ownerId);
+        if (!fallTriggered && ownerReady && owner?.isSneaking) {
+          fallTriggered = true;
+          owner.applyDamage(100, { cause: EntityDamageCause.fall });
+        }
+      });
+    }
+
     world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
+      if (ownerDeath && !initialSpawn && player.id === ownerId) {
+        // Stay within the same meadow after pressing Respawn, away from the target block.
+        player.teleport(lumberStarts.owner, { dimension });
+        player.onScreenDisplay.setActionBar("Mushroom QA owner respawned");
+        console.warn("TEAM_OWNER_RESPAWN " + JSON.stringify({ tick: system.currentTick, ownerId }));
+      }
       if (initialSpawn) system.run(() => introduce(player).catch(error => console.warn("MUSHROOM_TEST_FAIL " + String(error))));
     });
     if (proof || (watcherActions && lumber)) {
@@ -139,6 +163,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
         if (!dog?.isValid || !ownerReady) return;
         console.warn("TEAM_SESSION_SAMPLE " + JSON.stringify({
           tick: system.currentTick, visit: ownerVisits, elapsed: system.currentTick - ownerReady,
+          ...(ownerDeath ? { wallTime: Date.now(), ownerHealth: owner?.getComponent("minecraft:health")?.currentValue ?? null } : {}),
           owner: owner?.location ?? null, helper: helper?.location ?? null, guest: guest?.location ?? null,
           ownerId: owner?.id ?? null, helperId: helper?.id ?? null, guestId: guest?.id ?? null,
           dog: dog.id, dogOwner: dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId ?? null,
