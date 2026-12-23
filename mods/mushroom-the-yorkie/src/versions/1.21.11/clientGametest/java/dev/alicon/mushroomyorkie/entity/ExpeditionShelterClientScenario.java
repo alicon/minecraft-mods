@@ -194,6 +194,7 @@ final class ExpeditionShelterClientScenario {
 			ExpeditionEndermanApproach.run(context, server, ownerId, status);
 			return;
 		}
+		boolean garden = "1".equals(System.getenv("MUSHROOM_EXPEDITION_FIELD_GARDEN"));
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -210,8 +211,16 @@ final class ExpeditionShelterClientScenario {
 			owner.teleportTo(site.getX() + 0.5, site.getY(), site.getZ() + 0.5);
 			owner.getInventory().add(new ItemStack(Items.WHITE_WOOL, 3));
 			owner.getInventory().add(new ItemStack(Items.OAK_PLANKS, 3));
-			level.addFreshEntity(new ItemEntity(level, site.getX() + 0.5, site.getY(), site.getZ() + 3.5,
-					new ItemStack(Items.PORKCHOP, 2)));
+			if (garden) {
+				// vwPcrh walked past young potatoes on the bank with an empty pack.
+				for (var crop : new BlockPos[]{site.north(2), site.north(2).west()}) {
+					level.setBlockAndUpdate(crop.below(), Blocks.FARMLAND.defaultBlockState());
+					level.setBlockAndUpdate(crop, Blocks.POTATOES.defaultBlockState());
+				}
+			} else {
+				level.addFreshEntity(new ItemEntity(level, site.getX() + 0.5, site.getY(), site.getZ() + 3.5,
+						new ItemStack(Items.PORKCHOP, 2)));
+			}
 			var dog = ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED);
 			dog.claimFor(owner);
 			dog.setPos(site.getX() + 3.5, site.getY(), site.getZ() + 0.5);
@@ -234,7 +243,14 @@ final class ExpeditionShelterClientScenario {
 								|| owner.getStats().getValue(Stats.ITEM_CRAFTED.get(Items.WHITE_BED)) != 1) {
 							throw new AssertionError("Expected a spare bed crafted through the native table");
 						}
-						if (owner.getInventory().countItem(Items.PORKCHOP) != 2
+						if (garden) {
+							int gathered = owner.getStats().getValue(Stats.ITEM_PICKED_UP.get(Items.POTATO));
+							if (owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.POTATOES)) != 2
+									|| gathered < 2 || owner.getInventory().countItem(Items.POTATO) != gathered) {
+								throw new AssertionError("Expected a native harvest and pickup of both young potatoes");
+							}
+							System.out.printf("Expedition native garden passed: potatoes=%d owner=%s%n", gathered, ownerId);
+						} else if (owner.getInventory().countItem(Items.PORKCHOP) != 2
 								|| owner.getStats().getValue(Stats.ITEM_PICKED_UP.get(Items.PORKCHOP)) != 2) {
 							throw new AssertionError("Expected two field rations picked up through native movement");
 						}

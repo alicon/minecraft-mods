@@ -57,6 +57,20 @@ class DedicatedFrames(unittest.TestCase):
         self.assertEqual(segment['stage'], 'field-sleep')
         self.assertEqual(segment['environment']['MUSHROOM_DEEP_DIVE_PERIOD'], '0.5')
 
+    def test_garden_requires_native_harvest_before_the_original_sleep_check(self):
+        segment, case, visible = probe.scenario(Path('.'), 'linux', 'garden-recording', 'a' * 40)
+        self.assertTrue(visible)
+        self.assertEqual(case[1], -7512993306311704879)
+        self.assertEqual(segment['stage'], 'field-sleep')
+        self.assertEqual(segment['work_type'], 'exploration')
+        self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_FIELD_GARDEN'], '1')
+        self.assertEqual(segment['environment']['MUSHROOM_DEEP_DIVE_PERIOD'], '0.5')
+        self.assertIn('Expedition native garden passed:', segment['pass']['native_markers'])
+        self.assertIn('Expedition native field sleep passed:', segment['pass']['native_markers'])
+        ordinary, *_ = probe.scenario(Path('.'), 'linux', 'sleep-recording', 'a' * 40)
+        self.assertNotIn('MUSHROOM_EXPEDITION_FIELD_GARDEN', ordinary['environment'])
+        self.assertNotIn('Expedition native garden passed:', ordinary['pass']['native_markers'])
+
     def run_equipment(self, outcome, check):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
