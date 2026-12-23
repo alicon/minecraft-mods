@@ -304,7 +304,8 @@ def focused_tests(worktree, home):
         tests = [path for path in scripts if path.name.endswith(('.test.js', '.test.mjs'))]
         if not tests:
             raise ValueError('The candidate removed the focused harness test suite')
-        command(harness, node, '--test', *map(str, tests), timeout=300)
+        # The full harness includes timed controller replays and takes longer than five minutes.
+        command(harness, node, '--test', *map(str, tests), timeout=900)
     if any(path.startswith('mods/') or path.endswith(('.gradle', '.java')) for path in changed):
         jdk = runtime / 'jdk21/Contents/Home'
         env = {**os.environ, 'JAVA_HOME': str(jdk), 'GRADLE_USER_HOME': str(runtime / 'gradle')}

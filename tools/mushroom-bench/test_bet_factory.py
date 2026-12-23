@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -54,6 +55,32 @@ class BetFactoryTests(unittest.TestCase):
         with patch('bet_factory.git', side_effect=['', path]):
             with self.assertRaisesRegex(ValueError, 'measurement path'):
                 focused_tests(Path('.'), Path('.'))
+
+    def test_focused_tests_allow_the_full_public_harness_to_finish(self):
+        worktree = self.home / 'source'
+        harness = worktree / 'tools/playtest-harness'
+        src = harness / 'src'
+        src.mkdir(parents=True)
+        implementation = src / 'gameplay.mjs'
+        tests = [src / 'gameplay.test.mjs', src / 'other.test.js']
+        for path in (implementation, *tests):
+            path.touch()
+        changed = 'tools/playtest-harness/src/gameplay.mjs'
+        syntax = []
+
+        def run(cwd, *args, timeout=120):
+            if '--check' in args:
+                syntax.append(args[2])
+            if '--test' in args:
+                self.assertEqual(cwd, harness)
+                self.assertEqual(args[2:], tuple(map(str, tests)))
+                if timeout < 462:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                self.assertLessEqual(timeout, 900)
+
+        with patch('bet_factory.git', side_effect=['', changed, '']), patch('bet_factory.command', side_effect=run):
+            self.assertEqual(focused_tests(worktree, self.home), [changed])
+        self.assertEqual(syntax, list(map(str, sorted([implementation, *tests]))))
 
     def test_dojo_offer_uses_one_paired_improvement_claim(self):
         row = {'offer_scope': '["reach-portal-room"]', 'offer_claim': 'reach-portal-room'}
