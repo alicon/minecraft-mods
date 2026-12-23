@@ -875,6 +875,25 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(exercise.call_count, 3)
                 self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
 
+    def test_background_input_waits_for_a_briefly_foreground_client(self):
+        # mushroom-review-2061a049e0051e9d23e0ad7e
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        session.pid = 1234
+        with patch.object(session, "client_in_foreground", side_effect=[True, True, False]) as probe, \
+                patch("runner.time.sleep") as sleep:
+            session.ensure_background()
+        self.assertEqual(probe.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_background_input_blocks_when_the_client_stays_in_the_foreground(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        session.pid = 1234
+        clock = iter(range(0, 1000, 20))
+        with patch.object(session, "client_in_foreground", return_value=True), \
+                patch("runner.time.sleep"), patch("runner.time.monotonic", side_effect=lambda: next(clock)):
+            with self.assertRaisesRegex(runner.Blocked, "foreground"):
+                session.ensure_background()
+
     def test_background_input_yields_when_a_different_save_is_open(self):
         session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
         session.pid = 1234

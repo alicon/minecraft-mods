@@ -34,6 +34,7 @@ FOLDER = "MushroomMacQAAutomation"
 PACK_LISTS = ("world_behavior_packs.json", "world_resource_packs.json")
 SCENARIO = "Retail Survival movement, inventory, and save/reopen"
 RETRY_LIMIT = 2
+FOREGROUND_GRACE_SECONDS = 60
 RECOVERY_PROBE_SECONDS = 120
 CLIENT_LAUNCH = "client-launch"
 STARTUP_WITNESSES = {"dispatch", CLIENT_LAUNCH, "visible-window"}
@@ -310,11 +311,17 @@ class Session:
             raise Blocked(f"The Wine input helper rejected key {key} ({result.decode(errors='replace')}).")
 
     def ensure_background(self):
+        deadline = time.monotonic() + FOREGROUND_GRACE_SECONDS
+        while self.client_in_foreground():
+            if time.monotonic() >= deadline:
+                raise Blocked("The retail client is in the foreground. Waiting for it to return to the background.")
+            time.sleep(1)
+
+    def client_in_foreground(self):
         front = executable("/usr/bin/lsappinfo", "front", timeout=3)
         details = executable("/usr/bin/lsappinfo", "info", "-only", "pid", front, timeout=3)
         match = APP_PID.search(details)
-        if not match or int(match[1]) == self.pid:
-            raise Blocked("The retail client is in the foreground. Waiting for it to return to the background.")
+        return not match or int(match[1]) == self.pid
 
     def trace_key(self, key, phase):
         if self.out is not None:
