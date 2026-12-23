@@ -146,7 +146,7 @@ def linux_gate_budget(sample, reserved, occupied, settings, gate_priority):
 
 
 def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False,
-                  work_type=None, gate_priority=False, release_smoke=False, cancelled=None):
+                  work_type=None, gate_priority=False, release_smoke=False, cancelled=None, bedrock_waiter=False):
     role = work_type or 'exploration'
     if role not in WORK:
         raise ValueError('Unknown benchmark work type')
@@ -258,7 +258,13 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 budget = 0
                 if (acknowledged and live_linux is not None and sampled_slots == reserved
                         and linux_settings == config.get('linux_benchmark')):
-                    budget = min(wanted, linux_gate_budget(live_linux, reserved, occupied, linux_settings, gate_priority))
+                    available = linux_gate_budget(live_linux, reserved, occupied, linux_settings, gate_priority)
+                    # A Bedrock circuit that already waited one interval gets one ordinary
+                    # exploration opening. Never grant extra memory or hold back a release.
+                    if (role == 'exploration' and not (bedrock_waiter or gate_priority or release_smoke)
+                            and waiting(pool, host, 'bedrock')):
+                        available = max(0, min(available, len(claimed)) - 1)
+                    budget = min(wanted, available)
                 for _, handle in claimed[budget:]:
                     handle.close()
                 claimed = claimed[:budget]

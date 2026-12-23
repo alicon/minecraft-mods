@@ -117,6 +117,43 @@ class WorkMixTest(unittest.TestCase):
                 (_, lease), = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)
                 lease.close()
 
+    def test_delayed_bedrock_keeps_one_safe_exploration_opening_until_admission(self):
+        with TemporaryDirectory() as folder:
+            pool = Path(folder)
+            config = {'bench_slots': {'linux': 11}, 'linux_benchmark': {'reserve_gib': 6.5, 'startup_gib': 2.5},
+                      'bench_work_mix': {'dojo': 1, 'exam': 34, 'exploration': 65}}
+            write_json(pool / 'pool-config.json', config)
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': config['bench_slots']})
+            sample = {'bench_active_count': 0, 'starting_count': 0, 'disk_admission': True,
+                      'available_bytes': 10 * 1024**3}
+
+            def seats(wanted=1, **options):
+                slots = admit_workers(pool, wanted, 0, 'linux', defer_to_gate=True, **options)
+                for _, handle in slots:
+                    handle.close()
+                return len(slots)
+
+            with patch('worker.LinuxBenchmark') as worker:
+                worker.return_value.worker.return_value = sample
+                with request_work(pool, 'linux', 'exploration'), request_work(pool, 'linux', 'bedrock'):
+                    with self.assertRaises(TimeoutError):
+                        seats()
+                    self.assertEqual(seats(bedrock_waiter=True), 1)
+                    self.assertEqual(seats(work_type='exam', gate_priority=True), 1)
+                    self.assertEqual(seats(release_smoke=True), 1)
+                    with request_work(pool, 'linux', 'release'), self.assertRaisesRegex(TimeoutError, 'release smoke'):
+                        seats(bedrock_waiter=True)
+                    sample['starting_count'] = 1
+                    with self.assertRaises(TimeoutError):
+                        seats(bedrock_waiter=True)
+                    sample.update(starting_count=0, disk_admission=False)
+                    with self.assertRaises(TimeoutError):
+                        seats(bedrock_waiter=True)
+                    sample.update(available_bytes=15 * 1024**3, disk_admission=True)
+                    self.assertEqual(seats(5), 2)
+                    self.assertEqual(seats(), 1)
+                self.assertEqual(seats(5), 3)
+
     def test_waiting_mac_release_gets_next_seat_ahead_of_background_trials(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
