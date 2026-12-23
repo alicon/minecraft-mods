@@ -162,23 +162,23 @@ test("a stale ray after staging the guest cannot fake or skip the blocked vest r
   };
   const { use, messages } = await fixtureModule({ afterEvents: { worldLoad: { subscribe() {} } } },
     { waitTicks(n) { tick += n; } });
-  await use(owner, dog, leather, guest);
+  await use(owner, dog, leather, { obstruction: guest });
   assert.equal(uses, 1);
   assert.ok(messages.some(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_BLOCKED ")));
   assert.equal(placements, 1, "A delayed ray must not restart guest placement");
   bump = true;
-  await use(owner, dog, leather, guest);
+  await use(owner, dog, leather, { obstruction: guest });
   assert.equal(uses, 2);
   assert.equal(placements, 3, "One displacement needs just one correction after staging");
   obstruct = false;
-  await assert.rejects(use(owner, dog, leather, guest), /guest did not block.*"first":"dog".*"owner":.*"guest":.*"dog":/);
+  await assert.rejects(use(owner, dog, leather, { obstruction: guest }), /guest did not block.*"first":"dog".*"owner":.*"guest":.*"dog":/);
   assert.ok(tick - staged <= 8, "A missing guest must fail within the aim budget");
   assert.equal(uses, 2, "A missing obstruction must fail the setup before use");
   // #2446 returned an empty ray for the entire first bearing with the guest between owner and dog.
   obstruct = true;
   emptyAxis = true;
   const before = tick;
-  await use(owner, dog, leather, guest);
+  await use(owner, dog, leather, { obstruction: guest });
   assert.equal(uses, 3);
   assert.ok(staged - before <= 7, "Restage within the original aim budget");
   assert.equal(messages.filter(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_BLOCKED ")).length, 3);
@@ -221,6 +221,45 @@ test("a missed vest input can reacquire the same Yorkie without replacing or usi
     assert.equal(uses, scenario.startsWith("miss") ? 2 : 1, scenario);
   }
   assert.equal(messages.filter(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_REAIM ")).length, 2);
+});
+
+test("the guest steps away before the owner uses the worn vest, even with a clear ray", async () => {
+  // #3064. Bedrock saw only the dog in the ray but refused Use with the guest 0.60 blocks away.
+  const dog = { id: "dog", location: { x: 4.686, y: 231, z: 6.364 }, getProperty: () => "none",
+    getComponent: () => ({ tamedToPlayerId: "owner" }) };
+  const guest = {
+    location: { x: 4.316, y: 231, z: 5.891 },
+    teleport(location) { this.location = location; },
+  };
+  const returned = { typeId: "mushroom_yorkie:plated_vest", amount: 1, damage: 8 };
+  let held;
+  let uses = 0;
+  const owner = {
+    name: "VestOwner", id: "owner", stopInteracting() {},
+    getComponent: () => ({ container: {
+      setItem(_, item) { held = item; }, getItem() { return held; },
+    } }),
+    teleport(location) { this.location = location; },
+    lookAtLocation() {},
+    getEntitiesFromViewDirection() { return [{ entity: dog }]; },
+    interact() {
+      uses++;
+      assert.equal(held, returned);
+      const { x, y, z } = guest.location;
+      assert.ok(x > 2 && x < 15 && z > 2 && z < 15 && y === 231);
+      return Math.hypot(x - dog.location.x, z - dog.location.z) > 3;
+    },
+  };
+  const { use, messages } = await fixtureModule({ afterEvents: { worldLoad: { subscribe() {} } } },
+    { waitTicks() {} });
+  for (const x of [4.686, 12.314]) {
+    dog.location.x = x;
+    guest.location.x = x - 0.37;
+    guest.location.z = 5.891;
+    await use(owner, dog, returned, { bystander: guest });
+  }
+  assert.equal(uses, 2);
+  assert.equal(messages.filter(line => line.startsWith("MUSHROOM_EXPEDITION_VEST_REFUSAL ")).length, 0);
 });
 
 test("let both players settle before trusting a clear vest sightline after teleport", async () => {
