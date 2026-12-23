@@ -19648,6 +19648,21 @@ test('a far tree filling the scan cap does not hide the trunk underfoot (TpuVVE)
   assert.deepEqual(broken, [underfoot]);
 });
 
+test('D9VF9w: follow open pasture toward a distant flock instead of climbing onto the oak', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [46, 75, -88];
+  const flock = [78.42, 78, -134.53];
+  // Survey 1074. The west turn reaches leaves six blocks above the grass to the east.
+  const oak = [45, 44, 43].map(x => cell(x, 75, -88))
+    .concat(Array.from({ length: 7 }, (_, i) => cell(42, 76, -88 - i, 'oak_leaves')));
+  const slope = [74, 74, 73, 72, 72, 71, 71, 70].map((y, i) => cell(46, y, -88 - i))
+    .concat([70, 70, 69, 69].map((y, i) => cell(47 + i, y, -95)));
+  const walk = extra => dryWaypoint([...oak, ...slope, ...extra], start, [[46, 76, -81], start],
+    flock, undefined, new Set(), undefined, undefined, { maxDrop: 3, checkDropExit: true });
+  assert.deepEqual(walk([cell(50, 69, -94)]), [46, 71, -95]);
+  assert.deepEqual(walk([]), [42, 77, -88], 'a narrow ledge is not open pasture');
+});
+
 test('bPQHPG: a level flock is not approached by stepping down into a cleft', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Sheep at Y=65, player at Y=64. A stair cut runs straight at the flock and
