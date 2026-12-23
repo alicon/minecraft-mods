@@ -28,6 +28,19 @@ def digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
+def finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def validate_steering(sample, ticks):
+    for key in ("driverInput", "passengerInput"):
+        if type(sample[key]) is not int or not 0 <= sample[key] <= ticks:
+            raise RuntimeError("Steering input count is outside the sampling window")
+    for key in ("maxTravel", "maxTurn"):
+        if not finite(sample[key]) or sample[key] < 0:
+            raise RuntimeError("Invalid patrol travel or turn measurement")
+
+
 def verify(visits):
     if not isinstance(visits, list) or len(visits) != 2:
         raise RuntimeError("Expected two patrol visits separated by a save and restart")
@@ -39,6 +52,8 @@ def verify(visits):
         for role, name in PLAYERS.items():
             client = visit[role]
             actor = server["entry"][name]
+            if any(type(client[t]) is not int or client[t] < 0 for t in ("driverTicks", "passengerTicks")):
+                raise RuntimeError("Invalid client driving or passenger tick count")
             if (actor["name"] != name or not actor["id"] or actor["survival"] is not True
                     or client["role"] != role or client["member"] is not True or client["car"] != server["car"]
                     or client["world"] != WORLD.name or client["route"] != "loopback NetherNet"
@@ -56,10 +71,12 @@ def verify(visits):
             raise RuntimeError("The actor driving or riding is different from the joined member")
         exit_position = [exit_record["position"][axis] for axis in "xyz"]
         rejoin_position = [second["entry"][name]["position"][axis] for axis in "xyz"]
-        if math.dist(exit_position, rejoin_position) >= 1:
+        if not all(map(finite, exit_position + rejoin_position)) or math.dist(exit_position, rejoin_position) >= 1:
             raise RuntimeError("An original crew member did not return at their saved position")
     steering = first["steering"]
     idle, attempt = steering["idle"], steering["attempt"]
+    validate_steering(idle, 16)
+    validate_steering(attempt, 32)
     if idle["driverInput"] or idle["passengerInput"] or idle["maxTravel"] > 0.2 or idle["maxTurn"] > 3:
         raise RuntimeError(f"Cruiser did not settle with both riders idle: {idle}")
     if (attempt["passengerInput"] < 3 or attempt["driverInput"] or attempt["maxTravel"] > 0.4
@@ -72,14 +89,15 @@ def verify(visits):
     captured, resumed, jailed = first["captured"], second["resumed"], second["jailed"]
     if (any(row["driver"]["driverTicks"] <= 0 or row["passenger"]["driverTicks"] != 0 for row in visits)
             or first["robbery"]["initialGold"] != 8 or first["robbery"]["vaultAfter"] != 0
-            or not captured["concealed"] or captured["driven"] <= 2 or first["afterExit"]["passenger"]["aboard"] is not False
+            or captured["concealed"] is not True or not finite(captured["driven"]) or captured["driven"] <= 2
+            or first["afterExit"]["passenger"]["aboard"] is not False
             or first["afterExit"]["driver"]["aboard"] is not True or first["afterExit"]["vaultGold"] != 0
             or "passenger-exit" not in visits[0]["passenger"]["actions"]):
         raise RuntimeError("The first visit must drive, capture and dismount the guest with gold in escrow")
     if (first["car"] != captured["cruiser"] or first["car"] != resumed["car"] or first["car"] != second["car"]
             or first["robbery"]["id"] != captured["id"] or captured["id"] != resumed["robber"] or captured["id"] != jailed["id"]
-            or resumed["signal"] != 2 or not resumed["concealed"] or resumed["vaultGold"] != 0
-            or jailed["concealed"] or jailed["vaultGold"] != 0 or second["goldReturned"] != 8
+            or resumed["signal"] != 2 or resumed["concealed"] is not True or resumed["vaultGold"] != 0
+            or jailed["concealed"] is not False or jailed["vaultGold"] != 0 or second["goldReturned"] != 8
             or "return-gold" not in visits[1]["passenger"]["actions"]):
         raise RuntimeError("The original cruiser and robber must survive restart and complete the gold return")
     for visit, expected in zip(visits, ("caught", "jailed")):
