@@ -8656,7 +8656,8 @@ export function finishTimberApproach(player, approach, radius, previous) {
       || !safeCompanionWait(player) || !player.position || !(player.food > 0)
       || player.dimension !== 'minecraft:overworld' || !(player.timeOfDay < FIELD_CAMP_WORK_END)) return;
   const [tx, ty, tz] = approach.target;
-  const range = ([x, y, z]) => Math.floor(Math.hypot(tx - x, ty - y, tz - z));
+  // EJ07eT: distinct tiles can both be ten whole blocks away. Compare the full distances.
+  const range = ([x, y, z]) => Math.hypot(tx - x, ty - y, tz - z);
   const remaining = range(feet(player));
   const best = previous?.remaining ?? Math.min(...approach.trail.map(range));
   if (remaining <= radius && remaining < best) return { approach, remaining };
