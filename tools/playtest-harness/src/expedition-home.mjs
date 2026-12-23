@@ -4564,14 +4564,14 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
         !avoidColumns.some(([ax, , az]) => ax === sx && az === sz))
       : spotsAt(terrain.cells, { x: x + 0.5, y, z: z + 0.5 }).length;
     const targets = terrain.cells.filter(({ x, y, z, b }) => hasDrySupport(b)
-      && Math.max(Math.abs(x - start[0]), Math.abs(z - start[2])) <= radius && Math.abs(y + 1 - start[1]) <= (flatOnly ? 6 : 2))
+      && Math.max(Math.abs(x - start[0]), Math.abs(z - start[2])) <= radius && Math.abs(y + 1 - start[1]) <= (flatOnly ? 6 : 3))
       .map(({ x, y, z }) => [x, y + 1, z])
       // Skip the stretch where the surveyed spots just failed: the target must be somewhere new.
       .filter(([x, y, z]) => (!flatOnly || Math.hypot(x - start[0], z - start[2]) > 4) && fitsAt(x, y, z))
       .sort((a, b) => Math.hypot(a[0] - start[0], a[2] - start[2]) - Math.hypot(b[0] - start[0], b[2] - start[2]));
     let route;
     if (!targets.length || !dryWaypoint(terrain.cells, start, [], undefined, 'surface', undefined, undefined,
-      flatOnly ? targets.slice(0, 40) : targets, { survey: terrain, searchSteps, plannedRoute: path => { route = path; } })) return false;
+      flatOnly ? targets.slice(0, 40) : targets, { survey: terrain, searchSteps, maxDrop: 3, plannedRoute: path => { route = path; } })) return false;
     for (const step of route) {
       const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
       if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, true, 14)) break;
@@ -4676,10 +4676,12 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     }
     await equipForPlacement();
   }
-  if (bed && required && !relocatedForBed && safeCompanionWait(await action('observe'))) {
+  // CEbwvX: a bot left standing on a felled trunk with no ground beside it walks down to open ground, as a
+  // player would, before giving up on the workbench. Tables accept ground cover (snow), so they search non-flat.
+  if ((bed || table) && required && !relocatedForBed && safeCompanionWait(await action('observe'))) {
     player = await action('observe');
     const failed = spots.map(({ pos }) => pos);
-    if (await relocate(10, 14, true)) {
+    if (await (bed ? relocate(10, 14, true) : relocate(8, 14, false))) {
       return placeBeside(action, item, { avoidColumns: [...avoidColumns, ...failed], required, placementAllowed, replaceTable,
         relocatedForBed: true });
     }

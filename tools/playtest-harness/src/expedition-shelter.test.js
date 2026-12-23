@@ -1300,3 +1300,29 @@ test('BhK4Rr: line up with the opening when the walk catches the post beside the
   assert.ok(await leaveShelter(action, { door, entrance }));
   assert.equal(steps, 2);
 });
+
+test('CEbwvX: a table with no footing on a felled trunk walks down to open ground before giving up', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const stack = { id: 'minecraft:crafting_table', slot: 6, count: 1 };
+  // Trial numbers: feet at 2.7, 69, -0.46 on a lone trunk top; the surrounding ground is three blocks lower.
+  const terrain = [cell(2, 68, -1, 'spruce_log'), cell(2, 67, -1, 'spruce_log'), cell(2, 66, -1, 'spruce_log')];
+  for (let x = -6; x <= 10; x++) for (let z = -8; z <= 6; z++) {
+    if (x !== 2 || z !== -1) terrain.push(cell(x, 66, z, 'grass_block'));
+  }
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, health: 20, onGround: true,
+        position: moves.length ? { x: 4.5, y: 67, z: -1.5 } : { x: 2.7, y: 69, z: -0.46 } };
+      case 'get_inventory': return { slots: [stack] };
+      case 'select_slot': return { mainHand: stack };
+      case 'get_blocks': return { cells: [...terrain] };
+      case 'go_to': moves.push(args); return { success: true };
+      case 'look': case 'stop': return {};
+      case 'get_entities': return { entities: [] };
+      default: return { placed: false };
+    }
+  };
+  await assert.rejects(placeBeside(action, stack.id), /No nearby supported position/);
+  assert.ok(moves.length > 0, 'walked toward open ground instead of failing at once');
+});
