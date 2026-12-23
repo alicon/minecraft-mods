@@ -15,12 +15,21 @@ ADOPTION = "mac-bedrock:sleep-adoption"
 TRAIL = "mac-bedrock:companion-trail"
 TRAIL_ID = "adopt-feed-and-travel"
 TRAIL_TITLE = "Adopt, feed, and explore with Mushroom"
+DOG_FAILURES = {
+    "TEST DOG MISSING": ("M1-exists", "The original Mushroom was missing or dead."),
+    "TEST DOG IDENTITY": ("M2-identity", "The retail fixture found a changed identity or extra dog."),
+    "TEST DOG CARE": ("M6-care", "Mushroom did not keep his verified health after reopening."),
+}
+
+
 class Blocked(RuntimeError):
     pass
 
 
 class GameplayFailure(Blocked):
-    pass
+    def __init__(self, message, invariant=None):
+        super().__init__(message)
+        self.invariant = invariant
 
 
 @dataclass(frozen=True)
@@ -72,16 +81,23 @@ def pending_assignment(home, fixtures):
     return None
 
 
+def reject_gameplay_failure(labels, fallback):
+    for label, (invariant, message) in DOG_FAILURES.items():
+        if label in labels:
+            raise GameplayFailure(message, invariant)
+    if "TEST ERROR" in labels:
+        raise GameplayFailure(fallback)
+
+
 def expect_phase(session, name, label, *, seconds=55, advanced=None, allow_loading=False):
     guide_dismissed = False
 
     def observed():
         nonlocal guide_dismissed
         rows = session.read_fixture(f"scenario-{name}", allow_loading=allow_loading)
-        for row in rows:
-            text = " ".join(row["text"].upper().split())
-            if text == "TEST ERROR":
-                raise GameplayFailure("The assigned retail fixture displayed a gameplay assertion failure.")
+        labels = [" ".join(row["text"].upper().split()) for row in rows]
+        reject_gameplay_failure(labels, "The assigned retail fixture displayed a gameplay assertion failure.")
+        for text in labels:
             if text == label or text == advanced:
                 return text
             if text == "MUSHROOM FIELD GUIDE" and not guide_dismissed:
@@ -121,8 +137,7 @@ def exercise_trail(session):
         for pulse in range(18):
             rows = session.read_fixture(f"scenario-trail-{key}-{pulse:02}")
             texts = {" ".join(row["text"].upper().split()) for row in rows}
-            if "TEST ERROR" in texts:
-                raise GameplayFailure("The retail fixture detected a problem during the companion trail.")
+            reject_gameplay_failure(texts, "The retail fixture detected a problem during the companion trail.")
             if next_label in texts:
                 session.progress = next_label.casefold().replace(" ", "-")
                 break

@@ -154,6 +154,41 @@ class RunnerTest(unittest.TestCase):
                          [("key", "w"), ("key", "d"), ("key", "s")])
         session.save.assert_called_once_with()
 
+    def test_rendered_reopen_failure_keeps_the_missing_dog_invariant(self):
+        session = Mock()
+        session.read_fixture.return_value = [{"text": "TEST DOG MISSING"}]
+        session.waits_for.side_effect = lambda observed, *_, **__: observed()
+        with self.assertRaises(retail_scenarios.GameplayFailure) as failure:
+            retail_scenarios.expect_phase(session, "trail-reopened", "TEST TRAIL SAVED")
+        self.assertEqual(failure.exception.invariant, "M1-exists")
+        session.ui.assert_not_called()
+
+    def test_rendered_trail_failure_keeps_the_original_identity_invariant(self):
+        session = Mock()
+        session.read_fixture.return_value = [{"text": "TEST WALK EAST"}, {"text": "TEST DOG IDENTITY"}]
+        with patch.object(retail_scenarios.time, "sleep"):
+            with self.assertRaises(retail_scenarios.GameplayFailure) as failure:
+                retail_scenarios.exercise_trail(session)
+        self.assertEqual(failure.exception.invariant, "M2-identity")
+        session.ui.assert_not_called()
+
+    def test_terminal_retail_receipt_keeps_the_fixture_invariant(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            identity = {"version": "test client"}
+            assignment = retail_scenarios.Assignment("", "adopt", "Adopt", 1, home / "unused.mcworld", "fixture")
+            runner.write_json(home / "config.json", {"worlds": tmp, "profile_directory": tmp,
+                "client": "Retail test client", "scenario_fixtures": {retail_scenarios.ADOPTION: {}}})
+            runner.write_json(home / "rotation.json", {"preflight": identity})
+            with patch("runner.executable", return_value="true true"), patch("runner.client_pid", return_value=2), \
+                    patch.object(runner.Session, "client_identity", return_value=identity), \
+                    patch("runner.pending_assignment", return_value=assignment), \
+                    patch("runner.exercise_adoption", side_effect=retail_scenarios.GameplayFailure("Lost health", "M6-care")):
+                runner.tick(home)
+            path, = (home / "evidence").glob("*/mac-bedrock-result.json")
+            result = runner.read_json(path)
+            self.assertEqual((result["status"], result["mushroom_invariant"]), ("failed", "M6-care"))
+
     def test_world_inspection_retries_one_read_timeout(self):
         with patch.object(runner, "executable", side_effect=[
             subprocess.TimeoutExpired("lsof", 8), "n/qa/minecraftWorlds/test/db/LOCK\n"

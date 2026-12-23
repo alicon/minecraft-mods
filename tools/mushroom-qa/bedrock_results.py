@@ -10,6 +10,8 @@ if bench.is_dir():
     sys.path.insert(0, str(bench))
 from results import normalize_category, summarize
 
+RETAIL_HUD_INVARIANTS = {"M1-exists", "M2-identity", "M6-care"}
+
 
 def bench_receipts(lane, path, source, at):
     revision = source.get('revision')
@@ -50,6 +52,10 @@ def bench_receipts(lane, path, source, at):
                  'outcome': outcome, 'category': category, 'native_status': status, 'native_reason': source.get('reason'),
                  'seed': source.get('variation_seed', source.get('seed')), 'fixture': source.get('world'),
                  'report': str(path.parent), 'native_receipt': str(path), 'returncode': source.get('returncode')}
+        invariant = source.get('mushroom_invariant')
+        if (platform == 'mac-bedrock' and outcome == 'fail-mushroom'
+                and isinstance(invariant, str) and invariant in RETAIL_HUD_INVARIANTS):
+            trial['mushroom_violations'] = {invariant: 1}
         yield {'revision': revision, 'run_id': run, 'platform': platform, 'lane': lane, 'hosts': [host],
                'scope': 'bedrock', 'finished_at': datetime.fromtimestamp(at, timezone.utc).isoformat(),
                'segments': {segment: summarize([trial])}, 'headline': {'product_of_pass_rates': None}}

@@ -26,7 +26,17 @@ const HUD = {
   MUSHROOM_CLIENT_TRAIL_SETTLING: "TEST TRAIL SETTLING",
   MUSHROOM_CLIENT_TRAIL_PASS: "TEST TRAIL VERIFIED",
   MUSHROOM_CLIENT_TRAIL_REOPEN_PASS: "TEST TRAIL SAVED",
+  "M1-exists": "TEST DOG MISSING",
+  "M2-identity": "TEST DOG IDENTITY",
+  "M6-care": "TEST DOG CARE",
 };
+
+class MushroomInvariantFailure extends Error {
+  constructor(invariant, message) {
+    super(message);
+    this.invariant = invariant;
+  }
+}
 
 function showPhase(player, marker) {
   actionBar = HUD[marker] ?? "TEST ERROR";
@@ -124,7 +134,11 @@ function verifyTrailReopen(player, dog, state) {
       expectedPosition: state.arrival, playerPosition: at, playerDistance, expectedDog: state.dog,
       actualDog: dog?.id ?? null, dogDistance, expectedHealth: state.fedHealth, health, failures,
     }));
-    throw new Error("Trail reopen: " + failures.join(", "));
+    const detail = "Trail reopen: " + failures.join(", ");
+    if (!dog) throw new MushroomInvariantFailure("M1-exists", detail);
+    if (dog.id !== state.dog) throw new MushroomInvariantFailure("M2-identity", detail);
+    if (health < state.fedHealth) throw new MushroomInvariantFailure("M6-care", detail);
+    throw new Error(detail);
   }
   reopened = true;
   report(player, "MUSHROOM_CLIENT_TRAIL_REOPEN_PASS", "Mushroom QA: The trail position and original dog survived reopening.",
@@ -184,7 +198,7 @@ async function observePlayer(loadedCompletedWorld, loadedTrailWorld) {
   if (state.owner !== player.id) throw new Error("The player identity changed");
   const owned = player.dimension.getEntities({ type: DOG })
     .filter(dog => dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId === player.id);
-  if (owned.length > 1) throw new Error("The owner has extra dogs");
+  if (owned.length > 1) throw new MushroomInvariantFailure("M2-identity", "The owner has extra dogs");
   if (state.phase === "sleep") {
     observeAdoption(player, state, owned);
     return;
@@ -198,8 +212,11 @@ async function observePlayer(loadedCompletedWorld, loadedTrailWorld) {
     if (!reopened) verifyTrailReopen(player, dog, state);
     return;
   }
-  if (dog?.id !== state.dog || healthOf(dog).currentValue <= 0) {
-    throw new Error("The original adopted Mushroom is missing or dead");
+  if (!dog || healthOf(dog).currentValue <= 0) {
+    throw new MushroomInvariantFailure("M1-exists", "The original adopted Mushroom is missing or dead");
+  }
+  if (dog.id !== state.dog) {
+    throw new MushroomInvariantFailure("M2-identity", "The adopted Mushroom has a different identity");
   }
   const health = healthOf(dog).currentValue;
   if (TRAIL_SEED >= 0 && (state.phase === "trail" || state.phase === "trail-settling")) {
@@ -214,7 +231,9 @@ async function observePlayer(loadedCompletedWorld, loadedTrailWorld) {
     });
   }
   if (loadedCompletedWorld && !reopened) {
-    if (health < state.fedHealth) throw new Error("The fed dog's health was not preserved");
+    if (health < state.fedHealth) {
+      throw new MushroomInvariantFailure("M6-care", "The fed dog's health was not preserved");
+    }
     reopened = true;
     report(player, "MUSHROOM_CLIENT_ADOPTION_REOPEN_PASS",
       "Mushroom QA: Reopened with the same living Mushroom and his saved health.", { dog: dog.id, health });
@@ -253,7 +272,8 @@ world.afterEvents.worldLoad.subscribe(() => {
       const message = "MUSHROOM_CLIENT_ADOPTION_FAIL " + String(error);
       console.warn(message);
       world.sendMessage(message);
-      for (const player of world.getAllPlayers()) showPhase(player, "MUSHROOM_CLIENT_ADOPTION_FAIL");
+      const marker = error instanceof MushroomInvariantFailure ? error.invariant : "MUSHROOM_CLIENT_ADOPTION_FAIL";
+      for (const player of world.getAllPlayers()) showPhase(player, marker);
     } finally {
       busy = false;
     }

@@ -875,6 +875,8 @@ def tick(home):
     except (Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
         if isinstance(error, GameplayFailure):
             status = "failed"
+            if error.invariant:
+                detail["mushroom_invariant"] = error.invariant
         reason = str(error)[:240]
         failure_witness = session.progress
         if session.pid:
