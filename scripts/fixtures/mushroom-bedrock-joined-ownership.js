@@ -135,6 +135,20 @@ async function nativeAdoption(dimension, owner, guest) {
   cue(guest, "guest-releases-lead", "release", { dog: ownerDog });
   await waitFor("The guest could not release the native lead", () => !holder(ownerDog),
     () => ({ guest: guest.location, dog: dogState(ownerDog) }));
+  // Let ordinary pickup finish before taking the saved-inventory witness.
+  const returnedLead = () => dimension.getEntities({
+    type: "minecraft:item", location: guest.location, maxDistance: 5,
+  }).find(entity => entity.getComponent("minecraft:item")?.itemStack?.typeId === "minecraft:lead");
+  const startingLeads = before.guest.inventory.leads;
+  await waitFor("Released lead did not appear", () => items(guest).leads === startingLeads || returnedLead(),
+    () => ({ guest: guest.location, item: items(guest) }));
+  const loose = returnedLead();
+  if (loose && items(guest).leads < startingLeads) await walk(guest, "guest-recovers-returned-lead", loose.location);
+  await waitFor("Guest did not pick up the released lead", () => items(guest).leads === startingLeads,
+    () => ({ guest: guest.location, item: items(guest), loose: returnedLead()?.location }));
+  cue(guest, "recovered-lead-settle", "hold");
+  lead.recovered = items(guest).leads;
+  console.warn("MEADOW_JOINED_RECOVERED_LEAD " + JSON.stringify({ guest: guest.id, leads: lead.recovered }));
   const atSave = { owner: playerState(owner), guest: playerState(guest), ownerDog: dogState(ownerDog), guestDog: dogState(guestDog) };
   world.setDynamicProperty(SAVE, JSON.stringify({ owner: owner.id, guest: guest.id, ownerDog: ownerDog.id, guestDog: guestDog.id }));
   return { visit: 1, before, adopted, duplicates, refused, harnesses, lead, atSave };

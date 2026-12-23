@@ -28,7 +28,7 @@ def digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def verify(visits):
+def verify(visits, *, require_recovered_lead=False):
     if not isinstance(visits, list) or len(visits) != 2:
         raise RuntimeError("The ownership receipt requires exactly two visits")
     first, second = (visit["server"] for visit in visits)
@@ -90,6 +90,11 @@ def verify(visits):
             or first["atSave"]["ownerDog"]["holder"] is not None
             or not {"guest-harness-refused", "guest-attaches-lead", "guest-releases-lead"} <= set(visits[0]["guest"]["actions"])):
         raise RuntimeError("The guest must guide and release the original dog without gaining its ownership")
+    if require_recovered_lead and not (
+        first["before"]["guest"]["inventory"]["leads"] == lead.get("recovered")
+        == first["atSave"]["guest"]["inventory"]["leads"] == second["entry"]["guest"]["inventory"]["leads"]
+    ):
+        raise RuntimeError("The guest must pick up their released lead before the upgrade and retain it after rejoin")
 
 
 def main():
@@ -152,7 +157,7 @@ def main():
                 sys.stdout.write("MEADOW_JOINED_CLIENT_VISIT " + json.dumps(result) + "\n")
                 sys.stdout.flush()
             (args.artifacts / "joined-ownership.json").write_text(json.dumps(proof, indent=2) + "\n")
-    verify(proof["visits"])
+    verify(proof["visits"], require_recovered_lead=bool(args.upgrade_from))
     print("MEADOW_JOINED_PASS", flush=True)
 
 
