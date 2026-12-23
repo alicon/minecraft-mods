@@ -860,11 +860,17 @@ export function quarryLandingIsClear(cells, [x, y, z], masonry = false, { walkin
   const at = (a, b, c) => cells.find(cell => cell.x === a && cell.y === b && cell.z === c)?.b;
   // SdO7vp: without a cut, a gravel or sand bank stays put if we can see its solid base.
   const stable = (a, b, c) => walking && supportedLooseBlock(at, a, b, c);
+  // qcNzF0: walking leaves the two walls between a diagonal water pocket and the stair intact.
+  const behindCorner = cell => walking && isWaterColumnBlock(cell.b) && cell.y <= y
+    && cell.x !== x && cell.z !== z
+    && quarryBlock(at(cell.x + Math.sign(x - cell.x), cell.y, cell.z))
+    && quarryBlock(at(cell.x, cell.y, cell.z + Math.sign(z - cell.z)));
   // dNPPDw: a snow layer can cover a solid step. It cannot support the player.
   const feet = at(x, y, z);
   return (quarryBlock(at(x, y - 1, z), masonry) || stable(x, y - 1, z))
     && (gap(feet) || feet === 'minecraft:snow') && gap(at(x, y + 1, z))
-    && !cells.some(cell => cell.y >= y - 1 && isQuarryHazard(cell.b) && !stable(cell.x, cell.y, cell.z));
+    && !cells.some(cell => cell.y >= y - 1 && isQuarryHazard(cell.b)
+      && !stable(cell.x, cell.y, cell.z) && !behindCorner(cell));
 }
 
 export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {
