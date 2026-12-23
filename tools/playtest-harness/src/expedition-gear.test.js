@@ -1389,3 +1389,46 @@ test('67uzPr: step around a sheep that blocks the empty-hand follow cue', async 
   assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, { confirmSitChange: true }), true);
   assert.equal(clicks, 1);
 });
+
+test('qO90hu: recheck the empty hand if the approach equipped a sword before the stay cue', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const dog = { id: 31, uuid: 'original', distance: 1.09, health: 12, sitting: false };
+  const sword = { id: 'minecraft:diamond_sword', slot: 6, count: 1 };
+  for (const changed of ['none', 'target', 'hand', 'cover', 'confirmed']) {
+    let equipped = false;
+    let looked = false;
+    let clicks = 0;
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { mainHand: equipped ? sword : null,
+        selectedSlot: equipped ? 6 : 0, slots: [sword] };
+      if (name === 'get_entities') return { entities: [dog] };
+      if (name === 'look') {
+        looked = equipped = true;
+        return {};
+      }
+      if (name === 'select_slot') {
+        assert.ok(looked);
+        assert.equal(args.slot, 0);
+        equipped = false;
+        return {};
+      }
+      if (name === 'observe') {
+        const switched = looked && !equipped;
+        if (switched && changed === 'hand') equipped = true;
+        return { inWorld: true, onGround: true, health: 20, mainHand: equipped ? sword : null,
+          crosshair: { id: switched && changed === 'target' ? 32 : dog.id } };
+      }
+      if (name === 'interact_entity') {
+        assert.equal(equipped, false);
+        assert.equal(args.entityId, dog.id);
+        clicks++;
+        return { success: true };
+      }
+      assert.fail(name);
+    };
+    const options = { inPlace: ['cover', 'confirmed'].includes(changed), confirmSitChange: changed === 'confirmed' };
+    assert.equal(await useEmptyHandOnCompanion(action, dog.uuid, options), changed === 'none');
+    assert.equal(looked, true);
+    assert.equal(clicks, Number(changed === 'none'));
+  }
+});
