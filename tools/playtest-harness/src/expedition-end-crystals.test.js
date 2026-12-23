@@ -894,6 +894,54 @@ test('a crystal pillar descent checks the full water column and steers against s
   assert.deepEqual(moves[4], { sneak: true, ticks: 5 });
 });
 
+test('KrH4gx: leave the exposed pillar on a growing waterfall during a dragon pass', async () => {
+  const { descendCrystalPillar } = await import('./expedition-end-cage.mjs');
+  const plan = { base: [-7, 60, -40], dx: 1, dz: 0 };
+  const top = { inWorld: true, onGround: true, health: 20, position: { x: -6.49, y: 75, z: -39.57 },
+    threats: [{ type: 'minecraft:ender_dragon', distance: 10.8 }] };
+  const bucket = { id: 'minecraft:water_bucket', count: 1, slot: 8 };
+  const water = depth => Array.from({ length: depth }, (_, i) =>
+    ({ x: -6, y: 75 - i, z: -40, b: 'minecraft:water' }));
+  const wet = { ...top, inWater: true, threats: [] };
+  const stream = { ...wet, onGround: false, position: { x: -5.5, y: 72.4, z: -39.5 } };
+  const bank = { ...top, threats: [], position: { x: -5.5, y: 60, z: -39.5 } };
+  async function descend(start, scans, poses, remaining = 0) {
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { selectedSlot: 8, slots: [bucket] };
+      if (name === 'select_slot') return { mainHand: bucket };
+      if (name === 'look') return {};
+      if (name === 'use_item') return { success: true };
+      if (name === 'get_blocks') {
+        assert.deepEqual(args.size, [1, 16, 1]);
+        assert.ok(scans.length, 'step off before the next dragon hit');
+        return scans.shift();
+      }
+      if (name === 'observe') return poses.shift();
+      assert.equal(name, 'move');
+      if (!moves.length) assert.equal(scans.length, remaining);
+      moves.push(args);
+      return { completed: true };
+    };
+    assert.equal(await descendCrystalPillar(action, start, plan, [-2, 60, -40]), true);
+    return moves;
+  }
+  const moves = await descend(top, [{ cells: water(3) }, { cells: water(4) }, { cells: water(4) }],
+    [wet, wet, stream, bank, bank], 1);
+  assert.equal(moves[0].yaw, -90);
+  assert.ok(moves[1].jump && !moves[1].sneak, 'float while catching up with the lower edge');
+  for (const [start, view, first] of [
+    [{ ...top, threats: [] }, { cells: water(8) }, wet],
+    [top, { cells: [...water(4), ...water(7).slice(5)] }, wet],
+    [top, { cells: [...water(5), { x: -6, y: 66, z: -40, b: 'minecraft:obsidian' }] }, wet],
+    [top, { cells: water(6), stats: { unloadedChunks: 1 } }, wet],
+    [top, { cells: water(6) }, { ...wet, inWater: false }],
+  ]) {
+    const [step] = await descend(start, [{ cells: water(2) }, view, { cells: water(16) }], [wet, first, bank, bank]);
+    assert.equal(step.yaw, -90);
+  }
+});
+
 test('a displaced climber pours below only when solid ground comes within reach', async () => {
   const { catchEndFall } = await import('./expedition-end-cage.mjs');
   const bucket = { id: 'minecraft:water_bucket', slot: 3, count: 1 };
