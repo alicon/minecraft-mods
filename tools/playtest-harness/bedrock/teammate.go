@@ -91,6 +91,7 @@ type teammateSession struct {
 	policy                    teammatePolicy
 	runtimeID, ownerRuntimeID uint64
 	ownerEntityID             int64
+	ownerDead                 bool
 	dogEntityID               int64
 	originalDogID             int64
 	originalDogVisible        bool
@@ -120,6 +121,7 @@ func teammateChatSender(name string) string {
 }
 
 func (s *teammateSession) ownerLeft() {
+	s.ownerDead = false
 	s.policy.leave()
 	if s.watcher != nil {
 		s.watcher.granted = false
@@ -138,12 +140,29 @@ func (s *teammateSession) observe(pk packet.Packet) {
 	switch data := pk.(type) {
 	case *packet.AddPlayer:
 		if data.UUID == s.ownerUUID && teammateChatSender(data.Username) == s.ownerName {
-			if s.watcher != nil && s.ownerRuntimeID != 0 && s.ownerRuntimeID != data.EntityRuntimeID {
+			allowedMode := !s.interactive || data.GameType == 0 || data.GameType == 5
+			if !allowedMode || (s.interactive && s.ownerRuntimeID != 0 && s.ownerRuntimeID != data.EntityRuntimeID) {
 				s.ownerLeft()
 			}
-			s.policy.ownerPresent = !s.interactive || data.GameType == 0 || data.GameType == 5
+			s.policy.ownerPresent = allowedMode && !s.ownerDead
 			s.ownerRuntimeID = data.EntityRuntimeID
 			s.ownerPosition = data.Position
+		}
+	case *packet.ActorEvent:
+		if s.interactive && s.ownerRuntimeID != 0 && data.EntityRuntimeID == s.ownerRuntimeID {
+			switch data.EventType {
+			case packet.ActorEventDeath:
+				if s.policy.ownerPresent {
+					s.ownerLeft()
+					s.ownerDead = true
+				}
+			case packet.ActorEventSpawnAlive:
+				if s.ownerDead {
+					// Respawning restores presence. All work still needs a fresh owner request.
+					s.ownerDead = false
+					s.policy.ownerPresent = true
+				}
+			}
 		}
 	case *packet.AddActor:
 		if data.EntityType == "mushroom_yorkie:mushroom_yorkie" {

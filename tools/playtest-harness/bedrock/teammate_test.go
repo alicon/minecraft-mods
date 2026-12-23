@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
 
 func TestTeammateOnlyMovesOnAnOwnerRequestForThisVisit(t *testing.T) {
 	var policy teammatePolicy
@@ -61,5 +67,55 @@ func TestTeammateChatPreservesNativePlayerNameApartFromTrailingReset(t *testing.
 	}
 	if actual := teammateChatSender("CloverVisitor§r"); actual != teammateBystander {
 		t.Fatalf("formatted bystander name decoded as %q", actual)
+	}
+}
+
+func TestInteractiveTeammateRevokesWorkOnTheOwnersNativeDeath(t *testing.T) {
+	const ownerID, bystanderID = 4, 6
+	s := teammateSession{
+		interactive: true, ready: true, ownerName: teammateOwner, ownerUUID: teammateOwnerUUID,
+		gather: &gatherTask{}, delivery: newDeliveryTask("interactive", "helper", 1),
+		watcher: &watcherActions{supervised: true, serial: 1},
+	}
+	owner := &packet.AddPlayer{Username: teammateOwner, UUID: teammateOwnerUUID, EntityRuntimeID: ownerID, GameType: 0}
+	s.observe(owner)
+	s.policy.until, s.gather.until, s.delivery.until = 99, 99, 99
+	s.watcher.granted, s.watcher.moveUntil, s.watcher.intent, s.watcher.started = true, 99, 1, true
+	s.observe(&packet.ActorEvent{EventType: packet.ActorEventDeath, EntityRuntimeID: bystanderID})
+	if !s.policy.ownerPresent || s.gather.until != 99 || !s.watcher.granted {
+		t.Fatal("a different actor's death canceled the owner's task")
+	}
+
+	s.observe(&packet.ActorEvent{EventType: packet.ActorEventDeath, EntityRuntimeID: ownerID})
+	s.observe(owner)
+	s.observe(&packet.ActorEvent{EventType: packet.ActorEventSpawnAlive, EntityRuntimeID: bystanderID})
+	if s.policy.ownerPresent || s.policy.until != 0 || s.gather.until != 0 || s.delivery.until != 0 ||
+		s.watcher.granted || s.watcher.moveUntil != 0 || s.watcher.intent != 0 || s.watcher.started {
+		t.Fatal("the death screen retained presence, movement, work or watcher authority")
+	}
+	if reply, _ := s.interactiveCommand(teammateOwner, followRequest, 17); reply != "" {
+		t.Fatalf("a command from the dead owner received %q", reply)
+	}
+
+	s.observe(&packet.ActorEvent{EventType: packet.ActorEventSpawnAlive, EntityRuntimeID: ownerID})
+	if !s.policy.ownerPresent || s.watcher.granted || s.watcher.intent != 0 || s.watcher.serial != 1 {
+		t.Fatal("owner respawn did not restore just presence")
+	}
+	if reply, _ := s.interactiveCommand(teammateOwner, followRequest, 18); reply != followReply {
+		t.Fatalf("the respawned owner's fresh follow request received %q", reply)
+	}
+
+	s.observe(&packet.ActorEvent{EventType: packet.ActorEventDeath, EntityRuntimeID: ownerID})
+	s.observe(&packet.PlayerList{
+		Entries: []protocol.PlayerListEntry{{UUID: teammateOwnerUUID, ActionType: protocol.PlayerListActionRemove}}})
+	s.observe(&packet.ActorEvent{EventType: packet.ActorEventSpawnAlive, EntityRuntimeID: ownerID})
+	s.observe(&packet.AddPlayer{Username: teammateOwner, UUID: uuid.New(), EntityRuntimeID: bystanderID})
+	if s.policy.ownerPresent {
+		t.Fatal("an old runtime or different UUID restored a disconnected owner's presence")
+	}
+	owner.EntityRuntimeID++
+	s.observe(owner)
+	if !s.policy.ownerPresent || s.watcher.granted || s.policy.until != 0 {
+		t.Fatal("the authenticated owner did not rejoin with fresh authority")
 	}
 }
