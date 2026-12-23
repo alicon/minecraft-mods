@@ -22,7 +22,7 @@ export async function until(predicate, message, ticks = 100) {
     if (predicate()) return;
     await pause(2);
   }
-  throw new Error(message);
+  throw new Error(typeof message === "function" ? message() : message);
 }
 
 async function interact(actor, pet, item, count = 1, raycast = false) {
@@ -308,7 +308,16 @@ async function flightDuringSleep(pair, far) {
   pet.teleport({ x: bed.x + 0.5, y: bed.y + 3 / 16, z: bed.z + 0.5 });
   world.setTimeOfDay(14500);
   try {
-    await until(() => prop(pet, "home_goal") === "sleep", "the dog did not settle on the bed");
+    const pose = () => ({
+      tick: system.currentTick, goal: prop(pet, "home_goal"), grounded: pet.isOnGround,
+      position: pet.location, velocity: pet.getVelocity(),
+    });
+    let approach;
+    await until(() => {
+      const goal = prop(pet, "home_goal");
+      if (goal === "bed") approach ??= pose();
+      return goal === "sleep";
+    }, () => "the dog did not settle on the bed " + JSON.stringify({ bed, approach, final: pose() }));
     const settled = pet.location;
     const facing = pet.getRotation().y;
     actor.setGameMode(GameMode.Creative);

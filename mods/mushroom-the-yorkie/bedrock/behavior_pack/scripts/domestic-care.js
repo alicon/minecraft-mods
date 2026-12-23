@@ -41,10 +41,6 @@ function requestGoal(pup, goal) {
   }
 }
 
-function canRest(pup, spot) {
-  return pup.isOnGround && distanceSquared(pup.location, spot.location) <= MATTRESS_REACH_SQUARED;
-}
-
 function alertAtNight(pup, owner, state, now) {
   if (!pup.dimension.getEntities({ families: ["monster"], location: pup.location, maxDistance: ALERT_RADIUS, closest: 1 }).length) {
     return false;
@@ -95,8 +91,13 @@ function chooseTarget(pup, tasks, state, now) {
   return undefined;
 }
 
-function safeSleep(pup, spot) {
-  return canRest(pup, spot) && pup.tryTeleport(spot.location, {
+function safeSleep(pup, { block, spot }, footing) {
+  // A paw can be on a mattress corner even when the center is out of reach.
+  const onMattress = footing.some(({ x, y, z }) => x === block.x && y === block.y && z === block.z);
+  if (!onMattress && distanceSquared(pup.location, spot.location) > MATTRESS_REACH_SQUARED) {
+    return false;
+  }
+  return pup.tryTeleport(spot.location, {
     checkForBlocks: true,
     facingLocation: spot.facingLocation,
   });
@@ -153,6 +154,12 @@ function update(pup, state, day, time, now) {
   }
 
   const { name, block, spot } = target;
+  // Starting move_to_block before landing can strand Mushroom beside the bed.
+  // Bedrock can already list the floor while he is sliding off a raised corner.
+  const footing = spot && pup.getAllBlocksStandingOn().filter((support) => support.y === Math.ceil(pup.location.y) - 1);
+  if (spot && !footing.length) {
+    return;
+  }
   if (state.name !== name) {
     state.name = name;
     state.startedAt = now;
@@ -162,7 +169,7 @@ function update(pup, state, day, time, now) {
     useBowl(pup, block, TASKS[name], day, owner);
     requestGoal(pup, "idle");
     state.name = undefined;
-  } else if (spot && safeSleep(pup, spot)) {
+  } else if (spot && safeSleep(pup, target, footing)) {
     requestGoal(pup, "sleep");
     state.name = undefined;
   } else if (now - state.startedAt >= APPROACH_TIMEOUT) {
