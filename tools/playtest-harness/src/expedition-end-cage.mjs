@@ -2,7 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import { hold, pillarUp, stepOut } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { clearBowArc } from './expedition-ballistics.mjs';
-import { refillEndBucket } from './expedition-end-water.mjs';
+import { keepLandingBucketOnHotbar, refillEndBucket } from './expedition-end-water.mjs';
 
 const BARS = 'minecraft:iron_bars';
 const MATERIAL = ['minecraft:cobblestone', 'minecraft:end_stone', 'minecraft:dirt'];
@@ -340,6 +340,13 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
   const rejected = new Set();
   for (let approach = 0; horizontal(feet(player), plan.base) > 1 && approach < 12; approach++) {
     if (player.health < 16 || await dangerous()) return null;
+    // yAQ3AU: the walk itself can spend the last bucket saving us from a fall.
+    if (player.onGround && player.inWater && player.events?.includes('placed water beneath a dangerous fall')
+        && !player.threats?.some(threat => threat.distance <= 8)) {
+      await refillEndBucket(action, await action('get_inventory'));
+      player = await action('observe');
+      if (!player?.inWorld || player.dead || player.health < 16 || !player.onGround || await dangerous()) return null;
+    }
     visited.push(feet(player));
     if (!await stepOut(action, player, visited, plan.base, 'surface', rejected)) return null;
     player = await action('observe');
@@ -355,6 +362,9 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
     player = await action('observe');
     if (!player.onGround || feet(player).join(',') !== plan.base.join(',')) return null;
   }
+  const kit = await action('get_inventory');
+  if (!kit?.slots?.some(stack => stack.id === WATER_BUCKET)) return null;
+  await keepLandingBucketOnHotbar(action, kit);
   await hold(action, blocks);
   let opened = false;
   let cutBars = false;
