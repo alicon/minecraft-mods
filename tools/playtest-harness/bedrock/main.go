@@ -26,6 +26,7 @@ func run() error {
 	port := flag.Int("bds-port", 0, "port of a disposable loopback Bedrock dedicated server")
 	realm := flag.Int("test-realm-id", 0, "numeric ID of the designated test Realm")
 	setup := flag.Bool("setup-realm-login", false, "interactively provision the macOS QA account")
+	petOwnership := flag.String("pet-ownership-role", "", "play owner or guest in the dedicated loopback Mushroom ownership fixture")
 	patrol := flag.String("patrol-role", "", "play driver or passenger in the dedicated loopback Cops patrol fixture")
 	regroupCraft := flag.Bool("regroup-craft", false, "craft the Regroup Charm on the dedicated disposable crafting layout")
 	regroup := flag.String("regroup-role", "", "play host or guest in the disposable Bedrock Regroup fixture")
@@ -56,6 +57,10 @@ func run() error {
 	if *patrol != "" && ((*patrol != "driver" && *patrol != "passenger") || *port <= 0 || *realm != 0 || *setup ||
 		*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 || interactive || *regroup != "") {
 		return errors.New("-patrol-role requires driver or passenger and an exclusive disposable loopback BDS port")
+	}
+	if *petOwnership != "" && ((*petOwnership != "owner" && *petOwnership != "guest") || *port <= 0 || *realm != 0 || *setup ||
+		*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 || interactive || *regroup != "" || *patrol != "") {
+		return errors.New("-pet-ownership-role requires owner or guest and an exclusive disposable loopback BDS port")
 	}
 	var ownerUUID uuid.UUID
 	if interactive {
@@ -103,7 +108,7 @@ func run() error {
 		return errors.New("select one target: -bds-port PORT or -test-realm-id ID")
 	}
 	duration := 90 * time.Second
-	if *patrol != "" {
+	if *patrol != "" || *petOwnership != "" {
 		duration = 115 * time.Second
 	}
 	if interactive {
@@ -127,7 +132,7 @@ func run() error {
 			// Keep the same local profile across separate loopback visits.
 			ClientData: login.ClientData{SelfSignedID: "eebc65f2-f066-4876-aa1d-18fb2a40c494"},
 		}
-		if interactive || *guest || *regroup != "" || *patrol != "" {
+		if interactive || *guest || *regroup != "" || *patrol != "" || *petOwnership != "" {
 			d.ErrorLog = slog.New(slog.NewTextHandler(os.Stderr, nil))
 		}
 		if *guest || *teammate == "owner" || interactiveOwnerProbe(*sessionProbe) {
@@ -152,8 +157,15 @@ func run() error {
 			d.IdentityData = login.IdentityData{DisplayName: "PatrolPassenger", Identity: "ca539513-00fc-4c2b-bf28-15afce436007"}
 			d.ClientData.SelfSignedID = "b7810ea2-5df7-4db7-a29b-83e9124ad852"
 		}
+		if *petOwnership == "owner" {
+			d.IdentityData = login.IdentityData{DisplayName: "MeadowOwner", Identity: "384ecc93-ce5b-49d8-9bce-e2347fbd6494"}
+			d.ClientData.SelfSignedID = "375671e9-8c4c-4ad3-8f65-e874eeb5bcea"
+		} else if *petOwnership == "guest" {
+			d.IdentityData = login.IdentityData{DisplayName: "MeadowGuest", Identity: "d1ffd32f-c08b-477e-8c1c-c6a53209c281"}
+			d.ClientData.SelfSignedID = "c2519ee5-bc44-44c0-8e7f-935be74a93f8"
+		}
 		native := nethernet.Dialer{AllowIdentitylessServer: true}
-		if interactive || *regroup != "" || *patrol != "" {
+		if interactive || *regroup != "" || *patrol != "" || *petOwnership != "" {
 			var local webrtc.SettingEngine
 			local.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 			local.SetIncludeLoopbackCandidate(true)
@@ -171,6 +183,15 @@ func run() error {
 	var session teammateSession
 	var regroupClient regroupVisit
 	var patrolClient patrolVisit
+	var ownershipClient ownershipVisit
+	if *petOwnership != "" {
+		ownershipClient, err = newOwnershipVisit(conn.GameData(), *petOwnership)
+		if err != nil {
+			conn.Close()
+			return err
+		}
+		observePacket = ownershipClient.observe
+	}
 	if *patrol != "" {
 		patrolClient, err = newPatrolVisit(conn.GameData(), *patrol)
 		if err != nil {
@@ -239,6 +260,9 @@ func run() error {
 	observation, err := observe(ctx, conn, route, observePacket)
 	if err == nil && interactive {
 		err = session.interactiveVisit(ctx, conn, *sessionProbe, *sessionObservation, *sessionActions, *sessionSupervised, observation)
+	}
+	if err == nil && *petOwnership != "" {
+		err = ownershipClient.play(ctx, conn, observation)
 	}
 	if err == nil && *patrol != "" {
 		err = patrolClient.play(ctx, conn, observation)
