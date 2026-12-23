@@ -81,11 +81,33 @@ class FixtureRecoveryTest(unittest.TestCase):
               patch.object(java_autopilot, 'run_builder', side_effect=build) as builder):
             first = live(set())
             self.assertEqual([case[1] for case in first], [1])
-            self.assertEqual(live(set()), first)  # A crash before scoring reuses that same start.
+            with java_autopilot.queue_gate_trials(self.home / 'dads-beast', 'linux', 0, java_autopilot.Event()):
+                self.assertEqual(live(set()), first)  # A crash before scoring reuses that same start.
             digest = release.load(first[0][2] / 'fixture.json')['sha256_of_tar']
             self.assertEqual(sorted(case[1] for case in live({digest})), [1, 2, 3, 4, 5])
             self.assertEqual(builder.call_count, 2)
             self.assertEqual(release.load(self.pool / 'builder-seeds.json'), [[1], [2, 3, 4, 5]])
+
+    def test_queued_linux_exam_defers_new_worlds_but_preserves_work_in_progress(self):
+        pool = self.home / 'dads-beast'
+
+        def fresh(paired, priority):
+            return java_autopilot.fresh_cases(self.stage, self.work, self.home, 'abc', 8,
+                                              paired=paired, priority=priority)
+
+        with (patch.object(java_autopilot, 'fixture_seat') as seat,
+              java_autopilot.queue_gate_trials(pool, 'linux', 0, java_autopilot.Event())):
+            seat.return_value.__enter__.return_value = None
+            for priority in (False, True):
+                self.assertEqual(fresh(set(), priority), [])
+            seat.assert_not_called()
+            self.assertEqual(fresh({'scored-world'}, False), [])
+            seat.assert_called_once_with(self.home, priority=False)
+
+        with patch.object(java_autopilot, 'fixture_seat') as seat:
+            seat.return_value.__enter__.return_value = None
+            self.assertEqual(fresh(set(), True), [])
+            seat.assert_called_once_with(self.home, priority=True)
 
     def test_fixture_builder_uses_loom_ci_mode_for_the_disposable_client(self):
         with patch.object(fixture_runner.subprocess, 'Popen') as spawn, patch.object(fixture_runner, 'drain'):

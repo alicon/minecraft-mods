@@ -217,6 +217,10 @@ def fresh_cases(stage, work, home, revision, count, *, paired=None, priority=Fal
     cases = {case[1]: case for case in practice_cases(root, stage)}
     if len(cases) >= count or (paired is not None and unpaired_case(cases.values(), paired)):
         return list(cases.values())
+    # Leave the Mac free for release smoke while a Linux gate owns the exam queue.
+    # Already playable starts and comparisons with scored pairs can still make progress.
+    if not paired and waiting(home / 'dads-beast', 'linux', 'exam'):
+        return list(cases.values())
     with fixture_seat(home, priority=priority) as seat:
         if seat is None or (home / MAC_STOP).exists():
             return list(cases.values())
