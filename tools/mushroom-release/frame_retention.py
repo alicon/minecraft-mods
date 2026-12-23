@@ -110,7 +110,7 @@ def clean_pass(home, report, score, cutoff):
             and 'Verification | The native game test passed.' in (report / 'playtest.log').read_text(errors='replace'))
 
 
-def thin(report, cutoff):
+def thin(report, cutoff, earlier=None):
     directory = report / 'progress-screenshots'
     if directory.resolve() != directory:
         return
@@ -123,6 +123,8 @@ def thin(report, cutoff):
     if not all(intact(directory / name) for name in keep):
         return
     digest = hashlib.sha256((report / 'contact-sheet.png').read_bytes()).hexdigest()
+    if earlier and (digest != earlier.get('sheet_sha256') or [name for name, _ in frames] != earlier['kept']):
+        return
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if any(os.stat(name, dir_fd=fd, follow_symlinks=False) != info for name, info in frames):
@@ -152,11 +154,22 @@ def trim_cleared_passes(home, limit, stop):
             released.add(row['job'])
         elif isinstance(row.get('root'), str) and row['root'].startswith(str(home / 'releases') + '/'):
             collected[Path(row['root'])] = row['job']
-    done = {str(home / r['report']) for r in rows(audit)} if audit.exists() else set()
+    # Older passes kept larger samples. Only revisit a single, settled receipt
+    # that explicitly records no evidence frames and still matches the report.
+    done, earlier = set(), {}
+    if audit.exists():
+        for row in rows(audit):
+            path = str(home / row['report'])
+            if (path not in earlier and path not in done and row.get('evidence') == {}
+                    and type(row.get('at')) in (int, float) and 0 < row['at'] < cutoff
+                    and isinstance(row.get('kept'), list) and len(row['kept']) > 3):
+                earlier[path] = row
+            else:
+                done.add(path)
 
     def retain(report):
         with audit.open('a') as log:
-            entry = thin(report, cutoff)
+            entry = thin(report, cutoff, earlier.get(str(report)))
             if not entry:
                 return 0
             entry['report'] = str(report.relative_to(home))

@@ -130,6 +130,42 @@ class PublicFramesTest(unittest.TestCase):
     def frames(self, report):
         return sorted(path.name for path in (report / 'progress-screenshots').iterdir())
 
+    def earlier_sample(self, report, **overrides):
+        record = dict(at=self.old, report=str(report.relative_to(self.home)), evidence={},
+                      kept=self.frames(report)[:-1], sheet_sha256=hashlib.sha256(self.png).hexdigest())
+        with self.audit.open('a') as out:
+            out.write(json.dumps({**record, **overrides}) + '\n')
+
+    def test_finish_earlier_unmarked_sample_only_after_rechecking_the_same_clean_pass(self):
+        self.earlier_sample(self.report)
+        marked = self.trial(2)
+        self.earlier_sample(marked, evidence={'95-deep-0002.png': 'retained'})
+        self.earlier_sample(self.trial(3), sheet_sha256='changed')
+        self.earlier_sample(self.trial(4), kept=self.frames(self.report)[1:-1])
+        self.earlier_sample(self.trial(5), at=time.time())
+        claimed = self.trial(6)
+        self.earlier_sample(claimed)
+        self.write(claimed / 'KEEP', b'')
+        self.earlier_sample(self.trial(7), evidence=None)
+        self.earlier_sample(self.trial(8), at=None)
+        self.earlier_sample(self.trial(9), at=0)
+        duplicate = self.trial(10)
+        self.earlier_sample(duplicate)
+        self.earlier_sample(duplicate)
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(self.frames(self.report), ['95-deep-0000.png', '95-deep-0003.png',
+                                                    '95-deep-0006.png', 'final.png'])
+        for line in self.ledger.read_text().splitlines()[1:]:
+            self.assertEqual(len(self.frames(Path(json.loads(line)['trial']))), 8)
+        self.assertEqual((self.report / 'contact-sheet.png').read_bytes(), self.png)
+        self.assertEqual((self.report / 'actions.jsonl').read_bytes(), b'{}\n')
+        records = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual(len(records), 12)
+        self.assertEqual(records[-1]['removed'], 4)
+        self.assertEqual(records[-1]['sheet_sha256'], records[0]['sheet_sha256'])
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.audit.read_text().splitlines()), 12)
+
     def test_cold_quick_pass_keeps_three_samples_and_the_receipts_once(self):
         ship.reclaim_public_frames(self.home)
         self.assertEqual(self.frames(self.report), ['95-deep-0000.png', '95-deep-0003.png',
