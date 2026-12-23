@@ -411,8 +411,9 @@ function feet(player) {
 }
 
 // qLNhxH: Keep the whole 0.6-block-wide stance supported while harvesting.
-export function overlapsFootprint({ x, z }, blockX, blockZ) {
-  return Math.abs(blockX + 0.5 - x) < 0.8 && Math.abs(blockZ + 0.5 - z) < 0.8;
+export function overlapsFootprint({ x, z }, blockX, blockZ, width = 0.6) {
+  const reach = (1 + width) / 2;
+  return Math.abs(blockX + 0.5 - x) < reach && Math.abs(blockZ + 0.5 - z) < reach;
 }
 
 function isBelowFootprint(position, blockX, blockY, blockZ) {
@@ -6034,6 +6035,14 @@ export async function companionWaterAtFeet(action, position) {
   const footing = view.cells.filter(cell => cell.x === center[0] && cell.z === center[2] && cell.y <= center[1]);
   if (footing.some(cell => isWaterColumnBlock(cell.b))) return true;
   if (footing.some(cell => cell.y === center[1] - 1 && hasDrySupport(cell.b))) return false;
+  // LAP25S: Mushroom's 0.42-block body can rest on the bank while his center is over air.
+  const [x, y, z] = position;
+  if (!Number.isInteger(y)) return;
+  const floor = [center[0], y - 1, center[2]];
+  const bank = await action('get_blocks', { center: floor, size: [3, 1, 3], format: 'json' });
+  if (!bank?.cells || bank.stats?.unloadedChunks) return;
+  if (bank.cells.some(cell => cell.y === y - 1 && hasDrySupport(cell.b)
+      && overlapsFootprint({ x, z }, cell.x, cell.z, 0.42))) return false;
 }
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
