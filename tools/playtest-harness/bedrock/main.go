@@ -26,6 +26,7 @@ func run() error {
 	port := flag.Int("bds-port", 0, "port of a disposable loopback Bedrock dedicated server")
 	realm := flag.Int("test-realm-id", 0, "numeric ID of the designated test Realm")
 	setup := flag.Bool("setup-realm-login", false, "interactively provision the macOS QA account")
+	regroup := flag.String("regroup-role", "", "play host or guest in the disposable Bedrock Regroup fixture")
 	carry := flag.Int("carry-visit", 0, "carry and disconnect (1) or rejoin and set down (2) on disposable loopback BDS")
 	teammate := flag.String("teammate-role", "", "play owner, helper, or bystander in the disposable loopback BDS teammate fixture")
 	gather := flag.Bool("teammate-gather", false, "exercise gathering on the tagged disposable teammate layout")
@@ -43,6 +44,10 @@ func run() error {
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
 	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber || *sessionObservation != "" || *sessionActions != "" || *sessionSupervised
+	if *regroup != "" && ((*regroup != "host" && *regroup != "guest") || *port <= 0 || *realm != 0 || *setup ||
+		*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 || interactive) {
+		return errors.New("-regroup-role requires host or guest and an exclusive disposable loopback BDS port")
+	}
 	var ownerUUID uuid.UUID
 	if interactive {
 		var err error
@@ -110,7 +115,7 @@ func run() error {
 			// Keep the same local profile across separate loopback visits.
 			ClientData: login.ClientData{SelfSignedID: "eebc65f2-f066-4876-aa1d-18fb2a40c494"},
 		}
-		if interactive || *guest {
+		if interactive || *guest || *regroup != "" {
 			d.ErrorLog = slog.New(slog.NewTextHandler(os.Stderr, nil))
 		}
 		if *guest || *teammate == "owner" || interactiveOwnerProbe(*sessionProbe) {
@@ -121,8 +126,15 @@ func run() error {
 			d.IdentityData = login.IdentityData{DisplayName: "CloverVisitor", Identity: "c56a237c-159c-4a2c-a6b2-054db9ec1155"}
 			d.ClientData.SelfSignedID = "f8c4fafc-b7d1-41ed-b3fb-c0222eaa4019"
 		}
+		if *regroup == "host" {
+			d.IdentityData = login.IdentityData{DisplayName: "NarwhalHost", Identity: "9a8cff66-c805-4b8c-bf80-976ecc3c6901"}
+			d.ClientData.SelfSignedID = "f5dfbc49-5148-4b5e-b669-a32c852ff98b"
+		} else if *regroup == "guest" {
+			d.IdentityData = login.IdentityData{DisplayName: "NarwhalGuest", Identity: "0dd4a253-0aee-4549-9b0c-84e450f9849e"}
+			d.ClientData.SelfSignedID = "1b7d18f3-c3ff-4f7d-bca8-beee177ad299"
+		}
 		native := nethernet.Dialer{AllowIdentitylessServer: true}
-		if interactive {
+		if interactive || *regroup != "" {
 			var local webrtc.SettingEngine
 			local.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 			local.SetIncludeLoopbackCandidate(true)
@@ -138,6 +150,15 @@ func run() error {
 	}
 	var observePacket func(packet.Packet)
 	var session teammateSession
+	var regroupClient regroupVisit
+	if *regroup != "" {
+		regroupClient, err = newRegroupVisit(conn.GameData(), *regroup)
+		if err != nil {
+			conn.Close()
+			return err
+		}
+		observePacket = regroupClient.observe
+	}
 	if interactive {
 		world := interactiveWorld
 		if *sessionLumber {
@@ -186,6 +207,9 @@ func run() error {
 	observation, err := observe(ctx, conn, route, observePacket)
 	if err == nil && interactive {
 		err = session.interactiveVisit(ctx, conn, *sessionProbe, *sessionObservation, *sessionActions, *sessionSupervised, observation)
+	}
+	if err == nil && *regroup != "" {
+		err = regroupClient.useAndObserve(ctx, conn, observation)
 	}
 	if err == nil && *teammate != "" {
 		err = session.visit(ctx, conn, *teammate, observation)

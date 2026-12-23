@@ -17,9 +17,9 @@ extra maintenance.
 
 | Mod | Fabric targets | Bedrock minimum | Dedicated Server used in CI | Device and Realm results |
 | --- | --- | --- | --- | --- |
-| Mushroom the Yorkie | 1.21.11, 1.21.1 | 26.60 | 26.66.1 | [Mushroom playtests](https://github.com/alicon/minecraft-mods/issues/134) |
-| Cops and Robbers | 1.21.11 | 26.60 | 26.66.1 | [Patrol playtests](https://github.com/alicon/minecraft-mods/issues/138) |
-| NARwhal Together | 1.21.11, 1.21.1 | 26.60 | 26.66.1 | [Regroup playtests](https://github.com/alicon/minecraft-mods/issues/141) |
+| Mushroom the Yorkie | 1.21.11, 1.21.1 | 26.60 | 1.26.70.3 | [Mushroom playtests](https://github.com/alicon/minecraft-mods/issues/134) |
+| Cops and Robbers | 1.21.11 | 26.60 | 1.26.70.3 | [Patrol playtests](https://github.com/alicon/minecraft-mods/issues/138) |
+| NARwhal Together | 1.21.11, 1.21.1 | 26.60 | 1.26.70.3 | [Regroup playtests](https://github.com/alicon/minecraft-mods/issues/141) |
 
 Each device result applies to the archive version, Minecraft version and join method recorded in its issue.
 
@@ -52,6 +52,20 @@ python3 scripts/smoke-narwhal-bedrock.py /path/to/bedrock-server.zip /path/to/na
   --with-addon /path/to/mushroom.mcaddon \
   --with-addon /path/to/cops.mcaddon
 ```
+
+A separate multiplayer smoke test runs two independent Bedrock protocol clients in a disposable Linux network
+with loopback and its local ICE address. Launch it through ordinary Bedrock admission, using the pinned server
+archive, three local add-ons and a Linux build of `tools/playtest-harness/bedrock`.
+
+```shell
+python3 scripts/smoke-bedrock-joined-regroup.py /path/to/bedrock-server.zip /path/to/narwhal.mcaddon \
+  /path/to/cops.mcaddon /path/to/mushroom.mcaddon /path/to/bedrock-visit /path/to/new-artifacts
+```
+
+The fixture stocks one Regroup Charm at first join. The guest uses it in Survival before and after a server
+save and restart. The outcome includes each player's action-bar message, the guest's change in position,
+and the saved identity, position and inventory. Use a retail controller or touch client for crafting,
+rendering and controller or touch checks. The Realm check uses its own join route.
 
 Use the [Bedrock release checklist](RELEASING.md#release-a-bedrock-add-on) to record client and Realm evidence alongside server results.
 
