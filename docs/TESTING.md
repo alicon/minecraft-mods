@@ -790,7 +790,16 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-sheep-color.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-neutral-enderman.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-sprint-footing.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-block-survey-chunks.patch"
 ```
+
+The block survey reports missing client chunk columns in `stats.unloadedChunks`.
+Loaded sections that contain only air still count in `stats.emptySectionsSkipped`.
+To verify the distinction, call `get_blocks` with a box that crosses the
+client's render boundary. Compare it with the same box after approaching far
+enough for the neighboring chunk to load. Confirm the known blocks in the
+loaded half appear in both responses and that a loaded air-only section does
+not increase the unloaded count.
 
 When a patch changes, build the development JAR with
 `./gradlew jar -Ploom_version=1.17.21` after applying the stack (the pinned
