@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 
-// A narrow causeway through the cloud, with a drop after the first safe tile.
-async function retreat({ dragon, breath = true } = {}) {
-  const cloud = { location: { x: 0.5, y: 72.5, z: 0.5 } };
+// Default to a narrow causeway with a drop after the first safe tile.
+// An arena uses the 17x17 dry floor from the real Dragon smoke test.
+async function retreat({ dragon, breath = true, arena } = {}) {
+  const cloud = { location: arena?.cloud ?? { x: 0.5, y: 72.5, z: 0.5 } };
   const dimension = {
     id: "minecraft:the_end",
     getEntities({ type }) {
@@ -15,7 +16,13 @@ async function retreat({ dragon, breath = true } = {}) {
     },
     getBlock({ x, y, z }) {
       x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
-      const floor = y === 71 && x >= 2 && x <= 8 && z === 0;
+      const floor = arena
+        ? y === Math.floor(arena.cloud.y) - 1 && Math.abs(x - Math.floor(arena.cloud.x)) <= 8
+          && Math.abs(z - Math.floor(arena.cloud.z)) <= 8
+        : y === 71 && x >= 2 && x <= 8 && z === 0;
+      if (arena?.mat && x === arena.mat.x && y === arena.mat.y && z === arena.mat.z) {
+        return { typeId: "mushroom_yorkie:camp_mat", y, location: { x, y, z } };
+      }
       const typeId = x === 4 && y === 71 && this.obstacle ? this.obstacle : floor ? "minecraft:end_stone" : "minecraft:air";
       return { typeId, y, location: { x, y, z }, isAir: typeId === "minecraft:air", isLiquid: typeId === "minecraft:lava" };
     },
@@ -29,9 +36,11 @@ async function retreat({ dragon, breath = true } = {}) {
   }; } };
   const velocity = { x: 0, y: 0, z: 0 };
   const dog = {
-    dimension, id: "original", location: { x: 2.5, y: 72, z: 0.5 }, isOnGround: true,
+    dimension, id: "original", location: arena?.start ?? { x: 2.5, y: 72, z: 0.5 }, isOnGround: true,
     getComponent: id => id === "minecraft:is_tamed" ? {} : undefined,
-    getDynamicProperty() {},
+    getDynamicProperty(id) {
+      if (id === "expedition_camp" && arena?.mat) return JSON.stringify({ ...arena.mat, dimension: dimension.id });
+    },
     getProperty(id) { return { flight: "ground", home_goal: this.goal, ordered_sit: this.sitting }[id]; },
     triggerEvent(event) { this.goal = event === "home_camp" ? "camp" : "idle"; },
     getVelocity: () => velocity,
@@ -41,12 +50,12 @@ async function retreat({ dragon, breath = true } = {}) {
       velocity.x += x; velocity.z += z;
     },
     step(height = 0) {
-      this.location.y = 72 + height;
+      this.location.y = (arena ? Math.floor(arena.cloud.y) : 72) + height;
       this.isOnGround = height === 0;
       update();
       this.location.x += velocity.x;
       this.location.z += velocity.z;
-      assert.equal(this.location.z, 0.5);
+      if (!arena) assert.equal(this.location.z, 0.5);
       return this.location.x;
     },
   };
@@ -134,4 +143,38 @@ test("a high flight leaves a dog alone and the dragon never blocks escape from b
   const exposed = await retreat({ dragon });
   for (let i = 0; i < 17; i++) exposed.step();
   assert.ok(exposed.location.x > 7.5);
+});
+
+// #3025: the first magic hit came after 24 stationary ticks. The next one
+// killed the original dog just 0.23 blocks from that entry on a dry 17x17 pad.
+for (const [pose, dx, dz, cloudX = 7.5, cloudZ = -2.5] of [
+  ["entry", 0, 2.25],
+  ["a fractional cloud center", 0, 2.25, 7.9, -2.4],
+  ["the first hit", 7.729894638061523 - 7.5, -0.20973117649555206 + 2.5],
+]) {
+  test(`a dog off the block center flees from every breath direction at ${pose} (#3025)`, async () => {
+    const cloud = { x: cloudX, y: 73.5, z: cloudZ };
+    for (const [x, z] of [[dx, dz], [dz, -dx], [-dx, -dz], [-dz, dx]]) {
+      const start = { x: cloud.x + x, y: 73, z: cloud.z + z };
+      const dog = await retreat({ arena: { cloud, start } });
+      let distance = Math.hypot(x, z);
+      for (let tick = 0; tick < 20; tick++) {
+        dog.step();
+        const next = Math.hypot(dog.location.x - cloud.x, dog.location.z - cloud.z);
+        if (distance <= 7) assert.ok(next > distance, `stalled at ${x},${z} on tick ${tick}`);
+        distance = next;
+      }
+      assert.ok(distance > 7, "still exposed to the next magic hit");
+    }
+  });
+}
+
+test("the last tenth of a block still matters at the assigned camp mat (#3025)", async () => {
+  const cloud = { x: 7.5, y: 73.5, z: -2.5 };
+  const start = { x: 8.5, y: 73, z: 4.4 };
+  const mat = { x: 8, y: 73, z: 4 };
+  const dog = await retreat({ arena: { cloud, start, mat } });
+  dog.step();
+  assert.ok(Math.hypot(dog.location.x - cloud.x, dog.location.z - cloud.z) > 7);
+  assert.equal(dog.location.z, 4.5);
 });

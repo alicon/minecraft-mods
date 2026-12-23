@@ -214,7 +214,7 @@ function updateRetreat(dog, tick) {
     if (!exposed) return;
   }
   const camp = campRefuge(dog, hazards, attackerLocation);
-  const arrived = camp && distanceSquared(dog.location, camp) < 0.6 ** 2;
+  const arrived = camp && !exposed && distanceSquared(dog.location, camp) < 0.6 ** 2;
   if (!threatened && (!camp || arrived || !retreat.route.length) && owner?.dimension.id === dog.dimension.id
       && owner.getComponent("minecraft:health")?.currentValue > 0
       && outsideClouds(hazards, owner.location)
@@ -234,7 +234,10 @@ function updateRetreat(dog, tick) {
     retreat.nextPlan = tick + REPLAN_TICKS;
   }
   const step = retreat.route[0];
-  if (step && distanceSquared(feet, step) < 0.28 ** 2) retreat.route.shift();
+  // Close enough to the last tile can still leave the dog inside breath.
+  if (step && distanceSquared(feet, step) < 0.28 ** 2 && (!exposed || retreat.route.length > 1)) {
+    retreat.route.shift();
+  }
   const next = retreat.route[0];
   const canStep = (from, to) => canStepTo(dog.dimension, hazards, from, to, attackerLocation);
   const sprint = exposed ? { feet, speed: ESCAPE_SPEED } : undefined;
