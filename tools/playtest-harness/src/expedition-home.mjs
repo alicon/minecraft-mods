@@ -3564,6 +3564,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   // 4ZA72r: keep the wheel while dry steps close on a live target. A stalled or abandoned approach can take fresh advice.
   let pursuit;
   let lastClimb;
+  let lastStonePickup;
   let checkingFreshGround = false;
   const action = Object.assign((...args) => pursuit?.advancing || checkingFreshGround
     ? withControllerWheel(checkingFreshGround ? 'checking fresh scouting ground' : 'closing on a live target for the wool search',
@@ -4124,11 +4125,15 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE
       ? sighting.pos : undefined;
     // Fy3XZN: take exposed stone on a quiet scouting step before digging a quarry at camp.
-    if (prepareStoneKit && !target && !lastSeen && !lastRetreat && here.crosshair?.block === 'minecraft:stone'
-        && here.timeOfDay < FIELD_CAMP_WORK_END && safeToLightShelter(here) && campMiningPick(inventory)
+    const facingStone = here.crosshair?.block === 'minecraft:stone' && safeToLightShelter(here);
+    // 17EaKv: after a pickup, check for another exposed stone on the same footing even if the aim fell on dirt.
+    const inPlace = !facingStone && lastStonePickup?.round === round - 1 && lastStonePickup.footing === String(tile);
+    if (prepareStoneKit && !target && !lastSeen && !lastRetreat && (facingStone || inPlace)
+        && here.timeOfDay < FIELD_CAMP_WORK_END && campMiningPick(inventory)
         && count(inventory, COBBLESTONE) < stoneForKit(inventory, !usableQuarryPickaxe(inventory))
         && await mineVisible(action, tile, new Set(), new Set(['minecraft:stone']), new Set([COBBLESTONE]),
-          new Set(), { guardExposures: true })) {
+          new Set(), { guardExposures: true, inPlace })) {
+      lastStonePickup = { round, footing: String(tile) };
       await reportScouting?.('Picked up exposed stone for camp.');
       continue;
     }
@@ -7079,14 +7084,14 @@ async function moveAwayFromFire(action, hazards) {
 }
 
 const withinPickupDepth = (feetY, dropY) => Math.floor(dropY) >= feetY - 1;
+const withinPickupReach = ({ x, y, z }, [dx, dy, dz]) => Math.hypot(dx - x, dz - z) <= 1.3 && Math.abs(dy - y) <= 1.8;
 
 async function collectMineDrop(action, item, bed, protectedGround, triedDrops, cells) {
   const approachStart = await action('observe');
   // g6sLnw: A loose pickup is only worth a descent the player can jump back up in one step.
   if (!approachStart?.position || !item.pos || !withinPickupDepth(feet(approachStart)[1], item.pos[1])) return;
   // ym27nl: Let a drop within pickup reach come to us before walking off our footing.
-  const { x, y, z } = approachStart.position;
-  if (Math.hypot(item.pos[0] - x, item.pos[2] - z) <= 1.3 && Math.abs(item.pos[1] - y) <= 1.8) {
+  if (withinPickupReach(approachStart.position, item.pos)) {
     await setTimeout(500);
     const nearby = await action('get_entities', { type: 'item', radius: 6 });
     const remaining = nearby.entities.find(entity => entity.id === item.id);
@@ -7095,7 +7100,7 @@ async function collectMineDrop(action, item, bed, protectedGround, triedDrops, c
   }
   // PDLtAi: ore can still be falling past the last step we could jump back from.
   const [dx, dy, dz] = item.pos.map(Math.floor);
-  if (dy < Math.floor(y)) {
+  if (dy < Math.floor(approachStart.position.y)) {
     const below = cell => cell.x === dx && cell.y === dy - 1 && cell.z === dz;
     let floor = cells?.find(below);
     // I2nnce: sparse surveys omit air. Following a falling drop across
@@ -7233,10 +7238,12 @@ async function uncoverObservedStone(action, player, bed, volume, stone, protecte
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
-  { uncoverShallowStone = false, stairs, saveQuarry, guardExposures = false, chooseMiningTarget, interruptedDigs, triedDrops, lightChecked = false } = {}) {
+  { uncoverShallowStone = false, stairs, saveQuarry, guardExposures = false, chooseMiningTarget, interruptedDigs,
+    triedDrops, lightChecked = false, inPlace = false } = {}) {
   // KWalgU: collecting drops can take us into darkness without a waypoint arrival.
   if (!lightChecked) await action.lightAtWaypoint?.();
   const player = await action('observe');
+  if (inPlace && (!safeToLightShelter(player, false, { inPlace }) || String(feet(player)) !== String(bed))) return false;
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
   const volume = await action('get_blocks', { center: [px, py, pz], size: [11, 9, 11], format: 'json' });
@@ -7261,6 +7268,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     // surface spots and left the one cobblestone it broke in the hole.
     if (!withinPickupDepth(py, y)) return [];
     if (!wanted.has(b) || alreadyMined.has(key) || protectedGround.has(key)
+        || inPlace && !withinPickupReach(player.position, [x + 0.5, y + 0.5, z + 0.5])
         || b.endsWith('_ore') && buried(x, y, z)
         || exposure.some(hazard => hazard.x === x && hazard.z === z && hazard.y === y + 1
           || isWaterColumnBlock(hazard.b) && Math.abs(hazard.x - x) + Math.abs(hazard.y - y)
@@ -7287,6 +7295,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     if (index > 0) attempts.unshift(...attempts.splice(index, 1));
   }
   for (const { pos, block } of attempts) {
+    if (inPlace && !clear.has(String(pos))) continue;
     const [x, y, z] = pos;
     const hit = await aimAtBlock(action, { at: pos });
     let minedAt = hit?.pos;
@@ -7336,8 +7345,8 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     }
     if (!result?.broken) continue;
     alreadyMined.add(String(minedAt));
-    const { entities } = await action('get_entities', { type: 'item', radius: 6 });
-    const nearbyDrops = entities.filter(entity => drops.has(entity.item?.id));
+    const nearbyDrops = inPlace ? [] : (await action('get_entities', { type: 'item', radius: 6 }))
+      .entities.filter(entity => drops.has(entity.item?.id));
     let previous = player;
     for (const item of nearbyDrops) {
       await collectMineDrop(action, item, bed, protectedGround, triedDrops, volume.cells);
@@ -7354,7 +7363,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
       previous = settled;
     }
     // Reaching a fresh drop can precede the game's pickup delay.
-    const pickupChecks = nearbyDrops.length ? 4 : 1;
+    const pickupChecks = inPlace || nearbyDrops.length ? 4 : 1;
     for (let check = 0; check < pickupChecks; check++) {
       await setTimeout(125);
       if (sumDrops(await action('get_inventory')) > before) return true;
