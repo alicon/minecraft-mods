@@ -227,6 +227,36 @@ test("a real cloud still has seven blocks of clearance (#3025)", async () => {
   assert.notEqual(dog.goal, "camp");
 });
 
+test("a low sweep on a bounded pad still permits a dry step away (#3033)", async () => {
+  // The original dog braked here during an observed low pass on Linux BDS.
+  // Both markers were low, with no complete outward route on the built pad.
+  const start = { x: 6.512453079223633, y: 72, z: -2.07277774810791 };
+  const body = { x: 12.179911613464355, y: 75.22663116455078, z: 1.860443115234375 };
+  const head = { x: 9.62079906463623, y: 76.22663116455078, z: -3.2187891006469727 };
+  const dragon = { location: body, getHeadLocation: () => head };
+  const floor = (x, y, z) => y === 71 && x >= 4 && x <= 19 && z >= -7 && z <= 7;
+  const dog = await retreat({ dragon, breath: false, arena: { cloud: start, start: { ...start }, floor } });
+  assert.ok(dog.step() < start.x, "stalled despite a dry outward step");
+  for (const mark of [body, head]) {
+    assert.ok(horizontalDistance(dog.location, mark) > horizontalDistance(start, mark));
+  }
+  for (let tick = 0; tick < 18; tick++) {
+    dog.step();
+    assert.ok(floor(Math.floor(dog.location.x), 71, Math.floor(dog.location.z)), "left the dry pad");
+  }
+});
+
+test("a body warning leaves the breath rule intact when no dry exit exists (#3033)", async () => {
+  const cloud = { x: 2.5, y: 72.5, z: 0.5 };
+  const start = { x: 3.5, y: 72, z: 0.5 };
+  const body = { x: 1.5, y: 73, z: 0.5 };
+  const dragon = { location: body, getHeadLocation: () => ({ x: -4.2, y: 74, z: 0.5 }) };
+  const floor = (x, y, z) => y === 71 && x >= 2 && x <= 5 && z === 0;
+  const dog = await retreat({ dragon, arena: { cloud, start, floor } });
+  for (let tick = 0; tick < 18; tick++) assert.equal(dog.step(), 3.5);
+  assert.equal(dog.goal, "camp");
+});
+
 // #3025: the first magic hit came after 24 stationary ticks. The next one
 // killed the original dog just 0.23 blocks from that entry on a dry 17x17 pad.
 for (const [pose, dx, dz, cloudX = 7.5, cloudZ = -2.5] of [

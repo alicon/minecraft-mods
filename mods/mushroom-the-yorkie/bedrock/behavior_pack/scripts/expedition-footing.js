@@ -157,7 +157,10 @@ export function findRetreat(dimension, location, camp, clouds, attacker) {
       queue.push({ step: to, parent: node });
     }
   }
-  return escape ? routeTo(escape) : [];
+  // A low moving body can cover the whole dry pad. Take one checked outward
+  // step while looking for a complete route beyond its warning.
+  const shortRetreat = escapeRange > ESCAPE_RANGE ? queue[1] : undefined;
+  return routeTo(escape ?? shortRetreat);
 }
 
 function routeTo(node) {
