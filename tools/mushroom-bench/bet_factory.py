@@ -5,10 +5,12 @@ import json
 from contextlib import suppress
 from pathlib import Path
 import os
+import re
 import signal
 import sqlite3
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 import bet_queue
 from bench import DEFINITIONS, production_pin
@@ -336,7 +338,7 @@ def focused_tests(worktree, home):
         tests = [path for path in scripts if path.name.endswith(('.test.js', '.test.mjs'))]
         if not tests:
             raise ValueError('The candidate removed the focused harness test suite')
-        # The full harness includes timed controller replays and takes longer than five minutes.
+        # Timed controller replays can exceed five minutes on older pins and busy hosts.
         command(harness, node, '--test', *map(str, tests), timeout=900)
     if any(path.startswith('mods/') or path.endswith(('.gradle', '.java')) for path in changed):
         jdk = runtime / 'jdk21/Contents/Home'
@@ -344,6 +346,38 @@ def focused_tests(worktree, home):
         command(worktree, './gradlew', ':mushroom-the-yorkie:compileGametestJava', '-Pclient_game_tests',
                 '--no-daemon', '--max-workers=2', timeout=900, env=env)
     return changed
+
+
+def same_proposal(worktree, carry, original, replayed):
+    if not original:
+        return False
+    if original == replayed:
+        return True
+    # Long navigation files can receive independent changes while a build is
+    # running. Limit the exception to plain, modified harness source files.
+    edit = re.compile(r':100644 100644 [a-f0-9]{40} [a-f0-9]{40} M\t'
+                      r'(tools/playtest-harness/src/[a-zA-Z0-9_.-]+\.m?js)')
+    paths = []
+    for raw in (original, replayed):
+        matches = [edit.fullmatch(line) for line in raw.splitlines()]
+        if not all(matches):
+            return False
+        paths.append([match[1] for match in matches])
+    if paths[0] != paths[1] or any(path.startswith(PROTECTED) for path in paths[0]):
+        return False
+
+    # A clean cherry-pick can merge nearby edits. Independently apply the old
+    # patch with its surrounding lines intact and require identical Git trees.
+    patch = subprocess.check_output(
+        ['git', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
+         '--unified=8', carry + '^', carry, '--'], cwd=worktree, timeout=120)
+    with TemporaryDirectory() as scratch:
+        env = {**os.environ, 'GIT_INDEX_FILE': str(Path(scratch) / 'index')}
+        command(worktree, 'git', 'read-tree', 'HEAD', env=env)
+        applied = subprocess.run(['git', '-c', 'apply.ignoreWhitespace=no', 'apply', '--cached', '-'],
+                                 cwd=worktree, env=env, input=patch, timeout=120, stderr=subprocess.PIPE)
+        return applied.returncode == 0 and git(worktree, 'write-tree') == command(
+            worktree, 'git', 'write-tree', capture=True, env=env)
 
 
 def build(home, repo, directory, row, config, *, carry=None):
@@ -367,7 +401,7 @@ def build(home, repo, directory, row, config, *, carry=None):
         git(worktree, 'cherry-pick', '--no-commit', carry)
         original = git(worktree, 'diff', '--raw', '--no-abbrev', '--no-renames', carry + '^', carry, '--')
         replayed = git(worktree, 'diff', '--raw', '--no-abbrev', '--no-renames', '--cached', '--')
-        if not original or replayed != original:
+        if not same_proposal(worktree, carry, original, replayed):
             raise ValueError('The new pin changed a file from the tested proposal')
     else:
         lineage = current(home, row['lineage']) if row['lineage'] else None
@@ -377,7 +411,7 @@ def build(home, repo, directory, row, config, *, carry=None):
     changed = focused_tests(worktree, home)
     git(worktree, 'commit', '-m', f'Test autonomous gameplay bet #{row["issue"]}')
     candidate = git(worktree, 'rev-parse', 'HEAD')
-    if carry and git(worktree, 'diff', '--raw', '--no-abbrev', '--no-renames', row['base'], candidate, '--') != original:
+    if carry and git(worktree, 'diff', '--raw', '--no-abbrev', '--no-renames', row['base'], candidate, '--') != replayed:
         raise ValueError('The tested proposal changed during its rebuild')
     write_json(receipt, {'candidate': candidate, 'base': row['base'], 'branch': branch,
                          'tested_at': now(), 'files': changed})

@@ -576,9 +576,13 @@ activate factory changes in the unattended convergence dispatcher.
 If production advances while an ordinary structural build is running, its
 worker can refresh the proposal once before gate admission. The original
 worktree, test receipt and branch stay in place. The worker uses a separate
-`refresh/` tree on the newer pin, requires the same changes to the same Git
-blobs and reruns the focused tests. Its record links both exact builds. If the
-pin moves again or a touched file differs, the worker stops. A proposal that
+`refresh/` tree on the newer pin and reruns the focused tests. Its record
+links both builds. The changed Git blobs must match exactly. For edits to
+ordinary JavaScript files directly in the harness source directory, a change
+elsewhere in the same file is allowed only when the original patch applies
+with eight lines of context and produces the same tree as the cherry-pick.
+Paths, file modes and the staged result after testing must still match. A
+second pin change stops the worker. A proposal that
 has not started can build directly on the newer pin. Explicit retries, Dojo
 offers, transfers and candidates already at a gate keep their original bases.
 The native comparison and promotion requirements still apply.
