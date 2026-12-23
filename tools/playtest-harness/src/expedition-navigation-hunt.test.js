@@ -44,6 +44,39 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('K37w5S: follow the sheep down a two-block terrace only with a dry way out', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 825, type: 'minecraft:sheep', pos: [282.68, 65, 173.54], distance: 5.59 };
+  const lower = { ...sheep, pos: [281.05, 63, 171.12], distance: 4.62 };
+  const approach = async (...exits) => {
+    const cells = [
+      cell(282, 68, 177), cell(282, 67, 176), cell(282, 66, 175), cell(282, 65, 174),
+      cell(283, 65, 174), cell(283, 64, 173), cell(281, 63, 174), cell(281, 63, 173),
+      cell(281, 62, 172), ...exits,
+    ];
+    const walks = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: [walks.length ? lower : sheep] };
+        case 'observe': return { inWorld: true, health: 20, onGround: true,
+          position: walks.length ? { x: 282.50, y: 66, z: 174.30 } : { x: 282.55, y: 69, z: 177.45 } };
+        case 'look': return {};
+        case 'get_blocks': return { cells };
+        case 'go_to':
+          assert.equal(args.maxTicks, 22);
+          walks.push(args.pos);
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await hunt(action, sheep, () => false, () => walks.length < 2);
+    return walks;
+  };
+  assert.deepEqual(await approach(cell(282, 63, 173), cell(281, 62, 171)), [[282, 66, 174], [281, 64, 174]]);
+  assert.deepEqual(await approach(), [[282, 66, 174]], 'stay on the rim above a dead end');
+});
+
 test('q4um43: follow the rim to a sheep one block lower across a ravine', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 17, type: 'minecraft:sheep', pos: [116.9, 60, 146.16], distance: 4.92 };
