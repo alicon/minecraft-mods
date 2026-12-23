@@ -23,7 +23,8 @@ BLOCK_STATES = {
     "dark_oak_planks": {"wood_type": "dark_oak"},
     "chest": {"minecraft:cardinal_direction": "north", "facing_direction": 2},
 }
-DOOR_DIRECTIONS = {"south": 0, "west": 1, "north": 2, "east": 3}
+# Bedrock's closed panel crosses the intended direction of travel.
+DOOR_BY_PASSAGE = {"x": ("north", 2), "z": ("west", 1)}
 
 
 class Layout:
@@ -50,11 +51,12 @@ class Layout:
         else:
             self.blocks[position] = (block, tuple(sorted({**BLOCK_STATES.get(block, {}), **states}.items())))
 
-    def door(self, block, x, z, direction):
+    def door(self, block, x, z, passage):
+        facing, direction = DOOR_BY_PASSAGE[passage]
         for upper in (False, True):
-            self.put((x, 1 + int(upper), z), block, direction=DOOR_DIRECTIONS[direction],
+            self.put((x, 1 + int(upper), z), block, direction=direction,
                      door_hinge_bit=False, open_bit=False, upper_block_bit=upper,
-                     **{"minecraft:cardinal_direction": direction})
+                     **{"minecraft:cardinal_direction": facing})
 
 
 def police_station():
@@ -62,12 +64,12 @@ def police_station():
     layout.fill("light_gray_concrete", (7, 0, 0), (11, 0, 11))
     layout.fill("yellow_concrete", (8, 0, 0), (10, 0, 0))
     layout.fill("air", (7, 1, 0), (11, 3, 0))
-    layout.door("wooden_door", 3, 0, "north")
+    layout.door("wooden_door", 3, 0, "z")
     layout.fill("glass", (1, 2, 0), (2, 2, 0))
     layout.fill("iron_bars", (1, 1, 5), (5, 3, 5))
     layout.fill("iron_bars", (1, 1, 10), (5, 3, 10))
     layout.fill("iron_bars", (5, 1, 6), (5, 3, 9))
-    layout.door("iron_door", 5, 7, "east")
+    layout.door("iron_door", 5, 7, "x")
     layout.put((6, 1, 7), "stone_pressure_plate", redstone_signal=0)
     layout.fill("blue_concrete", (1, 5, 0), (3, 5, 0))
     layout.fill("white_concrete", (4, 5, 0), (5, 5, 0))
@@ -81,7 +83,7 @@ def police_station():
 
 def bank():
     layout = Layout("oak_planks", "white_wool", "dark_oak_planks")
-    layout.door("wooden_door", 6, 0, "north")
+    layout.door("wooden_door", 6, 0, "z")
     for x in (2, 3, 9, 10):
         layout.put((x, 2, 0), "glass")
         layout.put((x, 1, 4), "oak_planks")
@@ -90,7 +92,7 @@ def bank():
     layout.fill("stone_bricks", (7, 1, 8), (7, 3, 11))
     layout.fill("stone_bricks", (11, 1, 8), (11, 3, 11))
     layout.fill("stone_bricks", (7, 1, 11), (11, 3, 11))
-    layout.door("iron_door", 9, 7, "north")
+    layout.door("iron_door", 9, 7, "z")
     for z in (6, 8):
         layout.put((9, 1, z), "stone_pressure_plate", redstone_signal=0)
     layout.put((9, 1, 10), "gold_block")
@@ -107,7 +109,7 @@ def fire_station():
     layout.fill("light_gray_concrete", (3, 0, 0), (9, 0, 11))
     layout.fill("yellow_concrete", (4, 0, 0), (8, 0, 0))
     layout.fill("air", (3, 1, 0), (9, 3, 0))
-    layout.door("wooden_door", 10, 0, "north")
+    layout.door("wooden_door", 10, 0, "z")
     layout.put((11, 2, 0), "glass")
     layout.fill("red_concrete", (3, 5, 0), (5, 5, 0))
     layout.put((6, 5, 0), "white_concrete")

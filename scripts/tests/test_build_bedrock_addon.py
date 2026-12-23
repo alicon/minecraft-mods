@@ -82,6 +82,25 @@ class BedrockPackageTests(unittest.TestCase):
                         art = bedrock / "resource_pack" / path
                         self.assertEqual(resource.read(path), art.read_bytes())
 
+    def test_cops_both_door_halves_close_across_each_passage(self):
+        source = builder.ROOT / "mods/cops-and-robbers/bedrock/tools/build-structures.py"
+        generator = runpy.run_path(str(source))
+        for name, doors in (
+            ("bank", [(6, 0, "wooden_door", "west", 1), (9, 7, "iron_door", "west", 1)]),
+            ("police_station", [(3, 0, "wooden_door", "west", 1), (5, 7, "iron_door", "north", 2)]),
+            ("fire_station", [(10, 0, "wooden_door", "west", 1)]),
+        ):
+            layout, _ = generator[name]()
+            for x, z, kind, facing, direction in doors:
+                with self.subTest(kit=name, x=x, z=z):
+                    for y in (1, 2):
+                        block, states = layout.blocks[x, y, z]
+                        self.assertEqual(block, kind)
+                        self.assertEqual(dict(states), {
+                            "minecraft:cardinal_direction": facing, "direction": direction,
+                            "open_bit": False, "door_hinge_bit": False, "upper_block_bit": y == 2,
+                        })
+
     def test_regroup_recipe_and_art_are_in_the_narwhal_archive(self):
         narwhal = builder.ROOT / "mods" / "narwhal-together"
         art = narwhal / "src/main/resources/assets/narwhal_together/icon.png"

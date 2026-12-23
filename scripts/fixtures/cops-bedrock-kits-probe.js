@@ -2,6 +2,8 @@ import { BlockVolume, Direction, GameMode, ItemStack, system, WeatherType, world
 import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 
 const PLACED = "cops_smoke:kits_placed";
+const ROTATED_JAIL_FACING = "cops_smoke:rotated_jail_facing";
+const CARDINALS = ["north", "east", "south", "west"];
 const BANK = { x: 8, y: 210, z: 6 };
 const POLICE = { x: 36, y: 210, z: 10 };
 const FIRE = { x: 52, y: 210, z: 22 };
@@ -28,7 +30,7 @@ function assertBlock(dimension, position, id) {
   return block;
 }
 
-function assertPlaced(dimension) {
+function assertPlaced(dimension, rotatedJailFacing) {
   assertBlock(dimension, { ...BANK, y: 211 }, "minecraft:oak_planks");
   assertBlock(dimension, { x: 11, y: 212, z: 16 }, "minecraft:gold_block");
   const chest = assertBlock(dimension, { x: 11, y: 213, z: 16 }, "minecraft:chest");
@@ -38,7 +40,10 @@ function assertPlaced(dimension) {
   }
   const jailDoor = assertBlock(dimension, { x: 29, y: 212, z: 9 }, "minecraft:iron_door");
   const upper = assertBlock(dimension, { x: 29, y: 213, z: 9 }, "minecraft:iron_door");
-  if (jailDoor.permutation.getState("minecraft:cardinal_direction") !== "south"
+  if (!CARDINALS.includes(rotatedJailFacing)
+    || jailDoor.permutation.getState("minecraft:cardinal_direction") !== rotatedJailFacing
+    || upper.permutation.getState("minecraft:cardinal_direction") !== rotatedJailFacing
+    || jailDoor.permutation.getState("upper_block_bit") !== false
     || upper.permutation.getState("upper_block_bit") !== true) {
     throw new Error("The rotated jail door did not keep its orientation or upper half");
   }
@@ -83,7 +88,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const to = { x: 62, y: 219, z: 27 };
     await world.tickingAreaManager.createTickingArea("cops_kit_tests", { dimension, from, to });
     if (world.getDynamicProperty(PLACED) === true) {
-      assertPlaced(dimension);
+      assertPlaced(dimension, world.getDynamicProperty(ROTATED_JAIL_FACING));
       console.warn("COPS_KITS_PERSISTED");
       return;
     }
@@ -138,7 +143,12 @@ world.afterEvents.worldLoad.subscribe(async () => {
 
     await aim(builder, { x: 52.5, y: 211, z: 24.5 }, 180, "fire_station");
     await verifyPreviewAndPlace(dimension, builder, FIRE);
-    assertPlaced(dimension);
+    const station = world.structureManager.get("cops_robbers:police_station");
+    const facing = station?.getBlockPermutation({ x: 5, y: 1, z: 7 })?.getState("minecraft:cardinal_direction");
+    if (!CARDINALS.includes(facing)) throw new Error("Missing jail door facing in the station template");
+    const rotatedJailFacing = CARDINALS[(CARDINALS.indexOf(facing) + 1) % CARDINALS.length];
+    assertPlaced(dimension, rotatedJailFacing);
+    world.setDynamicProperty(ROTATED_JAIL_FACING, rotatedJailFacing);
     world.setDynamicProperty(PLACED, true);
     console.warn("COPS_KITS_PLACED");
     builder.disconnect();

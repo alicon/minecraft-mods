@@ -24,6 +24,8 @@ Open the `.mcaddon` in Minecraft Bedrock on Windows, iPhone, or iPad. Activate *
 
 The bank has a vault chest with eight gold ingots and three tellers. The police station has a jail, cruiser garage, and a police officer. The fire station has a truck bay and three firefighters. The Bedrock buildings are compact versions of the Java layouts. [Patrol round](https://github.com/alicon/minecraft-mods/issues/137)
 
+In the 0.1.5 source build, newly placed kits have corrected door orientations. Buildings already placed in a save retain their original doors. [Bedrock kit door issue](https://github.com/alicon/minecraft-mods/issues/3107)
+
 ## Drive and use the signals
 
 Place a Police Cruiser or Fire Truck with its Creative spawn egg. Use the normal ride interaction. The first rider drives from the front seat, and a second player can ride behind them. Use the usual movement and look controls to drive and steer. Stop before using the game's dismount control.
@@ -54,10 +56,12 @@ An officer releases most prisoners after one Minecraft day. At night a rare pris
 Add the official Bedrock Dedicated Server ZIP for 26.66 or a compatible patch, then run:
 
 ```shell
-python3 scripts/smoke-cops-bedrock.py /path/to/bedrock-server.zip build/bedrock/cops-and-robbers-bedrock-0.1.3.mcaddon --verify-vehicles --verify-patrol --verify-fire --verify-jail
+python3 scripts/smoke-cops-bedrock.py /path/to/bedrock-server.zip build/bedrock/cops-and-robbers-bedrock-0.1.5.mcaddon --verify-doors --verify-vehicles --verify-patrol --verify-fire --verify-jail
 ```
 
 The server checks the registered templates, then exercises native placement with two simulated players. It covers obstructed and uneven ground, another player in the footprint, rotation, survival item use, vault contents, crew counts, and save/reopen. GameTest is enabled in the disposable test world. Device visuals, controller and touch inputs, and Realm placement need separate checks.
+
+The door check places fresh copies of the three templates. It checks collision at both body heights and walks through all five opened doors in Survival. It repeats the check for a rotated jail gate and fire station entrance. It opens wooden doors through Use and powers iron doors in the test copies.
 
 Pass `--upgrade-from` with a prior archive to verify the placed kits survive the update. The vehicle test checks two seats, driver-only signals, steering, stopping, a wall collision, safe ejection, and saved vehicle identities and signal settings. The patrol test uses two simulated players at the bank, restarts during capture, checks jail and gold return, and reopens independent patrols after replay. The fire test checks bank dispatch, a walking firefighter, and a driven truck's range and line of sight. The jail test loads saved sentences, checks normal release and nighttime escape, and verifies the state of the vault and station. Verify the dismount button and the visible and audible feedback on each client.
 
