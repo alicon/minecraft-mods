@@ -1,0 +1,64 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from bedrock_baseline import baselines
+from bedrock_results import bench_receipts
+from fixtures import write_json
+from incidents import RUNNERS
+from plateau import utc
+
+
+AT = utc('2026-12-23T00:00:00Z')
+REVISION = 'a' * 40
+
+
+class BedrockBaselineTest(unittest.TestCase):
+    def test_replays_count_independent_native_episodes_under_the_exact_recorded_inputs(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+
+            def episode(lane, key, status='passed', **data):
+                root, prefix, filename = RUNNERS[lane]
+                run = prefix + key
+                native = home / root / run / filename
+                source = {'run': run, 'revision': REVISION, 'status': status, 'observed_at': AT.isoformat(),
+                          'scenario_id': 'companion', 'route': 'disposable local world', 'input': 'keyboard', **data}
+                write_json(native, source)
+                for row in bench_receipts(lane, native, source, AT.timestamp()):
+                    write_json(home / 'bench/results' / REVISION / f'bedrock-{row["platform"]}-{run}.json', row)
+                return native
+
+            mac, switch, server = 'Mac · Bedrock', 'Switch · Bedrock', 'Windows · Bedrock server'
+            mac_input = {'client': 'Minecraft for Windows 1.26.6501.0 via Blockintosh', 'fixture_sha256': 'a' * 64}
+            episode(mac, 'pass', **mac_input)
+            episode(mac, 'fail', 'failed', **mac_input)
+            episode(mac, 'rig', 'blocked', **mac_input)
+            episode(mac, 'different-world', generated_fixture_sha256='b' * 64, **mac_input)
+            episode(mac, 'different-version', **dict(mac_input, client='Minecraft for Windows 1.26.6600.0'))
+            (episode(mac, 'marked', **mac_input).parent / '.mushroom-text-only').touch()
+            switch_input = {'observed_client_version': '26.70', 'input': 'controller', 'addon_sha256': 'c' * 64}
+            episode(switch, 'pass-one', variation_seed=12, **switch_input)
+            episode(switch, 'pass-two', variation_seed=12, **switch_input)
+            episode(switch, 'different-seed', variation_seed=30, **switch_input)
+            episode(switch, 'no-addon', variation_seed=12, observed_client_version='26.70')
+            linux_input = {'execution_platform': 'linux', 'addon_sha256': 'd' * 64, 'server_sha256': 'e' * 64, 'seed': 12}
+            episode(server, 'pass', gameplay_evidence={'rounds': 1}, **linux_input)
+            episode(server, 'failed-assertion', 'failed', **linux_input)
+            episode(server, 'different-server', **dict(linux_input, server_sha256='f' * 64))
+
+            rows = baselines(home, AT, AT)['lanes']
+            scored, = rows['mac-bedrock']['repeats']
+            self.assertEqual(scored['input']['identity'], 'fixture-digest')
+            self.assertEqual((scored['passed'], scored['scored'], scored['unscored_harness']), (1, 2, 1))
+            self.assertEqual(scored['observed_pair_disagreement'], 1)
+            self.assertGreater(scored['pass_rate_wilson95'][1], 0.5)
+            self.assertEqual(rows['mac-bedrock']['unrepeated_inputs'], 2)
+            switched, = rows['switch']['repeats']
+            self.assertEqual(switched['input']['identity'], 'reported-seed')
+            self.assertEqual((switched['scored'], switched['observed_pair_disagreement']), (2, 0))
+            self.assertEqual(rows['switch']['insufficient_input_identity'], 1)
+            simulated, = rows['linux-bedrock']['repeats']
+            self.assertEqual(simulated['input']['client_or_server'], 'e' * 64)
+            self.assertEqual((simulated['passed'], simulated['scored']), (1, 2))
+            self.assertEqual(rows['windows-bedrock']['outcomes'], {})
