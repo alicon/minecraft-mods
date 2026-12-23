@@ -1381,7 +1381,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
       stayNear, longDryRoute = false, preferInland = false, checkBranches = false,
       preferPasture = false, waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false,
       stayOutsideHazards = false, smoothFrom, recenter = false,
-      searchSteps = 12, minimumRange = 0, plannedRoute, onReach, acceptEndpoint, knownAir, strongholdFrontier,
+      searchSteps = 12, minimumRange = 0, plannedRoute, onReach, acceptEndpoint, scoreEndpoint, knownAir, strongholdFrontier,
       preferFreshRoute = false, escapeHazards = false, minimumHazardClearance = 0, checkDropExit = false, requireStoneFace = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
@@ -1722,6 +1722,14 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         // zEoKyP: a searched gap in the roof is no exit. Let the scout keep exploring under cover.
         if (leavingCover && preferPasture && visitsHere) continue;
         if (acceptEndpoint && !acceptEndpoint(step, route)) continue;
+        if (scoreEndpoint) {
+          const score = scoreEndpoint(step, route, block);
+          if (score > bestScore) {
+            bestScore = score;
+            best = route;
+          }
+          continue;
+        }
         // ofBqWW: Take the shortest dry approach to an exposed stone face before scouting more ground.
         if (preferredGround === 'stone' && !destination && !survey?.stats?.unloadedChunks
             && !visits.has(`${tx},${tz}`) && CARDINAL.some(([ox, oz]) =>
