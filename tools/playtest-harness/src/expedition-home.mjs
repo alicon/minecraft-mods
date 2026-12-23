@@ -2100,6 +2100,7 @@ export function mountedThreatTarget(candidate, entities = []) {
 }
 
 const CLOSE_ARCHER_RANGE = 6;
+const MIN_CROSSFIRE_ARCHERS = 3;
 
 export async function readySword(action, inventory) {
   const sword = SWORDS.map(id => inventory?.slots?.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
@@ -2254,7 +2255,7 @@ function needsRangedCover(player, fled) {
 
 function crossfireExit(player, visible, creepers, creeperWarning) {
   const archers = visible.filter(entity => ARCHER.test(entity.type));
-  if (archers.length < 3) return;
+  if (archers.length < MIN_CROSSFIRE_ARCHERS) return;
   const acceptEndpoint = (step, route, [x, , z]) => {
     const dx = step[0] - x;
     const dz = step[2] - z;
@@ -2285,6 +2286,13 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   // QAOHuL: clear the blast threat first so backing away from a nearer mob does not lead into it.
   const threats = [...(player.threats ?? [])].sort((a, b) => Number(isCloseCreeper(b)) - Number(isCloseCreeper(a)));
   const fled = fledArchers.get(visited) ?? new Set();
+  const previous = new Set(fled);
+  const trackingCrossfire = previous.size >= MIN_CROSSFIRE_ARCHERS;
+  if (!trackingCrossfire) {
+    for (const id of fled) {
+      if (!threats.some(t => t.id === id && t.distance <= EXTENDED_RETREAT_DISTANCE)) fled.delete(id);
+    }
+  }
   for (const threat of threats) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = isRangedThreat(threat);
@@ -2305,7 +2313,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     if (threat.distance > (creeper ? creeperWarning : surveyRange)
         || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
-    const surveyGroup = threats.length > 1 || pursuit || warning > 7 || couldBeMounted || fled.size > 0;
+    const surveyGroup = threats.length > 1 || pursuit || warning > 7 || couldBeMounted || trackingCrossfire;
     // 7apKmQ: include hazards that could enter warning range during a full retreat.
     const nearby = await action('get_entities', surveyGroup
       ? { radius: (creeper ? creeperWarning : surveyRange) + Math.ceil(retreatReach), max: 96 } : { type: threat.type, radius: 18, max: 16 });
@@ -2327,9 +2335,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const group = nearby.entities.filter(isHazard);
     // 82JKJw: the same shooters remained in the larger survey past the ridge.
     // Stop tracking one only when that survey no longer confirms it.
-    const confirmed = new Set(group.filter(entity => ARCHER.test(entity.type)).map(entity => entity.id));
-    for (const id of fled) {
-      if (!confirmed.has(id)) fled.delete(id);
+    if (trackingCrossfire) {
+      const confirmed = new Set(group.filter(entity => ARCHER.test(entity.type)).map(entity => entity.id));
+      for (const id of fled) {
+        if (!confirmed.has(id)) fled.delete(id);
+      }
     }
     hazards = group.map(entity => entity.pos);
     const visible = group.filter(entity => threats.some(t => t.id === entity.id && t.lineOfSight));
@@ -2339,7 +2349,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     // 7op4to: a creeper beyond warning range can block a running lane, but not a shaft under our feet.
     creeperInRange = creeper || creepers.some(entity => !(entity.distance > creeperWarning));
     if (!creeperInRange) {
-      const chasing = group.filter(entity => visible.includes(entity) || fled.has(entity.id));
+      const chasing = group.filter(entity => visible.includes(entity) || previous.has(entity.id));
       leaveCrossfire = crossfireExit(player, chasing, creepers, creeperWarning);
     }
     break;
