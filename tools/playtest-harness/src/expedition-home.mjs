@@ -7758,7 +7758,62 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY, onRetreat
   return (returnedFromWater || followingDryDetour) && await settleOnDryStep(action, pos);
 }
 
-async function seekAlternateQuarrySurface(action, surfaceY) {
+// Ym8tIJ: a creeper on the stairs can be far below our landing, but right beside us halfway up.
+// Choose a separate, dry shaft that keeps the whole ascent clear of it and our waiting dog.
+export function quarryRoofExit(cells, entities, [x, y, z], surfaceY) {
+  const distance = ([a, , b]) => Math.abs(a - x) + Math.abs(b - z);
+  const landings = quarrySurfaceLandings(cells, surfaceY, y + 18).filter(p => distance(p) <= 1);
+  for (const landing of landings.sort((a, b) => distance(a) - distance(b))) {
+    const [a, top, b] = landing;
+    if (top < y + 4) continue;
+    if (entities.some(({ type, pos }) => {
+      if (!pos || pos[1] < y - 2 || pos[1] > top + 2) return false;
+      const gap = Math.hypot(pos[0] - a - 0.5, pos[2] - b - 0.5);
+      return (type === DOG && gap <= 0.9) || (type === 'minecraft:creeper' && gap <= 4.5);
+    })) continue;
+    if (cells.some(c => Math.abs(c.x - a) + Math.abs(c.z - b) === 1 && c.y >= y && c.y <= top + 1
+        && TUNNEL_WATER_HAZARD.test(c.b))) continue;
+    const column = new Map(cells.filter(c => c.x === a && c.z === b).map(c => [c.y, c.b]));
+    if (!hasDrySupport(column.get(y - 1))) continue;
+    const cuts = [y + 1, y].filter(h => !gap(column.get(h)));
+    if (cuts.some(h => !solidRock.test(column.get(h)))) continue;
+    let h = y + 2;
+    if (gap(column.get(h))) h++;
+    while (h < top && solidRock.test(column.get(h))) h++;
+    if (h === top) return { step: distance(landing) ? [a, y, b] : null, cuts: cuts.map(h => [a, h, b]), top, column };
+  }
+}
+
+async function climbThroughQuarryRoof(action, player, surfaceY) {
+  const [x, y, z] = feet(player);
+  const unsafe = p => !safeCompanionWait(p, { radius: 3 }) || creeperInTheWay('break_block', p)
+    || Math.floor(p.position.x) !== x || Math.floor(p.position.z) !== z;
+  if (unsafe(player)) return false;
+  const volume = await action('get_blocks', { center: [x, y + 8, z], size: [5, 21, 5], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const nearby = await action('get_entities', { radius: 20, max: 128 });
+  if (!nearby?.entities) return false;
+  const exit = quarryRoofExit(volume.cells, nearby.entities, [x, y, z], surfaceY);
+  if (!exit) return false;
+  const stock = await action('get_inventory');
+  if (!buildingMaterial(stock) || !usableQuarryPickaxe(stock)) return false;
+  if (exit.step) {
+    if (creeperInTheWay('go_to', player) || !await cutTunnel(action, exit.cuts, new Set(), true)) return false;
+    await action('go_to', { pos: exit.step, stopDistance: 0.25, maxTicks: 35 });
+    return await settleOnDryStep(action, exit.step);
+  }
+  const raised = await pillarUp(action, player, exit.top, async p => {
+    if (unsafe(p)) return true;
+    const height = feet(p)[1];
+    if (await dogOnFooting(action, x + 0.5, height, z + 0.5)) return true;
+    if (solidRock.test(exit.column.get(height + 2))
+        && !await cutTunnel(action, [[x, height + 2, z]], new Set(), true)) return true;
+    return !await holdBuildingBlock(action);
+  });
+  return raised !== player;
+}
+
+async function seekAlternateQuarrySurface(action, surfaceY, drivenBack) {
   const visited = [];
   const rejected = new Set();
   const size = [35, 25, 35];
@@ -7771,6 +7826,7 @@ async function seekAlternateQuarrySurface(action, surfaceY) {
     }
     if (player.position.y >= surfaceY) return true;
     if (step === 14) return false;
+    if (drivenBack && await climbThroughQuarryRoof(action, player, surfaceY)) continue;
     if (await retreatFromNearbyMob(action, player, visited, rejected)) continue;
     const here = feet(player);
     const volume = await action('get_blocks', { center: here, size, format: 'json' });
@@ -7795,13 +7851,14 @@ export async function leaveQuarry(action, stairs, {
     return player?.onGround && !player.inWater && player.position.y >= entry[1];
   };
   for (const pos of [...stairs].reverse()) {
-    let landed = await climbQuarry(action, pos, chooseEscape, entry[1]);
+    let drivenBack = false;
+    let landed = await climbQuarry(action, pos, chooseEscape, entry[1], () => { drivenBack = true; });
     let surfaced = !landed && await reachedSurface();
-    if (!landed && !surfaced && await waitForCoaching?.({ reason: 'Quarry exit blocked', target: pos })) {
+    if (!landed && !surfaced && !drivenBack && await waitForCoaching?.({ reason: 'Quarry exit blocked', target: pos })) {
       landed = await climbQuarry(action, pos, chooseEscape, entry[1]);
       surfaced = !landed && await reachedSurface();
     }
-    if (!landed && !surfaced) surfaced = await seekAlternateQuarrySurface(action, entry[1]);
+    if (!landed && !surfaced) surfaced = await seekAlternateQuarrySurface(action, entry[1], drivenBack);
     if (!landed && !surfaced) {
       // wsco4p: a slip into a cave left the next stair four blocks up, with dirt, stone and a
       // pickaxe in the pack. A player digs and pillars back to the stairs.
