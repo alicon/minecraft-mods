@@ -16506,6 +16506,25 @@ test('xdxkdl: step down toward timber on a leaf covering dry ground with a way o
   assert.deepEqual(step([...path, soil]), [1, 105, -3]);
 });
 
+test('34R5ir: follow live branches down to the sheep only with a dry exit', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [-7, 70, 73];
+  const back = [-7, 70, 72];
+  const sheep = [-2.49, 65, 70.93];
+  // Survey 820. Two drops of two blocks lead across the oak to the grass.
+  const rim = [cell(-7, 69, 72), cell(-7, 69, 73)];
+  const trunk = cell(-6, 66, 74, 'oak_log');
+  const leaves = [[-6, 67], [-6, 66], [-6, 65], [-5, 65], [-4, 65]]
+    .map(([x, y]) => cell(x, y, 73, 'oak_leaves'));
+  const grass = [73, 72, 71, 70].map(z => cell(-3, 64, z));
+  const walk = cells => dryWaypoint([...rim, ...cells], start, [back, start], sheep, undefined,
+    new Set(), undefined, undefined, { maxDrop: 3, checkDropExit: true, longDryRoute: true });
+  assert.deepEqual(walk([trunk, ...leaves, ...grass]), [-6, 68, 73]);
+  assert.deepEqual(walk([...leaves, ...grass]), back);
+  assert.deepEqual(walk([trunk, ...leaves.filter(c => c !== leaves[2]), ...grass]), back);
+  assert.deepEqual(walk([trunk, ...leaves]), back);
+});
+
 test('jrQ5yO: a second unchecked drop is not a way off a mesa shelf', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   // Red sand at survey 1014. The shelf at Y67 can only descend to Y65 and two more steps.
