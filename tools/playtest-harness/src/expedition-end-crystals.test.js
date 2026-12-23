@@ -778,6 +778,43 @@ test('a vanished crystal needs two observations of its nearby loaded spike', asy
     { seen: [crystal], broken: [crystal.uuid], started: 100 });
 });
 
+test('eN8M2h: wade past the flooded bow line to dry ground instead of pacing in the stream', async () => {
+  const { descendCrystalPillar } = await import('./expedition-end-cage.mjs');
+  const top = { inWorld: true, position: { x: 0.51, y: 75, z: 0.43 } };
+  const plan = { base: [0, 60, 0], dx: 1, dz: 0 };
+  const bow = [5, 60, 0];
+  const water = ([x, , z]) => Math.abs(x) + Math.abs(z) <= 8;
+  const cells = [];
+  for (let x = -6; x <= 16; x++) {
+    for (let z = -8; z <= 8; z++) {
+      cells.push({ x, y: 59, z, b: 'minecraft:end_stone' });
+      if (water([x, 60, z])) cells.push({ x, y: 60, z, b: x || z ? 'minecraft:water' : 'minecraft:cobblestone' });
+    }
+  }
+  let feet = [1, 60, 0];
+  const visits = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { selectedSlot: 1, slots: [{ id: 'minecraft:water_bucket', count: 1, slot: 1 }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:water_bucket' } };
+    if (name === 'look' || name === 'move') return {};
+    if (name === 'use_item') return { success: true };
+    if (name === 'observe') return { inWorld: true, inWater: water(feet), onGround: true,
+      position: { x: feet[0] + 0.5, y: 60, z: feet[2] + 0.5 } };
+    if (name === 'get_blocks') {
+      if (args.size[0] === 1) return { cells: Array.from({ length: 16 }, (_, i) =>
+        ({ x: 1, y: 60 + i, z: 0, b: 'minecraft:water' })) };
+      return { cells: cells.filter(({ x, z }) => Math.abs(x - feet[0]) <= 6 && Math.abs(z - feet[2]) <= 6) };
+    }
+    assert.equal(name, 'go_to');
+    feet = args.pos;
+    visits.push(feet);
+    return { arrived: true };
+  };
+  assert.equal(await descendCrystalPillar(action, top, plan, bow), true, JSON.stringify(visits));
+  assert.ok(!water(feet));
+  assert.equal(new Set(visits.map(String)).size, visits.length);
+});
+
 test('jqHmeP: stop walking to the bow line when a fireball reaches the pillar landing', async () => {
   const { descendCrystalPillar } = await import('./expedition-end-cage.mjs');
   const { dragonBreathThreat } = await import('./expedition-end-crystals.mjs');

@@ -65,9 +65,12 @@ async function leaveShallowWater(action, line, dangerous) {
     const here = feet(player);
     const view = await action('get_blocks', { center: here, size: [13, 7, 13], format: 'json' });
     if (!view || view.stats?.unloadedChunks) return false;
-    // Allow shallow water in the route while still requiring solid support.
+    // eN8M2h: the waterfall can flood the firing line itself. Wade through
+    // shallow water over solid ground, but finish the route on a dry tile.
+    const flooded = new Set(view.cells.filter(cell => cell.b === WATER).map(({ x, y, z }) => String([x, y, z])));
     const footing = view.cells.filter(cell => cell.b !== WATER || cell.y < here[1]);
-    const next = dryWaypoint(footing, here, [], line, 'surface');
+    const next = dryWaypoint(footing, here, [], line, 'surface', undefined, undefined, undefined,
+      { acceptEndpoint: step => !flooded.has(String(step)) });
     if (next) {
       await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 55 });
     } else if (player.inWater) {
