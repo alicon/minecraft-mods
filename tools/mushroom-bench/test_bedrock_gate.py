@@ -29,7 +29,8 @@ def _write_bedrock_result(
     outcome: str = 'pass',
     seed: int = 1,
     fixture: str = 'causeway-world',
-    fixture_sha256: str = 'f' * 64,
+    fixture_sha256: str | None = 'f' * 64,
+    server_sha256: str | None = None,
     addon_sha256: str = 'a' * 64,
     finished_at: str = '2026-12-12T04:00:00+00:00',
     category: str | None = None,
@@ -48,6 +49,8 @@ def _write_bedrock_result(
         'addon_sha256': addon_sha256,
         'origin': 'prepared',
     }
+    if server_sha256 is not None:
+        trial['server_sha256'] = server_sha256
     receipt = {
         'revision': revision,
         'run_id': run_id,
@@ -192,6 +195,66 @@ class BedrockGateTests(unittest.TestCase):
             decision = bg.evaluate_bedrock_rung_gate(home, platform='switch', base=base, candidate=cand)
             self.assertEqual(decision['verdict'], 'REJECT')
             self.assertIn('causeway', decision['regressions'])
+
+    def test_rung_gate_requires_every_requested_segment_and_matching_starts(self):
+        base, cand = 'a' * 40, 'b' * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            for seed in range(4):
+                _write_bedrock_result(home, base, f'base-{seed}', seed=seed)
+                _write_bedrock_result(home, cand, f'candidate-{seed}', seed=seed)
+
+            def evaluate(segments=None):
+                return bg.evaluate_bedrock_rung_gate(home, platform='switch', base=base, candidate=cand,
+                                                    segments=segments, change_kind='refactor')
+
+            self.assertEqual(evaluate()['verdict'], 'PASS')
+            with self.subTest('one explicitly requested scenario was never run'):
+                decision = evaluate(['causeway', 'companion-rescue'])
+                self.assertEqual(decision['verdict'], 'REJECT')
+                self.assertIn('companion-rescue', decision['reason'])
+
+            terrain = _write_bedrock_result(home, base, 'base-rescue', segment='companion-rescue')
+            with self.subTest('an implicit scenario is missing on one arm'):
+                decision = evaluate()
+                self.assertEqual(decision['verdict'], 'REJECT')
+                self.assertIn('companion-rescue', decision['reason'])
+                self.assertEqual(evaluate(['causeway'])['verdict'], 'PASS')
+            terrain.unlink()
+
+            original = home / 'bench/results' / cand / 'bedrock-switch-candidate-3.json'
+            original.unlink()
+            with self.subTest('one expected frozen start is missing'):
+                decision = evaluate()
+                self.assertEqual(decision['verdict'], 'REJECT')
+                self.assertEqual(decision['incomplete_segments']['causeway']['baseline_only'], 1)
+            _write_bedrock_result(home, cand, 'candidate-3', seed=3, fixture_sha256='c' * 64)
+            with self.subTest('matching seed with a different fixture is not a match'):
+                decision = evaluate()
+                self.assertEqual(decision['verdict'], 'REJECT')
+                self.assertEqual(decision['incomplete_segments']['causeway']['candidate_only'], 1)
+
+    def test_gate_requires_a_fixture_or_a_seed_and_linux_bds_archive(self):
+        base, cand = 'a' * 40, 'b' * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            lanes = (('linux-bedrock', 'linux', 'Linux · Bedrock'), ('switch', 'switch', 'Switch · Bedrock'),
+                     ('mac-bedrock', 'mac', 'Mac · Bedrock'), ('windows-bedrock', 'windows', 'Windows · Bedrock'))
+            for platform, host, lane in lanes:
+                for revision in (base, cand):
+                    for seed in range(4):
+                        _write_bedrock_result(home, revision, f'episode-{seed}', platform=platform,
+                                              host=host, lane=lane, seed=seed, fixture_sha256=None,
+                                              server_sha256='a' * 64)
+                decision = bg.evaluate_bedrock_rung_gate(home, platform=platform, base=base, candidate=cand,
+                                                        change_kind='refactor')
+                self.assertEqual(decision['verdict'], 'PASS' if platform == 'linux-bedrock' else 'REJECT')
+            _write_bedrock_result(home, cand, 'episode-3', platform='linux-bedrock', host='linux',
+                                  lane='Linux · Bedrock', seed=3, fixture_sha256=None)
+            decision = bg.evaluate_bedrock_rung_gate(home, platform='linux-bedrock', base=base, candidate=cand,
+                                                    change_kind='refactor')
+            self.assertEqual(decision['verdict'], 'REJECT')
+            self.assertEqual(decision['incomplete_segments']['causeway']['unidentified'], 1)
 
     def test_switch_causeway_comparison_bridges_into_shared_gate(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -17,7 +17,7 @@ _BENCH_DIR = Path(__file__).resolve().parent
 if str(_BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(_BENCH_DIR))
 
-from gate import BEDROCK_PLATFORMS, compare_gate, gate_table
+from gate import BEDROCK_PLATFORMS, compare_gate, gate_table, roster_key
 from results import summarize
 
 
@@ -35,7 +35,7 @@ PLATFORM_LANE = {
     'switch': 'Switch · Bedrock',
 }
 
-HEX_ID = re.compile(r'^[0-9a-f]{7,64}$')
+SHA256 = re.compile(r'[0-9a-f]{64}')
 SAFE_ID = re.compile(r'^[A-Za-z0-9._-]{1,128}$')
 
 
@@ -89,31 +89,26 @@ def _normalize_trial(segment: str, trial: dict, *, platform: str, lane: str) -> 
     host = trial.get('host') or PLATFORM_HOST[platform]
     fixture = str(trial.get('fixture') or trial.get('world') or segment)
     seed = trial.get('seed')
-    if seed is None:
-        seed = 0
     origin = str(trial.get('origin') or 'prepared')
-    fixture_sha = str(
-        trial.get('fixture_sha256')
-        or trial.get('server_sha256')
-        or hashlib.sha256(f'{platform}:{segment}:{fixture}'.encode('utf-8')).hexdigest()
-    )
+    fixture_sha = trial.get('fixture_sha256')
+    if not fixture_sha and platform == 'linux-bedrock' and type(seed) is int:
+        # These rungs generate the start from the reported seed on the pinned BDS archive.
+        fixture_sha = trial.get('server_sha256')
+    if not isinstance(fixture_sha, str) or not SHA256.fullmatch(fixture_sha):
+        fixture_sha = None
     normalized = dict(trial)
     normalized.update(
         host=host,
         platform=platform,
         lane=trial.get('lane') or lane,
         fixture=fixture,
-        seed=seed,
+        seed=0 if seed is None else seed,
         origin=origin,
         fixture_sha256=fixture_sha,
     )
     if 'category' not in normalized:
         normalized['category'] = None
     return normalized
-
-
-def _trial_key(trial: dict) -> tuple:
-    return (trial['fixture'], trial['seed'], trial['origin'], trial['fixture_sha256'])
 
 
 def load_bedrock_trials(
@@ -179,7 +174,8 @@ def _dedupe_latest(trials: list[dict]) -> dict[tuple, dict]:
     """Keep the most recent trial for each unique roster key."""
     latest: dict[tuple, dict] = {}
     for trial in trials:
-        latest[_trial_key(trial)] = trial
+        if trial['fixture_sha256']:
+            latest[roster_key(trial)] = trial
     return latest
 
 
@@ -278,44 +274,36 @@ def evaluate_bedrock_rung_gate(
         qa_home, platform=platform, revision=candidate, addon_sha256=candidate_addon_sha256, lane=lane,
     )
 
-    requested_segments = list(segments) if segments else sorted(set(base_all) & set(cand_all))
-    if not requested_segments:
-        return {
-            'version': 1,
-            'scope': 'bedrock',
-            'path': 'rung-gate',
-            'change_origin': 'agent',
-            'platform': platform,
-            'lane': resolved_lane,
-            'hosts': [host],
-            'base': base,
-            'candidate': candidate,
-            'base_addon_sha256': base_addon_sha256,
-            'candidate_addon_sha256': candidate_addon_sha256,
-            'verdict': 'REJECT',
-            'reason': f'No overlapping {platform} rung receipts found for base {base} and candidate {candidate}',
-            'segments': {},
-            'evaluated_segments': [],
-            'matched_pairs': 0,
-            'evaluated_at': _utc_now(),
-        }
-
+    requested_segments = list(dict.fromkeys(segments)) if segments else sorted(base_all.keys() | cand_all.keys())
     base_segments = {}
     cand_segments = {}
-    evaluated = []
+    incomplete = {}
     matched_pairs = 0
     for seg_name in requested_segments:
-        a_map = _dedupe_latest(base_all.get(seg_name, []))
-        b_map = _dedupe_latest(cand_all.get(seg_name, []))
-        shared_keys = sorted(set(a_map) & set(b_map))
-        if not shared_keys:
-            continue
-        base_segments[seg_name] = summarize([a_map[k] for k in shared_keys])
-        cand_segments[seg_name] = summarize([b_map[k] for k in shared_keys])
-        evaluated.append(seg_name)
+        before = base_all.get(seg_name, [])
+        after = cand_all.get(seg_name, [])
+        a_map = _dedupe_latest(before)
+        b_map = _dedupe_latest(after)
+        shared_keys = sorted(a_map.keys() & b_map.keys())
         matched_pairs += len(shared_keys)
 
-    if not evaluated:
+        missing = {
+            'baseline_only': len(a_map.keys() - b_map.keys()),
+            'candidate_only': len(b_map.keys() - a_map.keys()),
+            'unidentified': sum(not trial['fixture_sha256'] for trial in (*before, *after)),
+        }
+        if not shared_keys or any(missing.values()):
+            incomplete[seg_name] = missing
+            continue
+        base_segments[seg_name] = summarize([a_map[key] for key in shared_keys])
+        cand_segments[seg_name] = summarize([b_map[key] for key in shared_keys])
+
+    if incomplete or not base_segments:
+        summary = '; '.join(
+            f"{name} ({counts['baseline_only']} baseline-only, {counts['candidate_only']} candidate-only, "
+            f"{counts['unidentified']} unidentified)" if any(counts.values()) else f'{name} (no trials on either arm)'
+            for name, counts in incomplete.items()
+        )
         return {
             'version': 1,
             'scope': 'bedrock',
@@ -329,13 +317,15 @@ def evaluate_bedrock_rung_gate(
             'base_addon_sha256': base_addon_sha256,
             'candidate_addon_sha256': candidate_addon_sha256,
             'verdict': 'REJECT',
-            'reason': f'No matched fixture/seed pairs found across segments {requested_segments}',
+            'reason': f'Incomplete {platform} rung evidence: {summary or "no requested trials"}',
             'segments': {},
             'evaluated_segments': [],
-            'matched_pairs': 0,
+            'incomplete_segments': incomplete,
+            'matched_pairs': matched_pairs,
             'evaluated_at': _utc_now(),
         }
 
+    evaluated = requested_segments
     cohort_suite = suite_sha256 or hashlib.sha256(
         json.dumps({'platform': platform, 'segments': sorted(evaluated)}, sort_keys=True).encode('utf-8')
     ).hexdigest()
@@ -554,7 +544,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--candidate', help='Candidate revision SHA (or pack ID)')
     parser.add_argument('--base-addon-sha256', help='Optional base addon SHA-256 filter')
     parser.add_argument('--candidate-addon-sha256', help='Optional candidate addon SHA-256 filter')
-    parser.add_argument('--segments', help='Comma-separated rung/segment names to compare')
+    parser.add_argument('--segments', help='Comma-separated rungs to require on both arms (default: all reported rungs)')
     parser.add_argument('--claims', help='Comma-separated claimed segments or category:<name>')
     parser.add_argument('--comparison', help='Evaluate a Switch native-comparisons/<id> A/B comparison')
     parser.add_argument('--write-receipt', action='store_true', help='Write decision JSON under bench/gates/bedrock/')
