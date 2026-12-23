@@ -945,8 +945,8 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const removable = block => LEAVES.test(block) || block === 'minecraft:dirt_path' || block === 'minecraft:snow'
     || foothold(block) && (!allowHandRock || !block.endsWith('_ore'));
   // ksZ1it: sand beside a cut stays put when we can see the base of the entire column.
-  const exposed = (cx, cz, heights, removedTop) => [[0, 0], ...CARDINAL].some(([dx, dz]) => heights.some(height => {
-    if (!dx && !dz && height === removedTop) return false;
+  const exposed = (cx, cz, heights, removedTop = -Infinity) => [[0, 0], ...CARDINAL].some(([dx, dz]) => heights.some(height => {
+    if (!dx && !dz && height <= removedTop) return false;
     const block = at(cx + dx, height, cz + dz);
     if (!isQuarryHazard(block)) return false;
     return (!dx && !dz) || !supportedLooseBlock(at, cx + dx, height, cz + dz);
@@ -965,12 +965,12 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     // 1ZTCSA: we only dig above the step. Any stable walking surface can support it.
     // gv68pq: leaves still need a verified canopy crossing.
     const support = at(tx, y, tz);
-    if (rejected.has(String(landing)) || !hasDrySupport(support) || isQuarryHazard(support)
-        || (!canopyStep && LEAVES.test(support))) continue;
+    if (rejected.has(String(landing)) || !hasDrySupport(support) || (!canopyStep && LEAVES.test(support))) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
-    // nyYWdZ: cut a single exposed sand or gravel cap, leaving the solid step under it.
-    const skim = clear.length === 1 && clear[0] === y + 1 && foothold(support)
+    // nyYWdZ, 6J8Ij5: skim only the top of a bank whose support we can see all the way down.
+    const skim = clear.length === 1 && clear[0] === y + 1 && (foothold(support) || LOOSE_GROUND.test(support))
       && supportedLooseBlock(at, tx, y + 1, tz);
+    if (!skim && isQuarryHazard(support)) continue;
     if ((!clear.length && !ceiling.length) || (!skim && !clear.every(height => removable(at(tx, height, tz))))) continue;
     if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
     if (exposed(tx, tz, [y, y + 1, y + 2, y + 3], skim ? y + 1 : undefined)) continue;

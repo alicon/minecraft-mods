@@ -1889,6 +1889,22 @@ test('nyYWdZ: shave the loose top off a two-block step without undercutting a st
   }
 });
 
+test('6J8Ij5: shave the top block of a supported sand bank to step out of the gully', async () => {
+  const { uphillScoutingStep } = await import('./expedition-navigation.mjs');
+  const here = [-73, 76, 44];
+  const step = [-73, 77, 43];
+  const climb = (cells, options) => uphillScoutingStep(cells, here, [-74, 78, 43], new Set(), options);
+  for (const loose of ['sand', 'gravel', 'red_sand']) {
+    const bank = [cell(-73, 75, 44, 'sand'), cell(-73, 76, 43, loose), cell(...step, loose)];
+    assert.equal(climb(bank), null, 'the base must be visible');
+    bank.push(cell(-73, 75, 43, 'sandstone'));
+    assert.deepEqual(climb(bank), { landing: step, clear: [step] });
+    assert.equal(climb([...bank, cell(-73, 78, 43, loose)]), null, 'do not undercut the cap');
+    assert.equal(climb([...bank, cell(-72, 77, 43, 'water')]), null, 'do not open a spring');
+    assert.equal(climb(bank, { protectedGround: new Set([String(step)]) }), null);
+  }
+});
+
 test('a scout can cut the pit wall beside supported sand, never under it (ksZ1it)', async () => {
   const { scoutingStairExit } = await import('./expedition-navigation.mjs');
   const start = [0, 64, 0];
