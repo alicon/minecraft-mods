@@ -9377,6 +9377,11 @@ test('an Overworld scout routes away from an Enderman before the melee reflex ca
   };
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
   assert.deepEqual(walked, [[90, 80, 30]]);
+  // HLBNFB: the scout turned away from the only oak twice for an Enderman hidden in a ravine.
+  const hidden = { ...enderman, lineOfSight: false };
+  assert.equal(await retreatFromNearbyMob(action, { ...player, threats: [hidden] }, [], new Set()), false);
+  assert.equal(await retreatFromNearbyMob(action, { ...player, health: 12, threats: [hidden] }, [], new Set()), true);
+  assert.equal(await retreatFromNearbyMob(action, { ...player, threats: [hidden] }, [], new Set(), 12), true);
   assert.equal(await retreatFromNearbyMob(action, { ...player, dimension: 'minecraft:the_end' }, [], new Set()), false);
 });
 
