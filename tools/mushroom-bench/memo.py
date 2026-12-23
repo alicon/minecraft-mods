@@ -25,7 +25,7 @@ from information_value import samples
 from java_information import java_build
 from java_priority import ROOT, JavaEvidence, gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
-from ladders import available_roster, baseline_scores, rung_specs
+from ladders import available_roster, baseline_scores, prior_ladder_revisions, rung_specs
 from plateau import LAST_REVIEW, SEGMENTS, utc
 from visual_review import public_trial
 
@@ -360,23 +360,6 @@ def score_lines(score, previous):
             count += f' ({play_score:.0f} pts)'
         tokens.append(f'{segment.split("-", 1)[0]} {count}')
     return [' · '.join(tokens[i:i + 3]) for i in range(0, len(tokens), 3)], before
-
-
-def prior_ladder_revisions(roster, pin):
-    """Only walk the pin's first-parent history, never an unmerged experiment."""
-    results = roster.root / 'results'
-    if not REVISION.fullmatch(pin) or not results.is_dir() or results.is_symlink():
-        return []
-    available = {path.name for path in results.iterdir()
-                 if REVISION.fullmatch(path.name) and path.name != pin and path.is_dir() and not path.is_symlink()}
-    if not available:
-        return []
-    try:
-        history = subprocess.run(['git', 'rev-list', '--first-parent', pin], cwd=ROOT, text=True,
-                                 capture_output=True, check=True, timeout=15).stdout.splitlines()
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return [revision for revision in history if revision in available]
 
 
 def ladder_facts(qa_home, host, pin, at, core_score):

@@ -158,7 +158,11 @@ subset can be published and compared with the same `--ready-rungs RUNG ...`
 on both publish commands and on `gate`. It uses its own immutable manifests
 without changing the full route roster. Standing
 dispatch resumes natural full expeditions after every prepared rung has
-recorded a native pass. Until that point it dispatches prepared practice.
+recorded a native pass. Each rung can qualify through practice or a completed
+public cohort from a verified Java production pin or its first-parent history.
+Cohort credit requires the full roster of that version, distinct reports and
+exact native source. It leaves practice rates, weights and promotion
+requirements unchanged. Until the route is ready, dispatch uses prepared practice.
 Practice weights eligible active rungs by one minus their win rate over the
 last ten scored attempts. An untried rung starts at full weight. A rung parks
 at eight wins out of ten and unparks below six. Parked rungs get one
