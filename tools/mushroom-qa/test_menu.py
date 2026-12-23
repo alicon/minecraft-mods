@@ -1,3 +1,5 @@
+import hashlib
+import json
 from pathlib import Path
 import plistlib
 from subprocess import CompletedProcess
@@ -5,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from menu import QA_JOB, WEB_JOBS, WebServices, qa_loop
+from menu import PrivateTeammateMenu, QA_JOB, WEB_JOBS, WebServices, qa_loop
 
 
 class QALoopMenuTest(unittest.TestCase):
@@ -54,6 +56,7 @@ class MenuServicesTest(unittest.TestCase):
             self.services.start_at_login(False)
             self.services.start_at_login(True)
             self.assertTrue(all(path.parent == self.services.agents for path in self.services.locations().values()))
+
             launchctl.assert_not_called()
 
     def test_stopped_servers_can_start_even_when_login_start_is_off(self):
@@ -72,6 +75,126 @@ class MenuServicesTest(unittest.TestCase):
             self.assertEqual([call.args[-1].split("/")[-1] for call in launchctl.call_args_list], list(reversed(WEB_JOBS)))
             self.assertTrue(all(path.parent == self.services.agents for path in self.services.locations().values()))
 
+
+class PrivateTeammateMenuTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.menu = PrivateTeammateMenu(self.home)
+        self.menu.menu.mkdir()
+        self.menu.status_file.parent.mkdir()
+        checkout = self.home / 'checkout'
+        scripts = checkout / 'tools/mushroom-qa'
+        scripts.mkdir(parents=True)
+        self.main = scripts / 'application.py'
+        self.main.touch()
+        (scripts / 'teammate.py').touch()
+        helper, addon = self.home / 'bedrock-visit', self.home / 'mushroom.mcaddon'
+        helper.touch()
+        addon.touch()
+        self.config = {'enabled': True, 'checkout': str(checkout), 'owner': 'PoppyGuest',
+                       'owner_uuid': '47a9ed12-565a-47d7-8750-11d7c8283936', 'helper': str(helper),
+                       'addon': str(addon), 'seconds': 60, 'lumber': True}
+
+    def approve(self):
+        self.menu.approval.write_text(json.dumps(self.config))
+        return self.menu.snapshot()['approval']
+
+    def test_default_is_hidden_and_cannot_start_or_stop(self):
+        self.assertIsNone(self.menu.snapshot())
+        with patch('teammate_menu.subprocess.Popen') as spawn, patch('teammate_menu.subprocess.run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'Approve'):
+                self.menu.start(None)
+            with self.assertRaisesRegex(RuntimeError, 'no approved'):
+                self.menu.stop(None)
+            spawn.assert_not_called()
+            run.assert_not_called()
+
+    def test_approval_binds_argument_vector_and_private_join_requirements(self):
+        approval = self.approve()
+        view = self.menu.snapshot()
+        self.assertTrue(view['can_start'])
+        self.assertIn('inside the private Linux job network', view['join_requirement'])
+        with patch('teammate_menu.subprocess.Popen') as spawn:
+            spawn.return_value.pid = 42
+            self.menu.start(approval)
+            command = spawn.call_args.args[0]
+            self.assertEqual(command[2:8], ['-B', str(self.main), '--qa-home', str(self.home), 'teammate', 'start'])
+            self.assertEqual(command[8:12], ['--owner', 'PoppyGuest', '--owner-id', self.config['owner_uuid']])
+            for asset in ('helper', 'addon'):
+                index = command.index(f'--{asset}-sha256') + 1
+                self.assertEqual(command[index], hashlib.sha256(Path(self.config[asset]).read_bytes()).hexdigest())
+            self.assertEqual(command[-1], '--lumber')
+            self.assertTrue(spawn.call_args.kwargs['start_new_session'])
+
+    def test_changed_approval_and_pause_refuse_start(self):
+        first = self.approve()
+        self.config['lumber'] = False
+        second = self.approve()
+        paused = self.home / 'meta-supervisor/application-paused'
+        paused.parent.mkdir()
+        paused.touch()
+        with patch('teammate_menu.subprocess.Popen') as spawn:
+            with self.assertRaisesRegex(RuntimeError, 'approval changed'):
+                self.menu.start(first)
+            with self.assertRaisesRegex(RuntimeError, 'paused'):
+                self.menu.start(second)
+            spawn.assert_not_called()
+
+    def test_unrelated_active_owner_is_not_controllable(self):
+        approval = self.approve()
+        self.menu.status_file.write_text(json.dumps({'pid': 50, 'status': 'ready', 'owner': 'OtherGuest',
+                                                    'owner_uuid': '10000000-0000-4000-8000-000000000000'}))
+        self.assertFalse(self.menu.snapshot()['can_start'])
+        self.assertFalse(self.menu.snapshot()['can_stop'])
+        with self.assertRaisesRegex(RuntimeError, 'already held'):
+            self.menu.start(approval)
+
+    def test_disabling_approval_preserves_stop_for_the_menu_owned_session(self):
+        receipt = '1' * 32
+        approval = self.approve()
+        with patch('teammate_menu.subprocess.Popen') as spawn:
+            spawn.return_value.pid = 42
+            self.menu.start(approval)
+        self.menu.status_file.write_text(json.dumps({'pid': 42, 'status': 'ready', 'run': receipt, 'owner': self.config['owner'],
+                                                    'owner_uuid': self.config['owner_uuid']}))
+        self.menu.approval.unlink()
+        view = self.menu.snapshot()
+        self.assertFalse(view['can_start'])
+        self.assertTrue(view['can_stop'])
+        with patch('teammate_menu.subprocess.run') as run:
+            self.menu.stop(receipt)
+            self.assertEqual(run.call_args.args[0][-4:], ['teammate', 'stop', '--run', receipt])
+        self.menu.status_file.write_text(json.dumps({'pid': 42, 'status': 'stopped'}))
+        self.assertIsNone(self.menu.snapshot())
+
+    def test_confirmed_approval_rejects_replaced_asset_at_same_path(self):
+        for asset in ('helper', 'addon'):
+            with self.subTest(asset=asset):
+                approval = self.approve()
+                path = Path(self.config[asset])
+                initial = path.read_bytes()
+                path.write_bytes(b'replacement')
+                with patch('teammate_menu.subprocess.Popen') as spawn:
+                    with self.assertRaisesRegex(RuntimeError, 'approval changed'):
+                        self.menu.start(approval)
+                    spawn.assert_not_called()
+                path.write_bytes(initial)
+
+    def test_stale_stop_cannot_reach_a_different_run_with_same_owner(self):
+        self.approve()
+        old, current = ('1' * 32, '2' * 32)
+        state = {'pid': 42, 'status': 'ready', 'run': old, 'owner': self.config['owner'], 'owner_uuid': self.config['owner_uuid']}
+        self.menu.status_file.write_text(json.dumps(state))
+        displayed = self.menu.snapshot()['run']
+        self.menu.status_file.write_text(json.dumps({**state, 'pid': 43, 'run': current}))
+        with patch('teammate_menu.subprocess.run') as stop:
+            with self.assertRaisesRegex(RuntimeError, 'run changed'):
+                self.menu.stop(displayed)
+            stop.assert_not_called()
+            self.menu.stop(current)
+            self.assertEqual(stop.call_args.args[0][-2:], ['--run', current])
 
 if __name__ == "__main__":
     unittest.main()

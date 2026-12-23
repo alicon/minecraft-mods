@@ -46,12 +46,25 @@ struct WatcherBudget: Decodable, Sendable {
     }
 }
 
+struct PrivateTeammateState: Decodable, Sendable {
+    let statusLabel: String
+    let detail: String?
+    let joinRequirement: String
+    let owner: String?
+    let lumber: Bool?
+    let approval: String?
+    let run: String?
+    let canStart: Bool
+    let canStop: Bool
+}
+
 struct Fleet: Decodable, Sendable {
     let web: WebState
     let qa: QALoopState?
     let runners: [Runner]
     let watcherBudget: WatcherBudget?
     let runnerError: String?
+    let teammate: PrivateTeammateState?
 }
 
 struct MenuFailure: LocalizedError {
@@ -195,6 +208,15 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         row("QA loop · \(qa?.statusLabel ?? "Checking status")")
         row(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop",
             command: qa?.enabled == true ? "qa-stop" : "qa-start", enabled: !working && qa?.available == true)
+        if let teammate = snapshot?.teammate {
+            row("Private Bedrock QA · \(teammate.statusLabel)", hint: teammate.detail ?? teammate.joinRequirement)
+            if teammate.canStop {
+                row("Stop Private Bedrock QA", command: "teammate-stop", enabled: !working)
+            } else {
+                row("Start Private Bedrock QA…", command: "teammate-start", enabled: !working && teammate.canStart)
+            }
+            if teammate.canStop { row(teammate.joinRequirement) }
+        }
         let mute = row("Mute Test Games", command: "mute-toggle")
         mute.state = FileManager.default.fileExists(atPath: Self.muteFlag.path) ? .on : .off
         let chief = row("Chief of Staff Session", command: "chief-toggle")
@@ -498,6 +520,19 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
                 NSWorkspace.shared.open(url)
             }
         case "settings": showSettings()
+        case "teammate-start":
+            guard let teammate = snapshot?.teammate, teammate.canStart, let owner = teammate.owner,
+                  let approval = teammate.approval else { return }
+            let alert = NSAlert()
+            alert.messageText = "Start a private Bedrock QA session?"
+            let mode = teammate.lumber == true ? "Tagged lumber is enabled. " : ""
+            alert.informativeText = "Approved offline player \(owner). \(mode)\(teammate.joinRequirement)"
+            alert.addButton(withTitle: "Start Private Session")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn { update("teammate-start:\(approval)") }
+        case "teammate-stop":
+            guard let teammate = snapshot?.teammate, teammate.canStop, let run = teammate.run else { return }
+            update("teammate-stop:\(run)")
         case let pick where pick.hasPrefix("avatar:"): setAvatarPolicy(String(pick.dropFirst("avatar:".count)))
         case let pick where pick.hasPrefix("strategy:"): setStrategy(String(pick.dropFirst("strategy:".count)))
         case let pick where pick.hasPrefix("trial-mix:"): setTrialMix(String(pick.dropFirst("trial-mix:".count)))
@@ -554,7 +589,16 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        let action = command.hasPrefix("budget:") ? ["budget-set", String(command.dropFirst("budget:".count))] : [command]
+        let action: [String]
+        if command.hasPrefix("budget:") {
+            action = ["budget-set", String(command.dropFirst("budget:".count))]
+        } else if command.hasPrefix("teammate-start:") {
+            action = ["teammate-start", String(command.dropFirst("teammate-start:".count))]
+        } else if command.hasPrefix("teammate-stop:") {
+            action = ["teammate-stop", String(command.dropFirst("teammate-stop:".count))]
+        } else {
+            action = [command]
+        }
         process.arguments = ["-B", script.path] + action
         process.standardOutput = output
         process.standardError = output
