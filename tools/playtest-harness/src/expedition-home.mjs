@@ -1642,7 +1642,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
       || !rockBetween(volume, [x, y + 1.3, z], [tx, ty + 1.3, tz]));
     const eyes = leaveCrossfire.eyes;
     const coverage = new Map();
+    let crossfireRoute;
+    let blockAt;
     const scoreEndpoint = (_step, route, block) => {
+      blockAt = block;
       const [fx, , fz] = route[0];
       const turn = route.findIndex(([sx, , sz], i) =>
         sx !== x + (i + 1) * (fx - x) || sz !== z + (i + 1) * (fz - z));
@@ -1661,7 +1664,20 @@ export async function stepOut(action, player, visited, destination, preferredGro
     };
     pos = dryWaypoint(volume.cells, center, visited, undefined, undefined, rejectedSteps, dangers, undefined,
       { ...footing, stayOutsideHazards: true, minimumHazardClearance: 3.5, minimumRange: CLOSE_ARCHER_RANGE,
-        maxDrop: 2, checkDropExit: true, searchSteps: ARCHER_WARNING_DISTANCE, acceptEndpoint: leaveCrossfire.acceptEndpoint, scoreEndpoint });
+        maxDrop: 2, checkDropExit: true, searchSteps: ARCHER_WARNING_DISTANCE,
+        acceptEndpoint: leaveCrossfire.acceptEndpoint, scoreEndpoint, plannedRoute: route => {
+          crossfireRoute = route;
+          footing.plannedRoute?.(route);
+        } });
+    if (pos && leaveCrossfire.hiddenEyes?.length) {
+      // RTcAA2: once a ridge has blocked the volley, reassess from the last
+      // sheltered tile before the planned walk opens those firing lines again.
+      const screened = leaveCrossfire.hiddenEyes.filter(eye =>
+        !seesAnyBlock([eye], blockAt, center, ARCHER_WARNING_DISTANCE));
+      const stride = crossfireRoute.slice(0, crossfireRoute.indexOf(pos) + 1);
+      const exposed = stride.findIndex(tile => seesAnyBlock(screened, blockAt, tile, ARCHER_WARNING_DISTANCE));
+      if (exposed > 0) pos = stride[exposed - 1];
+    }
   }
   // MGYcmg: keep a lead over the pursuing archers, but dig when there is no long escape lane.
   if (leaveCrossfire && !pos && preferShelter
@@ -2229,7 +2245,9 @@ function crossfireExit(player, visible, creepers, creeperWarning) {
         Math.hypot(...blockCenter(tile).map((v, axis) => v - pos[axis])) > creeperWarning));
   };
   const eyes = archers.map(({ pos: [x, y, z] }) => [Math.floor(x), Math.floor(y + 1.62), Math.floor(z)]);
-  return { acceptEndpoint, eyes };
+  const hiddenEyes = eyes.filter((_, index) =>
+    !player.threats?.some(threat => threat.id === archers[index].id && threat.lineOfSight));
+  return { acceptEndpoint, eyes, hiddenEyes };
 }
 
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,

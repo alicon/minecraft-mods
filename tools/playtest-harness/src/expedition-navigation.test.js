@@ -756,6 +756,32 @@ test('fE7SnF: take the ten-block escape now instead of crediting distance after 
   assert.deepEqual(step, [8, 79, -27]);
 });
 
+test('RTcAA2: keep the ridge between the player and pursuing pillagers on the next escape walk', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const cells = [];
+  for (let x = 0; x <= 10; x++) cells.push(cell(x, 78, 0));
+  for (let x = 0; x <= 4; x++) {
+    for (let y = 79; y <= 81; y++) cells.push(cell(x, y, 1, 'stone'));
+  }
+  const hiddenEyes = [[0, 80, 4], [1, 80, 5], [2, 80, 6]];
+  const visibleEye = [1, 80, -7];
+  const player = { position: { x: 0.5, y: 79, z: 0.5 }, inWorld: true, onGround: true,
+    health: 10.17, timeOfDay: 500 };
+  let step;
+  const moved = await stepOut(async (name, args) => {
+    if (name === 'observe') return player;
+    assert.equal(name, 'go_to');
+    step = args.pos;
+    return { arrived: true, position: step };
+  }, player, [], undefined, undefined, new Set(), undefined,
+  [...hiddenEyes, visibleEye].map(([x, , z]) => [x + 0.5, 79, z + 0.5]), 40, {
+    volume: { cells }, hazardsUseBlockCenters: true,
+    leaveCrossfire: { eyes: [...hiddenEyes, visibleEye], hiddenEyes, acceptEndpoint: () => true },
+  });
+  assert.ok(moved);
+  assert.deepEqual(step, [5, 79, 0], 'stop on the last tile still shielded by the ridge');
+});
+
 test('zm0774: walk off the two dirt squares onto solid moss while scouting for wool', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 118, -3];
