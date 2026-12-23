@@ -170,3 +170,37 @@ func TestWatcherGatherOnlyOffersAnAvailableMarkedOak(t *testing.T) {
 		t.Fatal("the old grant survived stop")
 	}
 }
+
+func TestSupervisedWoodRequiresTheCurrentNativeOwnerRequest(t *testing.T) {
+	s := teammateSession{policy: teammatePolicy{ownerPresent: true}, ready: true, interactive: true,
+		ownerName: teammateOwner, watcher: &watcherActions{supervised: true}, position: mgl32.Vec3{64.5, 102, 58},
+		ownerPosition: mgl32.Vec3{62.5, 102, 60}, gather: &gatherTask{markerSeen: true, targetSeen: true},
+		delivery: &deliveryTask{}}
+	request := watcherRequest{Gather: true, Expires: time.Now().Add(time.Second)}
+	s.interactiveCommand(teammateBystander, woodHelpRequest, 10)
+	if s.woodRequest() != nil || s.handleWatcher(nil, request, 11).Started {
+		t.Fatal("bystander or an unbound watcher call created a task")
+	}
+	s.interactiveCommand(teammateOwner, woodHelpRequest, 20)
+	if s.woodRequest() == nil || s.woodRequest().ID != 1 || s.woodRequest().Phase != "requested" {
+		t.Fatal("the nearby owner did not create request 1")
+	}
+	s.interactiveCommand(teammateOwner, stopRequest, 21)
+	if s.woodRequest() != nil || s.watcherReady() {
+		t.Fatal("owner stop did not revoke the supervised request")
+	}
+	s.interactiveCommand(teammateOwner, woodHelpRequest, 22)
+	request.Intent = 1
+	if s.woodRequest().ID != 2 || s.handleWatcher(nil, request, 23).Started {
+		t.Fatal("a delayed request from the previous grant could start work")
+	}
+	s.watcher.started = true
+	request.Intent = 2
+	if s.handleWatcher(nil, request, 24).Started {
+		t.Fatal("the same supervised request started twice")
+	}
+	s.ownerLeft()
+	if s.woodRequest() != nil {
+		t.Fatal("the task survived the owner leaving")
+	}
+}

@@ -140,6 +140,27 @@ func (s *teammateSession) lumberProbeInput(role string, tick uint64, input *pack
 			walkDelivery(input, &s.position, s.delivery.item.Position)
 		}
 		return false, "", tick >= 500
+	case "watcher-supervised-owner":
+		switch tick {
+		case 35, 122:
+			return false, woodHelpRequest, false
+		case 81:
+			return false, stopRequest, false
+		case 275:
+			return false, deliveryRequest, false
+		case 365:
+			return false, dismissRequest, false
+		}
+		if tick >= 5 && tick <= 28 {
+			walkDelivery(input, &s.position, mgl32.Vec3{62.3, s.position[1], 60.5})
+		}
+		if tick >= 240 && tick <= 265 {
+			walkDelivery(input, &s.position, mgl32.Vec3{59.5, s.position[1], 61.5})
+		}
+		if tick > 275 && s.delivery.item != nil && !s.delivery.pickedUpByOwner {
+			walkDelivery(input, &s.position, s.delivery.item.Position)
+		}
+		return false, "", tick >= 390
 	}
 	return false, "", false
 }

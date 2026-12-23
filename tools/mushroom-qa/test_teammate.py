@@ -168,6 +168,12 @@ class PrivateTeammateControl(unittest.TestCase):
                                         '-session-owner-id', teammate.TEST_OWNER_ID, '-session-seconds', 110,
                                         '-session-probe', 'bystander', '-session-lumber', stdin=subprocess.DEVNULL,
                                         timeout=128)
+            ssh.reset_mock()
+            teammate.guest(self.home, self.control, run, 'watcher-visitor')
+            self.assertEqual(ssh.call_args.args[7], 'bystander')
+            ssh.reset_mock()
+            teammate.guest(self.home, self.control, run, 'watcher-supervised-owner')
+            self.assertEqual(ssh.call_args.args[7], 'owner')
 
     def test_watcher_chat_requires_exact_run_approval_and_refuses_freeform(self):
         self.control.mkdir()

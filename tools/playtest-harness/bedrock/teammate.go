@@ -124,6 +124,7 @@ func (s *teammateSession) ownerLeft() {
 	if s.watcher != nil {
 		s.watcher.granted = false
 		s.cancelWatcherMove()
+		s.clearWatcherIntent()
 	}
 	if s.interactive {
 		s.cancelLumber()

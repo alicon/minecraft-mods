@@ -30,18 +30,42 @@ type observedMushroom struct {
 	Visible         bool   `json:"visible"`
 }
 
+type observedWoodRequest struct {
+	ID    uint64 `json:"id"`
+	Phase string `json:"phase"`
+}
+
 type watchObservation struct {
-	Schema      int               `json:"schema"`
-	ObservedAt  string            `json:"observed_at"`
-	World       string            `json:"world"`
-	Avatar      observedPosition  `json:"avatar"`
-	Owner       observedOwner     `json:"owner"`
-	Mushroom    observedMushroom  `json:"mushroom"`
-	Task        string            `json:"task"`
-	Lumber      bool              `json:"lumber"`
-	WatcherChat bool              `json:"watcher_chat,omitempty"`
-	StagingSpot *observedPosition `json:"staging_spot,omitempty"`
-	GatherLog   bool              `json:"gather_log,omitempty"`
+	Schema      int                  `json:"schema"`
+	ObservedAt  string               `json:"observed_at"`
+	World       string               `json:"world"`
+	Avatar      observedPosition     `json:"avatar"`
+	Owner       observedOwner        `json:"owner"`
+	Mushroom    observedMushroom     `json:"mushroom"`
+	Task        string               `json:"task"`
+	Lumber      bool                 `json:"lumber"`
+	WatcherChat bool                 `json:"watcher_chat,omitempty"`
+	StagingSpot *observedPosition    `json:"staging_spot,omitempty"`
+	GatherLog   bool                 `json:"gather_log,omitempty"`
+	WoodRequest *observedWoodRequest `json:"wood_request,omitempty"`
+}
+
+func (s *teammateSession) woodRequest() *observedWoodRequest {
+	if s.watcher == nil || s.watcher.intent == 0 || s.gather == nil || !s.policy.ownerPresent {
+		return nil
+	}
+	phase := "requested"
+	switch {
+	case s.delivery != nil && s.delivery.pickedUpByOwner:
+		phase = "delivered"
+	case s.gather.pickedUp:
+		phase = "ready_for_owner"
+	case s.watcher.started && s.gather.until != 0:
+		phase = "gathering"
+	case s.watcher.started:
+		phase = "failed"
+	}
+	return &observedWoodRequest{ID: s.watcher.intent, Phase: phase}
 }
 
 func (s *teammateSession) watchObservation(world string, now time.Time) watchObservation {
@@ -72,9 +96,11 @@ func (s *teammateSession) watchObservation(world string, now time.Time) watchObs
 	if s.watcherMoveReady() && s.watcher.moveUntil == 0 {
 		stage = &stagingSpot
 	}
+	intent := s.woodRequest()
+	canGather := s.watcherGatherReady() && (!s.watcher.supervised || (intent != nil && intent.Phase == "requested"))
 	return watchObservation{Schema: 1, ObservedAt: now.UTC().Format(time.RFC3339), World: world,
 		Avatar: positionFromNative(s.position), Owner: owner, Mushroom: mushroom, Task: task, Lumber: s.gather != nil,
-		WatcherChat: s.watcherReady(), StagingSpot: stage, GatherLog: s.watcherGatherReady()}
+		WatcherChat: s.watcherReady(), StagingSpot: stage, GatherLog: canGather, WoodRequest: intent}
 }
 
 func (o watchObservation) publish(path string) error {

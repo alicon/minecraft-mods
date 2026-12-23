@@ -28,6 +28,7 @@ type watcherRequest struct {
 	Message string             `json:"message"`
 	GoTo    *observedPosition  `json:"go_to,omitempty"`
 	Gather  bool               `json:"gather_log,omitempty"`
+	Intent  uint64             `json:"intent,omitempty"`
 	Expires time.Time          `json:"-"`
 	Result  chan watcherResult `json:"-"`
 }
@@ -39,9 +40,13 @@ type watcherResult struct {
 }
 
 type watcherActions struct {
-	granted   bool
-	nextChat  uint64
-	moveUntil uint64
+	granted    bool
+	nextChat   uint64
+	moveUntil  uint64
+	supervised bool
+	serial     uint64
+	intent     uint64
+	started    bool
 }
 
 func (s *teammateSession) watcherReady() bool {
@@ -76,7 +81,18 @@ func (s *teammateSession) handleWatcher(conn *minecraft.Conn, request watcherReq
 		if request.GoTo != nil || request.Message != "" {
 			return watcherResult{Reason: "Send one watcher action per request."}
 		}
-		return s.startWatcherGather(conn, tick)
+		if s.watcher == nil || (s.watcher.supervised && (request.Intent == 0 || request.Intent != s.watcher.intent || s.watcher.started)) ||
+			(!s.watcher.supervised && request.Intent != 0) {
+			return watcherResult{Reason: "The owner request has changed or has already started."}
+		}
+		result := s.startWatcherGather(conn, tick)
+		if s.watcher.supervised && result.Started {
+			s.watcher.started = true
+		}
+		return result
+	}
+	if request.Intent != 0 {
+		return watcherResult{Reason: "The supervised owner request authorizes gathering only."}
 	}
 	if request.GoTo != nil {
 		if request.Message != "" || *request.GoTo != stagingSpot {
@@ -95,6 +111,34 @@ func (s *teammateSession) handleWatcher(conn *minecraft.Conn, request watcherReq
 	}
 	s.watcher.nextChat = tick + watcherChatInterval
 	return watcherResult{Sent: true}
+}
+
+func (s *teammateSession) requestWatcherWood() string {
+	if s.watcher == nil || !s.watcher.supervised || s.gather == nil {
+		return ""
+	}
+	if (s.watcher.intent != 0 && !s.watcher.started) || s.gather.until != 0 || s.gather.breaking {
+		return "I'm already helping with the marked oak."
+	}
+	if !s.gather.markerSeen || !s.gather.targetSeen || s.gather.targetChanged || s.gather.pickedUp {
+		return "There isn't a marked oak log ready to gather."
+	}
+	if !inInteractiveMeadow(s.position) || !inInteractiveMeadow(s.ownerPosition) ||
+		horizontalDistance(s.position, s.ownerPosition) > 10 || horizontalDistance(s.ownerPosition, gatherCenter) > 10 {
+		return "Come closer to the marked oak."
+	}
+	s.watcher.granted = true
+	s.watcher.serial++
+	s.watcher.intent = s.watcher.serial
+	s.watcher.started = false
+	return ""
+}
+
+func (s *teammateSession) clearWatcherIntent() {
+	if s.watcher != nil {
+		s.watcher.intent = 0
+		s.watcher.started = false
+	}
 }
 
 func (s *teammateSession) watcherGatherReady() bool {
