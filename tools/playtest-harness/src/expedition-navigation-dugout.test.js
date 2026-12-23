@@ -1578,3 +1578,23 @@ async function verifyInterruptedDugoutExit(obstruction) {
   assert.ok(retriedCut, 'Finish the interrupted cut from the same stair before moving');
   assert.deepEqual(walks, [firstStep, [-108, 71, -95], [-108, 72, -94]]);
 }
+
+test('QJN84z: a shot on the exit stair sends the player back under cover even when the skeleton lost line of sight', async () => {
+  const { retreatToDugoutFloor } = await import('./expedition-home.mjs');
+  const plan = { floor: [70, 70, 149] };
+  const run = async (threat) => {
+    let walked = false;
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 10.17, position: { x: 72.35, y: 72, z: 149.5 }, threats: [threat] };
+      if (name === 'go_to') { walked = true; assert.deepEqual(args.pos, plan.floor); return { arrived: true }; }
+      return {};
+    };
+    await retreatToDugoutFloor(action, plan, 13.17, async () => {}).catch(() => {});
+    return walked;
+  };
+  assert.equal(await run({ type: 'minecraft:skeleton', distance: 15.8, lineOfSight: false }), true);
+  // Not hit and no clear shot: no reason to retreat.
+  const unhurt = async () => retreatToDugoutFloor(async n => n === 'observe'
+    ? { inWorld: true, onGround: true, health: 20, position: { x: 0, y: 72, z: 0 }, threats: [{ type: 'minecraft:skeleton', distance: 15.8, lineOfSight: false }] } : {}, plan, 13.17, async () => {});
+  assert.equal(await unhurt(), false);
+});

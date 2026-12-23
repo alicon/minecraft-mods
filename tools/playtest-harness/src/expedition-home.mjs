@@ -9335,12 +9335,15 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
   return true;
 }
 
-async function retreatToDugoutFloor(action, plan, minimum, wait) {
+export async function retreatToDugoutFloor(action, plan, minimum, wait) {
   const player = await action('observe');
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire
       || !Number.isFinite(player.health) || player.health <= 0) return false;
   // u1xUQs: if a shooter still has a clear shot, low health is a reason to get back under cover.
-  const underFire = player.threats?.some(t => t.lineOfSight && t.distance <= ARCHER_WARNING_DISTANCE && isRangedThreat(t));
+  // QJN84z: an arrow that just landed on the stair means the shooter is still in range even if it
+  // stepped out of line of sight this tick. Being hit is the reason to go back under cover.
+  const underFire = player.threats?.some(t => t.distance <= ARCHER_WARNING_DISTANCE && isRangedThreat(t)
+    && (t.lineOfSight || player.health < minimum));
   if (!underFire && (!(player.health >= minimum) || !player.threats?.some(t => t.distance <= 8))) return false;
   if (String(dugoutFeet(player)) === String(plan.floor)) return true;
   await action('go_to', { pos: plan.floor, stopDistance: 0.3, maxTicks: 90 }, { nativeWalkOnly: true });
