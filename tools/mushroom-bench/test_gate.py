@@ -15,6 +15,7 @@ from fixtures import read_json, sha256, write_json
 from fixture_adapters import git as fixture_git, prepared_comparison
 from gate import FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table
 from heldout import HeldOut
+from ladders import rung_specs
 from pool_supervisor import require_benchmark_pass
 from results import OWNER_DEATH_CATEGORY, classify, fisher_exact, summarize
 
@@ -157,13 +158,37 @@ class GateTests(unittest.TestCase):
         names = ('mine-iron', 'light-portal')
         definitions = {name: {'start': {'origin': 'assisted'}, 'parent': parent}
                        for name, parent in zip(names, ('S2-iron', 'S3-portal'))}
-        size = 30
-        public, private = cohort(6, 15, size=size), cohort(6, 15, offset=200, size=size)
+        public, private = cohort(6, 15, size=30), cohort(6, 15, offset=200, size=30)
         for arm in (*public, *private):
             scored = arm['segments'].pop('S4-blaze')
             arm['segments'] = dict.fromkeys(names, scored)
+        result = self.check_prepared_gate(definitions, public, private, 30, 'mine-iron', expected=0)
+        self.assertEqual(result['held_out']['verdict'], 'PASS')
+
+    def test_prepared_gate_rejects_visible_only_gain_across_the_full_route(self):
+        core = {row['id']: row for row in read_json(DEFINITIONS)}
+        _, rungs = rung_specs(core, 3)
+        self.assertEqual({spec['parent'] for spec in rungs.values()}, set(core))
+        definitions = {name: {**spec, 'start': {'origin': 'assisted'}} for name, spec in rungs.items()}
+        target = 'mine-three-iron'
+        public, private = cohort(2, 8), cohort(2, 2, offset=200)
+        for pair in (public, private):
+            baseline = pair[0]['segments']['S4-blaze']
+            for arm in pair:
+                target_score = arm['segments']['S4-blaze']
+                arm['segments'] = {name: target_score if name == target else baseline for name in rungs}
+        result = self.check_prepared_gate(definitions, public, private, 10, target, expected=1)
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertIn('overfit-suspect', result['reason'])
+        self.assertEqual(result['overfit_suspect'], [target])
+        for decision, rates in ((result, (0.2, 0.8)), (result['held_out'], (0.2, 0.2))):
+            self.assertEqual(set(decision['segments']), set(rungs))
+            row = decision['segments'][target]
+            self.assertEqual((row['base_rate'], row['candidate_rate']), rates)
+
+    def check_prepared_gate(self, definitions, public, private, size, claim, expected):
         base, candidate = (arm['revision'] for arm in public)
-        args = Namespace(claims=['mine-iron'], host='mac', tick_rate=20, issue=None, override=None,
+        args = Namespace(claims=[claim], host='mac', tick_rate=20, issue=None, override=None,
                          change_kind='fix', slot_wait=5, sequential=True, hud_debug=True)
         logged = []
 
@@ -175,12 +200,12 @@ class GateTests(unittest.TestCase):
             result = next(arm for arm in (private if held_out else public) if arm['revision'] == options.revision)
             return {**result, 'run_id': f'attempt-{len(logged)}'}
 
-        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
             home = Path(tmp)
             visible_manifest = home / 'bench/ladders/mac/v3/roster.json'
             sealed = home / 'bench/held-out/mac/prepared-v3/roster.json'
-            for manifest in (visible_manifest, sealed):
-                write_json(manifest, {'version': 3})
+            write_json(visible_manifest, {'version': 3, 'rungs': dict.fromkeys(definitions)})
+            write_json(sealed, {'version': 3})
             ladder = SimpleNamespace(root=visible_manifest.parent, manifest=visible_manifest.name, digest=sha256(visible_manifest),
                                      identity={'version': 3, 'sha256': sha256(visible_manifest)}, cohort_size=size)
             holdout = HeldOut(sealed.parent, 3, sha256(sealed), {})
@@ -197,15 +222,20 @@ class GateTests(unittest.TestCase):
                 mocks.enter_context(patch('bench.display_runtime_groups',
                                           side_effect=lambda _, rev, scope, *args, **kwargs: {rev: scope}))
                 mocks.enter_context(patch('bench.run', side_effect=measure))
-                self.assertEqual(evaluate_gate(args, home, definitions, candidate, base, path, ladder=ladder), 0)
+                self.assertEqual(evaluate_gate(args, home, definitions, candidate, base, path, ladder=ladder), expected)
             result = read_json(path)['hosts']['mac']
             self.assertEqual(result['prepared_ladder'], ladder.identity)
             self.assertEqual(result['prepared_cohort_size'], size)
-            self.assertEqual(result['measured_scope'], list(names))
-            self.assertEqual(result['held_out']['verdict'], 'PASS')
+            self.assertEqual(result['measured_scope'], list(definitions))
             self.assertNotIn('first_look', result)
             self.assertEqual(logged, [(head, None, sealed) for sealed in (False, True)
                                       for head in (base, candidate)])
+            if expected:
+                self.assertIn('overfit-suspect', output.getvalue())
+                self.assertNotIn('holdout-seed-', output.getvalue() + path.read_text())
+                with self.assertRaisesRegex(RuntimeError, 'did not grant PASS'):
+                    require_benchmark_pass(home, candidate, host='mac', base=base)
+            return result
 
     def test_observer_evidence_cannot_grant_promotion(self):
         base, candidate = attempt(0), attempt(10)
