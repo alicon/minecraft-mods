@@ -117,9 +117,9 @@ def bedrock_lane(home, cancelled, seconds):
 
 
 @contextmanager
-def admit_session(home, publish, cancelled):
+def admit_session(home, publish, cancelled, seconds):
     pool = home / 'dads-beast'
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + seconds
     while not cancelled():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -256,7 +256,7 @@ def start(args, directory):
         if sys.platform == 'darwin':
             subprocess.Popen(['/usr/bin/caffeinate', '-is', '-w', str(os.getpid())])
         try:
-            with admit_session(home, publish, lambda: cancelled() or paused(home)) as (lane, seat):
+            with admit_session(home, publish, lambda: cancelled() or paused(home), args.admission_seconds) as (lane, seat):
                 try:
                     return run_remote(worker, base, args, evidence, (session_lock, lane, seat), publish, cancelled)
                 finally:
@@ -357,6 +357,7 @@ def main(argv=None):
     launch.add_argument('--lumber', action='store_true')
     launch.add_argument('--observe', action='store_true', help='publish read-only watcher observations for this private session')
     launch.add_argument('--seconds', type=int, default=900)
+    launch.add_argument('--admission-seconds', type=int, default=180, help='ordinary Linux seat wait, 30 to 900 seconds')
     actions.add_parser('status')
     actions.add_parser('observe')
     actions.add_parser('stop').add_argument('--run', help='Stop only this private session receipt')
@@ -368,6 +369,8 @@ def main(argv=None):
             if (not OWNER.fullmatch(args.owner) or args.owner.casefold() == 'picklesbot' or not args.owner_id.int
                     or not 30 <= args.seconds <= 1200 or not args.helper.is_file() or not args.addon.is_file()):
                 parser.error('Supply a distinct QA owner and UUID, the Linux client and add-on files, and 30–1200 seconds')
+            if not 30 <= args.admission_seconds <= 900:
+                parser.error('Allow 30–900 seconds for ordinary admission')
             digests = (args.helper_sha256, args.addon_sha256)
             if any(digest is not None for digest in digests) and any(
                 not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest) for digest in digests

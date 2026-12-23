@@ -69,6 +69,16 @@ class PrivateTeammateControl(unittest.TestCase):
         _scratch, unit = teammate.session_paths('f' * 32)
         self.assertEqual(unit, f"mushroom-qa-teammate-{'f' * 32}.service")
 
+    def test_extended_admission_retains_release_priority(self):
+        with patch.object(teammate.time, 'monotonic', side_effect=[100, 280, 699, 700]), \
+                patch.object(teammate.time, 'sleep'), patch.object(teammate, 'bedrock_lane'), \
+                patch.object(teammate, 'request_work'), patch.object(teammate, 'admit_workers', side_effect=TimeoutError('release first')) as admit:
+            with self.assertRaisesRegex(TimeoutError, 'No ordinary Linux seat'):
+                with teammate.admit_session(self.home, lambda *_: None, lambda: False, 600):
+                    self.fail('the release wait should not admit a seat')
+            self.assertEqual(admit.call_count, 2)
+            self.assertTrue(all(call.kwargs['defer_to_gate'] for call in admit.call_args_list))
+
     def test_payload_rechecks_both_approved_assets(self):
         helper, addon, bundle = (self.home / name for name in ('bedrock-visit', 'fixture.mcaddon', 'bundle.zip'))
         assets = (helper, addon)
