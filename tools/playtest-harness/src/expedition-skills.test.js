@@ -92,6 +92,23 @@ test('a successful skill reports its actual result through the controller', asyn
     result: { arrived: true, pos: [7, 62, -20] } });
 });
 
+test('a mining skill reports the material only when the bridge broke it', async () => {
+  const { expeditionSkills } = await import('./expedition-skills.mjs');
+  const block = 'minecraft:oak_log';
+  const target = { x: 1, y: 64, z: 2 };
+  const pos = Object.values(target);
+  const bridge = already => async name => {
+    if (name === 'can_reach') return { ok: true };
+    if (name === 'look') return {};
+    if (name === 'observe') return { crosshair: { pos, block } };
+    if (name === 'get_inventory') return { slots: [] };
+    assert.equal(name, 'break_block');
+    return { broken: true, block, already };
+  };
+  assert.deepEqual(await expeditionSkills.mine_block(bridge(false), target), { broken: true, pos, block });
+  assert.deepEqual(await expeditionSkills.mine_block(bridge(true), target), { broken: true, pos });
+});
+
 test('the avatar will not walk straight into the ravine toward an old sheep sighting', async () => {
   const { expeditionSkills } = await import('./expedition-skills.mjs');
   // ELVrp2: the supported starting hillside and target had a flooded ravine between them.

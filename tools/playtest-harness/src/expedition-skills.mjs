@@ -223,7 +223,7 @@ export const expeditionSkills = {
     if (!reach?.ok) throw new Error(reach?.reason || 'Block cannot be reached');
     const result = await breakVisible(action, pos);
     if (!result?.broken) throw new Error('Block cannot be seen or mined with the available tools');
-    return { broken: true, pos };
+    return { broken: true, pos, ...(!result.already && typeof result.block === 'string' && { block: result.block }) };
   },
   async mine_vein(action, args) {
     const pos = targetPosition(args);
