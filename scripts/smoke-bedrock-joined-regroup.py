@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -16,6 +17,7 @@ from bedrock_smoke import (
 SCRIPTS = Path(__file__).resolve().parent
 WORLD = SmokeWorld("Headless NARwhal Regroup", "narwhal_together",
                    "ed6ff4be-927f-4d23-bdc7-5c0de0bbdfa3", "84cdef19-488e-424e-9ef1-819cee3bf52c")
+CRAFT_WORLD = replace(WORLD, name="Headless NARwhal Craft")
 PLAYERS = {"host": "NarwhalHost", "guest": "NarwhalGuest"}
 
 
@@ -40,10 +42,11 @@ def separation(players):
     return math.dist(*(tuple(players[role]["position"][axis] for axis in "xyz") for role in PLAYERS))
 
 
-def verify_visits(visits):
+def verify_visits(visits, *, crafting=False):
     if not isinstance(visits, list) or len(visits) != 2:
         raise RuntimeError("Expected two Regroup visits in the same world before and after server restart")
     client_version = PINNED_BDS_VERSION.rsplit(".", 1)[0]
+    world = CRAFT_WORLD if crafting else WORLD
     for index, visit in enumerate(visits):
         server = visit["server"]
         if (server["online"] != sorted(PLAYERS.values()) or separation(server["before"]) <= 10
@@ -59,7 +62,7 @@ def verify_visits(visits):
                     or server["saved"][role] is not bool(index) or (index == 0 and entry["charms"] != 0)
                     or client["member"] is not True or client["role"] != role or client["dimension"] != 0
                     or client["gameVersion"] != client_version
-                    or client["world"] != WORLD.name or client["route"] != "loopback NetherNet"
+                    or client["world"] != world.name or client["route"] != "loopback NetherNet"
                     or any(abs(client["position"][axis] - after["position"][key]) > 0.75
                            for axis, key in ((0, "x"), (2, "z")))):
                 raise RuntimeError("The same non-operator Survival client must supply both server and client evidence")
@@ -70,6 +73,15 @@ def verify_visits(visits):
                 or visit["host"]["usedCharm"] is not False or visit["guest"]["usedCharm"] is not True
                 or visit["guest"]["retainedCharm"] is not True):
             raise RuntimeError("The distinct guest must use and retain a single real charm")
+        if crafting:
+            guest = server["before"]["guest"]
+            ingredients = server.get("beforeCraft")
+            if index == 0 and (not ingredients or ingredients["id"] != guest["id"] or ingredients["charms"] != 0
+                               or (ingredients["paper"], ingredients["copper"]) != (1, 1)):
+                raise RuntimeError("The guest must start with one paper, one copper ingot and no charm")
+            if (visit["guest"].get("craftedCharm") is not (index == 0) or (index and ingredients is not None)
+                    or any(server[stage]["guest"][item] for stage in ("before", "after") for item in ("paper", "copper"))):
+                raise RuntimeError("The first guest craft must consume both ingredients and rejoin without crafting again")
         if index:
             for role in PLAYERS:
                 saved = visits[0]["server"]["after"][role]
@@ -88,6 +100,7 @@ def main():
     parser.add_argument("mushroom", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("artifacts", type=Path)
+    parser.add_argument("--craft", action="store_true", help="craft in Survival from two normally picked-up ingredients")
     args = parser.parse_args()
 
     # The same per-job isolation and subprocess cleanup as the private teammate session.
@@ -102,10 +115,13 @@ def main():
     print("NARWHAL_LOOPBACK_ASSETS " + json.dumps(assets), flush=True)
     with TemporaryDirectory(prefix="narwhal-regroup-native-") as directory:
         server_dir = Path(directory)
-        prepare_server(args.archive, server_dir, WORLD, transport="nethernet")
-        install_probe(server_dir, WORLD, SCRIPTS / "fixtures/narwhal-bedrock-joined-regroup.js")
-        install_addon(args.narwhal, server_dir, WORLD)
-        install_companion_addons((args.cops, args.mushroom), server_dir, WORLD)
+        world = CRAFT_WORLD if args.craft else WORLD
+        prepare_server(args.archive, server_dir, world, transport="nethernet")
+        profile = server_dir / "regroup-profile.js"
+        profile.write_text(f"export const crafting = {json.dumps(args.craft)};\n")
+        install_probe(server_dir, world, SCRIPTS / "fixtures/narwhal-bedrock-joined-regroup.js", support_scripts=(profile,))
+        install_addon(args.narwhal, server_dir, world)
+        install_companion_addons((args.cops, args.mushroom), server_dir, world)
         settings = (server_dir / "server.properties").read_text().replace("allow-list=true", "allow-list=false")
         settings += ("online-mode=false\nserver-ip=127.0.0.1\nserver-public-ip=198.18.0.44\n"
                      "default-player-permission-level=member\nlevel-type=FLAT\n")
@@ -117,7 +133,10 @@ def main():
                 players = {}
                 for role, name in PLAYERS.items():
                     log = stack.enter_context((args.artifacts / f"{visit}-{role}.log").open("w"))
-                    players[role] = private["start_client"](stack, [client, "-bds-port", str(port), "-regroup-role", role], log)
+                    argv = [client, "-bds-port", str(port), "-regroup-role", role]
+                    if args.craft:
+                        argv.append("-regroup-craft")
+                    players[role] = private["start_client"](stack, argv, log)
                     expect_line(lines, f"NARWHAL_JOINED_PLAYER {name}", startup_timeout=75)
                 marker = "NARWHAL_JOINED_REGROUP "
                 line = expect_line(lines, marker, startup_timeout=30)
@@ -131,7 +150,7 @@ def main():
                 proof["visits"].append(result)
                 print("NARWHAL_JOINED_VISIT " + json.dumps(result), flush=True)
             (args.artifacts / "joined-regroup.json").write_text(json.dumps(proof, indent=2) + "\n")
-    verify_visits(proof["visits"])
+    verify_visits(proof["visits"], crafting=args.craft)
     print("NARWHAL_JOINED_PASS", flush=True)
 
 
