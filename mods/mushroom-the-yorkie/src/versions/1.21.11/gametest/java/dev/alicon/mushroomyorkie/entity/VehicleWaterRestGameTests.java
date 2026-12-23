@@ -9,6 +9,10 @@ import net.minecraft.world.entity.player.Input;
 
 /** Version-specific registration for water passenger rest controls. */
 public final class VehicleWaterRestGameTests {
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 40)
+	public void nativeHullFootingUsesTheExactCollisionTop(GameTestHelper helper) {
+		BoatHullFootingScenario.observe(helper, EntityType.OAK_BOAT);
+	}
 	/** A native exit press released before riding runs leaves the owner in the original boat. */
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 40)
 	public void releasedBoatInputKeepsOriginalVehicle(GameTestHelper helper) {
