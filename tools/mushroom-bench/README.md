@@ -77,6 +77,12 @@ The public gate receipt records aggregate scores and the roster digest.
 New promotions require the matching digest and a passing held-out result.
 The standing visible roster and test fixtures keep their existing cadence.
 
+The Linux collector records private report paths in the owner-only directory
+`bench/.linux-private/`. Recovery after an interrupted collection uses the same
+index. Release still requires the matching local copy of each file. Treat older
+`linux-collected.jsonl` files as private because they can contain both kinds of
+paths.
+
 ### Difficulty ladder measurements
 
 `ladders.json` defines each rung, its frozen parent and the native witness

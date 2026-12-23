@@ -1,7 +1,8 @@
 """Let Linux delete job reports the Mac already holds, after checking every file's SHA-256.
 
 The Mac collects each scored Linux job (everything but scratch) into its run folder, and record() notes it in
-QA_HOME/bench/linux-collected.jsonl. After every collection, release_due() takes the oldest unreleased jobs
+QA_HOME/bench/linux-collected.jsonl. Private trial roots go in a separate owner-only index
+beside a .mushroom-private-benchmark marker. After every collection, release_due() takes the oldest unreleased jobs
 collected more than RELEASE_AFTER_SECONDS ago (Linux's sleep and triage read reports in that window), sends Linux
 a digest per report file, and Linux deletes only the files whose bytes match (linux_job.py release). The collector
 periodically recovers scores written before an interrupted index update. A failure never affects the trial.
@@ -16,6 +17,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import time
 
@@ -30,23 +32,72 @@ def ledger(bench):
     return bench / 'linux-collected.jsonl'
 
 
-def record(bench, job_id, root):
+def private_ledger(bench):
+    return bench / '.linux-private' / 'linux-collected.jsonl'
+
+
+def private_root(root, request):
+    if not isinstance(request, dict) or not isinstance(request.get('environment', {}), dict):
+        return True
+    return ('held-out' in root.parts or request.get('environment', {}).get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1'
+            or any((parent / flag).exists() for parent in (root, *root.parents)
+                   for flag in ('.mushroom-private-benchmark', '.mushroom-text-only')))
+
+
+def append_row(path, row):
+    # Older collectors may already have placed held-out paths in the ordinary ledger.
+    # Keep both files owner-only, including when another collector created one first.
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+            raise OSError('Expected an owned collection index')
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'a', closefd=False) as log:
+            log.write(json.dumps(row) + '\n')
+    finally:
+        os.close(fd)
+
+
+def note(bench, row, private):
+    if private:
+        path = private_ledger(bench)
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        info = path.parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise OSError('Expected a private collection directory')
+        marker = path.parent / '.mushroom-private-benchmark'
+        os.close(os.open(marker, os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_WRONLY, 0o600))
+    else:
+        path = ledger(bench)
+    append_row(path, row)
+
+
+def record(bench, job_id, root, *, request=None):
     with suppress(OSError):
-        with ledger(bench).open('a') as log:
-            log.write(json.dumps({'job': job_id, 'root': str(root), 'at': time.time()}) + '\n')
+        note(bench, {'job': job_id, 'root': str(root), 'at': time.time()}, private_root(root, request or {}))
+
+
+def entries(bench):
+    for path in (private_ledger(bench), ledger(bench)):
+        if path.parent.is_symlink() or path.is_symlink():
+            continue
+        with suppress(OSError):
+            for line in path.read_text().splitlines():
+                with suppress(ValueError):
+                    row = json.loads(line)
+                    if isinstance(row, dict) and isinstance(row.get('job'), str) and row['job']:
+                        yield row, path == private_ledger(bench)
 
 
 def pending(bench, now_seconds=None):
     """Collected jobs not yet released, oldest first, that are due."""
     due, released = {}, set()
-    with suppress(OSError):
-        for line in ledger(bench).read_text().splitlines():
-            with suppress(ValueError):
-                row = json.loads(line)
-                if row.get('released'):
-                    released.add(row['job'])
-                elif row.get('job') and row.get('root'):
-                    due.setdefault(row['job'], row)
+    for row, private in entries(bench):
+        if row.get('released'):
+            released.add(row['job'])
+        elif row.get('root'):
+            due.setdefault(row['job'], {**row, 'private': private})
     cutoff = (now_seconds or time.time()) - RELEASE_AFTER_SECONDS
     return sorted((row for job, row in due.items() if job not in released and row.get('at', 0) <= cutoff),
                   key=lambda row: row['at'])
@@ -85,8 +136,7 @@ def release_due(worker, bench, batch=BATCH):
                 outcome = worker.worker('release', row['job'], inputs=files, timeout=300)
             if outcome.get('reason') == 'too recent':
                 continue
-            with ledger(bench).open('a') as log:
-                log.write(json.dumps({'job': row['job'], 'released': True, 'at': time.time(), **outcome}) + '\n')
+            note(bench, {'job': row['job'], 'released': True, 'at': time.time(), **outcome}, row['private'])
             results.append(outcome)
         return results
 
@@ -107,22 +157,18 @@ def job_identities(runs_roots):
 
 
 def backfill(bench, runs_roots):
-    known = set()
-    with suppress(OSError):
-        for line in ledger(bench).read_text().splitlines():
-            with suppress(TypeError, ValueError, KeyError):
-                known.add(json.loads(line)['job'])
+    known = {row['job'] for row, _ in entries(bench)}
     added = 0
     for identity in job_identities(runs_roots):
         with suppress(OSError, TypeError, ValueError, KeyError):
-            job = json.loads(identity.read_text())['job']
+            data = json.loads(identity.read_text())
+            job = data['job']
             if job not in known:
                 score = identity.with_name('scored.json')
                 if json.loads(score.read_text())['job'] != job:
                     continue
-                with ledger(bench).open('a') as log:
-                    log.write(json.dumps({'job': job, 'root': str(identity.parent),
-                                          'at': score.stat().st_mtime}) + '\n')
+                note(bench, {'job': job, 'root': str(identity.parent), 'at': score.stat().st_mtime},
+                     private_root(identity.parent, data.get('request', {})))
                 known.add(job)
                 added += 1
     return added

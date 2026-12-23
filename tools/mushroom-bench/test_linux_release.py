@@ -277,6 +277,68 @@ class MacLedgerTests(unittest.TestCase):
             self.assertEqual(worker.calls, [('release', 'linux-old', ['reports/r/actions.jsonl'])])
             self.assertEqual(linux_release.release_due(worker, bench), [])  # already released, the other not due
 
+    def test_private_collection_and_recovery_keep_roots_out_of_the_public_index(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            old = time.time() - RELEASE_AFTER_SECONDS - 60
+            direct = bench / 'held-out/linux/v3/runs/S2/seed-987/direct'
+            marked = bench / 'alternative/seed-654/marked'
+            flagged = bench / 'resource/seed-321/flagged'
+            for root in (direct, marked, flagged):
+                (root / 'reports/trial').mkdir(parents=True)
+                (root / 'reports/trial/trace').write_bytes(b'original')
+                job = 'linux-' + root.name
+                env = {'MUSHROOM_EXPEDITION_PRIVATE_RUN': '1'} if root == flagged else {}
+                write_json(root / 'linux-job.json', {'job': job, 'request': {'environment': env}})
+                write_json(root / 'scored.json', {'job': job})
+                os.utime(root / 'scored.json', (old, old))
+            (marked.parent / '.mushroom-private-benchmark').touch()
+            public = linux_release.ledger(bench)
+            public.touch()
+            with patch('linux_release.time.time', return_value=old):
+                linux_release.record(bench, 'linux-direct', direct)
+            self.assertEqual(linux_release.backfill(bench, [bench]), 2)
+            self.assertEqual(linux_release.backfill(bench, [bench]), 0)
+            self.assertEqual(public.read_text(), '')
+            private = linux_release.private_ledger(bench)
+            self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(private.parent.stat().st_mode & 0o777, 0o700)
+            self.assertTrue((private.parent / '.mushroom-private-benchmark').is_file())
+            self.assertEqual({row['root'] for row in linux_release.pending(bench)}, set(map(str, (direct, marked, flagged))))
+
+            class Worker:
+                def worker(self, operation, job, inputs=None, timeout=None):
+                    self.files = inputs
+                    return {'job': job, 'files': len(inputs), 'bytes': 8}
+
+            worker = Worker()
+            self.assertEqual(len(linux_release.release_due(worker, bench)), 3)
+            self.assertEqual(linux_release.release_due(worker, bench), [])
+            self.assertEqual(list(worker.files), ['reports/trial/trace'])
+            self.assertEqual(public.read_text(), '')
+            self.assertEqual((direct / 'reports/trial/trace').read_bytes(), b'original')
+
+    def test_legacy_collection_index_becomes_owner_only_without_losing_release_evidence(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            path = linux_release.ledger(bench)
+            path.write_text('{"job":"old","released":true}\n')
+            path.chmod(0o644)
+            linux_release.record(bench, 'linux-new', bench / 'runs/new')
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual([json.loads(line)['job'] for line in path.read_text().splitlines()], ['old', 'linux-new'])
+
+    def test_linked_private_collection_index_never_falls_back_to_public(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            path = linux_release.private_ledger(bench)
+            elsewhere = bench / 'other'
+            elsewhere.mkdir()
+            path.parent.symlink_to(elsewhere, target_is_directory=True)
+            linux_release.record(bench, 'linux-secret', bench / 'held-out/seed-99')
+            self.assertFalse(linux_release.ledger(bench).exists())
+            self.assertFalse(list(elsewhere.iterdir()))
+
     def test_backfill_notes_scored_jobs_once(self):
         with TemporaryDirectory() as folder:
             bench = Path(folder)
