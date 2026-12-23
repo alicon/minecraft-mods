@@ -8,6 +8,18 @@ const player = {
   position: { x: 29.1485, y: 90, z: -107.2883 },
 };
 
+test('JfF9C8: distinguish a closed world from losing the safe position at the bed', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const wait = observation => adoptAtNight(async name => {
+    assert.equal(name, 'observe');
+    return observation;
+  }, { bed }, undefined, { sleepStarted: true });
+  await assert.rejects(wait({ inWorld: false }), /The world closed while waiting beside the bed/);
+  for (const unsafe of [{ ...player, health: 4 }, { inWorld: false, dead: true }]) {
+    await assert.rejects(wait(unsafe), /Lost a safe position beside the bed/);
+  }
+});
+
 test('4FPWlV, nh6HbW: use the usual escape before waiting at an exposed field bed', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   for (const [type, distance, timeOfDay] of [

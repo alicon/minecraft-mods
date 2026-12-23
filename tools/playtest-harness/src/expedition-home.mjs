@@ -6626,6 +6626,8 @@ export async function adoptAtNight(action, camp, craft,
       continue;
     }
     wakeBy = undefined;
+    // JfF9C8: the native timer can close a healthy world between two camp checks.
+    if (player.inWorld === false && !player.dead) throw new Error('The world closed while waiting beside the bed');
     assert.ok(player.inWorld && !player.dead && player.health > 4, 'Lost a safe position beside the bed');
     // The last crafting interaction can reopen its screen after a close (qgpO1c).
     // Leave sleeping alone above and clear any other screen before taking the next camp action.
