@@ -325,8 +325,12 @@ async function aimAtDogInPlace(action, uuid, { sleeping = false, inPlace = true 
   }
 }
 
-async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}) {
-  if (inPlace) return (await aimAtDogInPlace(action, uuid, { sleeping }))?.dog.id;
+async function aimAtDog(action, uuid, { sleeping = false, inPlace = false, emptyHand = false } = {}) {
+  if (inPlace) {
+    const target = await aimAtDogInPlace(action, uuid, { sleeping });
+    if (emptyHand && target?.owner.mainHand?.count) return;
+    return target?.dog.id;
+  }
   const triedStances = new Set();
   const rejectedSteps = new Set();
   const approachVisits = new Map();
@@ -336,7 +340,18 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
     const view = await action('get_entities', { type: DOG, radius: searchRadius });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (sleeping && (dog?.sleeping !== true || !safeInteractionFooting(await action('observe')))) return;
-    if (dog?.distance <= useRange && await visible(action, dog.id)) return dog.id;
+    if (dog?.distance <= useRange) {
+      const aimed = await aimAtEntity(action, dog.id);
+      if (aimed?.crosshair?.id === dog.id) {
+        // qO90hu: the approach can equip a weapon after the owner cleared their hand.
+        if (emptyHand && aimed.mainHand?.count) {
+          if (!await selectEmptyHand(action, { optional: true })) return;
+          const ready = await action('observe');
+          if (ready?.crosshair?.id !== dog.id || ready.mainHand?.count) return;
+        }
+        return dog.id;
+      }
+    }
     if (dog?.distance <= (sleeping ? 8 : useRange)) {
       const player = await action('observe');
       if (player?.onGround && !player.inWater && player.health >= 12
@@ -733,7 +748,8 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
   if (confirmSitChange) {
     // VuOAb2: read Mushroom's pose before the final aim so Use follows the crosshair check immediately.
     let target = await aimAtDogInPlace(action, uuid, { inPlace });
-    if (typeof target?.dog.sitting !== 'boolean' || target.dog.sleeping || target.owner.onFire) return false;
+    if (typeof target?.dog.sitting !== 'boolean' || target.dog.sleeping || target.owner.onFire
+        || target.owner.mainHand?.count) return false;
     const { id, sitting } = target.dog;
     const cue = { entityId: id };
     const options = { retryOutOfRange: false };
@@ -745,7 +761,8 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
       if (!safeInteractionFooting(player) || player.onFire) return false;
       if (!(await action('go_to', { ...cue, ...COMPANION_APPROACH }))?.arrived) return false;
       target = await aimAtDogInPlace(action, uuid, { inPlace });
-      if (target?.dog.id !== id || target.dog.sitting !== sitting || target.dog.sleeping || target.owner.onFire) {
+      if (target?.dog.id !== id || target.dog.sitting !== sitting || target.dog.sleeping || target.owner.onFire
+          || target.owner.mainHand?.count) {
         return false;
       }
       used = await action('interact_entity', cue, options);
@@ -759,7 +776,7 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false, c
     }
     return false;
   }
-  const entityId = await aimAtDog(action, uuid, { inPlace });
+  const entityId = await aimAtDog(action, uuid, { inPlace, emptyHand: true });
   if (entityId === undefined) return false;
   const used = await action('interact_entity', { entityId });
   if (inPlace) return used?.success === true;
