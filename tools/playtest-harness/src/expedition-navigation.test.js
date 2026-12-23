@@ -18134,6 +18134,26 @@ test('l8SjeI: regroup walks into shelter release range after the pond retreat', 
   assert.ok(reunited.distance <= 1.8, `Stopped ${reunited.distance.toFixed(2)} blocks from sheltered Mushroom`);
 });
 
+test('LAP25S: a swimmer can finish climbing with only his back paws on the bank', async () => {
+  const { companionWaterAtFeet, waitForForagingCompanion } = await import('./expedition-home.mjs');
+  const owner = { inWorld: true, dimension: 'minecraft:overworld', timeOfDay: 8724, onGround: true,
+    health: 20, food: 17, threats: [], position: { x: 229.5, y: 65, z: 243.5 } };
+  const dog = { uuid: 'original', pos: [231.13, 65, 244.8], health: 12, distance: 2.3 };
+  const ground = [cell(231, 64, 245, 'grass_block'), cell(231, 62, 244, 'water')];
+  const action = async (name, args) => {
+    if (name === 'observe') return owner;
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'get_blocks') return { cells: ground.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+      Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+    assert.fail(name);
+  };
+  assert.equal(await companionWaterAtFeet(action, dog.pos), false);
+  assert.equal(await companionWaterAtFeet(action, [231.13, 65, 244.78]), undefined, 'no contact');
+  assert.equal(await companionWaterAtFeet(action, [231.13, 65.6, 244.8]), undefined, 'still in the air');
+  assert.equal(await companionWaterAtFeet(action, [231.13, 62.8, 244.8]), true, 'still in the water');
+  assert.equal(await waitForForagingCompanion(action, owner, dog, 6, { waitForBank: true, stableArrival: true }), true);
+});
+
 test('paired travel regroups with the dog on the bank even when the swimmer is already close', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, distance: 2.6, pos: [476.02, 62.84, 64.49],
