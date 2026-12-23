@@ -7,6 +7,12 @@ const PLAYER_STORAGE_START = new Map([
 ]);
 const PLAYER_STORAGE_SLOTS = 36;
 
+// 2gHMao: stripping the bark changes the ingredient, not the plank recipe's output.
+export function planksFromWood(id) {
+  const species = /^minecraft:(?:stripped_)?([a-z_]+)_(?:log|wood)$/.exec(id)?.[1];
+  return species && `minecraft:${species}_planks`;
+}
+
 export async function openWorkbench(action, pos) {
   return withControllerWheel('opening the crafting table', async () => {
     const clicked = await action('interact_block', { pos });

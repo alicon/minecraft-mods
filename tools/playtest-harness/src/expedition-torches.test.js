@@ -242,3 +242,12 @@ test('SAdMCH: one hotbar click behind cover, recheck sight before placing', asyn
     assert.equal(clicks, Number(expected));
   }
 });
+
+test('stripped dark oak gives ordinary dark oak planks for torch sticks', async () => {
+  const { craftTorchPlanks } = await import('./expedition-torches.mjs');
+  assert.ok(await craftTorchPlanks(async (name, args) => {
+    assert.equal(name, 'craft');
+    assert.deepEqual(args, { item: 'minecraft:dark_oak_planks', count: 4 });
+    return { success: true };
+  }, 'minecraft:stripped_dark_oak_log'));
+});

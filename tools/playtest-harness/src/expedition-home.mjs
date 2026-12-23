@@ -1,5 +1,5 @@
 import { askReach, needsClearance } from './expedition-target-reach.mjs';
-import { openWorkbench } from './expedition-crafting.mjs';
+import { openWorkbench, planksFromWood } from './expedition-crafting.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
@@ -4787,7 +4787,7 @@ export async function ensurePlanks(action, craft, needed, timberSite, { camp } =
     const log = await ensureLog(action, slots, camp, timberSite);
     if (!log && camp) return false;
     assert.ok(log, 'Could not collect a reachable log for more planks');
-    await craft(log.replace(/_log$/, '_planks'), 4);
+    await craft(planksFromWood(log), 4);
   }
   throw new Error('The crafted planks did not arrive in the inventory');
 }
@@ -4995,7 +4995,7 @@ async function cookAtCamp(action, craft, { morningBed, readyFuelOnly = false } =
   const daylightMeals = Math.floor(cookingTicks / FURNACE_COOK_TICKS);
   if (!meals || !(meals <= daylightMeals)) return;
   if (makePlanks) {
-    await craft(log.id.replace(/_log$/, '_planks'), 4);
+    await craft(planksFromWood(log.id), 4);
   }
   const furnace = await placeBeside(action, FURNACE, { required: false });
   if (!furnace) {
