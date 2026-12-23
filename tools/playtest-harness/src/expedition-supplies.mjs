@@ -47,7 +47,7 @@ import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
 import { blazePowderCount, craftBlazePowder, earnBlazeRods, scoutNetherFortress } from './expedition-blaze-rods.mjs';
-import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
+import { clearGeneratedCrystals, dragonBlocksRoutineMeal, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
 import { runNativeReachProbe } from './expedition-target-reach-probe.mjs';
 import { checkStepArrival, bridgeActionObservation, finishPendingWalk, feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
@@ -588,7 +588,7 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
   // Hurt and peckish: health only comes back on a full-ish stomach, so a player eats (Vx6p8P sat at 10.5 HP
   // and 15 food for 12 minutes waiting for daylight). Calm moments only, at most every 20 s of game time.
   if (name === 'observe' && !gasping && !eating && canPauseForHealingMeal(result)
-      && !(result.gameTime < lastHealingMeal + 400)) {
+      && !(result.gameTime < lastHealingMeal + 400) && !await dragonBlocksRoutineMeal(playerAction, result)) {
     eating = true;
     try {
       lastHealingMeal = result.gameTime;

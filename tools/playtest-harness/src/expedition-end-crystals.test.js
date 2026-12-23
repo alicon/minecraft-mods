@@ -1479,3 +1479,23 @@ test('sbx504: step across a low dragon charge before a long walk to the cage', a
   };
   await assert.rejects(clearGeneratedCrystals(action, 'dog', () => assert.fail('started a shot')), e => e === dodged);
 });
+
+test('7huNN7: a routine meal yields to dragon combat and lingering breath', async () => {
+  const { canPauseForHealingMeal } = await import('./expedition-home.mjs');
+  const { dragonBlocksRoutineMeal } = await import('./expedition-end-crystals.mjs');
+  const player = { dimension: 'minecraft:the_end', position: { x: -6.65, y: 63, z: -0.5 },
+    inWorld: true, onGround: true, health: 9, food: 16, threats: [{ type: 'minecraft:ender_dragon', distance: 8 }] };
+  const breath = { type: 'minecraft:area_effect_cloud', pos: [-8.35, 63, 0.6], radius: 5, distance: 2 };
+  const noScan = async name => assert.fail(name);
+  const scan = (...entities) => async (name, { type }) => {
+    assert.equal(name, 'get_entities');
+    return { entities: entities.filter(entity => entity.type === type) };
+  };
+  assert.equal(canPauseForHealingMeal(player), true, 'the ordinary mob check alone misses this cloud');
+  assert.equal(await dragonBlocksRoutineMeal(noScan, player), true);
+  const unguarded = { ...player, threats: [] };
+  assert.equal(await dragonBlocksRoutineMeal(scan(breath), unguarded), true);
+  assert.equal(await dragonBlocksRoutineMeal(scan({ type: 'minecraft:dragon_fireball' }), unguarded), true);
+  assert.equal(await dragonBlocksRoutineMeal(scan({ ...breath, pos: [4, 63, 0.6], distance: 11 }), unguarded), false);
+  assert.equal(await dragonBlocksRoutineMeal(noScan, { ...unguarded, dimension: 'minecraft:overworld' }), false);
+});

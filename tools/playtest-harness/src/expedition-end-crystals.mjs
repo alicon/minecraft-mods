@@ -45,6 +45,14 @@ export async function dragonBreathThreat(action, clouds, position) {
   return fireballs.length ? [...fireballs, ...breath] : null;
 }
 
+// 7huNN7: a routine observation must not start a 36-tick meal in the middle of a retreat.
+// The crystal and dragon controllers check for danger before choosing their own food.
+export async function dragonBlocksRoutineMeal(action, player) {
+  if (player.dimension !== END) return false;
+  if (player.threats?.some(threat => threat.type === DRAGON)) return true;
+  return Boolean(await dragonBreathThreat(action, undefined, player.position));
+}
+
 export async function sidestepDragonSweep(action, player, hazards, target) {
   return player.inWater
     ? swimAwayFromHazards(action, player, hazards, target)
