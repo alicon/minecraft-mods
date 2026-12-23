@@ -2,7 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 import plistlib
-from subprocess import CompletedProcess
+from subprocess import CalledProcessError, CompletedProcess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -209,6 +209,98 @@ class PrivateTeammateMenuTest(unittest.TestCase):
             spawn.return_value.pid = 42
             self.menu.start(approved)
             self.assertEqual(spawn.call_args.args[0][-1], '--observe')
+
+    def test_supervision_is_explicit_in_confirmation_and_start(self):
+        previous = self.approve()
+        self.assertFalse(self.menu.snapshot()['supervised'])
+        self.config.update(supervise=True, lumber=False, admission_seconds=360)
+        approval = self.approve()
+        view = self.menu.snapshot()
+        self.assertTrue(view['supervised'])
+        self.assertTrue(view['lumber'])
+        self.assertTrue(view['observe'])
+        self.assertFalse(view['can_demo'])
+        self.assertIn('scripted owner', view['join_requirement'])
+        with patch('teammate_menu.subprocess.Popen') as spawn:
+            with self.assertRaisesRegex(RuntimeError, 'approval changed'):
+                self.menu.start(previous)
+            spawn.assert_not_called()
+            spawn.return_value.pid = 42
+            self.menu.start(approval)
+            self.assertEqual(spawn.call_args.args[0][-3:], ['--admission-seconds', '360', '--supervise'])
+
+        self.config['owner'] = 'AnotherTestOwner'
+        self.menu.approval.write_text(json.dumps(self.config))
+        self.assertIn('fixed offline PoppyGuest demo profile', self.menu.snapshot()['detail'])
+
+    def ready_demo(self):
+        self.config['supervise'] = True
+        approval = self.approve()
+        with patch('teammate_menu.subprocess.Popen') as spawn:
+            spawn.return_value.pid = 42
+            self.menu.start(approval)
+        run = '3' * 32
+        evidence = self.menu.status_file.parent / run
+        evidence.mkdir()
+        self.menu.status_file.write_text(json.dumps({'pid': 42, 'status': 'ready', 'run': run,
+            'owner': self.config['owner'], 'owner_uuid': self.config['owner_uuid'], 'supervised': True,
+            'watcher': 'running', 'evidence': str(evidence.resolve())}))
+        return run, evidence
+
+    def test_demo_joins_only_the_ready_menu_owned_run_and_saves_qa_receipt(self):
+        run, evidence = self.ready_demo()
+        self.assertTrue(self.menu.snapshot()['can_demo'])
+        client = {'role': 'watcher-supervised-owner', 'world': 'Headless teammate lumber session', 'route': 'loopback NetherNet'}
+        answer = {'run': run, 'role': client['role'], 'client': client}
+        with patch('teammate_menu.subprocess.run') as join:
+            with self.assertRaisesRegex(RuntimeError, 'run changed'):
+                self.menu.run_demo('4' * 32)
+            join.assert_not_called()
+            join.return_value.stdout = json.dumps(answer)
+            result = self.menu.run_demo(run)
+            self.assertEqual(join.call_args.args[0][-6:], ['teammate', 'guest', '--run', run, '--role', client['role']])
+            self.assertEqual(result, json.loads((evidence / 'menu-demo.json').read_text()))
+            self.assertEqual(result['mode'], 'isolated QA demo')
+            self.assertEqual(result['status'], 'finished')
+            with self.assertRaisesRegex(RuntimeError, 'not ready'):
+                self.menu.run_demo(run)
+            join.assert_called_once()
+        self.assertEqual(self.menu.snapshot()['demo_status'], 'Scripted owner demo finished')
+        self.assertTrue(self.menu.snapshot()['can_stop'])
+
+    def test_demo_requires_unchanged_approval_and_a_running_watcher(self):
+        run, evidence = self.ready_demo()
+        ready = json.loads(self.menu.status_file.read_text())
+        self.menu.status_file.write_text(json.dumps({**ready, 'watcher': 'starting'}))
+        self.assertFalse(self.menu.snapshot()['can_demo'])
+        self.menu.status_file.write_text(json.dumps(ready))
+        self.menu.approval.unlink()
+        with patch('teammate_menu.subprocess.run') as process:
+            with self.assertRaisesRegex(RuntimeError, 'not ready'):
+                self.menu.run_demo(run)
+            process.assert_not_called()
+            self.menu.stop(run)
+            self.assertEqual(process.call_args.args[0][-4:], ['teammate', 'stop', '--run', run])
+        self.assertFalse((evidence / 'menu-demo.json').exists())
+
+    def test_stop_stays_available_while_the_scripted_owner_is_running(self):
+        run, evidence = self.ready_demo()
+
+        def process(command, **_):
+            if 'guest' in command:
+                self.assertEqual(self.menu.snapshot()['demo_status'], 'Scripted owner demo is running')
+                self.assertFalse(self.menu.snapshot()['can_demo'])
+                self.menu.stop(run)
+                raise CalledProcessError(1, command, stderr='The private job stopped')
+            self.assertEqual(command[-4:], ['teammate', 'stop', '--run', run])
+
+        with patch('teammate_menu.subprocess.run', side_effect=process) as start:
+            with self.assertRaisesRegex(RuntimeError, 'could not finish'):
+                self.menu.run_demo(run)
+            self.assertEqual(start.call_count, 2)
+        receipt = json.loads((evidence / 'menu-demo.json').read_text())
+        self.assertEqual(receipt['status'], 'failed')
+        self.assertEqual(receipt['reason'], 'The private job stopped')
 
 if __name__ == "__main__":
     unittest.main()
