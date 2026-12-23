@@ -1627,8 +1627,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   };
   const solidFooting = avoidCanopy || ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround);
   // l99GP1: when already on a branch, cross it to reach solid ground on the way back uphill.
+  // 34R5ir: a way off a leaf landing can cross live branches, but must end on solid ground.
+  const [sx, sy, sz] = start;
   const crossCanopy = preferredGround === 'surface' && !avoidCanopy && !targets && !escapeHazards
-    && destination?.[1] >= start[1];
+    && (destination ? destination[1] >= sy
+      : LEAVES.test(block(sx, sy - 1, sz)) && attachedLeaf(block, sx, sy - 1, sz));
   search: for (const { pos, path, repeatCost, shoreCost, zoneCost, routeCost } of queue) {
     if (routeCost > bestRouteCosts.get(String(pos))) continue;
     if (path.length >= (targets ? (longDryRoute ? 96 : 48) : searchSteps)) continue;
@@ -1671,7 +1674,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         if (LEAVES.test(support)) {
           const from = block(x, y - 1, z);
           const changingBranch = checkBranches && ty !== y && LEAVES.test(from);
-          if ((WOOD.test(from) || changingBranch) && !attachedLeaf(block, tx, ty - 1, tz)) continue;
+          if ((WOOD.test(from) || changingBranch || (branch && !destination)) && !attachedLeaf(block, tx, ty - 1, tz)) continue;
         }
         if (checkDropExit && ty <= y - 2 && !hasDropExit(step)) continue;
         const covered = avoidOverheadCover && hasOverheadCover(tx, ty, tz);
