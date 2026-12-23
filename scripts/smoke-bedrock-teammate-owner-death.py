@@ -17,13 +17,15 @@ teammate = runpy.run_path(str(SCRIPTS / "run-bedrock-teammate.py"))
 OAK = "minecraft:oak_log"
 
 
-def wait_for(check, label, timeout=15):
+def wait_for(check, label, timeout=15, required=True):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if result := check():
             return result
         time.sleep(0.05)
-    raise RuntimeError(f"timed out waiting for {label}")
+    if required:
+        raise RuntimeError(f"timed out waiting for {label}")
+    return None
 
 
 def action(path, **request):
@@ -58,7 +60,8 @@ def verify(proof):
             or any(s["target"] != OAK or s["helperLogs"] != 0 or s["breaks"] or s["drops"] for s in dead)):
         raise RuntimeError("Pickles kept the old owner grant or harvested while the owner was dead")
     fresh = proof["renewed"]
-    if (proof["cached"].get("started") or fresh["wood_request"]["id"] <= before["wood_request"]["id"]
+    if (proof["cached"].get("started") or proof["quietChat"].get("sent") or not fresh
+            or fresh["wood_request"]["id"] <= before["wood_request"]["id"]
             or not proof["freshAction"].get("started") or proof["helper"]["reason"] != "owner dismissed helper"
             or proof["helper"]["abortBreak"] < 1 or proof["helper"]["startBreak"] != 2):
         raise RuntimeError("the owner could not renew and dismiss safely after pressing Respawn")
@@ -103,6 +106,8 @@ def exercise(archive, addon, helper_bin, artifacts):
         def until(check, timeout):
             def record(line):
                 raw.write(line)
+                if "Player disconnected: PoppyGuest" in line:
+                    raise RuntimeError("the owner disconnected instead of staying for native Respawn")
                 return check(line)
             teammate["wait_line"](lines, evidence["samples"], record, timeout)
 
@@ -142,10 +147,12 @@ def exercise(archive, addon, helper_bin, artifacts):
             evidence["deadChat"] = action(actions, message="I'm ready to help.")
             event("TEAM_OWNER_RESPAWN")
             evidence["cached"] = action(actions, gather_log=True, intent=old)
+            evidence["quietChat"] = action(actions, message="I'm ready to help.")
             evidence["renewed"] = wait_for(
                 lambda: from_observation(lambda row: row.get("gather_log") and row["wood_request"]["id"] > old),
-                "fresh owner wood request after Respawn", 6)
-            evidence["freshAction"] = action(actions, gather_log=True, intent=evidence["renewed"]["wood_request"]["id"])
+                "fresh owner wood request after Respawn", 6, required=False)
+            if evidence["renewed"]:
+                evidence["freshAction"] = action(actions, gather_log=True, intent=evidence["renewed"]["wood_request"]["id"])
             until(lambda line: "Player disconnected: PicklesBot" in line, 18)
             evidence["helper"] = teammate["finish_client"](helper)
             evidence["owner"] = teammate["finish_client"](owner)

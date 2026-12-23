@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -20,8 +21,15 @@ func (p *teammateDeathProbe) observe(pk packet.Packet) {
 	case *packet.Respawn:
 		p.respawn = data
 	case *packet.SetTitle:
-		if data.ActionType == packet.TitleActionSetActionBar && data.Text == "Mushroom QA owner respawned" {
-			p.ready = true
+		const ready = "Mushroom QA owner respawned"
+		switch data.ActionType {
+		case packet.TitleActionSetActionBar:
+			p.ready = p.ready || data.Text == ready
+		case packet.TitleActionActionbarTextObject:
+			var value struct{ Rawtext []struct{ Text string } }
+			if json.Unmarshal([]byte(data.Text), &value) == nil && len(value.Rawtext) == 1 && value.Rawtext[0].Text == ready {
+				p.ready = true
+			}
 		}
 	}
 }
