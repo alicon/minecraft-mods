@@ -1,4 +1,4 @@
-"""Thin intermediate captures only after a public standing pass clears judgment."""
+"""Thin intermediate captures only after a public pass clears judgment."""
 
 from datetime import datetime
 import hashlib
@@ -9,7 +9,7 @@ import re
 import stat
 from time import time
 
-from visual_review import FRAME, public_trial
+from visual_review import FRAME, MARKERS, public_trial
 
 
 def rows(path):
@@ -71,11 +71,6 @@ def cleared(home, report, revision, released, cutoff):
             or not public_trial(root, report)):
         return False
     digest = hashlib.sha256(os.fsencode(report)).hexdigest()
-    key = digest[:24]
-    if (home / 'tight-loop/claims' / (key + '.json')).exists() or any(
-            (report / name).exists() for name in ('visual-review.json', 'mushroom-violations.jsonl',
-            'mushroom-violation.json', 'saved-world', 'saved-world.restore.json', 'preserve', 'KEEP')):
-        return False
     if linux:
         result = run / 'scored.json'
         if not cold(result, cutoff):
@@ -93,11 +88,21 @@ def cleared(home, report, revision, released, cutoff):
         score = mac_score(report, revision, root, cutoff)
         if not score:
             return False
+    return f"seed-{score.get('seed')}" == run.parent.name and clean_pass(home, report, score, cutoff)
+
+
+def clean_pass(home, report, score, cutoff):
+    digest = hashlib.sha256(os.fsencode(report)).hexdigest()
+    key = digest[:24]
+    if (home / 'tight-loop/claims' / (key + '.json')).exists() or any(
+            (report / name).exists() for name in ('visual-review.json', 'mushroom-violations.jsonl',
+            'mushroom-violation.json', 'saved-world', 'saved-world.restore.json', 'preserve', 'KEEP')):
+        return False
     if not all(cold(report / name, cutoff) for name in (
             'contact-sheet.png', 'status', 'postmortem.json', 'actions.jsonl', 'playtest.log')):
         return False
     post = json.loads((report / 'postmortem.json').read_bytes())
-    return (isinstance(post, dict) and f"seed-{score.get('seed')}" == run.parent.name
+    return (isinstance(post, dict)
             and score.get('outcome') == 'pass' and score.get('returncode') == 0 and score.get('timed_out') is False
             and post.get('run') == report.name and post.get('findings') == []
             and post.get('contact_sheet') == 'contact-sheet.png' and intact(report / 'contact-sheet.png')
@@ -139,9 +144,26 @@ def trim_cleared_passes(home, limit, stop):
         return
     # Match the six-hour judgment window. Keep every claimed trial regardless of age.
     cutoff = time() - 6 * 3600
-    released = {r['job'] for r in rows(bench / 'linux-collected.jsonl')
-                if r.get('released') is True and r.get('files', 0) > 0 and r.get('at', cutoff) < cutoff}
+    released, collected = set(), {}
+    for row in rows(bench / 'linux-collected.jsonl'):
+        if row.get('at', cutoff) >= cutoff or not isinstance(row.get('job'), str):
+            continue
+        if row.get('released') is True and row.get('files', 0) > 0:
+            released.add(row['job'])
+        elif isinstance(row.get('root'), str) and row['root'].startswith(str(home / 'releases') + '/'):
+            collected[Path(row['root'])] = row['job']
     done = {str(home / r['report']) for r in rows(audit)} if audit.exists() else set()
+
+    def retain(report):
+        with audit.open('a') as log:
+            entry = thin(report, cutoff)
+            if not entry:
+                return 0
+            entry['report'] = str(report.relative_to(home))
+            log.write(json.dumps(entry) + '\n')
+            done.add(str(report))
+            return 1
+
     for row in rows(home / 'tight-loop/ledger.jsonl'):
         if limit <= 0:
             break
@@ -155,13 +177,100 @@ def trim_cleared_passes(home, limit, stop):
             if not cleared(home, report, row['revision'], released, cutoff):
                 continue
             if stop():
-                break
-            with audit.open('a') as log:
-                entry = thin(report, cutoff)
-                if entry:
-                    entry['report'] = str(report.relative_to(home))
-                    log.write(json.dumps(entry) + '\n')
-                    done.add(str(report))
-                    limit -= 1
+                return
+            limit -= retain(report)
         except (KeyError, ValueError, TypeError, IndexError, FileNotFoundError):
             continue
+
+    # The release worker has a native verdict instead of a standing judgment.
+    if not collected or limit <= 0:
+        return
+    collected = {p: key for p, key in collected.items() if key in released}
+    finished = {Path(p).parent.parent for p in done if p.startswith(str(home / 'releases') + '/')}
+    for job in collected:
+        if limit <= 0:
+            break
+        if job in finished:
+            continue
+        try:
+            report = cleared_release(home, job, collected, cutoff)
+        except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, RuntimeError):
+            continue
+        if report:
+            if stop():
+                return
+            limit -= retain(report)
+
+
+def release_proof(path, cutoff):
+    if path.resolve() != path or not cold(path, cutoff):
+        raise ValueError('missing or unsettled release proof')
+    return json.loads(path.read_bytes())
+
+
+def scored_release_pass(home, job, revision, collected, cutoff):
+    score = release_proof(job / 'scored.json', cutoff)
+    if (not isinstance(score, dict) or score.get('host') != 'linux' or score.get('origin') != 'assisted'
+            or score.get('revision') != revision or not re.fullmatch('[0-9a-f]{40}', revision)
+            or not collected.get(job) or score.get('job') != collected[job]
+            or not re.fullmatch(r'reports/expedition-survival\.[a-zA-Z0-9_-]+', score['report'])):
+        raise ValueError('unconfirmed native trial')
+    report = job / score['report']
+    scope = list(report.parents)[:len(report.relative_to(home / 'releases').parts)]
+    if (report.resolve() != report or any((base / flag).exists() for base in (report, *scope) for flag in MARKERS)
+            or not clean_pass(home, report, score, cutoff)):
+        raise ValueError('protected release evidence')
+    return report, score
+
+
+def cleared_release(home, job, collected, cutoff):
+    """Only a qualified main smoke or both clean arms of a completed public comparison."""
+    relative = str(job.relative_to(home / 'releases'))
+    smoke = re.fullmatch(r'main-qualification/([a-f0-9]{40})/linux-[a-zA-Z0-9_-]+/run', relative)
+    if smoke:
+        revision = smoke[1]
+        status = release_proof(job.parents[1] / 'linux.json', cutoff)
+        proof = job.parent / 'qualification.json'
+        if status.get('state') != 'qualified' or status.get('revision') != revision or status.get('receipt') != str(proof):
+            return
+        receipt = release_proof(proof, cutoff)
+        if receipt.get('source') != 'main' or receipt.get('target') != 'linux-java' or receipt.get('revision') != revision:
+            return
+        report, _ = scored_release_pass(home, job, revision, collected, cutoff)
+        log = report / 'playtest.log'
+        check = receipt['smoke']
+        if (check.get('exit_code') == 0 and check.get('log') == str(log)
+                and check.get('sha256') == hashlib.sha256(log.read_bytes()).hexdigest()):
+            return report
+        return
+
+    arm = re.fullmatch(r'java-comparisons/[a-f0-9]{64}/([a-z0-9-]+)-(seed--?[0-9]+-[a-f0-9]{16})-(base|candidate)',
+                       relative)
+    if not arm or re.search('held|private|sealed|blind|holdout', arm[1]):
+        return
+    stage, fixture, side = arm.groups()
+    work = job.parent
+    plan = release_proof(work / 'plan.json', cutoff)
+    summary = release_proof(work / 'summary.json', cutoff)[stage]
+    if (plan.get('host') != 'linux' or not isinstance(plan['stages'], list) or stage not in plan['stages']
+            or summary.get('complete') is not True or plan['base'] == plan['candidate']):
+        return
+    pairs = release_proof(work / (stage + '-pairs.json'), cutoff)
+    pair, = (row for row in pairs if row['fixture'] == fixture)
+    if (pair['base'] != 'pass' or pair['candidate'] != 'pass' or len(pairs) != summary['pairs']
+            or not re.fullmatch('[0-9a-f]{64}', pair['fixture_sha256'])
+            or not fixture.startswith(f"seed-{pair['seed']}-")):
+        return
+    selected = restore = None
+    for name in ('base', 'candidate'):
+        path = work / f'{stage}-{fixture}-{name}'
+        report, score = scored_release_pass(home, path, plan[name], collected, cutoff)
+        if (score.get('segment') != stage or score.get('seed') != pair['seed']
+                or score.get('fixture') != fixture or score.get('fixture_sha256') != pair['fixture_sha256']):
+            return
+        if not re.fullmatch('[0-9a-f]{64}', score['restore_sha256']) or restore and score['restore_sha256'] != restore:
+            return
+        restore = score['restore_sha256']
+        if side == name:
+            selected = report
+    return selected
