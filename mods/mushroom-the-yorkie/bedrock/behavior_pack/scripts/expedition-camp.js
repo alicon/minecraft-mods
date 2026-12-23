@@ -20,6 +20,7 @@ const ESCAPE_SPEED = 0.45;
 const REPLAN_TICKS = 15;
 const DAMAGE_COOLDOWN = 40;
 const CREEPER_WARNING_RANGE = 7;
+const ENDER_DRAGON = "minecraft:ender_dragon";
 const SWOOP_HEIGHT = 5;
 // Low direct hits landed with the dog over nine blocks from the body (#3025).
 const SWOOP_BODY_RADIUS = 10;
@@ -73,7 +74,7 @@ function dragonHazards(dog) {
   const location = dog.location;
   // Stable Script API does not expose a cloud's radius or origin. In the End
   // keep clear of nearby lingering clouds, including ones thrown by a player.
-  /** @type {(import("@minecraft/server").Vector3 & { radius?: number })[]} */
+  /** @type {(import("@minecraft/server").Vector3 & { radius?: number, swoop?: boolean })[]} */
   const hazards = dog.dimension.getEntities({
     type: "minecraft:area_effect_cloud", location, maxDistance: CAMP_RANGE + 6,
   }).map(cloud => cloud.location);
@@ -81,11 +82,11 @@ function dragonHazards(dog) {
   // markers: the wings can sweep past after the head has gone ahead.
   if (outsideClouds(hazards, location)) {
     for (const dragon of dog.dimension.getEntities({
-      type: "minecraft:ender_dragon", location, maxDistance: CAMP_RANGE,
+      type: ENDER_DRAGON, location, maxDistance: CAMP_RANGE,
     })) {
       const head = dragon.getHeadLocation();
       if (Math.abs(head.y - location.y) <= SWOOP_HEIGHT) {
-        hazards.push({ x: head.x, y: location.y, z: head.z });
+        hazards.push({ x: head.x, y: location.y, z: head.z, swoop: true });
       }
       const body = dragon.location;
       if (Math.abs(body.y - location.y) <= SWOOP_HEIGHT) {
@@ -96,7 +97,7 @@ function dragonHazards(dog) {
         const closingSpeed = distance ? (dx * velocity.x + dz * velocity.z) / distance : 0;
         // Allow one regular scan of horizontal approach, capped at a block per tick.
         const radius = SWOOP_BODY_RADIUS + STEP_TICKS * Math.max(0, Math.min(1, closingSpeed));
-        hazards.push({ x: body.x, y: location.y, z: body.z, radius });
+        hazards.push({ x: body.x, y: location.y, z: body.z, radius, swoop: true });
       }
     }
   }
@@ -167,6 +168,7 @@ function sendToMat(dog) {
   // entering camp mode so the next tick does not mistake this for a recall.
   retreat.route = route;
   retreat.partialRoute = false;
+  retreat.swoopUntil = undefined;
   retreat.nextPlan = system.currentTick + REPLAN_TICKS;
   retreats.set(dog.id, retreat);
   dog.triggerEvent(storage("home_camp"));
@@ -203,17 +205,23 @@ function updateRetreat(dog, tick) {
   const creeper = visibleCreeper(dog);
   const attackerLocation = creeper?.location ?? activeAttackerLocation(dog, state);
   const exposed = !outsideClouds(hazards, dog.location);
+  const swoop = exposed && hazards.some(hazard => hazard.swoop);
   const feet = exposed ? groundBelow(dog) : dog.isOnGround ? dog.location : undefined;
   // Stop our horizontal push on the first safe block, even mid-jump.
   if (state?.dashing && (!exposed || !feet)) holdPosition(dog, true);
-  const threatened = !!creeper || exposed
-    || !outsideAttackerRange(attackerLocation, dog.location)
-    || tick < (state?.hurtUntil ?? 0);
+  const attackerThreat = !outsideAttackerRange(attackerLocation, dog.location) || tick < (state?.hurtUntil ?? 0);
+  const threatened = !!creeper || exposed || attackerThreat;
   if (!holding && !threatened) {
     if (state) retreats.delete(dog.id);
     return;
   }
   const retreat = state ?? { nextPlan: 0, route: [] };
+  // A passing Dragon needs a dodge. Breath or another attacker needs the usual camp hold.
+  if ((exposed && !swoop) || creeper || (attackerThreat && state?.attacker?.typeId !== ENDER_DRAGON)) {
+    retreat.swoopUntil = undefined;
+  } else if (swoop && (!holding || retreat.swoopUntil !== undefined)) {
+    retreat.swoopUntil = tick + REPLAN_TICKS;
+  }
   // A partial step only makes sense while the low body warning is active.
   if (retreat.partialRoute && !hazards.some(hazard => hazard.radius >= SWOOP_BODY_RADIUS
       && !outsideClouds([hazard], dog.location))) {
@@ -238,15 +246,18 @@ function updateRetreat(dog, tick) {
   }
   const camp = campRefuge(dog, hazards, attackerLocation);
   const arrived = camp && !exposed && distanceSquared(dog.location, camp) < 0.6 ** 2;
+  const temporarySwoop = !camp && retreat.swoopUntil !== undefined;
   if (!threatened && (!camp || arrived || !retreat.route.length) && owner?.dimension.id === dog.dimension.id
       && owner.getComponent("minecraft:health")?.currentValue > 0
       && outsideClouds(hazards, owner.location)
       && outsideAttackerRange(attackerLocation, owner.location)
-      && distanceSquared(owner.location, dog.location) <= RECALL_RANGE ** 2) {
+      && ((temporarySwoop && tick >= retreat.swoopUntil)
+        || distanceSquared(owner.location, dog.location) <= RECALL_RANGE ** 2)) {
     dog.triggerEvent(storage("home_idle"));
     retreats.delete(dog.id);
     return;
   }
+  if (!threatened && temporarySwoop) return;
   if (!feet) return;
   if (arrived) {
     holdPosition(dog, exposed);

@@ -5,7 +5,7 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 
 // Default to a narrow causeway with a drop after the first safe tile.
 // An arena uses the 17x17 dry floor from the real Dragon smoke test.
-async function retreat({ dragon, breath = true, arena, owner } = {}) {
+async function retreat({ dragon, breath = true, arena, owner, creeper } = {}) {
   if (dragon) dragon.getVelocity ??= () => ({ x: 0, y: 0, z: 0 });
   const cloud = { location: arena?.cloud ?? { x: 0.5, y: 72.5, z: 0.5 } };
   const dimension = {
@@ -13,6 +13,7 @@ async function retreat({ dragon, breath = true, arena, owner } = {}) {
     getEntities({ type }) {
       if (type === "dog") return [dog];
       if (type === "minecraft:ender_dragon" && dragon) return [dragon];
+      if (type === "minecraft:creeper" && creeper) return creeper();
       return type === "minecraft:area_effect_cloud" && (typeof breath === "function" ? breath() : breath) ? [cloud] : [];
     },
     getBlock({ x, y, z }) {
@@ -46,6 +47,7 @@ async function retreat({ dragon, breath = true, arena, owner } = {}) {
     triggerEvent(event) { this.goal = event === "home_camp" ? "camp" : "idle"; },
     getVelocity: () => velocity,
     setRotation() {},
+    getHeadLocation() { return { ...this.location, y: this.location.y + 0.5 }; },
     applyImpulse({ x, y, z }) {
       assert.equal(y, 0);
       velocity.x += x; velocity.z += z;
@@ -315,6 +317,60 @@ test("an incoming low body warns before reaching the static collision buffer (#3
     }
   }
 });
+
+function padEdgeOwnerRetreat() {
+  // The dog waited at this dry edge for 300 ticks before the fatal pass in
+  // moving-body run 5. The owner was still alive, across the arena.
+  const start = { x: 4.153724670410156, y: 72, z: -1.7407550811767578 };
+  const body = { x: 9.396621704101562, y: 72.49031829833984, z: -3.766662120819092 };
+  const head = { x: 13.19534683227539, y: 73.49031829833984, z: 0.46622610092163086 };
+  const dragon = { location: body, getHeadLocation: () => head };
+  const floor = (x, y, z) => y === 71 && x >= 4 && x <= 19 && z >= -7 && z <= 7;
+  const owner = {
+    getGameMode: () => 0,
+    getComponent: () => ({ currentValue: 20 }),
+    onScreenDisplay: { setActionBar() {} },
+    location: { x: 7.630026817321777, y: 72, z: 7.251923561096191 },
+  };
+  return { start, body, head, dragon, floor, owner };
+}
+
+test("after a low pass the dog can rejoin its distant owner (#3033)", async () => {
+  const { start, body, head, dragon, floor, owner } = padEdgeOwnerRetreat();
+  const dog = await retreat({ dragon, breath: false, owner, arena: { cloud: start, start: { ...start }, floor } });
+  dog.step();
+  assert.equal(dog.goal, "camp");
+  body.y = 90;
+  head.y = 91;
+  for (let tick = 0; tick < 20; tick++) dog.step();
+  assert.ok(horizontalDistance(dog.location, owner.location) > 4);
+  assert.equal(dog.goal, "idle", "remained in camp with a safe owner across the pad");
+});
+
+for (const lastingOrder of ["breath", "creeper", "marked mat"]) {
+  test(`a temporary dodge preserves retreat after ${lastingOrder} (#3033)`, async () => {
+    const { start, body, head, dragon, floor, owner } = padEdgeOwnerRetreat();
+    let hazard = false;
+    const cloud = { x: 5.5, y: 72.5, z: -0.5 };
+    const mat = lastingOrder === "marked mat" ? { x: 4, y: 72, z: 1 } : undefined;
+    const creeper = { id: "creeper", location: { x: 6.5, y: 72, z: -1.5 },
+      getHeadLocation: () => ({ x: 6.5, y: 72.5, z: -1.5 }), getComponent: () => ({ currentValue: 20 }) };
+    const dog = await retreat({
+      dragon, owner, breath: () => hazard && lastingOrder === "breath",
+      creeper: () => hazard && lastingOrder === "creeper" ? [creeper] : [],
+      arena: { cloud, start: { ...start }, floor, mat },
+    });
+    dog.step();
+    assert.equal(dog.goal, "camp");
+    hazard = true;
+    for (let tick = 0; tick < 3; tick++) dog.step();
+    hazard = false;
+    body.y = 90;
+    head.y = 91;
+    for (let tick = 0; tick < 25; tick++) dog.step();
+    assert.equal(dog.goal, "camp");
+  });
+}
 
 // #3025: the first magic hit came after 24 stationary ticks. The next one
 // killed the original dog just 0.23 blocks from that entry on a dry 17x17 pad.
