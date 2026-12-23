@@ -12,7 +12,7 @@ import { doIdleWork, IDLE_WORK_THREAT_RANGE, safeIdleWork } from './expedition-i
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
-  adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
+  adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isQuarryHazard, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
   dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
 } from './expedition-navigation.mjs';
@@ -62,6 +62,7 @@ const MAX_IRON_TURNS = 760;
 const COAL = 'minecraft:coal';
 const CHARCOAL = 'minecraft:charcoal';
 const SHIELD = 'minecraft:shield';
+const LADDER = 'minecraft:ladder';
 const IRON_PICKAXE = 'minecraft:iron_pickaxe';
 const IRON_RECIPES = [
   [IRON_PICKAXE, 3], ['minecraft:bucket', 3], [SHIELD, 1],
@@ -4838,6 +4839,35 @@ export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly =
   return true;
 }
 
+export async function prepareQuarryLadders(action, craft, { bed, table }, restockWood) {
+  if (!table) return;
+  let stock = await action('get_inventory');
+  if (count(stock, LADDER)) return;
+  const bench = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
+  if (!bench?.cells?.some(c => c.b === 'minecraft:crafting_table')) return;
+  // Keep the shield, portable bench, smelting fuel and two pickaxe handles.
+  const reserve = (count(stock, SHIELD) ? 0 : 6) + (count(stock, 'minecraft:crafting_table') ? 0 : 4)
+    + (count(stock, COAL) || count(stock, CHARCOAL) ? 0 : planksForIron(7));
+  const stick = 'minecraft:stick';
+  const planksFor = batches => 2 * Math.max(0, Math.ceil((7 * batches + 4 - count(stock, stick)) / 4));
+  if (restockWood && carriedWoodInPlanks(stock) < reserve + planksFor(1)) {
+    await restockWood(reserve + planksFor(3));
+    stock = await action('get_inventory');
+  }
+  let batches = Math.ceil(Math.min(MAX_IRON_QUARRY_STEPS, bed[1] - IRON_PROSPECTING_Y) / 3);
+  while (batches > 0 && reserve + planksFor(batches) > carriedWoodInPlanks(stock)) batches--;
+  if (batches <= 0 || !await reachQuarryWorkbench(action, bed, table)) return;
+  const planks = planksFor(batches);
+  if (planks && !await ensurePlanks(action, craft, planks, undefined, { camp: bed })) return;
+  if (planks) await craft(stick, planks * 2);
+  if (!await openWorkbench(action, table)) return;
+  try {
+    await craft(LADDER, batches * 3);
+  } finally {
+    await action('stop', { closeScreen: true });
+  }
+}
+
 export async function prepareQuarryCraftingAtCamp(action, craft, { bed, table }, restockWood,
     { preferPortable = false, packWorkbench } = {}) {
   const workbench = table && await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
@@ -7541,6 +7571,76 @@ async function settledQuarryPlayer(action, player) {
   return player?.inWorld && player.onGround && !player.dead && !player.inWater && player.health >= 8 ? player : null;
 }
 
+// The first stair stays open to the surface. Record each rung as a waypoint
+// below it, with the working column alongside as the saved landing.
+function shaftBottom(stairs) {
+  const top = stairs[1];
+  if (!top || top[1] !== stairs[0][1] - 1
+      || Math.abs(top[0] - stairs[0][0]) + Math.abs(top[2] - stairs[0][2]) !== 1) return;
+  let index = 1;
+  while (index + 1 < stairs.length && String(stairs[index + 1]) === String([top[0], top[1] - index, top[2]])) index++;
+  return stairs[index];
+}
+
+async function extendShaft(action, cells, start, stairs, protectedGround, bed) {
+  const [ax, ay, az] = stairs[0];
+  const opening = stairs.length === 1;
+  const top = opening ? start : stairs[1];
+  const [x, , z] = top;
+  const dx = x - ax;
+  const dz = z - az;
+  const y = opening ? start[1] : start[1] - 1;
+  const rung = [x, y, z];
+  const work = [x + dx, y, z + dz];
+  const wall = [ax, y, az];
+  const at = ([bx, by, bz]) => cells.find(c => c.x === bx && c.y === by && c.z === bz)?.b;
+  if (Math.abs(dx) + Math.abs(dz) !== 1 || top[1] !== ay - 1 || !quarryBlock(at(wall))) return;
+  if (!opening && (shaftBottom(stairs) !== stairs.at(-1) || at(stairs.at(-1)) !== LADDER
+      || String(start) !== String([work[0], stairs.at(-1)[1], work[2]]))) return;
+  const floors = [rung, work].map(([bx, , bz]) => [bx, y - 1, bz]);
+  if (!floors.every(pos => quarryBlock(at(pos))) || cells.some(c => isQuarryHazard(c.b)
+      && c.y >= y - 1 && c.y <= y + 2 && [rung, work].some(([bx, , bz]) =>
+        Math.abs(bx - c.x) + Math.abs(bz - c.z) <= 1))) return;
+  const cut = async (pos, from) => {
+    if (await dogOnFooting(action, pos[0] + 0.5, pos[1] + 1, pos[2] + 0.5)) return false;
+    return (await breakVisible(action, pos, { at: pos }, { expectedBlock: at(pos), requireFooting: from }))?.broken;
+  };
+  if (opening) {
+    const step = quarryStep(cells, start, bed, stairs, { level: true, toward: work, protectedGround });
+    if (String(step?.landing) !== String(work)) return;
+    for (const pos of step.clear) if (!await cut(pos, start)) return 'blocked';
+  } else {
+    if (!quarryBlock(at(rung)) || !quarryBlock(at(work))) return;
+    if (!await cut(rung, start) || !await reachQuarryLanding(action, rung)) return 'blocked';
+    if (!await cut(work, rung)) return 'blocked';
+  }
+  if (!await reachQuarryLanding(action, work, 0)) return 'blocked';
+  await hold(action, LADDER);
+  await action('place_block', { pos: rung });
+  const placed = await action('get_blocks', { center: rung, size: [1, 1, 1], format: 'json' });
+  if (!placed?.cells?.some(c => c.b === LADDER && String([c.x, c.y, c.z]) === String(rung))) return 'blocked';
+  stairs.push(rung);
+  for (const pos of [wall, ...floors]) protectedGround.add(String(pos));
+  return work;
+}
+
+async function climbShaft(action, entry, bottom) {
+  const [x, y, z] = bottom;
+  const yaw = Math.atan2(x - entry[0], entry[2] - z) * 180 / Math.PI;
+  for (let attempt = 0; attempt <= entry[1] - y + 4; attempt++) {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || player.inWater || player.onFire || player.health < 8) return false;
+    const here = feet(player);
+    if (here[1] >= entry[1]) {
+      if (player.onGround) return true;
+      if (here[0] === entry[0] && here[2] === entry[2]) return settleOnDryStep(action, entry);
+    }
+    if (here[1] < y - 1 || Math.abs(here[0] - x) + Math.abs(here[2] - z) > 1) return false;
+    await action('move', { yaw, forward: true, jump: true, ticks: 10 });
+  }
+  return false;
+}
+
 export async function descendQuarry(action, player, bed, stairs, protectedGround, route) {
   player = await settledQuarryPlayer(action, player);
   if (!player) return 'unavailable';
@@ -7552,6 +7652,10 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
   const { cells } = volume;
   if (!route?.masonry && !cells.some(({ x, y, z, b }) =>
     x === start[0] && y === start[1] - 1 && z === start[2] && hasDrySupport(b))) return 'unavailable';
+  if (route?.ladders && stairs.length && !route.level && !volume.stats?.unloadedChunks) {
+    const result = await extendShaft(action, cells, start, stairs, protectedGround, bed);
+    if (result) return result;
+  }
   const step = quarryStep(cells, start, bed, stairs,
     { ...route, protectedGround, preferIron: route?.preferIron && !volume.stats?.unloadedChunks });
   if (!step) return 'unavailable';
@@ -7932,7 +8036,13 @@ export async function leaveQuarry(action, stairs, {
     const player = await action('observe');
     return player?.onGround && !player.inWater && player.position.y >= entry[1];
   };
+  const bottom = shaftBottom(stairs);
   for (const pos of [...stairs].reverse()) {
+    if (pos === bottom && bottom !== stairs[1] && await climbShaft(action, entry, bottom)) {
+      if (!companionWoke) await prepareQuarryCompanion?.({ stayOnLanding: true });
+      await releaseQuarryCompanion?.();
+      return;
+    }
     let drivenBack = false;
     let landed = await climbQuarry(action, pos, chooseEscape, entry[1], () => { drivenBack = true; });
     let surfaced = !landed && await reachedSurface();
@@ -7963,7 +8073,34 @@ export async function leaveQuarry(action, stairs, {
   await releaseQuarryCompanion?.();
 }
 
-async function reenterQuarry(action, stairs, landing) {
+// Walk just off the lip, then release forward so the ladder slows the
+// descent instead of driving the player back up against the wall.
+async function descendSavedLadder(action, entry, rungs) {
+  const [x, y, z] = rungs.at(-1);
+  const radius = Math.ceil(rungs.length / 2);
+  const survey = await action('get_blocks', {
+    center: [x, y + radius - 1, z], size: [1, 2 * radius + 1, 1], format: 'json',
+  });
+  if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+  const column = new Map(survey.cells.filter(c => c.x === x && c.z === z).map(c => [c.y, c.b]));
+  if (!hasDrySupport(column.get(y - 1)) || !rungs.every(pos => column.get(pos[1]) === LADDER)) return false;
+  for (let poll = 0; poll < 12 + 4 * rungs.length; poll++) {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || player.inWater || player.onFire || player.health < 14) break;
+    const here = feet(player);
+    if (player.onGround && String(here) === String(rungs.at(-1))) return true;
+    if (here[0] === x && here[2] === z && !player.onGround) {
+      await setTimeout(125);
+    } else if (poll < 8 && here[1] === entry[1] && player.onGround) {
+      const yaw = Math.atan2(player.position.x - x - 0.5, z + 0.5 - player.position.z) * 180 / Math.PI;
+      await action('move', { yaw, forward: true, ticks: 2 });
+    } else break;
+  }
+  if (!await climbShaft(action, entry, rungs.at(-1))) throw new ExpeditionStall('Lost footing on the quarry ladder');
+  return false;
+}
+
+export async function reenterQuarry(action, stairs, landing) {
   const entrance = stairs[0];
   const visited = [];
   const rejected = new Set();
@@ -7978,14 +8115,23 @@ async function reenterQuarry(action, stairs, landing) {
   }
   const retraced = [];
   const route = [...stairs, landing];
-  for (let index = 0; index < stairs.length; index++) {
+  const bottom = shaftBottom(stairs);
+  if (bottom && bottom !== stairs[1]) {
+    const end = stairs.indexOf(bottom);
+    if (!await descendSavedLadder(action, entrance, stairs.slice(1, end + 1))) return [];
+    retraced.push(...stairs.slice(0, end));
+  }
+  for (let index = retraced.length; index < stairs.length; index++) {
     const player = await action('observe');
     if (!player?.onGround || player.health < 14) break;
     const here = feet(player);
     const tile = route[index + 1];
     const { cells, stats } = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
     const reachable = (from, to) => String(dryWaypoint(cells, from, [], to)) === String(to);
-    if (stats?.unloadedChunks || String(here) !== String(route[index]) || !reachable(here, tile)) break;
+    if (stats?.unloadedChunks || String(here) !== String(route[index])) break;
+    if (route[index] === bottom && bottom !== stairs[1]) {
+      if (tile[1] !== here[1] || !quarryLandingIsClear(cells, tile)) break;
+    } else if (!reachable(here, tile)) break;
     if (await reachQuarryLanding(action, tile, here[1] - tile[1])) {
       retraced.push(here);
       continue;
@@ -10299,6 +10445,18 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
     madeBackup = true;
     return true;
   };
+  const protectRoute = () => {
+    for (const [x, y, z] of [...stairs, quarryLanding]) {
+      protectedGround.add(`${x},${y - 1},${z}`);
+      knownQuarrySteps.add(`${x},${y},${z}`);
+    }
+    // Mining a vein behind a saved rung would detach it.
+    const bottom = shaftBottom(stairs);
+    if (bottom) {
+      const [x, surface, z] = stairs[0];
+      for (let y = surface - 1; y >= bottom[1]; y--) protectedGround.add(String([x, y, z]));
+    }
+  };
   const reopenQuarry = async (route, landing, surfacePlayer) => {
     const stock = await action('get_inventory');
     const needsPickaxe = !stock.slots.some(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id) && durability(stack) > 8);
@@ -10328,12 +10486,7 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
       await policy.releaseQuarryCompanion?.();
       quarryLanding = undefined;
     }
-    if (quarryLanding) {
-      for (const [x, y, z] of [...stairs, quarryLanding]) {
-        protectedGround.add(`${x},${y - 1},${z}`);
-        knownQuarrySteps.add(`${x},${y},${z}`);
-      }
-    }
+    if (quarryLanding) protectRoute();
     await policy.saveQuarry?.(stairs, quarryLanding);
   };
   if (policy.resumeQuarry?.length) {
@@ -10342,10 +10495,7 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
     if (landing && player?.onGround && player.health >= 14 && feet(player).join(',') === landing.join(',')) {
       stairs.push(...policy.resumeQuarry);
       quarryLanding = landing;
-      for (const [x, y, z] of [...stairs, landing]) {
-        protectedGround.add(`${x},${y - 1},${z}`);
-        knownQuarrySteps.add(`${x},${y},${z}`);
-      }
+      protectRoute();
     } else if (policy.reenterQuarry && landing) {
       const here = player?.onGround && !player.inWater ? String(feet(player)) : undefined;
       const lowerStair = policy.resumeQuarry.slice(1).some(pos => String(pos) === here);
@@ -10662,10 +10812,13 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
       }
       if (opening) await policy.stationCompanionAtQuarry?.(here);
       const descent = await descendQuarry(action, player, bed, stairs, protectedGround,
-        { level: branchAtIronLevel, waterBypass: !opening && !atIronLevel,
+        { ladders: count(inventory, LADDER), level: branchAtIronLevel, waterBypass: !opening && !atIronLevel,
           preferIron: !opening && count(inventory, RAW_IRON) < requiredOre });
       if (Array.isArray(descent)) {
-        if (opening) await policy.reportScouting?.('Started a supported staircase after scouting for exposed iron.');
+        if (opening) await policy.reportScouting?.('Opened the quarry after scouting for exposed iron.');
+        if (stairs.length === 2 && stairs[1][1] === descent[1] && count(inventory, LADDER)) {
+          await policy.reportScouting?.('Started a two-column shaft with a ladder back to the quarry entrance.');
+        }
         if (branchAtIronLevel && branchSteps === 0) {
           await policy.reportScouting?.('Opened a level branch to prospect for iron while keeping the return stairs.');
         }

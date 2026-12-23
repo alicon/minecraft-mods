@@ -27,7 +27,7 @@ import {
   approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
-  placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
+  placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareQuarryLadders, prepareShelteredCamp,
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, starterWoodCounter, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
@@ -2909,6 +2909,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
           await narrate('Result', 'Crafted an iron pickaxe at camp from the ore we brought back.');
           await saveIronPickaxe();
         }
+        await prepareQuarryLadders(action, craft, checkpoint.camp, checkpoint.timberSite ? restockWood : undefined);
         const quarryKit = await prepareQuarryCraftingAtCamp(action, craft, checkpoint.camp,
           checkpoint.timberSite ? restockWood : undefined,
           { preferPortable: canPackFieldWorkbench(await action('observe')),
