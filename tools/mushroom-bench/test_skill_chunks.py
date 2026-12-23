@@ -31,14 +31,23 @@ class SkillChunks(unittest.TestCase):
         unknown = dict(action='prediction_error', t=3, handle='b', mismatch=None)
         self.assertFalse(candidates([first, unknown, second, milestone]))
 
-    def test_starter_wood_only_credits_a_confirmed_timber_cut_after_walking(self):
-        arrival = dict(action='avatar_skill', name='go_to', state='succeeded', t=1, handle='walk')
-        mined = dict(action='avatar_skill', name='mine_block', state='succeeded', t=3, handle='cut')
-        progress = dict(action='objective_progress', objective='starter-wood', completed=4, t=4)
+    def test_starter_wood_needs_the_fresh_typed_drop_from_this_cut(self):
+        arrival = dict(action='avatar_skill', name='go_to', state='succeeded', t=1, handle='walk', result={'arrived': True})
+        mined = dict(arrival, name='mine_block', t=3, handle='cut',
+                     result={'broken': True, 'block': 'minecraft:oak_log'})
+        walking = dict(arrival, t=4, state='running', handle='collect')
+        collected = dict(walking, t=5, state='succeeded')
+        pickup = dict(action='starter_wood_pickup', t=6, cut='cut', walk='collect', item='minecraft:oak_log',
+                      drop=17, before=0, after=1)
+        progress = dict(action='objective_progress', objective='starter-wood', completed=4, t=7)
+        self.assertFalse(candidates([arrival, mined, progress]))
+        self.assertFalse(candidates([arrival, mined, walking, collected, progress]))
+        for override in (dict(item='minecraft:spruce_log'), dict(cut='earlier'), dict(walk='incidental'),
+                         dict(after=0), dict(after=True), dict(drop=True)):
+            self.assertFalse(candidates([arrival, mined, walking, collected, dict(pickup, **override), progress]))
         for result in (None, {'broken': True}, {'broken': True, 'block': 'minecraft:stone'},
                        {'broken': False, 'block': 'minecraft:oak_log'}):
-            self.assertFalse(candidates([arrival, dict(mined, result=result), progress]))
-        mined['result'] = {'broken': True, 'block': 'minecraft:oak_log'}
-        chunk, = candidates([arrival, mined, progress])
-        self.assertEqual(chunk['sequence'], ['go_to', 'mine_block'])
+            self.assertFalse(candidates([arrival, dict(mined, result=result), walking, collected, pickup, progress]))
+        chunk, = candidates([arrival, mined, walking, collected, pickup, progress])
+        self.assertEqual(chunk['sequence'], ['go_to', 'mine_block', 'go_to'])
         self.assertEqual(chunk['gain'], 4)

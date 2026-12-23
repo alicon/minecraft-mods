@@ -209,11 +209,19 @@ SKILL_DRILLS = {
 
 
 # Only exercises with a matching sequence. A practice vote never authorizes registry changes.
+WOOD_PICKUP = ('go_to', 'mine_block', 'go_to')
 PRACTICE = {
     ('mine_block', 'go_to'): 'tunnel', ('go_to', 'mine_block'): 'log',
+    WOOD_PICKUP: 'log',
     ('go_to', 'go_to'): 'walk', ('go_to', 'strike'): 'zombie',
     ('go_to', 'mine_vein'): 'vein', ('pillar_up', 'go_to'): 'climb',
 }
+
+
+def practice_drill(sequence, situation, objective):
+    if sequence == WOOD_PICKUP and (situation, objective) != ('skills', 'starter-wood'):
+        return None
+    return PRACTICE.get(sequence)
 
 
 def prediction_rates(db, since, until, pins, revisions, repeats, public_runs):
@@ -247,9 +255,10 @@ def prediction_rates(db, since, until, pins, revisions, repeats, public_runs):
                 if not isinstance(entry, dict) or entry.get('situation') not in ('watcher', 'skills'):
                     continue
                 seq = entry.get('sequence')
-                if (isinstance(seq, list) and all(isinstance(name, str) for name in seq) and tuple(seq) in PRACTICE
-                        and isinstance(entry.get('objective'), str) and type(entry.get('gain')) in (int, float)
-                        and entry['gain'] > 0):
+                if (isinstance(seq, list) and all(isinstance(name, str) for name in seq)
+                        and isinstance(entry.get('objective'), str)
+                        and practice_drill(tuple(seq), entry['situation'], entry['objective'])
+                        and type(entry.get('gain')) in (int, float) and entry['gain'] > 0):
                     repeats[revision, stage, entry['situation'], entry['objective'], tuple(seq)].add(seed)
         values = summary.get('skill_predictions')
         if not isinstance(values, dict):

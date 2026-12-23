@@ -182,6 +182,12 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			try {
+				if ("1".equals(System.getenv("MUSHROOM_NATIVE_SKILL_TRANSFER"))) {
+					if (recovery != null || live || checkpoints) throw new AssertionError("Use a fresh disposable skill-transfer world");
+					ExpeditionTickRate.apply(server, status);
+					ExpeditionSkillTransferProbe.run(context, server, ownerId, status);
+					return;
+				}
 				if ("deep-dive".equals(stage)) {
 					ExpeditionDeepDiveClientScenario.run(context, server, ownerId, status, originalDog::set, kit);
 					return;

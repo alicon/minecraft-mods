@@ -94,6 +94,13 @@ class LearnedSkillGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cannot remove'):
             registry_delta({'collect_log': ENTRY}, {})
 
+    def test_wood_pickup_skill_requires_the_matching_objective(self):
+        entry = dict(ENTRY, situation='skills')
+        self.assertEqual(registry_delta({}, {'collect_log': entry}), {'collect_log': entry})
+        for unrelated in (dict(entry, objective='reach-another-goal'), dict(entry, situation='watcher', objective='approach')):
+            with self.subTest(unrelated=unrelated), self.assertRaisesRegex(ValueError, 'practiced Dojo drill'):
+                registry_delta({}, {'collect_log': unrelated})
+
     def test_registry_detects_nested_type_change_and_checks_winning_profile_type(self):
         before = dict(ENTRY, params={'nested': [{'knob': 1}]})
         after = dict(ENTRY, params={'nested': [{'knob': True}]})
@@ -182,15 +189,22 @@ class LearnedSkillGate(unittest.TestCase):
         self.assertEqual(len(starts), 3)
 
     def test_a_registry_avatar_sequence_requires_positive_linked_predictions(self):
-        walk = dict(t=1, action='avatar_skill', name='go_to', state='succeeded', handle='walk')
+        walk = dict(t=1, action='avatar_skill', name='go_to', state='succeeded', handle='walk', result={'arrived': True})
         cut = dict(t=3, action='avatar_skill', name='mine_block', state='succeeded', handle='cut',
                    result={'broken': True, 'block': 'minecraft:oak_log'})
-        gain = dict(t=4, action='objective_progress', objective='starter-wood', completed=4)
-        self.assertEqual(candidates([walk, cut, gain], require_confirmed=True), [])
+        collect = dict(walk, t=5, handle='collect')
+        pickup = dict(t=6, action='starter_wood_pickup', cut='cut', walk='collect', drop=7,
+                      item='minecraft:oak_log', before=0, after=1)
+        gain = dict(t=7, action='objective_progress', objective='starter-wood', completed=4)
         reached = dict(t=0, action='prediction_error', name='go_to', handle='walk', mismatch=False)
         mined = dict(t=2, action='prediction_error', name='mine_block', handle='cut', mismatch=False)
-        self.assertEqual(len(candidates([reached, walk, mined, cut, gain], require_confirmed=True)), 1)
-        self.assertEqual(candidates([reached, walk, dict(mined, name='place_water'), cut, gain], require_confirmed=True), [])
+        picked = dict(reached, t=4, handle='collect')
+        self.assertEqual(candidates([reached, walk, mined, cut, gain], require_confirmed=True), [])
+        self.assertEqual(candidates([reached, walk, mined, cut, collect, pickup, gain], require_confirmed=True), [])
+        self.assertEqual(candidates([reached, walk, mined, cut, dict(picked, name='place_water'), collect, pickup, gain],
+                                    require_confirmed=True), [])
+        chunk, = candidates([reached, walk, mined, cut, picked, collect, pickup, gain], require_confirmed=True)
+        self.assertEqual(chunk['sequence'], ['go_to', 'mine_block', 'go_to'])
 
     def test_integration_keeps_the_natural_gate_required_after_provenance(self):
         base, _, _ = self.arm(BASE, OLD_PARAMS, 41)

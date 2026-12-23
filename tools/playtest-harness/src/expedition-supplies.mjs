@@ -1,4 +1,5 @@
 import { recordBrainKnobs } from './brain-knobs.mjs';
+import { runSkillTransferProbe } from './expedition-skill-transfer-probe.mjs';
 import { bridgeRequestTimeout } from './bridge-request-deadline.mjs';
 import { recordSurveys } from './expedition-survey-trace.mjs';
 import { digOutIfBuried } from './expedition-dig-out.mjs';
@@ -946,6 +947,13 @@ try {
   const archivedEnd = stage === 'end-return';
   const duel = archivedEnd || (stage === 'generated-end-crystals' && process.env.MUSHROOM_EXPEDITION_DUEL_ONLY === '1');
   await narrate('Run', `${resume ? 'Reattached to the same save' : 'Started the Survival controller'}. Stage ${stage}, policy ${policy}.`);
+  if (process.env.MUSHROOM_NATIVE_SKILL_TRANSFER === '1') {
+    assert.ok(!watchRun && !resume && process.env.MUSHROOM_EXPEDITION_PRIVATE_RUN !== '1',
+      'The scripted mailbox exercise needs a fresh public watcher-off world');
+    await runSkillTransferProbe(action, dirname(statusFile), recordPath, action.reportObjectiveProgress);
+    await reportStatus('finished');
+    process.exit(0);
+  }
   if (process.env.MUSHROOM_EXPEDITION_HAZARD_PROBE === 'cover') {
     await awaitNativeProof('cover-retreat', 'verified', 'Did not respect the stone wall');
     await reportStatus('finished');
