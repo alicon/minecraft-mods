@@ -13,7 +13,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
-  dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
+  dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryProbe, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -7552,8 +7552,31 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
   const { cells } = volume;
   if (!route?.masonry && !cells.some(({ x, y, z, b }) =>
     x === start[0] && y === start[1] - 1 && z === start[2] && hasDrySupport(b))) return 'unavailable';
-  const step = quarryStep(cells, start, bed, stairs,
-    { ...route, protectedGround, preferIron: route?.preferIron && !volume.stats?.unloadedChunks });
+  const preferIron = route?.preferIron && !volume.stats?.unloadedChunks;
+  let step = quarryStep(cells, start, bed, stairs, { ...route, protectedGround, preferIron });
+  // Budget from one pick only. Leave the spare, the descent, and the exit reserve intact.
+  const remaining = 3 * Math.max(0, start[1] - IRON_PROSPECTING_Y);
+  if (preferIron && stairs.length && !player.onFire && player.health >= 12
+      && !player.threats?.some(threat => threat.distance <= 6)
+      && route.probeWear >= remaining + PICKAXE_EXIT_RESERVE + 6) {
+    const sample = (!step || route.level) && stairs.length % 3 === 0;
+    const probe = quarryProbe(cells, start, bed, stairs, protectedGround, step, sample);
+    if (probe) {
+      for (const { pos, block } of probe.cuts) {
+        const result = await breakVisible(action, pos, { at: pos },
+          { requireFooting: start, requirePickaxe: true, expectedBlock: block });
+        if (!result?.broken) return 'blocked';
+      }
+      if (probe.ore) {
+        const fresh = await action('get_blocks', { center: start, size, format: 'json' });
+        if (!fresh?.cells || fresh.stats?.unloadedChunks) return 'blocked';
+        if (!fresh.cells.some(({ x, y, z, b }) => String([x, y, z]) === String(probe.ore)
+            && /^minecraft:(?:deepslate_)?iron_ore$/.test(b))) return 'unavailable';
+        step = quarryStep(fresh.cells, start, bed, stairs, { level: true, toward: probe.mouth, protectedGround });
+        if (!step || String(step.landing) !== String(probe.mouth)) return 'blocked';
+      }
+    }
+  }
   if (!step) return 'unavailable';
   route?.rejected?.add(String(step.landing));
   const [tx, ty, tz] = step.landing;
@@ -10663,7 +10686,7 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
       if (opening) await policy.stationCompanionAtQuarry?.(here);
       const descent = await descendQuarry(action, player, bed, stairs, protectedGround,
         { level: branchAtIronLevel, waterBypass: !opening && !atIronLevel,
-          preferIron: !opening && count(inventory, RAW_IRON) < requiredOre });
+          preferIron: !opening && count(inventory, RAW_IRON) < requiredOre, probeWear: durability(preferredPick) });
       if (Array.isArray(descent)) {
         if (opening) await policy.reportScouting?.('Started a supported staircase after scouting for exposed iron.');
         if (branchAtIronLevel && branchSteps === 0) {

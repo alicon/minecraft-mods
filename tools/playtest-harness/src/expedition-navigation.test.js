@@ -28975,3 +28975,64 @@ test('TB1FH8: a shove off center does not rule out the only stone shelf underfoo
   assert.equal(await move(264.16), true);
   assert.equal(moves, 2);
 });
+
+test('iron prospecting cuts a low-cost sightline and widens only an iron find', async () => {
+  const { descendQuarry, mineVisible } = await import('./expedition-home.mjs');
+  async function dig({ ore = false, water = false, wear = 100, unloaded = false, level = false } = {}) {
+    const cells = [cell(0, 15, 0, 'stone')];
+    for (let x = 1; x <= 3; x++) {
+      for (let y = 15; y <= 18; y++) cells.push(cell(x, y, 0, 'stone'));
+    }
+    if (level) {
+      for (let y = 15; y <= 17; y++) cells.push(cell(0, y, -1, 'stone'));
+    }
+    if (ore) cells.push(cell(2, 17, 1, 'deepslate_iron_ore'));
+    if (water) cells.push(cell(1, 17, 1, 'water'));
+    const cuts = [];
+    const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: wear };
+    let pos = [0, 16, 0];
+    let aim;
+    const slots = [pick];
+    const blockAt = pos => cells.find(({ x, y, z }) => String([x, y, z]) === String(pos))?.b;
+    const player = () => ({ inWorld: true, onGround: true, health: 20,
+      position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 },
+      crosshair: { pos: aim, block: blockAt(aim) } });
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots, mainHand: pick };
+        case 'get_blocks': return { cells: [...cells], stats: { unloadedChunks: Number(unloaded) } };
+        case 'look': aim = args.at; return {};
+        case 'observe': return player();
+        case 'get_entities': return { entities: [] };
+        case 'break_block':
+          if (blockAt(args.pos) === 'minecraft:deepslate_iron_ore') {
+            assert.deepEqual(pos, [1, 16, 0]);
+            slots.push({ id: 'minecraft:raw_iron', slot: 1, count: 1 });
+          }
+          cuts.push(args.pos);
+          cells.splice(cells.findIndex(({ x, y, z }) => String([x, y, z]) === String(args.pos)), 1);
+          return { broken: true };
+        case 'go_to': pos = args.pos; return { arrived: true, position: pos };
+        default: assert.fail(name);
+      }
+    };
+    const stairs = [[0, 19, 3], [0, 18, 2], [0, 17, 1]];
+    await descendQuarry(action, player(), undefined, stairs, new Set(), { preferIron: true, level, toward: level ? [0, 16, -1] : undefined, probeWear: wear });
+    if (ore) {
+      assert.equal(await mineVisible(action, [10, 70, 10], new Set(),
+        new Set(['minecraft:deepslate_iron_ore']), new Set(['minecraft:raw_iron'])), true);
+    }
+    return { cuts, pos, steps: stairs.length };
+  }
+  const stayed = { cuts: [], pos: [0, 16, 0], steps: 3 };
+  assert.deepEqual(await dig(), { ...stayed, cuts: [[1, 17, 0], [2, 17, 0], [3, 17, 0]] });
+  assert.deepEqual(await dig({ ore: true }), {
+    cuts: [[1, 17, 0], [2, 17, 0], [1, 16, 0], [2, 17, 1]], pos: [1, 16, 0], steps: 4,
+  });
+  assert.deepEqual(await dig({ level: true }), {
+    cuts: [[1, 17, 0], [2, 17, 0], [3, 17, 0], [0, 17, -1], [0, 16, -1]], pos: [0, 16, -1], steps: 4,
+  });
+  for (const guard of [{ water: true }, { wear: 10 }, { unloaded: true }]) {
+    assert.deepEqual(await dig(guard), stayed);
+  }
+});

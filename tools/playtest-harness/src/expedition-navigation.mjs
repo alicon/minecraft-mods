@@ -785,6 +785,40 @@ export function quarryBlock(id, masonry = false) {
   return QUARRY_BLOCK.test(id ?? '') || TERRACOTTA_OR_SANDSTONE.test(id) || (masonry && STRONGHOLD_MASONRY.test(id ?? ''));
 }
 
+// A head-height sightline costs one cut per block. Keep the normal stair
+// available unless the hole exposes iron and warrants a level detour.
+export function quarryProbe(cells, start, bed, stairs, protectedGround, step, sample) {
+  const [x, y, z] = start;
+  const blocks = new Map(cells.map(c => [String([c.x, c.y, c.z]), c.b]));
+  const at = pos => blocks.get(String(pos));
+  const probes = [];
+  for (const [dx, dz] of CARDINAL) {
+    const mouth = [x + dx, y, z + dz];
+    if (!SCOUTING_ROCK.test(at(mouth)) || !SCOUTING_ROCK.test(at([mouth[0], y + 1, mouth[2]]))) continue;
+    const branch = quarryStep(cells, start, bed, stairs, { level: true, toward: mouth, protectedGround });
+    if (!branch || String(branch.landing) !== String(mouth)) continue;
+    const cuts = [];
+    let ore;
+    for (let depth = 1; depth <= 3; depth++) {
+      const tx = x + depth * dx;
+      const tz = z + depth * dz;
+      const pos = [tx, y + 1, tz];
+      if (!SCOUTING_ROCK.test(at(pos)) || protectedGround.has(String(pos))
+          || !quarryBlock(at([tx, y - 1, tz]))) break;
+      const faces = [[tx, y, tz], [tx, y + 2, tz],
+        ...CARDINAL.map(([sx, sz]) => [tx + sx, y + 1, tz + sz])];
+      if (faces.some(face => isQuarryHazard(at(face)))) break;
+      cuts.push({ pos, block: at(pos) });
+      ore = faces.find(face => !protectedGround.has(String(face))
+        && /^minecraft:(?:deepslate_)?iron_ore$/.test(at(face)));
+      if (ore) break;
+    }
+    const onRoute = step && step.landing[0] === mouth[0] && step.landing[2] === mouth[2];
+    if (ore || (sample && !onRoute && cuts.length === 3)) probes.push({ cuts, ore, mouth });
+  }
+  return probes.sort((a, b) => Number(!a.ore) - Number(!b.ore) || a.cuts.length - b.cuts.length)[0];
+}
+
 export function quarryStep(cells, [x, y, z], bed, walked,
   { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false, preferIron = false,
     wantedBlocks, bedRing = 2 } = {}) {
