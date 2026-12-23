@@ -587,6 +587,16 @@ own directory, runs the full focused test suite and proceeds through the
 existing measured gate. Use the normal release-autopilot source advance to
 activate factory changes in the unattended convergence dispatcher.
 
+If production advances while an ordinary structural build is running, its
+worker can refresh the proposal once before gate admission. The original
+worktree, test receipt and branch stay in place. The worker uses a separate
+`refresh/` tree on the newer pin, requires the same changes to the same Git
+blobs and reruns the focused tests. Its record links both exact builds. If the
+pin moves again or a touched file differs, the worker stops. A proposal that
+has not started can build directly on the newer pin. Explicit retries, Dojo
+offers, transfers and candidates already at a gate keep their original bases.
+The native comparison and promotion requirements still apply.
+
 ### Noelle practice
 
 For an opt-in public CreativeRotation plan, include both `"noelle_persona": "chaotic-kid"` and

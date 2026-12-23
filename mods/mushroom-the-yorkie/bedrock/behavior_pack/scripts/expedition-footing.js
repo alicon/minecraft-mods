@@ -119,7 +119,9 @@ export function findRetreat(dimension, location, camp, clouds, attacker) {
   const start = { x: Math.floor(location.x) + 0.5, y: Math.floor(location.y), z: Math.floor(location.z) + 0.5 };
   const isRefuge = point => isRetreatRefuge(dimension, clouds, attacker, point);
   const safeHere = isRefuge(start);
-  if (!camp && safeHere) return isRefuge(location) ? [] : [start];
+  if (safeHere && (!camp || distanceSquared(start, camp) === 0)) {
+    return isRefuge(location) ? [] : [start];
+  }
 
   const queue = [{ step: start, parent: undefined }];
   const seen = new Set([`${start.x},${start.z}`]);
@@ -135,12 +137,19 @@ export function findRetreat(dimension, location, camp, clouds, attacker) {
       escape = node;
       if (!camp) break;
     }
+    // The first impulse starts at the dog's feet. Rounding them to the
+    // tile center can make an inward step look safe on every replan (#3025).
+    const from = node.parent ? step : location;
     for (const [dx, dz] of STEPS) {
       const to = { x: step.x + dx, y: step.y, z: step.z + dz };
       const key = `${to.x},${to.z}`;
       const radius = camp ? CAMP_RANGE : ESCAPE_RANGE;
       if (seen.has(key) || distanceSquared(to, start) > radius ** 2
-          || !canStepTo(dimension, clouds, step, to, attacker)) continue;
+          || !canStepTo(dimension, clouds, from, to, attacker)) continue;
+      // A farther tile can still start with a turn into breath. Check the
+      // direction, since the controller travels only part of a tile per tick.
+      if (!node.parent && clouds.some(cloud => inCloud(cloud, from)
+          && (to.x - from.x) * (from.x - cloud.x) + (to.z - from.z) * (from.z - cloud.z) < 0)) continue;
       seen.add(key);
       queue.push({ step: to, parent: node });
     }

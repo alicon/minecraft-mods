@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS candidate_build_retry (
     retry_base TEXT NOT NULL,
     requested_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS candidate_build_refresh (
+    issue INTEGER PRIMARY KEY REFERENCES candidate_bet(issue),
+    previous_base TEXT NOT NULL,
+    previous_candidate TEXT,
+    tested_base TEXT NOT NULL,
+    tested_candidate TEXT NOT NULL,
+    tested_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS candidate_transfer (
     issue INTEGER PRIMARY KEY REFERENCES candidate_bet(issue),
     receipt_issue INTEGER NOT NULL,
@@ -147,13 +155,17 @@ def retry_legacy_build(db, issue, previous_base, base, lane, cap):
         WHERE b.issue=? AND b.state='blocked' AND b.novelty='structural'
           AND b.candidate IS NULL AND b.generation IS NULL
           AND NOT EXISTS (SELECT 1 FROM candidate_build_retry r WHERE r.issue=b.issue)
+          AND NOT EXISTS (SELECT 1 FROM candidate_build_refresh f WHERE f.issue=b.issue)
           AND NOT EXISTS (SELECT 1 FROM dojo_offer o WHERE o.issue=b.issue)
           AND NOT EXISTS (SELECT 1 FROM candidate_transfer t WHERE t.issue=b.issue)""", (issue,)).fetchone()
     if row is None or row[:2] != (previous_base, lane):
         raise ValueError('The issue does not match an eligible blocked build on the expected base and lane')
     blocked_at, reason = row[2:]
     command, _, elapsed = (reason or '').rpartition("' timed out after ")
-    if (not re.match(r"Command '\['[^']*/node', '--test'(?:,|\])", command)
+    # command(repo, *args) passes a tuple to subprocess.run. A list produces
+    # square brackets in TimeoutExpired instead. Recognize either complete suite.
+    suite = r"'/[^'\r\n]+/node', '--test'(?:, '/[^'\r\n]+\.test\.m?js')+"
+    if (not re.fullmatch(rf"Command '(?:\({suite}\)|\[{suite}\])", command)
             or not re.fullmatch(r'(?:299\.99[0-9]+|300(?:\.0+)?) seconds', elapsed)):
         raise ValueError('The issue has no legacy five-minute Node suite timeout')
     active = db.execute("SELECT lane FROM candidate_bet WHERE state IN ('building','gating','passed')").fetchall()
@@ -197,12 +209,14 @@ def inventory(db):
         cursor.row_factory = sqlite3.Row
         cursor.execute("""SELECT b.*, g.reason AS gate_reason, g.receipt AS gate_receipt,
                    j.segment, j.category, j.lineage, j.reason AS worker_reason, r.issue AS build_retry_issue,
+                   f.issue AS refreshed_issue,
                    coalesce(t.receipt_issue, CASE WHEN o.issue IS NOT NULL THEN 301 END) AS receipt_issue,
                    t.profile_path, t.profile_sha256, o.lane AS offer_lane, o.base AS offer_base,
                    o.drill AS offer_drill, o.level AS offer_level, o.effect AS offer_effect,
                    o.scope AS offer_scope, o.version AS offer_version, o.claim AS offer_claim
             FROM candidate_bet b LEFT JOIN gate_generation g USING (generation)
                 LEFT JOIN candidate_job j USING (issue) LEFT JOIN candidate_build_retry r USING (issue)
+                LEFT JOIN candidate_build_refresh f USING (issue)
                 LEFT JOIN candidate_transfer t USING (issue) LEFT JOIN dojo_offer o USING (issue)
             ORDER BY b.issue""")
         return [dict(row) for row in cursor.fetchall()]

@@ -1118,6 +1118,28 @@ test('drMdJj: a clear view before walking back to bed does not cover the new sta
   assert.equal(turns.length, 2);
 });
 
+test('7BpYP6: look past a new obstruction once even from the same camp tile', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const options = { activity: 'before-bed', anchor: [27.5, 81, 27.5], due: 12542, leash: 5, tried: new Set() };
+  const cells = [[27, 25], [29, 23]].map(([x, z]) => ({ x, y: 81, z, b: 'minecraft:grass_block' }));
+  const bed = pose(10642, { timeOfDay: 10642, position: { x: 29.423, y: 80, z: 26.466 }, yaw: -270.85022, pitch: 4,
+    crosshair: { type: 'block', block: 'minecraft:white_bed', pos: [27, 81, 26] } });
+  const planted = pose(11922, { timeOfDay: 11922, position: { x: 29.503, y: 80, z: 26.849 }, yaw: -128.0849, pitch: 9.393747,
+    crosshair: { type: 'block', block: 'minecraft:birch_sapling', pos: [32, 81, 24] } });
+  const turns = [];
+  const wait = player => doIdleWork(async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'observe') return { ...player, crosshair: { type: 'miss' } };
+    assert.equal(name, 'look');
+    turns.push(args);
+  }, player, options);
+  await wait(bed);
+  assert.deepEqual(await wait(planted), { job: 'survey' });
+  assert.equal(await wait({ ...planted, gameTime: 12108, timeOfDay: 12108 }), undefined);
+  assert.deepEqual(turns, [{ yaw: bed.yaw + 165, pitch: 4 }, { yaw: planted.yaw + 55, pitch: 4 }]);
+});
+
 test('y4N8B8: turn around the bed to pick up seeds from beside it', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(8704, { timeOfDay: 8704, position: { x: -33.519, y: 66, z: 32.517 } });

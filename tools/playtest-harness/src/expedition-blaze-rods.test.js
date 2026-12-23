@@ -1166,6 +1166,7 @@ test('Xm0qCt: make room for a screen on the current block and check again before
         case 'look': return {};
         case 'go_to':
           assert.ok(support && !centered);
+          assert.ok(args.stopDistance >= 0.3, 'native go_to rejects tighter stops');
           assert.deepEqual(args.pos, [9, 50, 1]);
           centered = true;
           return { arrived: true };

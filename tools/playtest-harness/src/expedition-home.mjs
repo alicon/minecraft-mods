@@ -1504,8 +1504,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // vsPvA1: look as far up as ahead for a roof, without enlarging the underground scan.
   const extraAbove = avoidOverheadCover && preferPasture ? Math.max(0, (width - height) / 2) : 0;
   const lift = Math.ceil(extraAbove / 2);
+  // j9Xq4U: a row of safe drops can continue below the survey. Look down to the
+  // support at the far edge of a descent without losing sight of the headroom.
+  const downhill = preferredGround === 'downhill' || destination?.[1] < origin[1];
+  const depth = checkDropExit && maxDrop === 3 && downhill ? Math.floor(width / 2) * maxDrop + 1 : 0;
+  const lower = Math.max(0, Math.ceil((depth - Math.floor(height / 2)) / 2));
   const volume = observed ?? await action('get_blocks', {
-    center: [origin[0], origin[1] + lift, origin[2]], size: [width, height + 2 * lift, width], format: 'json',
+    center: [origin[0], origin[1] + lift - lower, origin[2]], size: [width, height + 2 * (lift + lower), width], format: 'json',
   });
   if (!volume) return false;
   // 0iXPTo: don't turn away from a ridge because of a mob buried under it.
@@ -7012,8 +7017,8 @@ export async function recoverPlacedFurnace(action, furnace) {
     const outOfReach = position && Math.hypot(x + 0.5 - position.x, y + 0.5 - position.y - 1.62,
       z + 0.5 - position.z) > 4;
     if (!outOfReach) {
-      // 0nUq5F: bamboo can block the furnace face after the waiting chores move the player.
-      if (hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern|bamboo)$/.test(hit.block ?? '')
+      // 0nUq5F, LywvQo: cut the plant hiding the furnace before walking around it.
+      if (hit?.pos && (TALL_COVER.test(hit.block) || /^minecraft:(?:short_grass|fern|bamboo)$/.test(hit.block))
           && (await breakVisible(action, hit.pos))?.broken) {
         removal = await breakVisible(action, furnace, undefined, clearLeaves);
       } else if (hit?.block === 'minecraft:grass_block' || /_(?:leaves|log)$/.test(hit?.block ?? '')) {
@@ -7864,7 +7869,7 @@ async function climbThroughQuarryRoof(action, player, surfaceY) {
   if (!buildingMaterial(stock) || !usableQuarryPickaxe(stock)) return false;
   if (exit.step) {
     if (creeperInTheWay('go_to', player) || !await cutTunnel(action, exit.cuts, new Set(), true)) return false;
-    await action('go_to', { pos: exit.step, stopDistance: 0.25, maxTicks: 35 });
+    await action('go_to', { pos: exit.step, stopDistance: 0.3, maxTicks: 35 });
     return await settleOnDryStep(action, exit.step);
   }
   const raised = await pillarUp(action, player, exit.top, async p => {
