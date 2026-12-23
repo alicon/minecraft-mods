@@ -4863,6 +4863,18 @@ export function quarryCraftingSupplies(inventory, placedTable = false) {
   return { needsTable, needsSticks, planksNeeded, wood: carriedWoodInPlanks(inventory) };
 }
 
+// HgGWMO: use a cooking wait for one inventory recipe at a time, keeping a log's worth of wood for camp.
+export function spareQuarryRecipe(stock) {
+  if (!stock?.slots?.some(stack => stack.id.endsWith('_pickaxe'))) return;
+  const { needsTable, planksNeeded, wood } = quarryCraftingSupplies(stock);
+  if (!planksNeeded || wood < planksNeeded + 4) return;
+  if (plankCount(stock.slots) < planksNeeded) {
+    const item = stock.slots.map(stack => planksFromWood(stack.id)).find(Boolean);
+    return item && { item, count: 4 };
+  }
+  return needsTable ? { item: 'minecraft:crafting_table', count: 1 } : { item: 'minecraft:stick', count: 4 };
+}
+
 export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly = false, placedTable = false } = {}) {
   const { needsTable, needsSticks, planksNeeded, wood } = quarryCraftingSupplies(await action('get_inventory'), placedTable);
   if (!planksNeeded) return true;

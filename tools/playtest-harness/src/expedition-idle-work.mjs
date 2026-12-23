@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareQuarryRecipe } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors, withinPickupWidth } from './expedition-navigation.mjs';
 
@@ -173,7 +173,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   };
   const drops = gatherSupplies && await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
-  const stock = wanted.length ? await action('get_inventory') : null;
+  let stock = wanted.length ? await action('get_inventory') : null;
   const wood = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
     .reduce((sum, item) => sum + item.count, 0) ?? 0;
   const need = item => {
@@ -699,9 +699,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         above.length === 1 && above[0].y === soil.y + 1 && /^minecraft:(?:short_grass|fern)$/.test(above[0].b));
       if (site) {
         const { soil, above: [cover] } = site;
-        const supply = stock ?? await action('get_inventory');
+        stock ??= await action('get_inventory');
         // Only trees that can grow from a single sapling.
-        const sapling = supply?.slots?.find(stack => /^minecraft:(?:oak|spruce|birch|jungle|acacia|cherry)_sapling$/.test(stack.id));
+        const sapling = stock?.slots?.find(stack => /^minecraft:(?:oak|spruce|birch|jungle|acacia|cherry)_sapling$/.test(stack.id));
         if (sapling && cover) {
           const cleared = await clearPlant(cover);
           if (cleared?.broken) tried.delete(String([cover.x, cover.y, cover.z]));
@@ -717,6 +717,16 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
           if (job) return job;
           tried.add('sapling');
         }
+      }
+    }
+    if (activity === 'cooking' && gatherSupplies && !tried.has('quarry-kit')) {
+      const recipe = spareQuarryRecipe(stock ?? await action('get_inventory'));
+      if (recipe) {
+        const fresh = await action('observe');
+        if (!safeIdleWork(fresh) || fresh.gameTime + 30 >= due) return;
+        const result = await action('craft', recipe);
+        if (result?.success) return { job: 'quarry-kit', item: recipe.item, crafted: result.crafted };
+        tried.add('quarry-kit');
       }
     }
   }
