@@ -51,11 +51,13 @@ export function cageApproach(cells, crystal, player) {
     || Math.abs(a.base[1] - here[1]) - Math.abs(b.base[1] - here[1]))[0];
 }
 
-async function leaveShallowWater(action, line) {
+async function leaveShallowWater(action, line, dangerous) {
   for (let step = 0; step < 10; step++) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead) return false;
     if (player.onGround && !player.inWater) return true;
+    // jqHmeP: once down, let the fighter dodge incoming breath before walking to the bow line.
+    if (await dangerous?.()) return true;
     const here = feet(player);
     const view = await action('get_blocks', { center: here, size: [13, 7, 13], format: 'json' });
     if (!view || view.stats?.unloadedChunks) return false;
@@ -74,7 +76,7 @@ async function leaveShallowWater(action, line) {
   return false;
 }
 
-export async function descendCrystalPillar(action, player, plan, line) {
+export async function descendCrystalPillar(action, player, plan, line, dangerous) {
   const [x, y, z] = feet(player);
   if (y <= plan.base[1] + 1) return true;
   const bottom = plan.base[1];
@@ -105,7 +107,7 @@ export async function descendCrystalPillar(action, player, plan, line) {
   for (let wait = 0; wait < 60; wait++) {
     const landing = await action('observe');
     if (!landing?.inWorld || landing.dead) return false;
-    if (landing.position.y <= bottom + 1) return leaveShallowWater(action, line);
+    if (landing.position.y <= bottom + 1) return leaveShallowWater(action, line, dangerous);
     const dx = waterX + 0.5 - landing.position.x;
     const dz = waterZ + 0.5 - landing.position.z;
     const drift = Math.hypot(dx, dz);
@@ -339,13 +341,13 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
   if (!returned) {
     player = await action('observe');
     if (player.onGround && horizontal(feet(player), plan.base) === 0) {
-      returned = await descendCrystalPillar(action, player, plan, line);
+      returned = await descendCrystalPillar(action, player, plan, line, dangerous);
       if (!returned) player = await action('observe');
     }
     if (!returned && await catchEndFall(action, player)) {
       const landing = await action('observe');
       if (landing?.position.y <= plan.base[1] + 3) {
-        returned = (landing.onGround && !landing.inWater) || await leaveShallowWater(action, line);
+        returned = (landing.onGround && !landing.inWater) || await leaveShallowWater(action, line, dangerous);
       }
     }
   }
