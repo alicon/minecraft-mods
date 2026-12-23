@@ -70,25 +70,33 @@ function savedCamp(dog) {
 
 function dragonHazards(dog) {
   if (dog.dimension.id !== "minecraft:the_end") return [];
+  const location = dog.location;
   // Stable Script API does not expose a cloud's radius or origin. In the End
   // keep clear of nearby lingering clouds, including ones thrown by a player.
   /** @type {(import("@minecraft/server").Vector3 & { radius?: number })[]} */
   const hazards = dog.dimension.getEntities({
-    type: "minecraft:area_effect_cloud", location: dog.location, maxDistance: CAMP_RANGE + 6,
+    type: "minecraft:area_effect_cloud", location, maxDistance: CAMP_RANGE + 6,
   }).map(cloud => cloud.location);
   // Get out of damaging breath first. Otherwise watch both low Dragon
   // markers: the wings can sweep past after the head has gone ahead.
-  if (outsideClouds(hazards, dog.location)) {
+  if (outsideClouds(hazards, location)) {
     for (const dragon of dog.dimension.getEntities({
-      type: "minecraft:ender_dragon", location: dog.location, maxDistance: CAMP_RANGE,
+      type: "minecraft:ender_dragon", location, maxDistance: CAMP_RANGE,
     })) {
       const head = dragon.getHeadLocation();
-      if (Math.abs(head.y - dog.location.y) <= SWOOP_HEIGHT) {
-        hazards.push({ x: head.x, y: dog.location.y, z: head.z });
+      if (Math.abs(head.y - location.y) <= SWOOP_HEIGHT) {
+        hazards.push({ x: head.x, y: location.y, z: head.z });
       }
       const body = dragon.location;
-      if (Math.abs(body.y - dog.location.y) <= SWOOP_HEIGHT) {
-        hazards.push({ x: body.x, y: dog.location.y, z: body.z, radius: SWOOP_BODY_RADIUS });
+      if (Math.abs(body.y - location.y) <= SWOOP_HEIGHT) {
+        const dx = location.x - body.x;
+        const dz = location.z - body.z;
+        const distance = Math.hypot(dx, dz);
+        const velocity = dragon.getVelocity();
+        const closingSpeed = distance ? (dx * velocity.x + dz * velocity.z) / distance : 0;
+        // Allow one regular scan of horizontal approach, capped at a block per tick.
+        const radius = SWOOP_BODY_RADIUS + STEP_TICKS * Math.max(0, Math.min(1, closingSpeed));
+        hazards.push({ x: body.x, y: location.y, z: body.z, radius });
       }
     }
   }
@@ -207,7 +215,7 @@ function updateRetreat(dog, tick) {
   }
   const retreat = state ?? { nextPlan: 0, route: [] };
   // A partial step only makes sense while the low body warning is active.
-  if (retreat.partialRoute && !hazards.some(hazard => hazard.radius === SWOOP_BODY_RADIUS
+  if (retreat.partialRoute && !hazards.some(hazard => hazard.radius >= SWOOP_BODY_RADIUS
       && !outsideClouds([hazard], dog.location))) {
     retreat.route = [];
     retreat.partialRoute = false;

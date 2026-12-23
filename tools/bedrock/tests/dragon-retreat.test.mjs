@@ -6,6 +6,7 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 // Default to a narrow causeway with a drop after the first safe tile.
 // An arena uses the 17x17 dry floor from the real Dragon smoke test.
 async function retreat({ dragon, breath = true, arena, owner } = {}) {
+  if (dragon) dragon.getVelocity ??= () => ({ x: 0, y: 0, z: 0 });
   const cloud = { location: arena?.cloud ?? { x: 0.5, y: 72.5, z: 0.5 } };
   const dimension = {
     id: "minecraft:the_end",
@@ -283,6 +284,36 @@ test("new breath replaces a partial route that points into the cloud (#3033)", a
   const initial = horizontalDistance(dog.location, cloud);
   dog.step();
   assert.ok(horizontalDistance(dog.location, cloud) > initial, "did not immediately flee the new cloud");
+});
+
+test("an incoming low body warns before reaching the static collision buffer (#3033)", async () => {
+  // Body and head at the first hit of bounded run 6, with the last live dog
+  // sample two ticks before it. Model one scan of prior movement using the
+  // measured horizontal speed from observed run 4, reflected toward the dog.
+  const start = { x: 10.195699691772461, y: 72, z: 1.5 };
+  const body = { x: 1.1253886222839355, y: 73.8853988647461, z: 2.3928720951080322 };
+  const head = { x: 0.7758400440216064, y: 74.8853988647461, z: 8.069620132446289 };
+  const speed = { x: 0.7637310028076172, y: 0, z: -0.12743473052978516 };
+  const floor = (x, y, z) => y === 71 && x >= 4 && x <= 19 && z >= -7 && z <= 7;
+  for (const [direction, height, shouldFlee] of [[1, 0, true], [-1, 0, false], [1, 16, false]]) {
+    const prior = point => ({ x: point.x - 3 * speed.x, y: point.y + height, z: point.z - 3 * speed.z });
+    const location = prior(body);
+    const dragon = {
+      location, getHeadLocation: () => prior(head),
+      getVelocity: () => ({ x: direction * speed.x, y: 0, z: direction * speed.z }),
+    };
+    const dog = await retreat({ dragon, breath: false, arena: { cloud: start, start: { ...start }, floor } });
+    assert.ok(horizontalDistance(start, location) > 10);
+    assert.ok(horizontalDistance(start, prior(head)) > 7);
+    dog.step();
+    if (shouldFlee) {
+      assert.equal(dog.goal, "camp");
+      assert.ok(horizontalDistance(dog.location, body) > horizontalDistance(start, body));
+    } else {
+      assert.notEqual(dog.goal, "camp");
+      assert.deepEqual(dog.location, start);
+    }
+  }
 });
 
 // #3025: the first magic hit came after 24 stationary ticks. The next one
