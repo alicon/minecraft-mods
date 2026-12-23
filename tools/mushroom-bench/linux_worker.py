@@ -174,7 +174,7 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
             and not clean_source_build(local, request['revision'], request.get('baritone_sha256'))):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
     compact_collected_world(local)
-    record_collected(live_root.parent, job_id, root)
+    record_collected(live_root.parent, job_id, root, request=request)
     try:  # free Linux copies the Mac already holds; never let this fail the trial
         release_due(worker, live_root.parent)
     except Exception as error:  # noqa: BLE001
