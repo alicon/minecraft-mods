@@ -1552,11 +1552,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const surveyedFeet = (pose, tile) => routeFeet(pose, volume, tile);
   const center = surveyedFeet(player, origin);
   const [x, y, z] = center;
-  // qfi0k8: put out the fire at our feet before trying to walk off a burning tile.
-  if (player.onGround && player.onFire) {
-    const flame = volume.cells?.find(c => c.x === x && c.z === z && (c.y === origin[1] || c.y === y)
-      && /^minecraft:(?:soul_)?fire$/.test(c.b));
-    if (flame && (await breakVisible(action, [x, flame.y, z], undefined, { expectedBlock: flame.b }))?.broken) return true;
+  // qfi0k8, 2mq8G3: clear the hazard touching our feet, even across a tile edge.
+  if (player.onGround) {
+    const hazard = volume.cells?.find(c => (c.y === origin[1] || c.y === y)
+      && (c.b === 'minecraft:sweet_berry_bush' || (player.onFire && /^minecraft:(?:soul_)?fire$/.test(c.b)))
+      && overlapsFootprint(player.position, c.x, c.z));
+    if (hazard && (await breakVisible(action, [hazard.x, hazard.y, hazard.z], undefined,
+      { expectedBlock: hazard.b }))?.broken) return true;
   }
   // NbJZyL: get out of powder snow before choosing the next walking direction.
   if (volume.cells?.some(cell => cell.b === 'minecraft:powder_snow' && cell.x === x && cell.z === z

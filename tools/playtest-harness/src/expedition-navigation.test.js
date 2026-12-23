@@ -1312,6 +1312,33 @@ test('a desert scout leaves clearance at the cactus beside its turn', async () =
   assert.ok(route.every(([x, , z]) => Math.abs(x - 89) + Math.abs(z + 31) > 1));
 });
 
+test('2mq8G3: clear only the berry bush touching the player before walking on', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const berry = [-182, 64, 77];
+  const cells = [cell(-181, 63, 77), cell(-181, 63, 78), cell(...berry, 'sweet_berry_bush'),
+    cell(-180, 64, 79, 'sweet_berry_bush')];
+  for (const [x, touching] of [[-180.76, true], [-180.5, false]]) {
+    const player = { inWorld: true, onGround: true, health: 16, dimension: 'minecraft:overworld',
+      position: { x, y: 64, z: 77.4 } };
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'look') return {};
+      if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: berry,
+        block: 'minecraft:sweet_berry_bush' } };
+      if (name === 'break_block') {
+        moves.push(args.pos);
+        return { broken: true };
+      }
+      assert.equal(name, 'go_to');
+      moves.push('walk');
+      return { arrived: true };
+    };
+    await stepOut(action, player, [], [-181, 64, 78], 'surface');
+    assert.deepEqual(moves, touching ? [berry] : ['walk']);
+  }
+});
+
 test('qfi0k8: put out visible fire at our feet without breaking the floor', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   for (const [floor, block, visible] of [['soul_sand', 'soul_fire', true], ['netherrack', 'fire', true],
