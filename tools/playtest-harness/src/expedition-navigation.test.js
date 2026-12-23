@@ -16782,19 +16782,23 @@ test('cw1YPw: finish a bed set from exposed planks when the logs under them cann
     const slots = [{ id: 'minecraft:white_wool', count: 3 }];
     const cells = [cell(180, 87, -107, 'dark_oak_planks'), cell(180, 86, -107, 'stone'),
       ...beam.flatMap(([x, y, z]) => [cell(x, y, z, 'dark_oak_planks'), cell(x, y - 3, z, floor)])];
-    let aim;
+    let aim, left;
     let cuts = 0;
     const action = async (name, args) => {
       if (name === 'get_inventory') return { slots };
       if (name === 'observe') return { inWorld: true, health: 20, onGround: true,
         position: { x: 180.86, y: 88, z: -106.7 }, crosshair: { type: 'block', block: plank, pos: aim } };
       if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:dark_oak_log', positions: [[181, 86, -107]] }] };
-      if (name === 'go_to') return { arrived: true };
-      if (name === 'get_blocks') return { cells };
+      if (name === 'go_to') {
+        if (String(args.pos) !== '181,86,-107') left = true;
+        return { arrived: true };
+      }
+      if (name === 'get_blocks') return { cells: left ? [] : [...cells, cell(180, 87, -108), cell(180, 87, -109)] };
       if (name === 'get_entities') return { entities: [] };
       if (name === 'look') { aim = args.at[1] === 86 ? [181, 87, -107] : args.at; return {}; }
       assert.equal(name, 'break_block');
       assert.equal(floor, 'terracotta');
+      assert.ok(!left, 'Qx41Ql: take exposed boards before walking away from the covered log');
       assert.deepEqual(args.pos, beam[cuts++]);
       cells.splice(cells.findIndex(c => String([c.x, c.y, c.z]) === String(args.pos)), 1);
       slots.push({ id: plank, count: 1 });
