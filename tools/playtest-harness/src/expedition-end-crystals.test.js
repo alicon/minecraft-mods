@@ -1499,3 +1499,57 @@ test('7huNN7: a routine meal yields to dragon combat and lingering breath', asyn
   assert.equal(await dragonBlocksRoutineMeal(scan({ ...breath, pos: [4, 63, 0.6], distance: 11 }), unguarded), false);
   assert.equal(await dragonBlocksRoutineMeal(noScan, { ...unguarded, dimension: 'minecraft:overworld' }), false);
 });
+
+test('interrupt a detour to clear two verified shots from the first open stance', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:the_end', health: 20,
+    food: 20, position: { x: 0.5, y: 60, z: 0.5 }, gameTime: 100 };
+  const dog = { uuid: 'original', health: 12, pos: [40, 60, 0] };
+  const crystals = [18, 30, 42].map(x => ({ id: x, uuid: String(x), pos: [x, 80, 0] }));
+  const bow = { id: 'minecraft:bow', count: 1, slot: 0 };
+  const floor = Array.from({ length: 23 * 23 }, (_, i) =>
+    ({ x: i % 23 - 11, y: 59, z: Math.floor(i / 23) - 11, b: 'minecraft:end_stone' }));
+  let walks = 0;
+  let safetyChecks = 0;
+  const reports = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'set_reflexes': case 'look': return {};
+      case 'get_entities':
+        if (args.type === 'minecraft:ender_dragon') safetyChecks++;
+        return { entities: ({
+          'minecraft:end_crystal': crystals,
+          'mushroom_yorkie:mushroom_yorkie': [dog],
+        })[args.type] ?? [] };
+      case 'get_blocks': return { cells: args.size[0] === 5 ? [] : floor };
+      case 'go_to': {
+        assert.equal(++walks, 1, 'walked past a clear shot');
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true };
+      }
+      case 'can_reach': return walks && args.x > 18 && args.y === 81.5
+        ? { ok: true, flightTicks: 20 } : { ok: false, status: 'blocked' };
+      case 'get_inventory': return { slots: [bow], selectedSlot: 0, mainHand: bow };
+      case 'select_slot': return { mainHand: bow };
+      case 'use_item':
+        assert.equal(safetyChecks, reports.length + 2);
+        assert.equal(args.x, crystals[1].id);
+        crystals.splice(1, 1);
+        return { completed: true, health: 20 };
+      default: assert.fail(name);
+    }
+  };
+  await clearGeneratedCrystals(action, dog.uuid, row => reports.push(row), { targetCount: 2 });
+  assert.deepEqual(reports.map(row => [row.crystal.uuid, row.destroyed]), [['30', true], ['42', true]]);
+  assert.deepEqual(reports[0].position, reports[1].position);
+});
+
+test('without a bridge forecast, skip crystals beyond local bow range', async () => {
+  const { surveyedCrystalShot } = await import('./expedition-end-crystals.mjs');
+  const player = { onGround: true, position: { x: 0, y: 60, z: 0 } };
+  const crystal = { uuid: 'exposed', pos: [110, 120, 0] };
+  const unavailable = async () => ({ error: 'unknown tool: can_reach' });
+  assert.equal(await surveyedCrystalShot(unavailable, player, crystal, [], new Set(), true), null);
+});

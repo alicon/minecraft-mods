@@ -286,6 +286,7 @@ async function fireAtCrystal(action, shot, radius, startingHealth) {
   const [x, y, z] = shot.crystal.pos;
   const fired = await fireAtTarget(action, target, BOW, {
     allowStep: false,
+    checkFallbackOcclusion: Boolean(shot.target),
     highArc: shot.allowHighArc ?? shot.highArc,
     fallbackPoint: [x, y + 1, z],
   });
@@ -326,7 +327,12 @@ export async function surveyedCrystalShot(action, player, crystal, heights, trie
     const key = `${crystal.uuid}:${stance}:${height}`;
     if (tried.has(key)) continue;
     const target = [crystal.pos[0], crystal.pos[1] + height, crystal.pos[2]];
-    const reach = await askReach(action, { ...targetPoint(target), item: BOW, highArc: allowHighArc });
+    const reach = await askReach(action, { ...targetPoint(target), item: BOW, highArc: allowHighArc, suggest: false });
+    if (reach?.status === 'unchecked') {
+      // Older bridges rely on local ballistics and a crosshair check at release.
+      if (!bowAim(player, target)) continue;
+      return { crystal, target, key, highArc: false, allowHighArc: false };
+    }
     if (reach?.ok) return { crystal, target, key, allowHighArc, highArc: reach.flightTicks > 36 };
   }
   return null;
@@ -529,7 +535,6 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       }
     }
 
-    const group = [Math.floor(here[0] / 6), Math.floor(here[2] / 6)].join(',');
     const view = await action('get_entities', { type: CRYSTAL, radius: 128 });
     for (const crystal of view?.entities ?? []) {
       if (absenceObservations.delete(crystal.uuid)) broken.delete(crystal.uuid);
@@ -558,8 +563,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       .sort((first, second) => second.pos[1] - first.pos[1])[0];
     const candidates = (view?.entities ?? []).filter(crystal => !broken.has(crystal.uuid)
         && (!cageOnly || cageStatus.get(crystal.uuid)) && (!tallestOnly || tallest?.uuid === crystal.uuid))
-      .map(crystal => ({ crystal, range: distance(crystal.pos, here),
-      key: `${crystal.uuid}:${group}`, aim: bowAim(player, [crystal.pos[0], crystal.pos[1] + 1, crystal.pos[2]]) }))
+      .map(crystal => ({ crystal, range: distance(crystal.pos, here) }))
       .filter(shot => distance(shot.crystal.pos, dog.pos) >= 14)
       .sort((a, b) => (misses.get(a.crystal.uuid) ?? 0) - (misses.get(b.crystal.uuid) ?? 0) || a.range - b.range);
     const guarded = candidates.filter(({ crystal }) => cageStatus.get(crystal.uuid) && !openedCages.has(crystal.uuid));
@@ -568,25 +572,30 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     const vantage = firing?.line;
     const xzToLine = vantage ? Math.hypot(vantage[0] + 0.5 - player.position.x,
       vantage[2] + 0.5 - player.position.z) : Infinity;
-    const exposed = !recovering && !firing && candidates.find(candidate => !cageStatus.get(candidate.crystal.uuid) && candidate.aim
-      && candidate.range >= 14 && !positionsTried.has(candidate.key));
-    let shot = firing
-      ? !recovering && xzToLine <= 12 && await surveyedCrystalShot(action, player, activeWindow.crystal, firing.heights, positionsTried)
-      : exposed;
-    if (exposed && (tallestOnly || (misses.get(exposed.crystal.uuid) ?? 0) >= 2)) {
-      shot = await surveyedCrystalShot(action, player, exposed.crystal, [], positionsTried, true);
-      if (!shot) positionsTried.add(exposed.key);
+    // A single step can reveal several trajectories. Recheck hazards between arrows
+    // and only resume the route once this stance has no clear shot left.
+    let shot;
+    if (!recovering) {
+      if (firing && xzToLine <= 12) {
+        shot = await surveyedCrystalShot(action, player, activeWindow.crystal, firing.heights, positionsTried);
+      }
+      for (const { crystal } of candidates) {
+        if (shot) break;
+        if (cageStatus.get(crystal.uuid)) continue;
+        shot = await surveyedCrystalShot(action, player, crystal, [], positionsTried, true);
+      }
     }
-    if (shot && (firing || detourSteps === 0)) {
+    if (shot) {
       const destroyed = await fireAtCrystal(action, shot, 128, player.health);
       if (destroyed === undefined) continue;
       positionsTried.add(shot.key);
-      if (exposed) positionsTried.add(exposed.key);
       await report({ crystal: shot.crystal, position: here, destroyed: Boolean(destroyed), highArc: Boolean(shot.highArc) });
-      if (destroyed) broken.add(destroyed);
-      else {
+      if (destroyed) {
+        broken.add(destroyed);
+        detourSteps = 0;
+      } else {
         misses.set(shot.crystal.uuid, (misses.get(shot.crystal.uuid) ?? 0) + 1);
-        if (firing) await action('get_entities', { type: 'minecraft:arrow', radius: 64, max: 16 });
+        if (shot.crystal === activeWindow?.crystal) await action('get_entities', { type: 'minecraft:arrow', radius: 64, max: 16 });
       }
       continue;
     }
