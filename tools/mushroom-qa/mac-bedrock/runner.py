@@ -269,6 +269,7 @@ class Session:
         self.progress = "dispatch"
         self.verified_progress_at = None
         self.fixture_packs = None
+        self.save_count = 0
 
     def publish(self, status, reason, *, scenario=None, verified_progress=False, **detail):
         observed_at = utc()
@@ -587,6 +588,59 @@ class Session:
         return self.wait_for_position("No confirmed coordinate HUD in the disposable world.",
                                       seconds=110, proof=proof, allow_loading=True)
 
+    def record_save_stall(self, name, packet):
+        """Read only the pinned test client while its only world is the disposable fixture."""
+        if not self.pid or not self.out:
+            return
+        with suppress(Blocked, OSError, ValueError, subprocess.SubprocessError):
+            if client_pid() != self.pid:
+                return
+            frame = self.read_fixture(name + "-stall")
+            packet["loading"] = bool(exact_label(frame, "Loading"))
+            if not packet["loading"] or client_pid() != self.pid or not self.in_fixture():
+                return
+            packet["threads"] = "unavailable"
+            with tempfile.TemporaryDirectory(dir=self.out) as folder:
+                raw = Path(folder) / "sample.txt"
+                result = subprocess.run(["/usr/bin/sample", str(self.pid), "1", "10", "-file", str(raw)],
+                                        capture_output=True, timeout=8)
+                if result.returncode or client_pid() != self.pid or not self.in_fixture():
+                    return
+                # Keep call stacks locally without the process header or loaded image paths.
+                _, marker, rest = raw.read_text(errors="replace").partition("Call graph:")
+                graph = rest.partition("Binary Images:")[0].strip()
+                if marker and graph:
+                    with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as trace:
+                        trace.write(marker + "\n" + graph + "\n")
+                    os.replace(trace.name, self.out / (name + "-threads.txt"))
+                    packet["threads"] = "captured"
+
+    def wait_for_save_close(self):
+        self.save_count += 1
+        name = f"save-{self.save_count}"
+        start = time.monotonic()
+        packet = {"after_enter": utc(), "timeline": []}
+
+        def closed():
+            worlds = self.attached()
+            if worlds - {self.world}:
+                raise OtherWorldOpen("A different local world is open. Waiting for the player to leave it.")
+            packet["timeline"].append({"elapsed_ms": round((time.monotonic() - start) * 1000),
+                                       "attached": bool(worlds)})
+            return not worlds
+
+        timeout = "The disposable save did not close."
+        try:
+            self.waits_for(closed, timeout, seconds=50)
+        except Blocked as error:
+            if str(error) == timeout:
+                self.record_save_stall(name, packet)
+            raise
+        finally:
+            if self.out:
+                with suppress(OSError):
+                    write_json(self.out / (name + ".json"), packet)
+
     def save(self):
         if not self.in_fixture():
             raise Blocked("Cannot save without the disposable world open.")
@@ -612,7 +666,7 @@ class Session:
         if not selected(self.read_fixture("save-menu"), "Save & Quit"):
             raise Blocked("Keyboard navigation could not verify focus on Save & Quit.")
         self.ui("key", "enter")
-        self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=50)
+        self.wait_for_save_close()
         def at_menu():
             frame = self.frame()
             return title_play_button(frame) or worlds_menu(frame)
