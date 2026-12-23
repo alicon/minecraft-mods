@@ -14,7 +14,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
   dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  hazardClearance, saferHazardStep, seesAnyBlock, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
+  hazardClearance, saferHazardStep, seesAnyBlock, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep, withinPickupWidth,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -7374,7 +7374,8 @@ async function moveAwayFromFire(action, hazards) {
 }
 
 const withinPickupDepth = (feetY, dropY) => Math.floor(dropY) >= feetY - 1;
-const withinPickupReach = ({ x, y, z }, [dx, dy, dz]) => Math.hypot(dx - x, dz - z) <= 1.3 && Math.abs(dy - y) <= 1.8;
+// i8WBac: the pickup box reaches diagonally. Wait for the drop before stepping off the rim.
+const withinPickupReach = ({ x, y, z }, pos) => withinPickupWidth([x, y, z], pos) && Math.abs(pos[1] - y) <= 1.8;
 
 async function collectMineDrop(action, item, bed, protectedGround, triedDrops, cells) {
   const approachStart = await action('observe');
