@@ -105,6 +105,8 @@ export const SCOUTING_ROCK = /^minecraft:(?:stone|andesite|diorite|granite|deeps
 const SHELTER_BLOCK = /^minecraft:(?:dirt|mud|grass_block|stone|cobblestone|granite|diorite|andesite|deepslate|end_stone|end_stone_bricks|obsidian|netherrack|blackstone|nether_bricks|snow_block)$/;
 export const TERRACOTTA_OR_SANDSTONE = /^minecraft:(?:(?:[a-z_]+_)?terracotta|(?:red_)?sandstone)$/;
 export const MAX_WALK_SEGMENT = 10;
+export const SWIM_TICKS_PER_BLOCK = 8;
+export const WALK_TICKS_PER_BLOCK = 5;
 export const SHORE_DEPTH = 6;
 const IRON_ORE = /^minecraft:(?:deepslate_)?iron_ore$/;
 export const DOORWAY_OBSTRUCTION = /^minecraft:(?:\w+_door|iron_bars)$/;
@@ -270,17 +272,18 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
     }
   }
   if (crossings.length) {
-    // utLUeg, 1R6tIr: skip a swim if the same bank is a short walk or no farther on foot.
+    // utLUeg, 1R6tIr, 45Kjiv: skip an exploration swim if the bank is a short walk or as quick on foot.
+    const walkBudget = length => Math.max(MAX_WALK_SEGMENT, Math.floor(length * SWIM_TICKS_PER_BLOCK / WALK_TICKS_PER_BLOCK));
     const walks = new Map();
     dryWaypoint(cells, [x, y, z], [], undefined, 'surface', undefined, undefined, undefined, {
-      searchSteps: Math.max(MAX_WALK_SEGMENT, crossings.at(-1).length),
+      searchSteps: walkBudget(crossings.at(-1).length),
       acceptEndpoint: (tile, path) => {
         walks.set(String(tile), path.length);
         return false;
       },
     });
     for (const { landing, waypoint, length } of crossings) {
-      if (walks.get(String(landing)) <= Math.max(MAX_WALK_SEGMENT, length)) continue;
+      if (walks.get(String(landing)) <= walkBudget(length)) continue;
       // Wi7ss9, A9tnqS: before leaving shore, check for a walk inland into the open.
       if (dryWaypoint(cells, landing, [], undefined, 'surface', undefined, undefined, undefined, {
         avoidOverheadCover: true, minimumRange: 3, acceptEndpoint: tile => inland(at, tile),
