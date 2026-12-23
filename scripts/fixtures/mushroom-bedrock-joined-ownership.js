@@ -1,10 +1,14 @@
 import { BlockVolume, GameMode, ItemStack, system, world } from "@minecraft/server";
+import { daycare, frozenDaycareClock } from "./meadow-profile.js";
 
 const OWNER = "MeadowOwner";
 const GUEST = "MeadowGuest";
 const DOG = "mushroom_yorkie:mushroom_yorkie";
 const EGG = "mushroom_yorkie:adoption_tag";
 const HARNESS = "mushroom_yorkie:yorkie_harness";
+const BALL = "mushroom_yorkie:yorkie_ball";
+const TOY_OWNER = "mushroom_yorkie:fetch_thrower";
+const BALL_NAMES = { owner: "Meadow Owner Ball", guest: "Meadow Guest Ball" };
 const SAVE = "meadow_ownership_rejoin";
 const start = {
   [OWNER]: { x: 53.5, y: 101, z: 60.5 },
@@ -12,6 +16,7 @@ const start = {
 };
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const distance3D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const inventory = player => player.getComponent("minecraft:inventory").container;
 const tamedTo = dog => dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId;
 const seated = dog => dog.getProperty("mushroom_yorkie:ordered_sit");
@@ -75,7 +80,7 @@ function pups(dimension, player) {
   return dimension.getEntities({ type: DOG }).filter(dog => tamedTo(dog) === player.id);
 }
 
-async function nativeAdoption(dimension, owner, guest) {
+async function adoptPair(dimension, owner, guest) {
   const before = { owner: playerState(owner), guest: playerState(guest), dogs: dimension.getEntities({ type: DOG }).length };
   for (const [player, x] of [[owner, 53], [guest, 59]]) {
     dimension.setBlockType({ x, y: 100, z: 58 }, "minecraft:grass_block");
@@ -90,6 +95,11 @@ async function nativeAdoption(dimension, owner, guest) {
   const [guestDog] = pups(dimension, guest);
   const adopted = { owner: dogState(ownerDog), guest: dogState(guestDog) };
   console.warn("MEADOW_JOINED_ADOPTED " + JSON.stringify(adopted));
+  return { before, adopted, ownerDog, guestDog };
+}
+
+async function nativeAdoption(dimension, owner, guest) {
+  const { before, adopted, ownerDog, guestDog } = await adoptPair(dimension, owner, guest);
   cue(owner, "duplicate-adoption", "adopt", { slot: 4 });
   cue(guest, "duplicate-adoption", "adopt", { slot: 4 });
   await system.waitTicks(18);
@@ -172,6 +182,81 @@ async function reopenedOwnership(dimension, owner, guest, saved) {
   return { visit: 2, entry, after: { owner: playerState(owner), guest: playerState(guest), ownerDog: dogState(ownerDog), guestDog: dogState(guestDog) } };
 }
 
+function balls(player) {
+  const contents = inventory(player);
+  const result = [];
+  for (let slot = 0; slot < contents.size; slot++) {
+    const item = contents.getItem(slot);
+    if (item?.typeId === BALL) result.push({ slot, name: item.nameTag, amount: item.amount });
+  }
+  return result;
+}
+
+async function nativeDaycare(dimension, owner, guest, saved) {
+  if (!saved) await adoptPair(dimension, owner, guest);
+  const pair = { owner: { player: owner, dog: pups(dimension, owner)[0] },
+    guest: { player: guest, dog: pups(dimension, guest)[0] } };
+  const snapshot = () => Object.fromEntries(Object.entries(pair).map(([role, { player, dog }]) =>
+    [role, { player: playerState(player), dog: dogState(dog), balls: balls(player) }]));
+  const before = snapshot();
+  const time = () => ({ tick: system.currentTick, absolute: world.getAbsoluteTime() });
+  const started = time();
+  const clock = () => ({ daylight: world.gameRules.doDayLightCycle, started, latest: time() });
+  let overlap;
+  const carried = {};
+  const observedDrops = {};
+  for (const [role, member] of Object.entries(before)) {
+    if (member.balls.length !== 1 || member.balls[0].name !== BALL_NAMES[role] || member.balls[0].amount !== 1
+        || (saved && (member.player.id !== saved[role] || member.dog.id !== saved[role + "Dog"]))) {
+      throw new Error("Daycare needs the two original owners, dogs and their own balls " + JSON.stringify(before));
+    }
+    cue(pair[role].player, "daycare-throw", "throw", { slot: member.balls[0].slot, at: { x: 56.5, z: 66.5 } });
+  }
+  await waitFor("The original dogs did not return the two thrown balls", () => {
+    const throws = {};
+    for (const item of dimension.getEntities({ type: "minecraft:item", tags: ["mushroom_fetch_toy"] })) {
+      const name = item.getComponent("minecraft:item").itemStack.nameTag;
+      const role = Object.keys(BALL_NAMES).find(key => BALL_NAMES[key] === name);
+      if (!role) continue;
+      // The product's ownership property can be hidden from a separate behavior pack.
+      const credited = item.getDynamicProperty(TOY_OWNER);
+      if (credited !== undefined && credited !== pair[role].player.id) {
+        throw new Error("A thrown ball was credited to another owner " + JSON.stringify({ role, credited, name }));
+      }
+      const position = item.location;
+      throws[role] = { id: item.id, name, credited: credited ?? null, position };
+      const separation = distance3D(pair[role].dog.location, position);
+      const seen = observedDrops[role] ??= { first: position, nearest: separation };
+      seen.last = position;
+      seen.nearest = Math.min(seen.nearest, separation);
+    }
+    if (!overlap && throws.owner && throws.guest) {
+      overlap = { tick: system.currentTick, throws,
+        ownerToGuestBall: distance3D(pair.owner.dog.location, throws.guest.position),
+        guestToOwnerBall: distance3D(pair.guest.dog.location, throws.owner.position) };
+    }
+    for (const [role, { dog }] of Object.entries(pair)) {
+      const item = dog.getComponent("minecraft:inventory").container.getItem(0);
+      if (item?.typeId !== BALL) continue;
+      if (item.nameTag !== BALL_NAMES[role]) throw new Error("A dog carried another owner's ball");
+      carried[role] ??= { dog: dog.id, ball: item.nameTag, tick: system.currentTick };
+    }
+    return overlap && Object.entries(pair).every(([role, { player, dog }]) => {
+      const returned = balls(player);
+      return carried[role] && returned.length === 1 && returned[0].name === BALL_NAMES[role]
+        && returned[0].amount === 1 && !dog.getComponent("minecraft:inventory").container.getItem(0);
+    });
+  }, () => ({ clock: clock(), overlap, observedDrops, carried, players: snapshot(), dogGoals: Object.fromEntries(
+    Object.entries(pair).map(([role, { dog }]) => [role, { home: dog.getProperty("mushroom_yorkie:home_goal"),
+      seeking: dog.getProperty("mushroom_yorkie:fetch_seeking"), busy: dog.getProperty("mushroom_yorkie:fetch_busy") }]),
+  ) }), 250);
+
+  const after = snapshot();
+  world.setDynamicProperty(SAVE, JSON.stringify({ owner: owner.id, guest: guest.id,
+    ownerDog: pair.owner.dog.id, guestDog: pair.guest.dog.id }));
+  return { visit: saved ? 2 : 1, before, after, overlap, carried, clock: clock() };
+}
+
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
@@ -179,7 +264,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const to = { x: 74, y: 107, z: 82 };
     await world.tickingAreaManager.createTickingArea("meadow_ownership", { dimension, from, to });
     world.gameRules.doMobSpawning = false;
-    world.gameRules.doDayLightCycle = false;
+    world.gameRules.doDayLightCycle = daycare && !frozenDaycareClock;
     world.gameRules.spawnRadius = 0;
     world.setTimeOfDay(1000);
     const saved = JSON.parse(world.getDynamicProperty(SAVE) ?? "null");
@@ -200,6 +285,11 @@ world.afterEvents.worldLoad.subscribe(async () => {
           inventory(player).setItem(1, new ItemStack(HARNESS));
           inventory(player).setItem(4, new ItemStack(EGG));
           if (player.name === GUEST) inventory(player).setItem(5, new ItemStack("minecraft:lead", 2));
+          if (daycare) {
+            const ball = new ItemStack(BALL);
+            ball.nameTag = BALL_NAMES[player.name === OWNER ? "owner" : "guest"];
+            inventory(player).setItem(2, ball);
+          }
         }
         connected.set(player.name, player);
         console.warn("MEADOW_JOINED_PLAYER " + player.name);
@@ -208,8 +298,8 @@ world.afterEvents.worldLoad.subscribe(async () => {
         await system.waitTicks(12);
         const owner = connected.get(OWNER);
         const guest = connected.get(GUEST);
-        const visit = saved ? await reopenedOwnership(dimension, owner, guest, saved)
-          : await nativeAdoption(dimension, owner, guest);
+        const visit = daycare ? await nativeDaycare(dimension, owner, guest, saved)
+          : saved ? await reopenedOwnership(dimension, owner, guest, saved) : await nativeAdoption(dimension, owner, guest);
         console.warn("MEADOW_JOINED_VISIT " + JSON.stringify(visit));
         for (const member of connected.values()) cue(member, "complete", "done");
       } catch (error) {

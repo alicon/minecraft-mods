@@ -27,6 +27,7 @@ func run() error {
 	realm := flag.Int("test-realm-id", 0, "numeric ID of the designated test Realm")
 	setup := flag.Bool("setup-realm-login", false, "interactively provision the macOS QA account")
 	petOwnership := flag.String("pet-ownership-role", "", "play owner or guest in the dedicated loopback Mushroom ownership fixture")
+	petDaycare := flag.Bool("pet-daycare", false, "play fetch with another owner in the disposable Mushroom daycare fixture")
 	patrol := flag.String("patrol-role", "", "play driver or passenger in the dedicated loopback Cops patrol fixture")
 	regroupCraft := flag.Bool("regroup-craft", false, "craft the Regroup Charm on the dedicated disposable crafting layout")
 	regroupRide := flag.Bool("regroup-ride", false, "regroup from a Cops cruiser on the dedicated disposable layout")
@@ -47,6 +48,9 @@ func run() error {
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
+	if *petDaycare && *petOwnership == "" {
+		return errors.New("-pet-daycare requires a disposable Mushroom ownership role")
+	}
 	if *regroupCraft && *regroup == "" {
 		return errors.New("-regroup-craft requires a disposable Regroup role")
 	}
@@ -189,7 +193,11 @@ func run() error {
 	var patrolClient patrolVisit
 	var ownershipClient ownershipVisit
 	if *petOwnership != "" {
-		ownershipClient, err = newOwnershipVisit(conn.GameData(), *petOwnership)
+		world := ownershipWorld
+		if *petDaycare {
+			world = daycareWorld
+		}
+		ownershipClient, err = newOwnershipVisit(conn.GameData(), *petOwnership, world)
 		if err != nil {
 			conn.Close()
 			return err

@@ -10,6 +10,13 @@ const ORIGINAL_AMOUNT = storage("fetch_drop_amount");
 const TOYS = [NAMESPACE + "yorkie_ball", NAMESPACE + "yorkie_chew_toy"];
 const LAUNCH_GRACE_TICKS = 12;
 const PRACTICE_LIFETIME_TICKS = 400;
+// Grace follows simulation ticks and ends if the script restarts with a loose toy saved.
+const launchGrace = new Map();
+
+function hasLaunchGrace(item) {
+  const unlockTick = launchGrace.get(item.id);
+  return unlockTick !== undefined && system.currentTick < unlockTick;
+}
 
 export function fetchStack(item) {
   const stack = item.getComponent("minecraft:item")?.itemStack;
@@ -31,9 +38,7 @@ export function availableToy(item, now) {
     item.remove();
     return false;
   }
-  const launched = item.getDynamicProperty(LAUNCHED);
-  return item.getDynamicProperty(ORIGINAL_AMOUNT) === stack.amount
-    && (typeof launched !== "number" || now - launched >= LAUNCH_GRACE_TICKS);
+  return item.getDynamicProperty(ORIGINAL_AMOUNT) === stack.amount && !hasLaunchGrace(item);
 }
 
 function markToy(item, thrower, amount) {
@@ -41,6 +46,14 @@ function markToy(item, thrower, amount) {
   item.setDynamicProperty(LAUNCHED, world.getAbsoluteTime());
   item.setDynamicProperty(ORIGINAL_AMOUNT, amount);
   item.addTag(TOY_TAG);
+  const id = item.id;
+  const unlockTick = system.currentTick + LAUNCH_GRACE_TICKS;
+  launchGrace.set(id, unlockTick);
+  system.runTimeout(() => {
+    if (launchGrace.get(id) === unlockTick) {
+      launchGrace.delete(id);
+    }
+  }, LAUNCH_GRACE_TICKS);
 }
 
 function throwToy(player, slot, type, originalMode) {
@@ -111,9 +124,8 @@ export function installToyEvents() {
 
   world.beforeEvents.entityItemPickup.subscribe((event) => {
     const { item } = event;
-    const launchTick = item.hasTag(TOY_TAG) ? item.getDynamicProperty(LAUNCHED) : undefined;
     if (item.getComponent("minecraft:item")?.itemStack.getDynamicProperty(PRACTICE) === true
-      || (typeof launchTick === "number" && world.getAbsoluteTime() - launchTick < LAUNCH_GRACE_TICKS)) {
+      || hasLaunchGrace(item)) {
       event.cancel = true;
     }
   });

@@ -19,9 +19,11 @@ import (
 
 const (
 	ownershipWorld   = "Headless Mushroom Meadow"
+	daycareWorld     = "Headless Mushroom Daycare"
 	ownershipDog     = "mushroom_yorkie:mushroom_yorkie"
 	ownershipEgg     = "mushroom_yorkie:adoption_tag"
 	ownershipHarness = "mushroom_yorkie:yorkie_harness"
+	ownershipBall    = "mushroom_yorkie:yorkie_ball"
 )
 
 type ownershipCue struct {
@@ -40,6 +42,7 @@ type ownershipActor struct {
 
 type ownershipVisit struct {
 	role           string
+	daycare        bool
 	runtimeID      uint64
 	position       mgl32.Vec3
 	teleported     bool
@@ -57,8 +60,8 @@ type ownershipVisit struct {
 	actions        []string
 }
 
-func newOwnershipVisit(data minecraft.GameData, role string) (ownershipVisit, error) {
-	if requireInteractiveWorld(data, ownershipWorld) != nil || data.PlayerPermissions != 1 {
+func newOwnershipVisit(data minecraft.GameData, role, world string) (ownershipVisit, error) {
+	if requireInteractiveWorld(data, world) != nil || data.PlayerPermissions != 1 {
 		return ownershipVisit{}, errors.New("Mushroom ownership requires its dedicated loopback Survival world")
 	}
 	ids := make(map[string]int32)
@@ -68,7 +71,10 @@ func newOwnershipVisit(data minecraft.GameData, role string) (ownershipVisit, er
 	if ids[ownershipEgg] == 0 || ids[ownershipHarness] == 0 || ids["minecraft:lead"] == 0 {
 		return ownershipVisit{}, errors.New("the required Mushroom adoption and harness items are unavailable")
 	}
-	v := ownershipVisit{role: role, runtimeID: data.EntityRuntimeID, position: data.PlayerPosition,
+	if world == daycareWorld && ids[ownershipBall] == 0 {
+		return ownershipVisit{}, errors.New("the disposable daycare world does not register the Yorkie Ball")
+	}
+	v := ownershipVisit{role: role, daycare: world == daycareWorld, runtimeID: data.EntityRuntimeID, position: data.PlayerPosition,
 		itemIDs: ids, dogs: make(map[int64]ownershipActor), patch: protocol.BlockPos{53, 100, 58}}
 	if role == "guest" {
 		v.patch[0] = 59
@@ -163,6 +169,9 @@ func (v *ownershipVisit) observe(pk packet.Packet) {
 		for _, part := range title.RawText {
 			if strings.HasPrefix(part.Translate, "mushroom.") {
 				v.feedback = append(v.feedback, part.Translate)
+				if v.daycare && strings.HasPrefix(part.Translate, "mushroom.fetch.") {
+					fmt.Fprintf(os.Stderr, "Daycare %s received %s\n", v.role, part.Translate)
+				}
 			}
 		}
 	}
@@ -194,6 +203,12 @@ func (v *ownershipVisit) perform(conn *minecraft.Conn, input *packet.PlayerAuthI
 		item = ownershipHarness
 	case "lead":
 		item = "minecraft:lead"
+	case "throw":
+		if !v.daycare || direction.Len() < 2 {
+			return nil
+		}
+		item = ownershipBall
+		aimGatherInput(input, direction)
 	case "touch", "release":
 	default:
 		return nil
@@ -214,7 +229,7 @@ func (v *ownershipVisit) perform(conn *minecraft.Conn, input *packet.PlayerAuthI
 		if v.patchID == 0 {
 			return nil
 		}
-	} else {
+	} else if cue.Action != "throw" {
 		id, err := strconv.ParseInt(cue.Dog, 10, 64)
 		if err != nil {
 			return err
@@ -250,6 +265,12 @@ func (v *ownershipVisit) perform(conn *minecraft.Conn, input *packet.PlayerAuthI
 			ClientPrediction: protocol.ClientPredictionSuccess,
 		})
 		return nil
+	}
+	if cue.Action == "throw" {
+		return conn.WritePacket(&packet.InventoryTransaction{TransactionData: &protocol.UseItemTransactionData{
+			ActionType: protocol.UseItemActionClickAir, TriggerType: protocol.TriggerTypePlayerInput,
+			HotBarSlot: int32(cue.Slot), HeldItem: held, Position: v.position, ClientPrediction: protocol.ClientPredictionSuccess,
+		}})
 	}
 	aimGatherInput(input, dog.position.Add(mgl32.Vec3{0, 0.3}).Sub(v.position))
 	return conn.WritePacket(&packet.InventoryTransaction{TransactionData: &protocol.UseItemOnEntityTransactionData{
