@@ -316,11 +316,18 @@ test('b5Z5nt: go around the new wall to return to the entrance', async () => {
   assert.equal(await reachEndCampEntrance(action, entrance, dog), false);
 });
 
-test('qRKpeG: recheck the landing after the return from a roof corner hits the new wall', async () => {
+test('qRKpeG and Tz5gDZ: recheck the landing after a blocked or timed out roof return', async () => {
   const { reachEndCampEntrance } = await import('./expedition-end-camp.mjs');
   const entrance = [-357, 68, -327];
   const landed = { x: -356.37, y: 68, z: -329.3 };
-  for (const water of [true, false]) {
+  for (const [reason, water, health] of [
+    ['blocked by minecraft:cobblestone at -357,69,-329 (feet)', false, 20],
+    ['blocked by minecraft:cobblestone at -357,69,-329 (feet)', true, 20],
+    ['timed out 1.42 blocks away', false, 20],
+    ['timed out 1.42 blocks away', true, 20],
+    ['timed out 1.42 blocks away', false, 8],
+    ['interrupted by damage', false, 20],
+  ]) {
     const walks = [];
     let checks = 0;
     const action = async (name, args) => {
@@ -330,11 +337,11 @@ test('qRKpeG: recheck the landing after the return from a roof corner hits the n
           : airborne ? { ...landed, y: 68.9216 }
             : walks.length === 1 ? landed : { x: walks.at(-1)[0] + 0.5, y: 68, z: walks.at(-1)[2] + 0.5 };
         return { inWorld: true, dimension: 'minecraft:the_end', position, onGround: !airborne,
-          health: 20, inWater: water && checks > 1 };
+          health, inWater: water && checks > 1 };
       }
       if (name === 'go_to') {
         walks.push(args.pos);
-        return walks.length === 1 ? { arrived: false, reason: 'blocked by minecraft:cobblestone at -357,69,-329 (feet)' }
+        return walks.length === 1 ? { arrived: false, reason }
           : { arrived: true };
       }
       if (name === 'get_blocks') {
@@ -344,7 +351,7 @@ test('qRKpeG: recheck the landing after the return from a roof corner hits the n
       assert.fail(name);
     };
     const returning = reachEndCampEntrance(action, entrance, [-355.5, 68, -328.5]);
-    if (water) {
+    if (water || health < 12 || reason.startsWith('interrupted')) {
       await assert.rejects(returning, /supported End camp entrance/);
       assert.deepEqual(walks, [entrance]);
     } else {
@@ -352,6 +359,23 @@ test('qRKpeG: recheck the landing after the return from a roof corner hits the n
       assert.deepEqual(walks, [entrance, [-357, 68, -329], [-357, 68, -328], entrance]);
     }
   }
+});
+
+test('a late landing on the entrance does not require another walk', async () => {
+  const { reachEndCampEntrance } = await import('./expedition-end-camp.mjs');
+  let walked = false;
+  const action = async name => {
+    if (name === 'observe') {
+      return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20,
+        position: { x: walked ? -356.5 : -353.5, y: 68, z: -326.5 } };
+    }
+    if (name === 'go_to' && !walked) {
+      walked = true;
+      return { arrived: false, reason: 'timed out 0.41 blocks away' };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await reachEndCampEntrance(action, [-357, 68, -327], [-355.5, 68, -328.5]), true);
 });
 
 test('a blocked lower terrace roof can be built from the supported side of the entrance', async () => {

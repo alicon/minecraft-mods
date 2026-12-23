@@ -242,12 +242,13 @@ export async function reachEndCampEntrance(action, entrance, dogPosition) {
 
   // b5Z5nt: a wall we just built can cut off the direct walk back.
   const failure = 'Could not reach the supported End camp entrance';
-  assert.ok(reached?.reason?.startsWith('blocked by '), failure);
-  // qRKpeG: the direct walk can stop mid-descent from a raised sill.
+  assert.ok(/^(?:blocked by |timed out )/.test(reached?.reason), failure);
+  // qRKpeG and Tz5gDZ: a direct return can hit a wall or time out mid-descent.
   const player = await observeAfterLanding(action);
   assert.ok(player?.inWorld && player.dimension === END
     && player.onGround && !player.dead && !player.inWater && !player.onFire && player.health >= 12, failure);
   const here = tile([player.position.x, player.position.y, player.position.z]);
+  if (String(here) === String(entrance)) return true;
   const area = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
   assert.ok(area?.cells && !area.stats?.unloadedChunks, failure);
   let route;
