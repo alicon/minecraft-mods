@@ -7,6 +7,7 @@ import json
 import math
 from pathlib import Path
 import runpy
+import sys
 from tempfile import TemporaryDirectory
 
 from bedrock_smoke import (
@@ -40,6 +41,12 @@ COMPANION_PACKS = (
     ("4da49bba-bf03-4104-be22-002c8de79336", ("0.1.4", "0.1.5")),
     ("39cd5d27-46ff-4535-8858-c031b7eee2f7", ("0.1.19", "0.1.29")),
 )
+
+
+def emit_receipt(tag, value):
+    # A server reader writes to stdout concurrently. Keep the newline in the same write.
+    sys.stdout.write(f"{tag} {json.dumps(value)}\n")
+    sys.stdout.flush()
 
 
 def sha256(path):
@@ -96,11 +103,15 @@ def verify_stack_archives(assets):
 
 
 def companion_entries(startup, index):
-    return [
-        loaded_behavior_pack(startup, f"(id: {uuid}, version: {versions[index]}) "
-                             f"@ behavior_packs/{WORLD.addon_folder}_companion_{slot}")
-        for slot, (uuid, versions) in enumerate(COMPANION_PACKS, start=1)
-    ]
+    entries = []
+    for slot, (uuid, versions) in enumerate(COMPANION_PACKS, start=1):
+        folder = f"@ behavior_packs/{WORLD.addon_folder}_companion_{slot}"
+        matches = [line for line in startup if " INFO] Pack Stack - [" in line
+                   and (f"(id: {uuid}," in line or line.strip().endswith(folder))]
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected one active companion pack in {folder}")
+        entries.append(loaded_behavior_pack(matches, f"(id: {uuid}, version: {versions[index]}) {folder}"))
+    return entries
 
 
 def verify_companion_boots(boots):
@@ -225,7 +236,7 @@ def main():
         proof["narwhalBoots"] = []
     if previous:
         proof["companionBoots"] = []
-    print("NARWHAL_LOOPBACK_ASSETS " + json.dumps(assets), flush=True)
+    emit_receipt("NARWHAL_LOOPBACK_ASSETS", assets)
     with TemporaryDirectory(prefix="narwhal-regroup-native-") as directory:
         server_dir = Path(directory)
         world = RIDE_WORLD if args.ride else CRAFT_WORLD if args.craft else WORLD
@@ -253,11 +264,11 @@ def main():
                     loaded = loaded_behavior_pack(startup, loaded_pack_marker(version))
                     boot = {"sha256": digest, "packStack": loaded}
                     proof["narwhalBoots"].append(boot)
-                    print("NARWHAL_UPGRADE_BOOT " + json.dumps(boot), flush=True)
+                    emit_receipt("NARWHAL_UPGRADE_BOOT", boot)
                 if previous:
                     entries = companion_entries(startup, visit - 1)
                     proof["companionBoots"].append(entries)
-                    print("NARWHAL_COMPANION_BOOT " + json.dumps(entries), flush=True)
+                    emit_receipt("NARWHAL_COMPANION_BOOT", entries)
                 expect_line(lines, "NARWHAL_JOINED_READY", startup_timeout=35)
                 players = {}
                 for role, name in PLAYERS.items():
@@ -279,7 +290,7 @@ def main():
                         raise RuntimeError(f"Regroup {role} exited with code {process.returncode}: {error_log.read_text().strip()}")
                     result[role] = json.loads(output)
                 proof["visits"].append(result)
-                print("NARWHAL_JOINED_VISIT " + json.dumps(result), flush=True)
+                emit_receipt("NARWHAL_JOINED_VISIT", result)
             (args.artifacts / "joined-regroup.json").write_text(json.dumps(proof, indent=2) + "\n")
     verify_visits(proof["visits"], crafting=args.craft, riding=args.ride)
     if args.upgrade_from:

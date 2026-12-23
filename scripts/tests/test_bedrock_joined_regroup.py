@@ -5,6 +5,7 @@ from queue import Queue
 import runpy
 import sys
 import unittest
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -170,6 +171,12 @@ class CombinedUpgradeTests(unittest.TestCase):
         old, new = self.stacks()
         regroup["verify_companion_boots"]([old, new])
         for boots in ([old], [new, old], [old, [new[0], old[1]]], [old, [old[0], new[1]]],
-                      [old, new + [new[0]]], [old, [new[0], new[1].replace("companion_2", "companion_1")]]):
+                      [old, new + [new[0]]], [old, new + [old[1]]], [old, [new[0], new[1].replace("companion_2", "companion_1")]]):
             with self.subTest(boots=boots), self.assertRaises(RuntimeError):
                 regroup["verify_companion_boots"](boots)
+
+    def test_server_output_cannot_split_a_receipt_from_its_newline(self):
+        with patch("sys.stdout") as output:
+            regroup["emit_receipt"]("NARWHAL_UPGRADE_BOOT", {"visit": 1})
+        output.write.assert_called_once_with('NARWHAL_UPGRADE_BOOT {"visit": 1}\n')
+        output.flush.assert_called_once_with()
