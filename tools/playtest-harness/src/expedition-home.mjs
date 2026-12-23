@@ -5383,7 +5383,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
     offered = DOG_FOOD.find(item => count(startingStock, item));
     if (!offered) return false;
   }
-  if (startingStock.mainHand?.id !== offered) await hold(action, offered);
+  let offering = startingStock.mainHand?.id === offered;
   const visited = [];
   const rejectedSteps = new Set();
   const approachVisits = new Map();
@@ -5401,6 +5401,11 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
     if (inPlace && (!player.onGround || player.inWater || player.threats?.some(threat => threat.distance < 7))) return false;
     if (!inPlace && await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
     if (player.health < 8 || player.threats?.some(threat => threat.distance <= 3)) return false;
+    // Keep the shield or sword ready through the danger check and any retreat.
+    if (!offering) {
+      await hold(action, offered);
+      offering = true;
+    }
     const observed = await check('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
     const dog = observed?.entities.find(entity => entity.uuid === uuid && entity.health !== 0);
     if (dog?.distance <= 4.4) {

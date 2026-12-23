@@ -782,11 +782,28 @@ test('grass in the feeding sightline can be cleared before using one meal on Mus
   assert.equal(meals, 1);
 });
 
+test('gyjbtk: retain the shield until a new observation checks the close attacker', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const observed = [];
+  const action = async name => {
+    if (name === 'get_inventory') return { mainHand: { id: 'minecraft:shield' },
+      slots: [{ id: 'minecraft:cooked_beef', slot: 8, count: 2 }] };
+    observed.push(name);
+    if (name === 'observe') return { inWorld: true, health: 14, onGround: true,
+      position: { x: -5.25, y: 74, z: 2.24 }, threats: [{ id: 88, type: 'minecraft:piglin', distance: 1.8, lineOfSight: true }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:cooked_beef' } };
+    assert.fail(name);
+  };
+  assert.equal(await feedAdoptedDog(action, 'original', [-6, 74, 2], 1, { inPlace: true }), false);
+  assert.deepEqual(observed, ['observe']);
+});
+
 test('a feeding attempt walks away from a zombie before offering the meal', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const threat = { id: 12, type: 'minecraft:zombie_villager', pos: [1.5, 1, 0.5], distance: 1, hostile: true };
   const dog = { id: 22, uuid: 'original', pos: [-7.5, 1, 0.5], distance: 1 };
   let retreated = false;
+  let hand = 'minecraft:iron_sword';
   let meals = 1;
   const reflexChanges = [];
   const action = async (name, args) => {
@@ -795,7 +812,12 @@ test('a feeding attempt walks away from a zombie before offering the meal', asyn
         return { inWorld: true, health: 12, position: { x: retreated ? -8.5 : 0.5, y: 1, z: 0.5 },
           threats: retreated ? [] : [threat], crosshair: { id: dog.id } };
       case 'get_inventory':
-        return { mainHand: { id: 'minecraft:mutton' }, slots: [{ id: 'minecraft:mutton', count: meals }] };
+        return { mainHand: { id: hand }, slots: [{ id: 'minecraft:mutton', count: meals, slot: 8 }] };
+      case 'select_slot':
+        assert.ok(retreated, 'leave the sword ready until clear of the attacker');
+        assert.equal(args.slot, 8);
+        hand = 'minecraft:mutton';
+        return { mainHand: { id: hand } };
       case 'get_entities':
         return { entities: args.type ? [dog] : [threat] };
       case 'set_reflexes':
@@ -813,6 +835,7 @@ test('a feeding attempt walks away from a zombie before offering the meal', asyn
         return {};
       case 'interact_entity':
         assert.ok(retreated);
+        assert.equal(hand, 'minecraft:mutton');
         assert.equal(args.entityId, dog.id);
         meals--;
         return { success: true };
