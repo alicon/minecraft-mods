@@ -204,6 +204,8 @@ func run() error {
 		world := ownershipWorld
 		if *petDaycare {
 			world = daycareWorld
+		} else if conn.GameData().WorldName == ownershipWalkWorld {
+			world = ownershipWalkWorld
 		}
 		ownershipClient, err = newOwnershipVisit(conn.GameData(), *petOwnership, world)
 		if err != nil {
