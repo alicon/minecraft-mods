@@ -133,3 +133,38 @@ class PrivateTeammateControl(unittest.TestCase):
         self.assertFalse(teammate.observe(self.home, self.control, checked_at=expired)['available'])
         teammate.write_json(self.control / 'status.json', {**status, 'status': 'stopped'})
         self.assertFalse(teammate.observe(self.home, self.control, checked_at=fresh)['available'])
+
+    def test_guest_rejects_a_stale_run_and_non_test_owner_before_contacting_worker(self):
+        self.control.mkdir()
+        run = '5' * 32
+        teammate.write_json(self.control / 'status.json', {'run': run, 'status': 'ready', 'owner': 'OtherQAOwner',
+                            'owner_uuid': teammate.TEST_OWNER_ID})
+        with patch.object(teammate, 'worker_for') as worker:
+            with self.assertRaisesRegex(RuntimeError, 'current ready'):
+                teammate.guest(self.home, self.control, '6' * 32, 'walk')
+            with self.assertRaisesRegex(RuntimeError, 'dedicated PoppyGuest'):
+                teammate.guest(self.home, self.control, run, 'walk')
+            worker.assert_not_called()
+
+    def test_guest_uses_only_the_matching_ready_private_unit_and_fixed_roles(self):
+        self.control.mkdir()
+        run = '5' * 32
+        active = {'run': run, 'status': 'ready', 'owner': teammate.TEST_OWNER, 'owner_uuid': teammate.TEST_OWNER_ID,
+                  'port': 40103, 'lumber': True}
+        teammate.write_json(self.control / 'status.json', active)
+        native = {**active, 'pid': 450, 'address': '127.0.0.1', 'world': 'Headless teammate lumber session'}
+        with patch.object(teammate, 'worker_for') as worker, patch.object(teammate, 'remote_state') as remote:
+            ssh = worker.return_value.command
+            remote.return_value = {**native, 'port': 40104}
+            with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                teammate.guest(self.home, self.control, run, 'bystander')
+            ssh.assert_not_called()
+            remote.return_value = native
+            ssh.return_value = b'{"world": "Headless teammate lumber session"}'
+            scratch, unit = teammate.session_paths(run)
+            self.assertEqual(teammate.guest(self.home, self.control, run, 'bystander')['role'], 'bystander')
+            ssh.assert_called_once_with('bash', '-c', teammate.REMOTE_GUEST, 'private-bedrock-guest', scratch, unit, 450,
+                                        'bystander', '-bds-port', 40103, '-session-owner', teammate.TEST_OWNER,
+                                        '-session-owner-id', teammate.TEST_OWNER_ID, '-session-seconds', 110,
+                                        '-session-probe', 'bystander', '-session-lumber', stdin=subprocess.DEVNULL,
+                                        timeout=128)

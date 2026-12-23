@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"time"
@@ -104,6 +105,9 @@ func run() error {
 			IdentityData: login.IdentityData{DisplayName: "PicklesBot", Identity: "bb853193-b7fb-461f-9e20-c46d4ef0171f"},
 			// Keep the same local profile across separate loopback visits.
 			ClientData: login.ClientData{SelfSignedID: "eebc65f2-f066-4876-aa1d-18fb2a40c494"},
+		}
+		if interactive || *guest {
+			d.ErrorLog = slog.New(slog.NewTextHandler(os.Stderr, nil))
 		}
 		if *guest || *teammate == "owner" || *sessionProbe == "owner-first" || *sessionProbe == "owner-return" {
 			d.IdentityData = login.IdentityData{DisplayName: "PoppyGuest", Identity: "47a9ed12-565a-47d7-8750-11d7c8283936"}

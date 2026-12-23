@@ -36,6 +36,9 @@ ACTIVE = {'starting', 'ready', 'stopping', 'helper finished'}
 OWNER = re.compile(r'[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?')
 OBSERVED_WORLDS = {'Headless teammate session', 'Headless teammate lumber session'}
 OBSERVED_TASKS = {'idle', 'follow', 'gather', 'deliver', 'awaiting_pickup'}
+TEST_OWNER = 'PoppyGuest'
+TEST_OWNER_ID = '47a9ed12-565a-47d7-8750-11d7c8283936'
+GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander')
 
 REMOTE = r'''
 set -eu
@@ -61,6 +64,34 @@ sudo -n systemd-run --quiet --wait --pipe --collect --unit="$unit" --working-dir
     --helper-bin "$scratch/bedrock-visit" --artifacts-dir "$scratch/artifacts" "$@" >&2 || rc=$?
 if test -f "$scratch/artifacts/status.json"; then cat "$scratch/artifacts/status.json"; fi
 exit "$rc"
+'''
+
+REMOTE_GUEST = r'''
+set -eu
+umask 077
+scratch=$1
+unit=$2
+pid=$3
+identity=$4
+shift 4
+if [ "$(systemctl show --property=PrivateNetwork --value "$unit")" != yes ] ||
+   [ "$(systemctl show --property=MainPID --value "$unit")" != "$pid" ]; then
+    printf '%s\n' 'The private Bedrock unit changed before the guest could join.' >&2
+    exit 1
+fi
+cd "$scratch"
+exec 9>"guest-$identity.lock"
+if ! flock -n 9; then
+    printf '%s\n' 'This test identity already has a guest client.' >&2
+    exit 1
+fi
+config=$(mktemp -d "$scratch/guest-config.XXXXXX")
+trap 'rm -rf -- "$config"' EXIT
+sudo -n nsenter --net="/proc/$pid/ns/net" --setuid="$(id -u)" --setgid="$(id -g)" \
+    /usr/bin/env "XDG_CONFIG_HOME=$config" /bin/sh -ceu '
+    /usr/bin/python3 -B -c "import runpy, sys; sys.path.insert(0, \"scripts\"); runpy.run_path(\"scripts/run-bedrock-teammate.py\")[\"require_loopback_network\"]()"
+    exec timeout 118s "$@"
+' teammate-guest "$scratch/bedrock-visit" "$@"
 '''
 
 
@@ -317,6 +348,44 @@ def observe(home, directory, checked_at=None):
         return unavailable
 
 
+def guest(home, directory, run, role):
+    scratch, unit = session_paths(run)
+    selected = status(directory)
+    active = status(home / 'bedrock-teammate')
+    if (selected.get('run') != run or selected.get('status') != 'ready'
+            or active.get('run') != run or active.get('status') != 'ready'):
+        raise RuntimeError('Select the current ready private Bedrock session before joining a guest')
+    if active.get('owner') != TEST_OWNER or active.get('owner_uuid') != TEST_OWNER_ID:
+        raise RuntimeError('The scripted guest requires the dedicated PoppyGuest test profile')
+    if paused(home):
+        raise RuntimeError('Resume the paused QA loop or Background Bedrock runner before joining')
+    if role not in GUEST_ROLES:
+        raise ValueError('Select a supported private guest role')
+
+    worker = worker_for(home)
+    native = remote_state(worker, run)
+    port, pid = native.get('port'), native.get('pid')
+    world = 'Headless teammate lumber session' if active.get('lumber') else 'Headless teammate session'
+    if (native.get('status') != 'ready' or native.get('world') != world or native.get('address') != '127.0.0.1'
+            or native.get('owner') != TEST_OWNER or native.get('owner_uuid') != TEST_OWNER_ID
+            or type(port) is not int or not 1 <= port <= 65535 or port != active.get('port')
+            or type(pid) is not int or pid <= 1):
+        raise RuntimeError('The worker receipt does not match the selected private Bedrock session')
+
+    arguments = ['-bds-port', port]
+    if role == 'walk':
+        arguments += ['-guest', '-walk-forward', '-hold-open', '12s']
+    else:
+        arguments += ['-session-owner', TEST_OWNER, '-session-owner-id', TEST_OWNER_ID,
+                      '-session-seconds', 110, '-session-probe', role]
+        if active.get('lumber'):
+            arguments.append('-session-lumber')
+    identity = 'bystander' if role == 'bystander' else 'owner'
+    result = worker.command('bash', '-c', REMOTE_GUEST, 'private-bedrock-guest', scratch, unit, pid, identity,
+                            *arguments, stdin=subprocess.DEVNULL, timeout=128)
+    return {'run': run, 'role': role, 'client': json.loads(result)}
+
+
 def stop(home, directory, expected_run=None):
     current = status(directory)
     if expected_run is not None:
@@ -360,6 +429,9 @@ def main(argv=None):
     launch.add_argument('--admission-seconds', type=int, default=180, help='ordinary Linux seat wait, 30 to 900 seconds')
     actions.add_parser('status')
     actions.add_parser('observe')
+    join = actions.add_parser('guest', help='join the current private run with a scripted QA client')
+    join.add_argument('--run', required=True)
+    join.add_argument('--role', choices=GUEST_ROLES, default='walk')
     actions.add_parser('stop').add_argument('--run', help='Stop only this private session receipt')
     args = parser.parse_args(argv)
     args.qa_home = args.qa_home.resolve()
@@ -381,6 +453,8 @@ def main(argv=None):
             result = stop(args.qa_home, directory, args.run)
         elif args.action == 'observe':
             result = observe(args.qa_home, directory)
+        elif args.action == 'guest':
+            result = guest(args.qa_home, directory, args.run, args.role)
         else:
             result = status(directory)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

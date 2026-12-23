@@ -230,7 +230,7 @@ def run(args):
     basis = {"owner": args.owner, "owner_uuid": str(args.owner_id), "world": world_name, "address": "127.0.0.1",
              "transport": "NetherNet", "ice_address": ICE_ADDRESS,
              "pid": os.getpid(), "mode": "disposable Bedrock teammate",
-             "input": "independent protocol clients" if args.prove_rejoin else "PicklesBot protocol client only"}
+             "input": "independent protocol clients" if args.prove_rejoin else "PicklesBot protocol client at launch"}
     write_status(status, basis, "starting", reason="Preparing a fresh Bedrock world")
     try:
         require_loopback_network()
