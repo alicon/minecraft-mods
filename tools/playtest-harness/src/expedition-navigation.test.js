@@ -669,11 +669,13 @@ test('MGYcmg: stay ahead of pursuing crossfire over a ridge when a full dry stri
   const visited = [];
   const steps = [];
   // The next sprint can carry the player out of range. Stopping to hand-dig here let the group catch up.
-  const run = async (z, visible, distances = [9.8, 11.2, 13.6, 14.1, 15.2]) => {
+  const run = async (z, visible, distances = [9.8, 11.2, 13.6, 14.1, 15.2], expectFullSurvey = false) => {
     const entities = distances.map((distance, id) => ({ id, distance, hostile: true,
-      type: 'minecraft:pillager', pos: [-3.5, 77, z + 0.5 - distance], lineOfSight: visible || (z === 55 && id === 0) }));
+      type: 'minecraft:pillager', pos: [-3.5, 77, z + 0.5 - distance], lineOfSight: visible || (z >= 55 && id === 0) }));
     const scout = { position: { x: -3.5, y: 77, z: z + 0.5 }, inWorld: true, onGround: true,
       threats: entities.filter(e => e.distance <= 16), timeOfDay: 500, food: z === 55 ? 17 : 20, health: visible ? 20 : 10.17 };
+    if (expectFullSurvey) entities.push({ id: 9, distance: 28, hostile: true,
+      type: 'minecraft:creeper', pos: [10, 57, z - 10] });
     const cells = [];
     for (let x = -8; x <= 0; x++) for (let dz = -4; dz <= 11; dz++) for (let y = 73; y < 77; y++) {
       cells.push(cell(x, y, z + dz, y === 76 ? 'grass_block' : 'dirt'));
@@ -683,7 +685,10 @@ test('MGYcmg: stay ahead of pursuing crossfire over a ridge when a full dry stri
       if (name === 'get_entities') return { entities };
       if (name === 'get_inventory') return { slots: [] };
       if (name === 'set_reflexes') return {};
-      if (name === 'get_blocks') return { cells };
+      if (name === 'get_blocks') {
+        if (expectFullSurvey && args.size[0] >= 17) assert.deepEqual(args.size, [23, 19, 23]);
+        return { cells };
+      }
       assert.equal(name, 'go_to', 'keep moving instead of breaking the turf underfoot');
       steps.push(args.pos);
       return { arrived: true, position: args.pos };
@@ -694,7 +699,9 @@ test('MGYcmg: stay ahead of pursuing crossfire over a ridge when a full dry stri
   // H9ydDo: only one of the archers still fits the short threat list.
   // The fresh entity survey places the rest just beyond it and still chasing.
   await run(55, false, [13.3, 16.2, 17.2, 17.3, 18.1]);
-  assert.deepEqual(steps, [[-4, 77, 45], [-4, 77, 55], [-4, 77, 65]]);
+  // 82JKJw: the same four shooters still appear in the next full entity survey.
+  await run(65, false, [13.3, 16.2, 17.2, 17.3, 18.1], true);
+  assert.deepEqual(steps, [[-4, 77, 45], [-4, 77, 55], [-4, 77, 65], [-4, 77, 75]]);
 });
 
 test('RTcAA2: run behind a ridge even when one flanking pillager still has a shot', async () => {
