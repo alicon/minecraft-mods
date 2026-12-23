@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -33,6 +34,11 @@ SOURCES = ('scripts/bedrock_smoke.py', 'scripts/smoke-bedrock-headless.py', 'scr
            'scripts/run-bedrock-teammate-job.sh', 'scripts/fixtures/mushroom-bedrock-interactive-teammate.js')
 ACTIVE = {'starting', 'ready', 'stopping', 'helper finished'}
 OWNER = re.compile(r'[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?')
+OBSERVED_WORLDS = {'Headless teammate session', 'Headless teammate lumber session'}
+OBSERVED_TASKS = {'idle', 'follow', 'gather', 'deliver', 'awaiting_pickup'}
+TEST_OWNER = 'PoppyGuest'
+TEST_OWNER_ID = '47a9ed12-565a-47d7-8750-11d7c8283936'
+GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander')
 
 REMOTE = r'''
 set -eu
@@ -58,6 +64,34 @@ sudo -n systemd-run --quiet --wait --pipe --collect --unit="$unit" --working-dir
     --helper-bin "$scratch/bedrock-visit" --artifacts-dir "$scratch/artifacts" "$@" >&2 || rc=$?
 if test -f "$scratch/artifacts/status.json"; then cat "$scratch/artifacts/status.json"; fi
 exit "$rc"
+'''
+
+REMOTE_GUEST = r'''
+set -eu
+umask 077
+scratch=$1
+unit=$2
+pid=$3
+identity=$4
+shift 4
+if [ "$(systemctl show --property=PrivateNetwork --value "$unit")" != yes ] ||
+   [ "$(systemctl show --property=MainPID --value "$unit")" != "$pid" ]; then
+    printf '%s\n' 'The private Bedrock unit changed before the guest could join.' >&2
+    exit 1
+fi
+cd "$scratch"
+exec 9>"guest-$identity.lock"
+if ! flock -n 9; then
+    printf '%s\n' 'This test identity already has a guest client.' >&2
+    exit 1
+fi
+config=$(mktemp -d "$scratch/guest-config.XXXXXX")
+trap 'rm -rf -- "$config"' EXIT
+sudo -n nsenter --net="/proc/$pid/ns/net" --setuid="$(id -u)" --setgid="$(id -g)" \
+    /usr/bin/env "XDG_CONFIG_HOME=$config" /bin/sh -ceu '
+    /usr/bin/python3 -B -c "import runpy, sys; sys.path.insert(0, \"scripts\"); runpy.run_path(\"scripts/run-bedrock-teammate.py\")[\"require_loopback_network\"]()"
+    exec timeout 118s "$@"
+' teammate-guest "$scratch/bedrock-visit" "$@"
 '''
 
 
@@ -114,9 +148,9 @@ def bedrock_lane(home, cancelled, seconds):
 
 
 @contextmanager
-def admit_session(home, publish, cancelled):
+def admit_session(home, publish, cancelled, seconds):
     pool = home / 'dads-beast'
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + seconds
     while not cancelled():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -137,10 +171,10 @@ def admit_session(home, publish, cancelled):
     raise CancelledError('The operator stopped or paused the session before admission')
 
 
-def remote_state(worker, run):
+def remote_state(worker, run, filename='status.json'):
     scratch, _ = session_paths(run)
     data = worker.command('/bin/sh', '-c', 'if test -f "$1"; then cat "$1"; fi', 'teammate-status',
-                          scratch / 'artifacts/status.json', timeout=6)
+                          scratch / 'artifacts' / filename, timeout=6)
     return json.loads(data) if data else {}
 
 
@@ -186,6 +220,8 @@ def run_remote(worker, base, args, evidence, locks, publish, cancelled):
               args.seconds + 60, '--owner', args.owner, '--owner-id', args.owner_id, '--seconds', args.seconds]
     if args.lumber:
         remote.append('--lumber')
+    if args.observe:
+        remote.append('--observe')
     receipt = evidence / 'native-status.json'
     with bundle.open('rb') as payload, receipt.open('wb') as output, (evidence / 'server.log').open('wb') as log:
         if cancelled() or paused(args.qa_home):
@@ -203,6 +239,10 @@ def run_remote(worker, base, args, evidence, locks, publish, cancelled):
                     if (not cancelled() and native.get('status') in ACTIVE and native.get('owner_uuid') == base['owner_uuid']
                             and native.get('owner') == base['owner']):
                         publish(native['status'], native['reason'], port=native.get('port'))
+                        if args.observe and native['status'] == 'ready':
+                            observation = remote_state(worker, base['run'], 'observation.json')
+                            if observation.get('world') == native.get('world'):
+                                write_json(evidence / 'observation.json', observation)
                 except (ValueError, OSError, subprocess.SubprocessError):
                     # SSH can briefly fail while the bounded worker unit still owns its network.
                     pass
@@ -227,7 +267,7 @@ def start(args, directory):
         run = uuid.uuid4().hex
         evidence = directory / run
         evidence.mkdir(mode=0o700)
-        base = {'run': run, 'owner': args.owner, 'owner_uuid': str(args.owner_id), 'lumber': args.lumber,
+        base = {'run': run, 'owner': args.owner, 'owner_uuid': str(args.owner_id), 'lumber': args.lumber, 'observe': args.observe,
                 'pid': os.getpid(), 'evidence': str(evidence), 'started_at': now()}
         interrupted = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -247,7 +287,7 @@ def start(args, directory):
         if sys.platform == 'darwin':
             subprocess.Popen(['/usr/bin/caffeinate', '-is', '-w', str(os.getpid())])
         try:
-            with admit_session(home, publish, lambda: cancelled() or paused(home)) as (lane, seat):
+            with admit_session(home, publish, lambda: cancelled() or paused(home), args.admission_seconds) as (lane, seat):
                 try:
                     return run_remote(worker, base, args, evidence, (session_lock, lane, seat), publish, cancelled)
                 finally:
@@ -262,6 +302,88 @@ def start(args, directory):
 def status(directory):
     path = directory / 'status.json'
     return read_json(path) if path.is_file() else {'status': 'idle'}
+
+
+def watcher_position(value):
+    if isinstance(value, dict) and all(type(value.get(axis)) in (int, float) and math.isfinite(value[axis]) for axis in 'xyz'):
+        return {axis: value[axis] for axis in 'xyz'}
+    raise ValueError('Invalid position in the private teammate observation')
+
+
+def observe(home, directory, checked_at=None):
+    current = status(directory)
+    active = status(home / 'bedrock-teammate')
+    unavailable = {'available': False, 'capabilities': [], 'reason': 'No fresh observation for an opted-in private session'}
+    if (current.get('status') != 'ready' or active.get('status') != 'ready' or not active.get('observe')
+            or current.get('run') != active.get('run')):
+        return unavailable
+    try:
+        run = active['run']
+        session_paths(run)
+        evidence = Path(active['evidence'])
+        if evidence.name != run:
+            return unavailable
+        native = read_json(evidence / 'observation.json')
+        if (type(native.get('schema')) is not int or native['schema'] != 1 or native.get('world') not in OBSERVED_WORLDS
+                or native.get('task') not in OBSERVED_TASKS):
+            return unavailable
+        moment = datetime.fromisoformat(native['observed_at'].replace('Z', '+00:00'))
+        age = ((checked_at or datetime.now(timezone.utc)) - moment).total_seconds()
+        if not 0 <= age <= 8:
+            return unavailable
+        owner = native['owner']
+        mushroom = native['mushroom']
+        if type(owner['present']) is not bool or type(mushroom['visible']) is not bool or type(native['lumber']) is not bool:
+            return unavailable
+        actor = mushroom.get('original_actor_id')
+        if (mushroom['visible'] or actor is not None) and (not isinstance(actor, str) or not re.fullmatch('-?[0-9]+', actor)):
+            return unavailable
+        owner_position = {'position': watcher_position(owner['position'])} if owner['present'] else {}
+        return {'available': True, 'capabilities': ['observe'], 'schema': 1, 'run': run,
+                'observed_at': native['observed_at'], 'world': native['world'], 'task': native['task'], 'lumber': native['lumber'],
+                'avatar': {'position': watcher_position(native['avatar']), 'source': 'client prediction corrected by BDS'},
+                'owner': {'present': owner['present'], **owner_position},
+                'mushroom': {'visible': mushroom['visible'], 'original_actor_id': actor}}
+    except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+        return unavailable
+
+
+def guest(home, directory, run, role):
+    scratch, unit = session_paths(run)
+    selected = status(directory)
+    active = status(home / 'bedrock-teammate')
+    if (selected.get('run') != run or selected.get('status') != 'ready'
+            or active.get('run') != run or active.get('status') != 'ready'):
+        raise RuntimeError('Select the current ready private Bedrock session before joining a guest')
+    if active.get('owner') != TEST_OWNER or active.get('owner_uuid') != TEST_OWNER_ID:
+        raise RuntimeError('The scripted guest requires the dedicated PoppyGuest test profile')
+    if paused(home):
+        raise RuntimeError('Resume the paused QA loop or Background Bedrock runner before joining')
+    if role not in GUEST_ROLES:
+        raise ValueError('Select a supported private guest role')
+
+    worker = worker_for(home)
+    native = remote_state(worker, run)
+    port, pid = native.get('port'), native.get('pid')
+    world = 'Headless teammate lumber session' if active.get('lumber') else 'Headless teammate session'
+    if (native.get('status') != 'ready' or native.get('world') != world or native.get('address') != '127.0.0.1'
+            or native.get('owner') != TEST_OWNER or native.get('owner_uuid') != TEST_OWNER_ID
+            or type(port) is not int or not 1 <= port <= 65535 or port != active.get('port')
+            or type(pid) is not int or pid <= 1):
+        raise RuntimeError('The worker receipt does not match the selected private Bedrock session')
+
+    arguments = ['-bds-port', port]
+    if role == 'walk':
+        arguments += ['-guest', '-walk-forward', '-hold-open', '12s']
+    else:
+        arguments += ['-session-owner', TEST_OWNER, '-session-owner-id', TEST_OWNER_ID,
+                      '-session-seconds', 110, '-session-probe', role]
+        if active.get('lumber'):
+            arguments.append('-session-lumber')
+    identity = 'bystander' if role == 'bystander' else 'owner'
+    result = worker.command('bash', '-c', REMOTE_GUEST, 'private-bedrock-guest', scratch, unit, pid, identity,
+                            *arguments, stdin=subprocess.DEVNULL, timeout=128)
+    return {'run': run, 'role': role, 'client': json.loads(result)}
 
 
 def stop(home, directory, expected_run=None):
@@ -302,8 +424,14 @@ def main(argv=None):
     launch.add_argument('--helper-sha256', help='SHA-256 of the approved Linux helper')
     launch.add_argument('--addon-sha256', help='SHA-256 of the approved add-on')
     launch.add_argument('--lumber', action='store_true')
+    launch.add_argument('--observe', action='store_true', help='publish read-only watcher observations for this private session')
     launch.add_argument('--seconds', type=int, default=900)
+    launch.add_argument('--admission-seconds', type=int, default=180, help='ordinary Linux seat wait, 30 to 900 seconds')
     actions.add_parser('status')
+    actions.add_parser('observe')
+    join = actions.add_parser('guest', help='join the current private run with a scripted QA client')
+    join.add_argument('--run', required=True)
+    join.add_argument('--role', choices=GUEST_ROLES, default='walk')
     actions.add_parser('stop').add_argument('--run', help='Stop only this private session receipt')
     args = parser.parse_args(argv)
     args.qa_home = args.qa_home.resolve()
@@ -313,6 +441,8 @@ def main(argv=None):
             if (not OWNER.fullmatch(args.owner) or args.owner.casefold() == 'picklesbot' or not args.owner_id.int
                     or not 30 <= args.seconds <= 1200 or not args.helper.is_file() or not args.addon.is_file()):
                 parser.error('Supply a distinct QA owner and UUID, the Linux client and add-on files, and 30–1200 seconds')
+            if not 30 <= args.admission_seconds <= 900:
+                parser.error('Allow 30–900 seconds for ordinary admission')
             digests = (args.helper_sha256, args.addon_sha256)
             if any(digest is not None for digest in digests) and any(
                 not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest) for digest in digests
@@ -321,6 +451,10 @@ def main(argv=None):
             result = start(args, directory)
         elif args.action == 'stop':
             result = stop(args.qa_home, directory, args.run)
+        elif args.action == 'observe':
+            result = observe(args.qa_home, directory)
+        elif args.action == 'guest':
+            result = guest(args.qa_home, directory, args.run, args.role)
         else:
             result = status(directory)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

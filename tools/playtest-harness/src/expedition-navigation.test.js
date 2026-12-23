@@ -15521,6 +15521,94 @@ test('a recorded quarry exit with no footing can be restored from a dry adjacent
   assert.equal(missingQuarryExitSupport(floor.slice(1), target), null);
 });
 
+test('y4Jg89: step out from under a side ceiling after a quarry jump stalls in midair', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const stair = [-20, 37, -114];
+  const cells = [cell(-21, 35, -114, 'stone'), cell(-20, 36, -114, 'stone'),
+    cell(-21, 38, -113, 'stone'), cell(-21, 39, -114, 'stone')];
+  let tries = 0;
+  let airborne = false;
+  let aligned = false;
+  let landed = false;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const player = { inWorld: true, onGround: !airborne, health: 20, threats: [],
+        position: landed ? { x: -19.5, y: 37, z: -113.5 }
+          : { x: -20.300000012, y: airborne ? 36.2 : 36, z: aligned ? -113.48 : -113.25 } };
+      airborne = false;
+      return player;
+    }
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, stair);
+      tries++;
+      assert.equal(aligned, false, 'walk setup loses the opening before takeoff');
+      airborne = true;
+      return { arrived: false, reason: 'timed out 0.83 blocks away' };
+    }
+    if (name === 'get_blocks') return { cells };
+    assert.equal(name, 'move');
+    assert.equal(tries, 1);
+    assert.ok(!airborne && args.forward);
+    if (!aligned) {
+      assert.ok(!args.jump && args.ticks === 2 && Math.cos(args.yaw * Math.PI / 180) < -0.9);
+      aligned = true;
+      return { completed: true, player: { onGround: true, health: 20, position: [-20.3, 36, -113.43] } };
+    }
+    assert.ok(args.jump && args.ticks === 6 && Math.abs(args.yaw + 95) < 1);
+    landed = true;
+    return { completed: true, player: { onGround: false, health: 20, position: [-20.12, 37.12, -113.3] } };
+  };
+  assert.ok(await climbQuarry(action, stair));
+  assert.equal(tries, 1);
+  assert.ok(landed);
+});
+
+test('a quarry retry needs a real side obstruction and both dry steps before centering', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const riser = cell(7, 61, 6, 'stone');
+  const side = cell(8, 63, 7, 'stone');
+  const takeoff = cell(7, 60, 7, 'stone');
+  const clear = [takeoff, riser, side];
+  for (const [cells, unloadedChunks, hazard, sidestep, response] of [
+    [clear, 0, false, true],
+    [clear, 0, false, true, { completed: true, player: { health: 20, onGround: false, position: [7.5, 61, 7.3] } }],
+    [clear, 0, false, true, { completed: true, player: { health: 20, onGround: true, position: [7.8, 61, 7.3] } }],
+    [clear, 0, false, true, { completed: true, player: { health: 4, onGround: true, position: [7.5, 61, 7.3] } }],
+    [[takeoff, riser], 0],
+    [[takeoff, side], 0],
+    [[riser, side], 0],
+    [[...clear, cell(7, 63, 7, 'stone')], 0],
+    [[...clear, cell(6, 61, 7, 'lava')], 0],
+    [clear, 1],
+    [clear, 0, true],
+  ]) {
+    let tries = 0;
+    let inAir = false;
+    let moved = false;
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        const old = inAir;
+        inAir = false;
+        return { inWorld: true, onGround: !old, health: 20, threats: hazard ? [{ distance: 3 }] : [],
+          position: tries < 2 ? { x: 7.77, y: old ? 61.2 : 61, z: 7.3 } : { x: 7.5, y: 62, z: 6.5 } };
+      }
+      if (name === 'go_to') {
+        if (++tries === 2) return { arrived: true };
+        inAir = true;
+        return { arrived: false, reason: 'timed out 0.84 blocks away' };
+      }
+      if (name === 'get_blocks') return { cells, stats: { unloadedChunks } };
+      assert.equal(name, 'move');
+      assert.ok(args.forward && !args.jump);
+      assert.equal(args.yaw, 90);
+      moved = true;
+      return response;
+    };
+    assert.ok(await climbQuarry(action, [7, 62, 6]));
+    assert.equal(moved, Boolean(sidestep));
+  }
+});
+
 test('dZ7POU: waiting to land after knockback does not use up climbs out of a cave', async () => {
   const { climbQuarry } = await import('./expedition-home.mjs');
   const stair = [-577, 75, -138];

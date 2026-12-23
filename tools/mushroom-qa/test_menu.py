@@ -196,5 +196,19 @@ class PrivateTeammateMenuTest(unittest.TestCase):
             self.menu.stop(current)
             self.assertEqual(stop.call_args.args[0][-2:], ['--run', current])
 
+    def test_watch_observation_requires_explicit_separate_approval(self):
+        without_observation = self.approve()
+        self.assertFalse(self.menu.snapshot()['observe'])
+        self.config['observe'] = True
+        approved = self.approve()
+        self.assertTrue(self.menu.snapshot()['observe'])
+        with patch('teammate_menu.subprocess.Popen') as spawn:
+            with self.assertRaisesRegex(RuntimeError, 'approval changed'):
+                self.menu.start(without_observation)
+            spawn.assert_not_called()
+            spawn.return_value.pid = 42
+            self.menu.start(approved)
+            self.assertEqual(spawn.call_args.args[0][-1], '--observe')
+
 if __name__ == "__main__":
     unittest.main()

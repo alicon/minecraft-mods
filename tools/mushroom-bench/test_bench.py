@@ -346,6 +346,26 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual((self.report / 'playtest.log').read_text().count('Benchmark native'), 1)
         self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')
 
+    def test_missing_audio_does_not_override_verified_native_completion(self):
+        audio = ('[time] [Render thread/ERROR] (Minecraft) Error starting SoundSystem. Turning off sounds & music\n'
+                 'java.lang.IllegalStateException: Failed to open OpenAL device\n')
+        self.write(status='finished', game_log=audio + '[stdout]: Native milestone dog=abc\n')
+        record_native_proof(self.report, PASS, 0)
+        self.assertEqual(classify(self.report, PASS, 0)[0], 'fail-harness')
+        self.write(playtest_log='[time] Verification | The native game test passed.\n')
+        self.assertEqual(classify(self.report, PASS, 0)[0], 'fail-harness')
+        record_native_proof(self.report, PASS, 0)
+        self.assertEqual(classify(self.report, PASS, 0), ('pass', None))
+
+    def test_native_failure_still_fails_after_audio_startup_error(self):
+        failure = 'java.lang.AssertionError: The owner did not reach the far bank'
+        self.write(status='finished', playtest_log='[time] Verification | The native game test exited with code 1.\n',
+                   game_log='java.lang.IllegalStateException: Failed to open OpenAL device\n'
+                            f'[stdout]: Native milestone dog=abc\n{failure}\n')
+        record_native_proof(self.report, PASS, 1)
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', failure))
+        self.assertEqual(classify(self.report, PASS, None, timed_out=True)[0], 'timeout')
+
     def test_player_alert_keeps_the_terminal_bot_classification_and_own_counter(self):
         event = {'id': 'P4-advice-dropped', 'subject': 'player', 'detail': 'No action started'}
         self.write(status='failed', controller_log='Error: Scout failed\n')

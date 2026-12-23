@@ -7564,9 +7564,37 @@ export async function raiseQuarryStance(action, player, landing) {
   return true;
 }
 
+// y4Jg89: a corner of the player's body can hit the ceiling beside a clear stair.
+async function jumpPastQuarryLip(action, player, stair) {
+  const here = feet(player);
+  const [x, y, z] = here;
+  if (!safeCompanionWait(player, { radius: 6 }) || stair[1] !== y + 1
+      || Math.abs(stair[0] - x) + Math.abs(stair[2] - z) !== 1) return;
+  // Only move across the stair. Keep the forward distance to the riser.
+  const dx = stair[0] === x ? x + 0.5 - player.position.x : 0;
+  const dz = stair[2] === z ? z + 0.5 - player.position.z : 0;
+  const sideX = x - Math.sign(dx);
+  const sideZ = z - Math.sign(dz);
+  if (!(dx || dz) || !overlapsFootprint(player.position, sideX, sideZ)) return;
+  const view = await action('get_blocks', { center: here, size: [3, 7, 3], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks
+      || ![here, stair].every(point => quarryLandingIsClear(view.cells, point, false, { walking: true }))) return;
+  const ceiling = (a, b) => view.cells.find(cell => cell.x === a && cell.y === y + 2 && cell.z === b)?.b;
+  if (!gap(ceiling(x, z)) || !quarryBlock(ceiling(sideX, sideZ))) return;
+  const moved = await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 2 });
+  // A companion sharing the block can push us back under the lip during another walk setup.
+  const [px, py, pz] = moved?.player?.position ?? [];
+  if (!moved?.completed || !moved.player?.onGround || !(moved.player.health >= 8) || py !== y
+      || !(Math.abs(px - x - 0.5) <= 0.21 && Math.abs(pz - z - 0.5) <= 0.21)) return;
+  const yaw = Math.atan2(px - stair[0] - 0.5, stair[2] + 0.5 - pz) * 180 / Math.PI;
+  await action('move', { yaw, forward: true, jump: true, ticks: 6 });
+  return settleOnDryStep(action, stair);
+}
+
 export async function climbQuarry(action, pos, chooseEscape, surfaceY, onRetreat) {
   const visited = [];
   const rejectedSteps = new Set();
+  let retryJump = false;
   let returnedFromWater = false;
   let followingDryDetour = false;
   let clearedDetourHeadroom = false;
@@ -7628,7 +7656,9 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY, onRetreat
       }
       followingDryDetour = false;
     }
+    if (retryJump && await jumpPastQuarryLip(action, before, pos)) return true;
     const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
+    retryJump = result?.reason?.startsWith('timed out ');
     if (onRetreat && ['backed away from a creeper', 'interrupted: fleeing a creeper'].includes(result?.reason)) {
       onRetreat();
       return false;

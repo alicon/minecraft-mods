@@ -90,11 +90,11 @@ class PrivateTeammateMenu:
         helper, addon = (absolute(raw.get(key)) for key in ('helper', 'addon'))
         if not helper.is_file() or not addon.is_file():
             raise ValueError('Select the approved Linux helper and add-on files.')
-        seconds, lumber = raw.get('seconds', 900), raw.get('lumber', False)
-        if type(seconds) is not int or not 30 <= seconds <= 1200 or type(lumber) is not bool:
-            raise ValueError('Choose 30–1200 seconds and explicitly enable tagged lumber if desired.')
+        seconds, lumber, observe = raw.get('seconds', 900), raw.get('lumber', False), raw.get('observe', False)
+        if type(seconds) is not int or not 30 <= seconds <= 1200 or type(lumber) is not bool or type(observe) is not bool:
+            raise ValueError('Choose 30–1200 seconds and explicitly select any tagged lumber or observation options.')
         settings = {'main': main, 'owner': owner, 'owner_uuid': str(owner_id), 'helper': helper,
-                    'addon': addon, 'seconds': seconds, 'lumber': lumber,
+                    'addon': addon, 'seconds': seconds, 'lumber': lumber, 'observe': observe,
                     'helper_sha': digest(helper), 'addon_sha': digest(addon)}
         encoded = json.dumps(settings, default=str, sort_keys=True).encode()
         settings['approval'] = hashlib.sha256(encoded).hexdigest()
@@ -141,6 +141,7 @@ class PrivateTeammateMenu:
                 'can_stop': bool(active and run and (owned or same_owner) and state != 'stopping'),
                 'owner': launch.get('owner') if owned or pending else approved['owner'],
                 'lumber': launch.get('lumber', False) if owned or pending else approved['lumber'],
+                'observe': launch.get('observe', False) if owned or pending else approved['observe'],
                 'approval': approved['approval'] if approved else None,
                 'run': run if owned or same_owner else None}
 
@@ -161,11 +162,14 @@ class PrivateTeammateMenu:
                             '--addon', approved['addon'], '--addon-sha256', approved['addon_sha'], '--seconds', approved['seconds'])
         if approved['lumber']:
             args.append('--lumber')
+        if approved['observe']:
+            args.append('--observe')
         self.menu.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (self.menu / 'private-teammate.log').open('ab') as log:
             process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         record = {'pid': process.pid, 'main': str(approved['main']), 'owner': approved['owner'],
-                  'owner_uuid': approved['owner_uuid'], 'lumber': approved['lumber'], 'requested_at': time.time()}
+                  'owner_uuid': approved['owner_uuid'], 'lumber': approved['lumber'], 'observe': approved['observe'],
+                  'requested_at': time.time()}
         temporary = self.launched.with_suffix('.tmp')
         temporary.write_text(json.dumps(record) + '\n')
         temporary.replace(self.launched)
