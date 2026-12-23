@@ -2136,6 +2136,20 @@ test('a regroup route can cross harmless flowers without routing through damagin
   }
 });
 
+test('zSMEjN: walk to the second log pickup through small mushrooms', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const pickup = [120, 69, -236];
+  const floor = [cell(122, 68, -236, 'dirt'), cell(121, 68, -236), cell(121, 69, -236, 'leaf_litter'),
+    cell(120, 68, -236, 'dirt')];
+  const walk = (type, y = 70) => dryWaypoint([...floor, cell(120, y, -236, type)],
+    [122, 69, -236], [], undefined, 'surface', new Set(), undefined, [pickup]);
+  assert.deepEqual(walk('brown_mushroom'), pickup);
+  assert.deepEqual(walk('red_mushroom', 69), pickup);
+  for (const solid of ['brown_mushroom_block', 'red_mushroom_block', 'mushroom_stem']) {
+    assert.equal(walk(solid), null, solid);
+  }
+});
+
 test('a ring of harmless ground cover leaves the wool scout a way out (69H4fr)', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [-14, 72, -16];
