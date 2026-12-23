@@ -3575,6 +3575,24 @@ test('a quarry stair skips leaf litter above headroom and still removes the soli
     { landing: [318, 68, 288], clear: [[318, 69, 288], [318, 68, 288]] });
 });
 
+test('qcNzF0: water behind the stone corner cannot flood a jump up intact quarry stairs', async () => {
+  const { quarryLandingIsClear } = await import('./expedition-navigation.mjs');
+  const corner = [cell(274, 53, 64, 'stone'), cell(275, 53, 63, 'stone')];
+  const stairs = [cell(274, 52, 63, 'stone'), cell(273, 53, 63, 'stone'), cell(274, 55, 62, 'stone')];
+  const water = cell(275, 53, 64, 'water');
+  const takeoff = [274, 53, 63];
+  const landing = [273, 54, 63];
+  const walk = (walls, hazard = water, step = takeoff) =>
+    quarryLandingIsClear([...stairs, ...walls, hazard], step, false, { walking: true });
+  assert.equal(walk(corner), true);
+  assert.equal(walk(corner, water, landing), true);
+  assert.equal(walk(corner.slice(1)), false, 'water can flow around the broken corner');
+  assert.equal(walk(corner.slice(0, 1)), false);
+  assert.equal(walk(corner, cell(275, 53, 64, 'lava')), false);
+  assert.equal(walk(corner, cell(274, 53, 62, 'water')), false, 'water on the approach');
+  assert.equal(quarryLandingIsClear([...stairs, ...corner, water], takeoff), false, 'do not cut the wall');
+});
+
 test('a quarry can cut through a terracotta cap and stand on the next layer (B7X9kU)', async () => {
   const { quarryStep, quarryLandingIsClear } = await import('./expedition-navigation.mjs');
   const from = [121, 107, 203];
