@@ -2317,7 +2317,6 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   for (const threat of threats) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = isRangedThreat(threat);
-    const enderman = isOverworldEnderman(player, threat);
     const couldBeMounted = Boolean(threat.vehicle || threat.mounted || threat.riding)
       || HOSTILE_MOUNT.test(threat.type ?? '') || MOUNTED_RIDER.test(threat.type ?? '');
     const woundedUnderFire = ranged && wounded;
@@ -2327,7 +2326,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
       && !(archer && player.offhand?.id === SHIELD);
     const rangedWarning = exposed ? Math.max(warningDistance, EXTENDED_RETREAT_DISTANCE) : warningDistance;
     const normalWarning = archer ? skeletonWarning ?? rangedWarning : rangedWarning;
-    // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
+    // HLBNFB: give Endermen extra room before the melee reflex engages. A hidden one
+    // across a ravine only needs the usual warning distance unless we're hurt.
+    const enderman = isOverworldEnderman(player, threat) && (wounded || threat.lineOfSight !== false);
     const warning = woundedUnderFire || enderman ? Math.max(normalWarning, EXTENDED_RETREAT_DISTANCE) : normalWarning;
     // Mounted spear zombies close fast. The native threat list can omit their horse (#648).
     const surveyRange = couldBeMounted ? Math.max(warning, 12) : warning;
