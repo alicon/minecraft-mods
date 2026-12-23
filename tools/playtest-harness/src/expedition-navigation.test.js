@@ -14092,6 +14092,42 @@ test('a forage climb rechecks Mushroom before walking the full length of a risin
   assert.ok(collected);
 });
 
+test('yNw159: track a moving meal once the remaining walk fits the hunting range', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 2, pos: [637, 71, 126] };
+  const rabbit = { id: 3327, type: 'minecraft:rabbit', baby: false, distance: 6.77, pos: [631.1, 71.1, 130.5] };
+  const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+    health: 20, food: 6, timeOfDay: 1180, position: { x: 637.46, y: 71, z: 127.87 } };
+  const sand = [];
+  for (let x = 626; x <= 648; x++) {
+    for (let z = 116; z <= 138; z++) sand.push(cell(x, 70, z, 'sand'));
+  }
+  const walks = [];
+  const stop = new Error('First walk recorded');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: args.type?.includes('yorkie') ? [dog] : [rabbit] };
+      case 'get_blocks': return { cells: sand };
+      case 'go_to':
+        walks.push(args);
+        throw stop;
+      case 'look': return {};
+      default: assert.fail(name);
+    }
+  };
+  const approach = () => forageExpeditionMeal(action, { companionUuid: dog.uuid, maxAttempts: 1 });
+  await assert.rejects(approach(), error => error === stop);
+  assert.equal(walks[0]?.entityId, rabbit.id);
+  assert.ok(rabbit.distance - walks[0].stopDistance <= 6);
+  assert.equal(walks[0].maxTicks, 22);
+  rabbit.pos[0] -= 2;
+  rabbit.distance = 8.75;
+  await assert.rejects(approach(), error => error === stop);
+  assert.ok(walks[1].pos, 'Longer walks still follow the surveyed terrain');
+});
+
 test('repeated nighttime regrouping pauses forage until daylight', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const drop = { id: 12, item: { id: 'minecraft:mutton' }, pos: [914, 72, 205], distance: 2 };

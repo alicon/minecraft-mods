@@ -80,6 +80,7 @@ const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const SCOUT_GROUND_RANGE = 4;
 const LIVESTOCK_HUNT_RANGE = 6;
+const HUNT_STOP_DISTANCE = 1.65;
 const NEARBY_FLOCK_RANGE = 20;
 const SCOUT_SIGHTING_ROUNDS = 6;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
@@ -648,7 +649,6 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   }
   const visited = [];
   const rejectedSteps = new Set();
-  const approachRange = 1.65;
   let useSurveyedRoute = false;
   let blockedApproaches = 0;
   let aimClearances = 0;
@@ -675,7 +675,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const aimFirst = directChase && before && nearby;
     let aimed = aimFirst ? await aimAtEntity(action, animal.id) : null;
     const movement = directChase && aimed?.crosshair?.id !== animal.id
-      ? await action('go_to', { entityId: animal.id, stopDistance: approachRange, maxTicks: paired ? 22 : 40 }) : null;
+      ? await action('go_to', { entityId: animal.id, stopDistance: HUNT_STOP_DISTANCE, maxTicks: paired ? 22 : 40 }) : null;
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
     useSurveyedRoute ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
     if (aimed?.crosshair?.id !== animal.id) aimed = await aimAtEntity(action, animal.id);
@@ -697,7 +697,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
         && (nearby || movement?.reason?.includes(`blocked by ${hit.block} at ${hit.pos} (head)`))
         && hit.pos[1] > Math.floor(player.position.y) && !player.threats?.some(threat => threat.distance <= 6);
       // 4tleO7: clear the snow layer in our own feet cell before detouring around nearby prey.
-      const snowAtFeet = hit?.block === 'minecraft:snow' && present.distance <= approachRange
+      const snowAtFeet = hit?.block === 'minecraft:snow' && present.distance <= HUNT_STOP_DISTANCE
         && String(hit.pos) === String(feet(player));
       if (player.onGround && hit?.pos && aimClearances < 3
           && (snowAtFeet || leavesBlockHead || /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block))) {
@@ -722,7 +722,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (useSurveyedRoute) {
         const [x, y, z] = target.pos;
         exactTargets = volume.cells.filter(cell => hasDrySupport(cell.b)
-          && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= approachRange)
+          && Math.hypot(cell.x + 0.5 - x, cell.y + 1 - y, cell.z + 0.5 - z) <= HUNT_STOP_DISTANCE)
           .map(cell => [cell.x, cell.y + 1, cell.z])
           .filter(pos => String(pos) !== String(start));
       }
@@ -5688,7 +5688,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     looseMeal = daylightMeal(scouting?.entities.filter(isMeal), 64);
     animal = reachableAnimal(scouting?.entities);
   }
-  if (animal?.distance <= 6 && Math.abs(animal.pos[1] - player.position.y) < 3) {
+  // yNw159: follow the moving animal once the walk to striking distance fits the hunting range.
+  if (animal && animal.distance - HUNT_STOP_DISTANCE <= LIVESTOCK_HUNT_RANGE
+      && Math.abs(animal.pos[1] - player.position.y) < 3) {
     const clearFence = stayNearby ? undefined : (owner, prey, reason) => openForageFence(action, owner, prey, reason, attempts);
     if (!await hunt(action, animal, item => item === (BACKUP_MEAT[animal.type] ?? MUTTON),
       stayNearby ?? keepCompanion, clearFence, { paired: Boolean(keepCompanion) })) {
