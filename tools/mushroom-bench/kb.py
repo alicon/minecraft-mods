@@ -187,7 +187,12 @@ def insert_run(db, run):
     return inserted
 
 
-def record_creative(database, scenario, paths):
+def record_creative(database, scenario, paths, *, baritone_sha256=None):
+    from worker import clean_source_build
+
+    if baritone_sha256 is not None and (not isinstance(baritone_sha256, str)
+                                        or not re.fullmatch(r'[a-f0-9]{64}', baritone_sha256)):
+        raise ValueError('Creative evidence requires an exact Baritone digest')
     catalog = read_json(SCENARIO_CATALOG)
     case = next((row for row in catalog['cases'] if row['id'] == scenario and 'creative' in row), None)
     lane = case['lanes'].get('Mac · Java') if case else None
@@ -200,7 +205,7 @@ def record_creative(database, scenario, paths):
         report = path.resolve(strict=True)
         run = mac_report(report)
         if (run is None or run.segment != stage or not run.finished_at or not REVISION.fullmatch(run.revision or '')
-                or (report / 'source-build.txt').read_text().splitlines() != [f'Revision {run.revision}']):
+                or not clean_source_build(report, run.revision, baritone_sha256)):
             raise ValueError(f'The native report does not prove a completed exact {stage} run: {path}')
         logs = ('source-build.txt', 'campaign-launch', 'playtest.log', 'game.log')
         digest = hashlib.sha256(''.join(sha256(report / name) for name in logs).encode()).hexdigest()

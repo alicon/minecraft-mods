@@ -393,11 +393,12 @@ class Backlog:
                 report = Path(result['report'])
                 native = mac_report(report)
                 if native is not None and native.finished_at:
-                    if native.revision != receipt['revision']:
+                    if native.revision != receipt.get('native_revision', receipt['revision']):
                         raise ValueError('The creative report has a different source revision')
                     if native.outcome == 'pass' and result['outcome'] != 'pass':
                         raise ValueError('The launcher passed without the creative case native witness')
-                    recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report])
+                    recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report],
+                                               baritone_sha256=result.get('baritone_sha256'))
                     write_json(path.with_name('knowledge-import.json'), recorded)
                 else:
                     write_json(path.with_name('knowledge-import.json'),

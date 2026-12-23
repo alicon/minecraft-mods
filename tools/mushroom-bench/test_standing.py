@@ -497,3 +497,37 @@ class StandingBacklogTests(unittest.TestCase):
             findings = creative_findings(root / KNOWLEDGE_DATABASE)
             self.assertEqual([(row['failure_kind'], row['outcome']) for row in findings],
                              [('companion-feeding', 'pass')])
+
+    def test_linux_creative_import_uses_exact_native_revision_and_attested_baritone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = root
+            report = root / 'expedition-survival.portal'
+            report.mkdir()
+            native_revision, overlay = 'b' * 40, 'c' * 64
+            (report / 'source-build.txt').write_text(
+                f'Revision {native_revision}\nBaritone 1.17.0 SHA-256 {overlay}\n')
+            (report / 'campaign-launch').write_text('stage=portal\nwalk_driver=baritone\n')
+            (report / 'playtest.log').write_text(f'[2026-12-13T12:03:35Z] {LAUNCH_PASS}\n')
+            (report / 'game.log').write_text('Expedition Nether round trip passed: dog=example\n')
+            receipt = root / 'creative-result.json'
+            result = {'report': str(report), 'host': 'linux', 'outcome': 'pass', 'baritone_sha256': 'd' * 64}
+            payload = {'revision': 'a' * 40, 'native_revision': native_revision,
+                       'scenario': 'creative-portal-round-trip', 'segments': {'portal': {'runs': [result]}}}
+            imported = receipt.with_name('knowledge-import.json')
+
+            def sync():
+                write_json(receipt, payload)
+                pending = {'creative_imports': {'one': str(receipt)}}
+                backlog.sync_creative(pending)
+                self.assertEqual(pending['creative_imports'], {})
+                return read_json(imported)
+
+            self.assertEqual(sync()['status'], 'rejected')
+            result['baritone_sha256'] = overlay
+            self.assertEqual(sync(), {'reports': 1, 'creative_evidence_added': 1, 'native_runs_added': 1})
+            self.assertEqual(sync()['creative_evidence_added'], 0)
+            findings = creative_findings(root / KNOWLEDGE_DATABASE)
+            self.assertEqual([(row['failure_kind'], row['outcome'], row['runs']) for row in findings],
+                             [('companion-dimension-travel', 'pass', 1)])
