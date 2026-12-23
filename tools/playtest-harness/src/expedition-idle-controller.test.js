@@ -182,6 +182,7 @@ async function clearedBedsideGrass(player, cells, anchor, attempts = 1, hit = ai
     switch (name) {
       case 'get_blocks': return { cells };
       case 'get_entities': return { entities: [] };
+      case 'get_inventory': return { slots: [] };
       case 'look': aim = args.at; return;
       case 'observe': return { ...player, crosshair: { pos: hit(aim, cleared), block: 'minecraft:short_grass' } };
       case 'break_block': cleared.push(args.pos); return { broken: true };
@@ -203,6 +204,42 @@ test('JaYjpO: clear the grass beside the working furnace while dinner cooks', as
   const anchor = [-152.5, 63, 84.5];
   assert.deepEqual(await clearedBedsideGrass(player, cells, anchor, 2, undefined, 'cooking'), [[-154, 63, 84]]);
   assert.deepEqual(await clearedBedsideGrass(player, cells, anchor, 1, () => [-153, 63, 84], 'cooking'), []);
+});
+
+test('HgGWMO: pack the workbench one recipe at a time while three meals cook', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(6015, { timeOfDay: 6015, food: 20, position: { x: -145.636, y: 64, z: -8.503 } });
+  const wait = { activity: 'cooking', anchor: [-144.5, 64, -8.5], due: 6433, tried: new Set() };
+  const stock = { oak_log: 4, oak_planks: 2, stick: 3, stone_pickaxe: 1, mutton: 2 };
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [{ x: -145, y: 64, z: -9, b: 'minecraft:furnace' }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: Object.entries(stock).map(([id, count]) => ({ id: 'minecraft:' + id, count })) };
+    if (name === 'observe') return player;
+    if (name === 'look') return;
+    assert.equal(name, 'craft');
+    crafts.push(args);
+    return { success: true, crafted: args.count };
+  };
+  const work = () => doIdleWork(action, player, wait);
+  assert.equal((await work())?.crafted, 4);
+  assert.deepEqual(crafts, [{ item: 'minecraft:oak_planks', count: 4 }]);
+  Object.assign(stock, { oak_log: 3, oak_planks: 6 });
+  player.gameTime = 6112;
+  assert.equal((await work())?.crafted, 1);
+  assert.deepEqual(crafts[1], { item: 'minecraft:crafting_table', count: 1 });
+  Object.assign(stock, { oak_planks: 2, crafting_table: 1 });
+  player.gameTime = 6220;
+  await work();
+  assert.equal(crafts.length, 2, 'the packed kit needs no duplicate');
+  Object.assign(stock, { oak_log: 0, stick: 1 });
+  await work();
+  assert.equal(crafts.length, 2, 'leave the last camp planks alone');
+  stock.oak_log = 1;
+  player.gameTime = 6417;
+  await work();
+  assert.equal(crafts.length, 2, 'yield to the finishing batch');
 });
 
 test('HtPCO2: clear the nearer tuft before aiming through it at the far side of the bed', async () => {
