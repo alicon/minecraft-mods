@@ -150,10 +150,13 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   await equipSword(action);
   let aimed = await aimAtAttacker(action, attacker.id);
   const obstruction = aimed?.crosshair;
-  if (obstruction?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(obstruction.block ?? '')
+  // BQDNlS: hanging vines stopped a charged swing while the Piglin kept biting Mushroom.
+  const vines = aimed?.onGround && !aimed.inWater
+    && /^minecraft:(?:weeping|cave)_vines(?:_plant)?$/.test(obstruction?.block ?? '');
+  if (obstruction?.pos && (vines || /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(obstruction.block ?? ''))
       && (await action('break_block', { pos: obstruction.pos, maxTicks: 8 }))?.broken) {
-    // The plant swing also spends the server-side sword cooldown.
-    await setTimeout(650);
+    // Track the pursuer through sword recharge below, while the line is open.
+    if (!vines) await setTimeout(650);
     aimed = await aimAtAttacker(action, attacker.id);
   }
   // Nn6oq4, ZqUUme: before stepping out to line up a missed swing, block a
