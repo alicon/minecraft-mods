@@ -21426,12 +21426,14 @@ test('iB3Rv7: clear overhead stone before the next step even on a sand route', a
   ]);
 });
 
-test('sCVsZA seals the cut stair and roof before waiting for the pillagers to leave', async () => {
+async function leaveGuardedStair(interruption, visible = true) {
   const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
   const floor = [-23, 90, 18], cap = [-23, 92, 18], first = [-23, 91, 17], last = [-23, 92, 16];
   const plan = { floor, cap, exit: [{ landing: first, clear: [first] }, { landing: last, clear: [last] }] };
   const solid = new Set([cap, first, last].map(String));
   const placed = [];
+  let health = interruption === 'blocked' ? 13.8 : 10;
+  const distance = interruption === 'blocked' ? 4.8 : 10.7;
   let at = floor, aim, invaded = false, retreated = false, cleared = false;
   const dirt = { id: 'minecraft:dirt', count: 26, slot: 0 };
   const action = async (name, args) => {
@@ -21442,18 +21444,23 @@ test('sCVsZA seals the cut stair and roof before waiting for the pillagers to le
       case 'get_entities': return { entities: [] };
       case 'look': aim = args.at; return {};
       case 'get_blocks': return { cells: solid.has(String(args.center)) ? [cell(...args.center, 'dirt')] : [] };
-      case 'observe': return { inWorld: true, health: 13.8, onGround: true, timeOfDay: 2300, gameTime: 2300,
+      case 'observe': return { inWorld: true, health, onGround: true, timeOfDay: 2300, gameTime: 2300,
         position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
-        threats: invaded && !cleared ? [{ type: 'minecraft:pillager', distance: 4.8, lineOfSight: !retreated }] : [],
+        threats: invaded && !cleared ? [{ type: 'minecraft:pillager', distance: retreated ? 6 : distance, lineOfSight: visible && !retreated }] : [],
         crosshair: solid.has(String(aim)) ? { type: 'block', pos: aim, block: dirt.id } : { type: 'miss' } };
       case 'break_block':
         if (!cleared && String(args.pos) === String(last)) {
           invaded = true;
-          return { broken: false, reason: 'interrupted: defending against minecraft:pillager' };
+          if (interruption === 'blocked') return { broken: false, reason: 'interrupted: defending against minecraft:pillager' };
+          if (interruption === 'hit during cut') health -= 3;
         }
         return { broken: solid.delete(String(args.pos)) };
       case 'go_to':
         at = args.pos;
+        if (!cleared && at === first && interruption === 'hit on stair') {
+          invaded = true;
+          health -= 3;
+        }
         if (at === floor) retreated = true;
         return { arrived: true };
       case 'place_block':
@@ -21472,6 +21479,16 @@ test('sCVsZA seals the cut stair and roof before waiting for the pillagers to le
   assert.ok(await leaveEmergencyDugout(action, plan, { wait }));
   assert.ok(cleared);
   assert.deepEqual(at, last);
+}
+
+test('sCVsZA seals the cut stair and roof before waiting for the pillagers to leave',
+  () => leaveGuardedStair('blocked'));
+test('tjn0lK: take cover when a distant pillager hits during a successful stair cut',
+  () => leaveGuardedStair('hit during cut'));
+test('u1xUQs: take cover when a distant pillager hits on the landing of a successful walk',
+  () => leaveGuardedStair('hit on stair'));
+test('a distant hidden mob does not dismiss a safety failure on the stair', async () => {
+  await assert.rejects(leaveGuardedStair('hit on stair', false), /Could not climb the emergency exit stair/);
 });
 
 test('lokXUX: use the shelter approach when the direct workbench return stalls', async () => {

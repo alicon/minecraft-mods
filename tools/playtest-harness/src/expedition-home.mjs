@@ -9165,8 +9165,12 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
     // ZQMbbm: verify settled footing and use health after the cut to detect fresh damage on the step.
     const beforeStep = await action('observe');
     const stepHealth = beforeStep?.health;
+    const climbingHealth = Math.min(coveredHealth, 8);
+    // tjn0lK: a shot can land during a successful cut, before the next walk starts.
+    if (stepHealth < climbingHealth && canRetreat
+        && await retreatToDugoutFloor(action, plan, coveredHealth, wait)) return 'retreated';
     assert.ok(beforeStep?.inWorld && !beforeStep.dead && !beforeStep.inWater && !beforeStep.onFire
-      && Number.isFinite(stepHealth) && stepHealth >= Math.min(coveredHealth, 8),
+      && Number.isFinite(stepHealth) && stepHealth >= climbingHealth,
     'Could not safely start climbing the emergency exit stair');
     // 3O6NDe: preserve the cut stair and jump if the native walk stops at its support.
     const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
@@ -9187,19 +9191,20 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
     // kdIMVE, 3Cd4Zx: a retreat can reach the bank from any stair. Check where it stops
     // before a pursuer closes the gap, and keep climbing if we're still on the stair.
     const last = landing === plan.exit.at(-1).landing;
+    let reached;
     if (!moved?.arrived && (last || moved?.reason === 'backed away from a creeper')) {
       // mbF0Fl: a hit can interrupt the final jump in midair. Check the landing
       // against the health returned by the walk, still stopping on any further hit.
       const airborneHealth = last && moved?.player?.onGround === false && moved.player.health;
       const minimum = airborneHealth >= 8 ? Math.min(stepHealth, airborneHealth) : stepHealth;
-      const reached = await settledDugoutRetreat(action, landing, minimum, last);
+      reached = await settledDugoutRetreat(action, landing, minimum, last);
       if (reached === 'surface') return true;
-      if (!reached && canRetreat && await retreatToDugoutFloor(action, plan, stepHealth, wait)) return 'retreated';
-      assert.ok(reached, 'Could not climb the emergency exit stair');
     } else {
-      assert.ok(await settleOnDryStep(action, landing, setTimeout, true, stepHealth, dugoutFeet,
-        { finalStep: last && moved?.arrived }), 'Could not climb the emergency exit stair');
+      reached = await settleOnDryStep(action, landing, setTimeout, true, stepHealth, dugoutFeet,
+        { finalStep: last && moved?.arrived });
     }
+    if (!reached && canRetreat && await retreatToDugoutFloor(action, plan, stepHealth, wait)) return 'retreated';
+    assert.ok(reached, 'Could not climb the emergency exit stair');
     footing = landing;
   }
   return true;
@@ -9207,8 +9212,11 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
 
 async function retreatToDugoutFloor(action, plan, minimum, wait) {
   const player = await action('observe');
-  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || !(player.health >= minimum)
-      || !player.threats?.some(threat => threat.distance <= 8)) return false;
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire
+      || !Number.isFinite(player.health) || player.health <= 0) return false;
+  // u1xUQs: if a shooter still has a clear shot, low health is a reason to get back under cover.
+  const underFire = player.threats?.some(t => t.lineOfSight && t.distance <= ARCHER_WARNING_DISTANCE && isRangedThreat(t));
+  if (!underFire && (!(player.health >= minimum) || !player.threats?.some(t => t.distance <= 8))) return false;
   if (String(dugoutFeet(player)) === String(plan.floor)) return true;
   await action('go_to', { pos: plan.floor, stopDistance: 0.3, maxTicks: 90 }, { nativeWalkOnly: true });
   return settleOnDryStep(action, plan.floor, wait, true, player.health, dugoutFeet, { allowNudge: false });
