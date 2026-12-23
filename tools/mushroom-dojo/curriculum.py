@@ -209,8 +209,10 @@ SKILL_DRILLS = {
 
 
 # Only exercises with a matching sequence. A practice vote never authorizes registry changes.
+WOOD_PICKUP = ('go_to', 'mine_block', 'go_to')
 PRACTICE = {
     ('mine_block', 'go_to'): 'tunnel', ('go_to', 'mine_block'): 'log',
+    WOOD_PICKUP: 'log',
     ('go_to', 'go_to'): 'walk', ('go_to', 'strike'): 'zombie',
     ('go_to', 'mine_vein'): 'vein', ('pillar_up', 'go_to'): 'climb',
 }
@@ -250,6 +252,8 @@ def prediction_rates(db, since, until, pins, revisions, repeats, public_runs):
                 if (isinstance(seq, list) and all(isinstance(name, str) for name in seq) and tuple(seq) in PRACTICE
                         and isinstance(entry.get('objective'), str) and type(entry.get('gain')) in (int, float)
                         and entry['gain'] > 0):
+                    if tuple(seq) == WOOD_PICKUP and (entry['situation'], entry['objective']) != ('skills', 'starter-wood'):
+                        continue
                     repeats[revision, stage, entry['situation'], entry['objective'], tuple(seq)].add(seed)
         values = summary.get('skill_predictions')
         if not isinstance(values, dict):

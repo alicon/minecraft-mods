@@ -123,3 +123,24 @@ class PredictionTest(unittest.TestCase):
             item, = ranking
             chunk, = item['skill_chunks']
             self.assertEqual((chunk['revision'], chunk['starts']), ('linux-pin', 2))
+
+    def test_matching_wood_pickup_nominates_only_after_two_distinct_starts(self):
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, sqlite3.connect(':memory:') as db:
+            root = Path(temp).resolve()
+            db.execute('CREATE TABLE run (id, revision, source, outcome, category, finished_at, segment, report)')
+            for seed, (situation, objective) in enumerate((('watcher', 'approach'), ('watcher', 'approach'),
+                                                          ('skills', 'starter-wood'), ('skills', 'starter-wood'))):
+                path = root / f'seed-{seed}' / 'trial'
+                path.mkdir(parents=True)
+                chunk = dict(sequence=['go_to', 'mine_block', 'go_to'], situation=situation,
+                             objective=objective, gain=4)
+                (path / 'postmortem.json').write_text(json.dumps({'skill_chunks': [chunk]}))
+                db.execute("INSERT INTO run VALUES (?,'same-pin','bench-linux','pass',NULL,?,'S0-skill-practice',?)",
+                           (seed, now.isoformat(), str(path)))
+                ranking = curriculum.recommend(db, now, pins=('same-pin',), public_runs=root)
+                if seed < 3:
+                    self.assertEqual(ranking, [])
+            item, = ranking
+            self.assertEqual(item['drill'], 'log')
+            self.assertEqual(item['skill_chunks'][0]['starts'], 2)

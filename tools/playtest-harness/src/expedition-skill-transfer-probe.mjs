@@ -3,12 +3,47 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { starterWoodCounter, WOOD_LOGS } from './expedition-home.mjs';
-import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
+import { starterWoodCounter, strongholdFeet, WOOD_LOGS } from './expedition-home.mjs';
+import { dryWaypoint, hasDrySupport, pickupNeighbors } from './expedition-navigation.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
 
 const SIDES = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 const OPEN = /^(?:minecraft:)?(?:air|cave_air|void_air|short_grass|tall_grass)$/;
+
+async function waitForNative(report, file) {
+  for (let i = 0; i < 40; i++) {
+    if (await readFile(join(report, file), 'utf8').then(line => line === 'verified', () => false)) return;
+    await wait(50);
+  }
+  throw new Error(`The server did not verify ${file}`);
+}
+
+async function notifyNative(report, file, value) {
+  const path = join(report, file);
+  await writeFile(path + '.pending', JSON.stringify(value), { mode: 0o600 });
+  await rename(path + '.pending', path);
+}
+
+async function itemDrops(action) {
+  const drops = await action('get_entities', { type: 'item', radius: 9, max: 64 });
+  assert.ok(Array.isArray(drops?.entities), 'The bridge did not observe nearby drops');
+  return drops.entities;
+}
+
+async function findPickupWalk(action, player, drop) {
+  const here = strongholdFeet(player);
+  const [x, y, z] = drop.pos.map(Math.floor);
+  const survey = await action('get_blocks', { center: here, size: [13, 9, 13], format: 'json' });
+  assert.ok(Array.isArray(survey?.cells) && !survey.stats?.unloadedChunks, 'The pickup survey has missing chunks');
+  const destinations = [];
+  for (let feetY = y; drop.pos[1] - feetY < 2.3; feetY--) {
+    destinations.push([x, feetY, z], ...pickupNeighbors([x, feetY, z], drop.pos));
+  }
+  const distance = ([px, py, pz]) => Math.hypot(px + 0.5 - drop.pos[0], py - drop.pos[1], pz + 0.5 - drop.pos[2]);
+  return destinations.sort((a, b) => distance(a) - distance(b)).find(step => String(step) !== String(here)
+    && dryWaypoint(survey.cells, here, [], undefined, undefined, undefined, undefined, [step],
+      { longDryRoute: true, survey }));
+}
 
 async function findTimberWalk(action, player) {
   const { x, y, z } = player.position;
@@ -43,16 +78,8 @@ export async function runSkillTransferProbe(action, report, record, objective) {
   const carriedWood = starterWoodCounter(objective);
   assert.equal(carriedWood(await action('get_inventory')), 0, 'The run started with wood');
   const { target, feet } = await findTimberWalk(action, origin);
-  const request = join(report, 'skill-transfer-target.json');
-  await writeFile(request + '.pending', JSON.stringify(target), { mode: 0o600 });
-  await rename(request + '.pending', request);
-  const verified = join(report, 'native-skill-transfer-target');
-  let accepted = false;
-  for (let i = 0; i < 40 && !accepted; i++) {
-    accepted = await readFile(verified, 'utf8').then(line => line === 'verified', () => false);
-    if (!accepted) await wait(50);
-  }
-  assert.ok(accepted, 'Native server did not verify the selected natural log');
+  await notifyNative(report, 'skill-transfer-target.json', target);
+  await waitForNative(report, 'native-skill-transfer-target');
 
   const boundary = await openSkillMailbox(report, record);
   const api = join(report, 'skill-api');
@@ -62,19 +89,49 @@ export async function runSkillTransferProbe(action, report, record, objective) {
     assert.equal(await boundary(action), true, 'The native mailbox did not execute the request');
     const status = JSON.parse(await readFile(join(api, 'statuses', handle), 'utf8'));
     assert.equal(status.state, 'succeeded', status.error || `${name} did not succeed`);
-    return status.result;
+    return { ...status.result, handle };
   }
   assert.equal((await invoke('go_to', feet)).arrived, true);
   const landing = await action('observe');
   assert.ok(landing?.onGround && Math.hypot(landing.position.x - origin.position.x,
     landing.position.z - origin.position.z) >= 1, 'The walk did not physically reach new dry footing');
+  const prior = new Set((await itemDrops(action)).map(drop => drop.id));
   const mined = await invoke('mine_block', target);
   assert.ok(mined.broken && woodBlock(mined.block), 'The bridge did not confirm a newly broken log');
+  let drop;
+  for (let i = 0; i < 12 && !drop; i++) {
+    const drops = (await itemDrops(action)).filter(item => item.item?.id === mined.block
+      && !prior.has(item.id) && item.pos?.length === 3
+      && Math.hypot(...item.pos.map((value, axis) => value - target[axis] - 0.5)) < 2.5);
+    assert.ok(drops.length <= 1, 'Could not distinguish the cut log from another nearby drop');
+    [drop] = drops;
+    if (!drop) await wait(80);
+  }
+  assert.ok(Number.isSafeInteger(drop?.id), 'No fresh matching drop from the cut log');
+  await notifyNative(report, 'skill-transfer-drop.json', drop.id);
+  await waitForNative(report, 'native-skill-transfer-drop');
+
+  const matchingWood = inventory => (inventory?.slots ?? []).reduce((count, stack) =>
+    count + (stack.id === mined.block ? stack.count : 0), 0);
+  const before = matchingWood(await action('get_inventory'));
+  assert.equal(before, 0, 'The cut log was already carried before the pickup walk');
+  const current = (await itemDrops(action)).find(item => item.id === drop.id);
+  assert.ok(current, 'The cut log disappeared before the pickup walk');
+  const pickupFeet = await findPickupWalk(action, landing, current);
+  assert.ok(pickupFeet, 'No distinct dry pickup waypoint for the cut log');
+  const walk = await invoke('go_to', pickupFeet);
+  assert.equal(walk.arrived, true);
   for (let i = 0; i < 30; i++) {
-    if (carriedWood(await action('get_inventory')) >= 4) return;
+    const inventory = await action('get_inventory');
+    const after = matchingWood(inventory);
+    if (after === before + 1 && !(await itemDrops(action)).some(item => item.id === drop.id)) {
+      record('starter_wood_pickup', { cut: mined.handle, walk: walk.handle, drop: drop.id, item: mined.block, before, after });
+      assert.equal(carriedWood(inventory), 4, 'Expected one newly carried log');
+      return;
+    }
     await wait(80);
   }
-  throw new Error('The log was cut but did not reach the Survival inventory');
+  throw new Error('The pickup walk did not collect the matching cut log');
 }
 
 function woodBlock(block) {
