@@ -44,6 +44,35 @@ test('a wool hunt takes supported footing toward a sheep three blocks below', as
   assert.ok(struck);
 });
 
+test('NjZ66w: take a safe two-block descent on the first approach to a chicken', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const chicken = { id: 6, type: 'minecraft:chicken', pos: [7.23, 96, 33.84], distance: 4.85 };
+  const firstStep = async (...exit) => {
+    const cells = [cell(11, 98, 31), cell(11, 97, 32), cell(11, 95, 33),
+      cell(10, 95, 33), cell(9, 95, 33), cell(7, 95, 33), ...exit];
+    let step;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: [chicken] };
+        case 'observe': return { inWorld: true, health: 20, onGround: true,
+          position: { x: 11.51, y: 98, z: 32.73 }, crosshair: { type: 'miss' } };
+        case 'look': return {};
+        case 'get_blocks': return { cells };
+        case 'go_to':
+          assert.equal(args.maxTicks, 22);
+          step = args.pos;
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await hunt(action, chicken, () => false, () => !step);
+    return step;
+  };
+  assert.deepEqual(await firstStep(cell(8, 95, 33)), [11, 96, 33]);
+  assert.deepEqual(await firstStep(), [11, 99, 31], 'stay above a dead end');
+});
+
 test('K37w5S: follow the sheep down a two-block terrace only with a dry way out', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 825, type: 'minecraft:sheep', pos: [282.68, 65, 173.54], distance: 5.59 };

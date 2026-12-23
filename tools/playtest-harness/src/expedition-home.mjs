@@ -718,9 +718,14 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (blockedApproaches > 1 && await clearObstruction?.(player, target, movement?.reason)) continue;
       const start = feet(player);
       visited.push(start);
+      // 7MnKUE, RKUrMg: a single block above or below can put the animal behind the rim.
+      const detourDownhill = livestock && player.position.y - target.pos[1] >= 1;
+      const higherGround = livestock && target.pos[1] >= player.position.y + 1;
+      // NjZ66w, K37w5S: check for a two-block descent with a dry exit from the first downhill step.
+      const checkedDescent = detourDownhill && player.onGround && !player.inWater && !player.onFire;
       let volume;
       let exactTargets;
-      if (useSurveyedRoute || (livestock && movement?.reason?.startsWith('blocked by '))) {
+      if (useSurveyedRoute || checkedDescent || (livestock && movement?.reason?.startsWith('blocked by '))) {
         volume = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });
         if (!volume?.cells || volume.stats?.unloadedChunks) return false;
         // X2rVd5: a blocked pursuit beside lava needs surveyed footing for the rest of the chase.
@@ -733,11 +738,6 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
           .map(cell => [cell.x, cell.y + 1, cell.z])
           .filter(pos => String(pos) !== String(start));
       }
-      // 7MnKUE, RKUrMg: a single block above or below can put the animal behind the rim.
-      const detourDownhill = livestock && player.position.y - target.pos[1] >= 1;
-      const higherGround = livestock && target.pos[1] >= player.position.y + 1;
-      // K37w5S: take a two-block drop on a surveyed route into reach only with a dry way out.
-      const checkedDescent = useSurveyedRoute && detourDownhill && player.onGround && !player.inWater && !player.onFire;
       let detourBlockage;
       if (!await stepOut(action, player, visited, target.pos, detourDownhill || higherGround ? 'elevation' : 'surface', rejectedSteps,
         undefined, undefined, paired || detourDownhill ? 22 : undefined,
