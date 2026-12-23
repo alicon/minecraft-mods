@@ -115,7 +115,10 @@ async function offerTogether(owner, guest, dog) {
   return { tick, guestUsed, ownerUsed };
 }
 
-async function use(player, dog, item, obstruction) {
+async function use(player, dog, item, { obstruction, bystander } = {}) {
+  // #3064: a guest beside the dog can block native Use even when the ray sees only the dog.
+  // Keep the waiting player on the far half of the fenced test floor for each solo turn.
+  if (bystander) bystander.teleport({ x: dog.location.x < 8.5 ? 12.5 : 4.5, y: 231, z: 8.5 });
   await aim([player], dog, item, obstruction);
   const offered = inventory(player).getItem(0);
   let used;
@@ -242,24 +245,21 @@ world.afterEvents.worldLoad.subscribe(async () => {
       + JSON.stringify({ tick, guestUsed, ownerUsed, ownerHeld, guestHeld, vest }));
     await damage(dog, 10, EntityDamageCause.entityAttack, 7);
     await damage(dog, 5, EntityDamageCause.lava, 5);
-    const guestSpot = guest.location;
-    await use(owner, dog, "minecraft:leather", guest);
+    await use(owner, dog, "minecraft:leather", { obstruction: guest });
     expect(!inventory(owner).getItem(0), "Padded wear should use one leather for repair");
-    // The repair deliberately puts the guest in the way. Step aside again before the next interaction.
-    guest.teleport(guestSpot);
     await damage(dog, 10, EntityDamageCause.projectile, 7);
-    await use(owner, dog, "minecraft:armadillo_scute");
+    await use(owner, dog, "minecraft:armadillo_scute", { bystander: guest });
     expect(dog.getProperty(KIND) === "plated" && !inventory(owner).getItem(0), "One scute should add plates");
     await damage(dog, 10, EntityDamageCause.entityAttack, 5);
     await use(guest, dog, "minecraft:shears");
     expect(dog.getProperty(KIND) === "plated", "The guest removed the owner's vest");
-    await use(owner, dog, "minecraft:shears");
+    await use(owner, dog, "minecraft:shears", { bystander: guest });
     const returned = Array.from({ length: inventory(owner).size }, (_, slot) => inventory(owner).getItem(slot))
       .find(item => item?.typeId === PLATED);
     expect(dog.getProperty(KIND) === "none" && returned?.getComponent("minecraft:durability")?.damage === 8,
       "Shears should return the plated vest with eight wear");
     inventory(owner).clearAll();
-    await use(owner, dog, returned);
+    await use(owner, dog, returned, { bystander: guest });
     expect(dog.getProperty(KIND) === "plated", "The returned vest should equip with its wear");
     for (let impact = 0; impact < 11; impact++) await damage(dog, 10, EntityDamageCause.entityAttack, 5);
     expect(dog.getProperty(CRACKED), "Cracked state did not become visible");
