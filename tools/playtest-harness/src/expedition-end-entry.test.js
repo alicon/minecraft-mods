@@ -918,6 +918,41 @@ test('an exhausted dry return with the original dog is eligible for checkpoint r
   assert.equal(await returnToCampWithCompanion(action, dog.uuid, bed, [], { optionalDestination: true }), null);
 });
 
+test('NCJOZJ: a camp return clears stale rejected edges and detours around a dead-end pocket', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  // Beyond the 44-block campApproach window (NCJOZJ was 108 blocks from camp), a dead-end peninsula at x=0..2, z=0
+  // only opens at x=-2, z=-1..-6 before continuing east to the expedition bed at (50, 64, 0).
+  const ground = [];
+  for (let x = -2; x <= 2; x++) ground.push(cell(x, 63, 0, 'grass_block'));
+  for (let z = -6; z <= -1; z++) ground.push(cell(-2, 63, z, 'grass_block'));
+  for (let x = -2; x <= 50; x++) ground.push(cell(x, 63, -6, 'grass_block'));
+  for (let z = -6; z <= 0; z++) ground.push(cell(50, 63, z, 'grass_block'));
+  const bed = [50, 64, 0];
+  let position = { x: 2.5, y: 64, z: 0.5 };
+  let moves = 0;
+  let repeatedNotices = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 20,
+        position, timeOfDay: 4_000, gameTime: 4_000 + moves * 10 };
+      case 'get_entities':
+        return { entities: [{ uuid: 'original', health: 12, distance: 1.5, pos: [position.x - 1, 64, position.z] }] };
+      case 'get_blocks': return { cells: ground };
+      case 'go_to':
+        moves++;
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: args.pos };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const result = await returnToCampWithCompanion(action, 'original', bed, [], {
+    report: async msg => { if (/same footholds are repeating/.test(msg)) repeatedNotices++; },
+  });
+  assert.equal(result.dog.uuid, 'original');
+  assert.ok(repeatedNotices >= 1, 'Expected dead-end oscillation to reject local edges before recovering');
+  assert.ok(Math.hypot(position.x - 50.5, position.z - 0.5) <= 4);
+});
+
 test('after Mushroom catches up partway, the next return walk is shorter', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   const ground = Array.from({ length: 80 }, (_, x) => cell(x - 40, 63, 0, 'grass_block'));

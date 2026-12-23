@@ -350,6 +350,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       closest = progress;
       stalled = 0;
       sinceCloser = 0;
+      clearedRejected = false;
       repeatedEdges.clear();
     } else if (!travel.returning && ++sinceCloser >= 40) {
       // Outbound, 40 steps without getting a block closer is circling a lake shore (zE3MYm paced a 20-block patch for
@@ -455,14 +456,24 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     ], ground, travel.rejected, undefined, undefined, walkTicks, { stayNear });
     if (walked) {
       blockedSteps = 0;
-    } else if (++blockedSteps && !travel.returning) {
-      // Stale rejected edges from earlier circling can block every adjacent step without issuing go_to (#693).
-      if (blockedSteps === 2 && !clearedRejected && travel.rejected.size > 0) {
-        travel.rejected.clear();
-        clearedRejected = true;
-        blockedSteps = 0;
-        continue;
+    } else if (++blockedSteps && blockedSteps === 2 && !clearedRejected && travel.rejected.size > 0
+        && (!travel.returning || (!stayNear && new Set(travel.visited.slice(-8).map(String)).size >= 3))) {
+      // Stale rejected edges from earlier circling can block every adjacent step without issuing go_to (#693, NCJOZJ, yW7EYG).
+      travel.rejected.clear();
+      repeatedEdges.clear();
+      clearedRejected = true;
+      blockedSteps = 0;
+      if (travel.returning && remaining > 1) {
+        const { x, z } = player.position;
+        const dx = (target.x - x) / remaining;
+        const dz = (target.z - z) / remaining;
+        detour = { x: x - side * dz * 24, z: z + side * dx * 24, until: step + 14 };
+        side = -side;
+        stalled = 0;
+        campApproach = undefined;
       }
+      continue;
+    } else if (!travel.returning) {
       if (blockedSteps >= 4) break;
     } else if (travel.returning && blockedSteps >= 2 && target.y > player.position.y + 0.5) {
       const stopped = await action('observe');
