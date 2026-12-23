@@ -47,13 +47,27 @@ def git(repo, *args):
 
 
 def build_directory(directory, row):
-    if not row.get('build_retry_issue'):
+    if row.get('build_retry_issue'):
+        directory = directory / 'retry'
+    elif row.get('refreshed_issue'):
+        directory = directory / 'refresh'
+    else:
         return directory
-    retry = directory / 'retry'
-    if not all(public_creative_path(path) for path in (
-            retry, retry / 'source', retry / 'build.json', retry / 'worker.log')):
+    if not public_build(directory):
         raise ValueError('The retry directory is protected or linked')
-    return retry
+    return directory
+
+
+def public_build(directory):
+    paths = (directory / name for name in ('.', 'source', 'build.json', 'worker.log', 'private-recheck.json'))
+    return all(public_creative_path(path) for path in paths)
+
+
+def can_refresh(row):
+    """Only a structural build with no gate, pinned offer or explicit retry can move."""
+    return (row['state'] == 'building' and row['novelty'] == 'structural' and row['lane'] in ('mac', 'linux')
+            and all(row[key] is None for key in ('candidate', 'generation', 'build_retry_issue', 'refreshed_issue',
+                                                  'receipt_issue', 'offer_lane', 'profile_path')))
 
 
 def assign(db, pins, limits, *, held_out_ready=None, scoped_pins=None):
@@ -82,6 +96,16 @@ def assign(db, pins, limits, *, held_out_ready=None, scoped_pins=None):
     return bet_queue.inventory(db)
 
 
+def block_stale_builds(db, pins):
+    # The active worker owns its public edits until it has checked the new pin.
+    stale = [(row['issue'],) for row in bet_queue.inventory(db)
+             if row['state'] == 'building' and row['lane'] in pins and row['base'] != pins[row['lane']]
+             and not can_refresh(row)]
+    db.executemany("UPDATE candidate_bet SET state='blocked', updated_at=? WHERE issue=?",
+                   [(now(), issue) for (issue,) in stale])
+    db.executemany("UPDATE candidate_job SET reason='Production pin advanced before disposition' WHERE issue=?", stale)
+
+
 def start_workers(home, repo, *, dojo_only=False):
     pool = home / 'dads-beast/pool-config.json'
     if not pool.is_file():
@@ -108,13 +132,7 @@ def start_workers(home, repo, *, dojo_only=False):
     gated_pins = {} if dojo_only else dict(pins)
     scoped_pins = {}
     with writer(home / KNOWLEDGE_DATABASE) as db:
-        for lane, pin in pins.items():
-            stale = db.execute("SELECT issue FROM candidate_bet WHERE lane=? AND base<>? AND state='building'",
-                               (lane, pin)).fetchall()
-            db.executemany("UPDATE candidate_bet SET state='blocked', updated_at=? WHERE issue=?",
-                           [(now(), issue) for (issue,) in stale])
-            db.executemany("UPDATE candidate_job SET reason='Production pin advanced before disposition' WHERE issue=?",
-                           stale)
+        block_stale_builds(db, pins)
         queued = bet_queue.inventory(db)
     for lane, pin in pins.items():
         version = prepared_version(home, lane)
@@ -328,7 +346,7 @@ def focused_tests(worktree, home):
     return changed
 
 
-def build(home, repo, directory, row, config):
+def build(home, repo, directory, row, config, *, carry=None):
     worktree = directory / 'source'
     receipt = directory / 'build.json'
     if receipt.is_file():
@@ -345,13 +363,22 @@ def build(home, repo, directory, row, config):
         git(repo, 'worktree', 'add', '-b', branch, str(worktree), row['base'])
     if git(worktree, 'rev-parse', 'HEAD') != row['base']:
         raise RuntimeError('The build stopped after its branch advanced without a verified receipt')
-    lineage = current(home, row['lineage']) if row['lineage'] else None
-    generate(config, worktree, row, lineage, qa_home=home)
+    if carry:
+        git(worktree, 'cherry-pick', '--no-commit', carry)
+        original = git(worktree, 'diff', '--raw', '--no-abbrev', '--no-renames', carry + '^', carry, '--')
+        replayed = git(worktree, 'diff', '--raw', '--no-abbrev', '--no-renames', '--cached', '--')
+        if not original or replayed != original:
+            raise ValueError('The new pin changed a file from the tested proposal')
+    else:
+        lineage = current(home, row['lineage']) if row['lineage'] else None
+        generate(config, worktree, row, lineage, qa_home=home)
     if git(worktree, 'rev-parse', 'HEAD') != row['base']:
         raise RuntimeError('The builder changed the base instead of submitting worktree edits')
     changed = focused_tests(worktree, home)
     git(worktree, 'commit', '-m', f'Test autonomous gameplay bet #{row["issue"]}')
     candidate = git(worktree, 'rev-parse', 'HEAD')
+    if carry and git(worktree, 'diff', '--raw', '--no-abbrev', '--no-renames', row['base'], candidate, '--') != original:
+        raise ValueError('The tested proposal changed during its rebuild')
     write_json(receipt, {'candidate': candidate, 'base': row['base'], 'branch': branch,
                          'tested_at': now(), 'files': changed})
     git(worktree, 'push', 'origin', f'HEAD:refs/heads/{branch}')
@@ -416,6 +443,38 @@ def blocked_reason(error):
     return f"node --test {cause} ({count} test {'file' if count == 1 else 'files'})"
 
 
+def tested_candidate(home, repo, directory, row, config):
+    """Refresh a public build once when production moves before gate admission."""
+    pin = production_pin(home, row['lane'])
+    candidate = row['candidate']
+    if can_refresh(row) and (not public_build(directory) or (directory / 'private-recheck.json').exists()):
+        raise ValueError('The build is protected, linked or already has recheck evidence')
+    if pin == row['base'] or (can_refresh(row) and (directory / 'build.json').is_file()):
+        candidate = candidate or build(home, repo, directory, row, config)
+        pin = production_pin(home, row['lane'])
+        if pin == row['base']:
+            return row, directory, candidate
+    if not can_refresh(row) or (not candidate and (directory / 'source').exists()):
+        raise ValueError('Production advanced before this candidate could run')
+    target = build_directory(directory, {**row, 'refreshed_issue': row['issue']})
+    if target.exists() or not public_build(directory) or (directory / 'private-recheck.json').exists():
+        raise ValueError('The build already has refresh or recheck evidence')
+    git(repo, 'merge-base', '--is-ancestor', row['base'], pin)
+    if candidate and git(repo, 'rev-list', '--parents', '-1', candidate) != f"{candidate} {row['base']}":
+        raise ValueError('Expected one proposal commit on its exact tested base')
+    target.mkdir(mode=0o700)
+    refreshed = build(home, repo, target, {**row, 'base': pin}, config, carry=candidate)
+    with writer(home / KNOWLEDGE_DATABASE) as db:
+        active = next(entry for entry in bet_queue.inventory(db) if entry['issue'] == row['issue'])
+        if (not can_refresh(active) or active['base'] != row['base'] or active['lane'] != row['lane']
+                or production_pin(home, row['lane']) != pin):
+            raise ValueError('The build or production pin moved during its refresh')
+        db.execute('INSERT INTO candidate_build_refresh VALUES (?, ?, ?, ?, ?, ?)',
+                   (row['issue'], row['base'], candidate, pin, refreshed, now()))
+        db.execute('UPDATE candidate_bet SET base=?, updated_at=? WHERE issue=?', (pin, now(), row['issue']))
+    return current(home, row['issue']), target, refreshed
+
+
 def worker(home, repo, issue):
     from converge import settings
     from convergence_filing import github_client
@@ -450,9 +509,7 @@ def worker(home, repo, issue):
                 declared = ['--ladder-version', str(row['offer_version']), '--ready-rungs', *scope, *claims(row)]
             else:
                 declared = claims(row, prepared=prepared_version(home, row['lane']) is not None)
-            if production_pin(home, row['lane']) != row['base']:
-                raise ValueError('Production advanced before this candidate could run')
-            candidate = row['candidate'] or build(home, repo, directory, row, settings(home))
+            row, directory, candidate = tested_candidate(home, repo, directory, row, settings(home))
             if row['state'] == 'passed':
                 private_receipt = directory / 'private-recheck.json'
                 write_json(private_receipt, {'candidate': candidate, 'base': row['base'], 'lane': row['lane']})
