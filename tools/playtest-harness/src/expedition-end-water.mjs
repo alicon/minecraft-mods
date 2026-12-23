@@ -23,6 +23,16 @@ function waterfallTarget(cells, { x, y, z }) {
   return columns.sort((a, b) => b.target[1] - a.target[1] || a.range - b.range)[0]?.target;
 }
 
+// REFuyS: climb a waterfall off the island edge, but ride it down if it lands on the island.
+async function waterfallFloor(action, [x, , z], level) {
+  const column = await action('get_blocks', { center: [x, level - 16, z], size: [1, 31, 1], format: 'json' });
+  if (!column?.cells || column.stats?.unloadedChunks) return;
+  const blocks = new Map(column.cells.map(cell => [cell.y, cell.b]));
+  let y = level - 1;
+  while (blocks.get(y) === 'minecraft:water') y--;
+  if (hasDrySupport(blocks.get(y))) return [x, y + 1, z];
+}
+
 export async function swimToEndBank(action, player, { allows, runoffOnly = false }) {
   if (!player.inWater || (runoffOnly && player.onGround)) return false;
   const { x, y, z } = player.position;
@@ -32,15 +42,21 @@ export async function swimToEndBank(action, player, { allows, runoffOnly = false
   if (runoffOnly && volume.cells.some(cell => cell.x === center[0] && cell.y === center[1] - 1
       && cell.z === center[2] && hasDrySupport(cell.b))) return false;
   const route = waterExitWaypoint(volume.cells, center, center[1] + 3);
-  const target = route?.waypoint ? [route.waypoint[0], route.surface + 1, route.waypoint[1]]
+  let target = route?.waypoint ? [route.waypoint[0], route.surface + 1, route.waypoint[1]]
     : runoffOnly && waterfallTarget(volume.cells, player.position);
+  if (target && !route?.waypoint) {
+    const floor = await waterfallFloor(action, target, center[1]);
+    if (floor && allows(floor)) target = floor;
+  }
   if (!target || !allows(target)) return false;
   const [bankX, , bankZ] = target;
   const dx = bankX + 0.5 - x;
   const dz = bankZ + 0.5 - z;
   const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
   const forward = Boolean(route?.waypoint) || Math.hypot(dx, dz) > 0.2;
-  const move = { yaw, forward, jump: true, ticks: runoffOnly ? 8 : 14 };
+  const descend = !route?.waypoint && target[1] < center[1];
+  const move = { yaw, forward, jump: !descend, ticks: runoffOnly ? 8 : 14 };
+  if (descend) move.sneak = true;
   if (!runoffOnly) return Boolean((await action('move', move))?.completed);
   // A breath damage tick must not cancel the short swim and leave us in the current.
   const evade = action.evade ?? action;

@@ -399,6 +399,31 @@ test('a fighter in dragon breath swims toward observed support when the dry rout
   assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
 });
 
+test('REFuyS: follow a waterfall to the island floor instead of climbing a broken pillar', async () => {
+  const { swimOutOfEndRunoff } = await import('./expedition-end-water.mjs');
+  const player = { inWater: true, onGround: false, position: { x: -42.51, y: 63.81, z: -7.16 } };
+  const stream = Array.from({ length: 7 }, (_, n) => ({ x: -43, y: 60 + n, z: -7, b: 'minecraft:water' }));
+  const floor = { x: -43, y: 59, z: -7, b: 'minecraft:end_stone' };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: args.size[0] === 1 ? [floor, ...stream] : stream };
+    if (name === 'set_reflexes') return {};
+    if (name === 'move') {
+      moves.push(args);
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await swimOutOfEndRunoff(action, player, []));
+  assert.ok(moves[0].forward && moves[0].sneak && !moves[0].jump, 'Sink into the stream over solid ground');
+  assert.ok(Math.abs(moves[0].yaw) < 2);
+  assert.ok(await swimOutOfEndRunoff(action, player, [{ pos: [-42.5, 60, -6.5], radius: 2 }]));
+  assert.ok(moves[1].jump && !moves[1].sneak, 'Stay above dragon breath at the bottom');
+  stream.shift();
+  assert.ok(await swimOutOfEndRunoff(action, player, []));
+  assert.ok(moves[2].jump && !moves[2].sneak, 'A gap below the stream is not a safe descent');
+});
+
 test('1JmR6p: swim back into a waterfall at the island edge and keep climbing until a bank is visible', async () => {
   const { swimOutOfEndRunoff } = await import('./expedition-end-water.mjs');
   const player = { inWorld: true, onGround: false, inWater: true, position: { x: 78.21, y: 56.32, z: -67.77 } };
