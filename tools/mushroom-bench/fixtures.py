@@ -33,6 +33,11 @@ def read_json(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+def canonical_json(value):
+    """Compare recorded JSON without coercing booleans or other scalar types."""
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
 def write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as file:

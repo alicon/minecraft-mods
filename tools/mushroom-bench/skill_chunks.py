@@ -9,12 +9,13 @@ SKILLS = {'go_to', 'mine_block', 'mine_vein', 'strike', 'eat', 'pillar_up', 'esc
           'flee_to_cover', 'place_water', 'waterfall', 'shoot_at'}
 
 
-def candidates(rows):
+def candidates(rows, *, require_confirmed=False):
     learned, sequence = [], []
     lease = active = last = None
     timber_cut = False
     progress = {}
     unconfirmed = set()
+    confirmed = set()
     for row in rows:
         action = row['action']
         at = row['t']
@@ -40,15 +41,20 @@ def candidates(rows):
             else:
                 sequence.clear()
                 lease = None
-        elif action == 'prediction_error' and row.get('mismatch') is not False:
+        elif action == 'prediction_error':
             if isinstance(row.get('handle'), str):
-                unconfirmed.add(row['handle'])
+                if row.get('mismatch') is False:
+                    if row.get('name') in SKILLS:
+                        confirmed.add((row['handle'], row['name']))
+                else:
+                    unconfirmed.add(row['handle'])
         elif not lease and action == 'avatar_skill':
             if row.get('state') == 'running':
                 active = row.get('handle')
                 continue
             if (row.get('state') == 'succeeded' and row.get('name') in SKILLS
                     and isinstance(row.get('handle'), str) and row['handle'] not in unconfirmed
+                    and (not require_confirmed or (row['handle'], row['name']) in confirmed)
                     and (not active or active == row.get('handle'))):
                 sequence.append(row['name'])
                 last = at
