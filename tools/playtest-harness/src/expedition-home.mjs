@@ -4114,8 +4114,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       // gjUrAO: weigh the climb or descent before leaving the wool route for food.
       const urgent = player.food <= 8;
       const food = entities.filter(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20))
-        // eKICcJ, h2sQ9W: urgent hunger warrants one more attempt at the same meal.
-        .filter(entity => (triedAnimals.get(entity.id)?.attempts ?? 0) < (urgent ? 2 : 1))
+        // eKICcJ, h2sQ9W, JfF9C8: retry an escaped meal once, only if hungry and back in hunting range.
+        .filter(entity => !triedAnimals.has(entity.id)
+          || (urgent && entity.distance <= LIVESTOCK_HUNT_RANGE && triedAnimals.get(entity.id).attempts === 1))
         // YbGnpA, YJDwWy: unless hunger is urgent, at least half the food trip must close the gap to the flock.
         .filter(entity => !sheep || urgent
           || Math.hypot(...entity.pos.map((value, axis) => value - sheep.pos[axis])) <= sheep.distance - entity.distance / 2)
@@ -4135,10 +4136,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         onSighting: animal => { current = animal; },
       });
       pursuit = undefined;
-      if (earned) continue;
+      if (earned || target !== sheep) continue;
       const heightGap = player.position.y - target.pos[1];
       // ofhhdz: after a failed descent, wait for a better approach even if this is the only sheep in sight.
-      if (target === sheep && heightGap > 2) {
+      if (heightGap > 2) {
         const afterHunt = await action('observe');
         if (afterHunt?.onGround && afterHunt.position.y > player.position.y - 2) {
           deferredAnimals.set(sheep.id, { pos: sheep.pos, distance: sheep.distance, heightGap });
@@ -4148,7 +4149,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         }
       }
       // Y8y50r: after a chase, steer toward the animal's current position, not where the hunt began.
-      if (target === sheep) sheep = current;
+      sheep = current;
       target = current;
     }
     const mixed = craft && woolCount(inventory) >= 3;

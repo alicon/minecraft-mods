@@ -5352,6 +5352,39 @@ test('eKICcJ: only urgent hunger warrants chasing the same escaped food again wh
   }
 });
 
+test('JfF9C8: keep checking for a village when an escaped meal stays outside hunting range', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const rabbit = { id: 2322, type: 'minecraft:rabbit', pos: [369.68, 70.47, 59.51], distance: 5.84 };
+  const escaped = { ...rabbit, pos: [377.72, 72.57, 82.22], distance: 13.86 };
+  const cells = Array.from({ length: 17 }, (_, i) => cell(374, 74, 87 + i, 'red_sand'));
+  const villageChecks = [];
+  let scans = 0;
+  let missed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: scans >= 5 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6,
+        position: missed ? { x: 374.35, y: 75, z: 95.5 } : { x: 375.5, y: 70, z: 59.22 } };
+      case 'get_entities':
+        if (args.type === rabbit.type) missed = true;
+        if (args.type === 'minecraft:villager') villageChecks.push(scans);
+        if (args.type) return { entities: [] };
+        scans++;
+        return { entities: [missed ? escaped : rabbit] };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_blocks': return { cells };
+      case 'look': return {};
+      case 'go_to':
+        assert.ok(scans > 1, 'rescan before walking toward the last sighting of a missed meal');
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  await gatherWool(action, async () => false, undefined, () => assert.fail('No wool yet'));
+  assert.ok(missed);
+  assert.deepEqual(villageChecks, [2, 3, 4, 5], 'keep scouting even after the three-round hunt cooldown');
+});
+
 test('YbGnpA: only urgent hunger turns the wool scout away from a flock for backup food', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const sheep = { id: 467, type: 'minecraft:sheep', pos: [-45.71, 102, 106.45], distance: 61.74 };
