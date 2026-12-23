@@ -13,13 +13,14 @@ import socket
 import subprocess
 import sys
 import tarfile
+import time
 from tempfile import TemporaryDirectory
 
 from fixtures import now, prepare_restore, read_json, set_qa_brightness, sha256, tar_digest, write_json
 from linux_client import RUN_DIRECTORY
 from linux_storage import (FIXTURE, discard_job_workspace, discard_passed_world, linux_disk_has_room, reclaim,
                            release_verified, storage_lock, sweep)
-from results import classify, record_native_proof, wall_timeout_seconds
+from results import classify, crashed_client, record_native_proof, wall_timeout_seconds
 
 
 JOB_ID = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9-]{0,79}')
@@ -65,18 +66,30 @@ def stage_workspace(bench, job, revision, stage):
     return work, client
 
 
+CRASH_POLL_SECONDS = 5
+
+
 def wait_for_launcher(command, work, env, log, timeout):
     with subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=log,
                           stderr=subprocess.STDOUT, start_new_session=True) as process:
-        try:
-            return process.wait(timeout=timeout), False
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGTERM)
+        reports = Path(env['MUSHROOM_EXPEDITION_REPORT_ROOT'])
+        deadline = time.monotonic() + timeout
+        while True:
             try:
-                return process.wait(timeout=45), True
+                return process.wait(timeout=min(CRASH_POLL_SECONDS, deadline - time.monotonic())), False
             except subprocess.TimeoutExpired:
+                expired = time.monotonic() >= deadline
+                if expired or crashed_client(reports):
+                    break
+        # Use the launcher's normal teardown so it archives the closed save and screenshots.
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+        try:
+            return process.wait(timeout=45), expired
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
-                return process.wait(), True
+            return process.wait(), expired
 
 
 def bridge_ports(slot, count):
