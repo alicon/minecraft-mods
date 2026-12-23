@@ -245,3 +245,114 @@ class PublicFramesTest(unittest.TestCase):
         self.bench.symlink_to(old)
         ship.reclaim_public_frames(self.home)
         self.assertEqual(len(self.frames(self.report)), 8)
+
+    def release_trial(self, job, n, revision):
+        report = self.trial(n)
+        run = report.parent.parent
+        job.parent.mkdir(parents=True, exist_ok=True)
+        run.rename(job)
+        score = json.loads((job / 'scored.json').read_text())
+        score.update(revision=revision, origin='assisted', segment='reach-portal-room', seed=31,
+                     fixture='seed-31-' + 'a' * 16, fixture_sha256='a' * 64, restore_sha256='d' * 64)
+        self.write(job / 'scored.json', score)
+        with self.releases.open('a') as log:
+            log.write(json.dumps(dict(root=str(job), job=score['job'], at=self.old)) + '\n')
+        self.ledger.write_bytes(b'')
+        return job / score['report']
+
+    def qualified_run(self):
+        self.old = time.time() - 3 * 86400
+        root = self.home / 'releases/main-qualification' / self.revision
+        proof = root / 'linux-x0ubcm52/qualification.json'
+        report = self.release_trial(proof.parent / 'run', 8, self.revision)
+        log = report / 'playtest.log'
+        self.write(proof, dict(source='main', revision=self.revision, target='linux-java',
+                               smoke=dict(log=str(log), sha256=hashlib.sha256(log.read_bytes()).hexdigest(),
+                                          exit_code=0, marker='Verification | The native game test passed.')))
+        self.write(root / 'linux.json', dict(revision=self.revision, state='qualified', receipt=str(proof)))
+        return report
+
+    def finished_pair(self):
+        self.old = time.time() - 3 * 86400
+        work = self.home / 'releases/java-comparisons' / ('b' * 64)
+        stage, fixture = 'reach-portal-room', 'seed-31-' + 'a' * 16
+        plan = dict(host='linux', stages=[stage], base=self.revision, candidate='e' * 40)
+        reports = [self.release_trial(work / f'{stage}-{fixture}-{side}', n, plan[side])
+                   for n, side in enumerate(('base', 'candidate'), 2)]
+        self.write(work / 'plan.json', plan)
+        self.write(work / 'summary.json', {stage: dict(pairs=1, complete=True)})
+        self.write(work / f'{stage}-pairs.json', [
+            dict(fixture=fixture, fixture_sha256='a' * 64, seed=31, base='pass', candidate='pass')])
+        return reports
+
+    def test_released_smoke_and_clean_pair_keep_both_sheets_and_three_native_frames_each(self):
+        reports = [self.qualified_run(), *self.finished_pair()]
+        ship.reclaim_public_frames(self.home, limit=1)
+        self.assertEqual(sorted(len(self.frames(report)) for report in reports), [4, 8, 8])
+        ship.reclaim_public_frames(self.home)
+        ship.reclaim_public_frames(self.home)
+        for report in reports:
+            self.assertEqual(len(self.frames(report)), 4)
+            self.assertEqual((report / 'contact-sheet.png').read_bytes(), self.png)
+            self.assertTrue((report / 'postmortem.json').is_file())
+        self.assertEqual(len(self.audit.read_text().splitlines()), 3)
+
+    def test_retain_entire_comparison_if_either_side_is_unsettled_or_different(self):
+        reports = self.finished_pair()
+        report = reports[1]
+        job = report.parent.parent
+        work = job.parent
+        for path, update in [
+                (work / 'summary.json', {'reach-portal-room': {'complete': False}}),
+                (work / 'plan.json', {'candidate': 'f' * 40}),
+                (job / 'scored.json', {'fixture_sha256': 'c' * 64}),
+                (job / 'scored.json', {'restore_sha256': 'c' * 64}),
+                (job / 'scored.json', {'outcome': 'fail-bot'}),
+                (job / 'scored.json', {'job': 'linux-not-returned'}),
+                (job / 'scored.json', {'report': 'reports/../../surprise'}),
+                (report / 'postmortem.json', {'findings': ['idle']})]:
+            with self.subTest(path=path, update=update):
+                old = json.loads(path.read_text())
+                self.write(path, {**old, **update})
+                ship.reclaim_public_frames(self.home)
+                self.assertEqual([len(self.frames(p)) for p in reports], [8, 8])
+                self.write(path, old)
+        self.write(job / '.mushroom-private-benchmark', {})
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual([len(self.frames(p)) for p in reports], [8, 8])
+
+    def test_qualification_requires_matching_receipt_and_native_log(self):
+        report = self.qualified_run()
+        root = report.parents[3]
+        old = json.loads((root / 'linux.json').read_text())
+        self.write(root / 'linux.json', {**old, 'state': 'waiting'})
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+        self.write(root / 'linux.json', old)
+        self.write(report / 'playtest.log', b'New log\nVerification | The native game test passed.\n')
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+
+    def test_release_sweep_requires_a_cold_matching_collection_and_no_claim(self):
+        report = self.qualified_run()
+        digest = hashlib.sha256(os.fsencode(report)).hexdigest()
+        claim = self.home / 'tight-loop/claims' / (digest[:24] + '.json')
+        self.write(claim, {})
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+        claim.unlink()
+        score = report.parents[1] / 'scored.json'
+        os.utime(score, None)
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+        os.utime(score, (self.old, self.old))
+        self.releases.write_text(self.releases.read_text().replace(str(report.parents[1]), str(report)))
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(report)), 8)
+
+    def test_release_sweep_never_follows_a_redirected_output(self):
+        report = self.qualified_run()
+        moved = report.rename(self.home / 'unrelated')
+        report.symlink_to(moved, target_is_directory=True)
+        ship.reclaim_public_frames(self.home)
+        self.assertEqual(len(self.frames(moved)), 8)
