@@ -397,9 +397,31 @@ def compare(home, work, candidate, evidence, *, priority=False, resume=False):
             if source and source not in runtimes:
                 runtimes[source] = worker.worker('runtime', source)
         donor = runtimes.get(source)
-        if not donor or any(donor.get(k) != evidence[k] for k in inputs):
-            raise RuntimeError('The exact changed bridge runtime must be staged on Linux')
-        prepare_linux_revisions(home, source, missing)
+        if not donor or donor.get('baritone_sha256') != evidence['baritone_sha256']:
+            raise RuntimeError('The exact comparison walking runtime must be staged on Linux')
+        if donor.get('bridge_sha256') != evidence['bridge_sha256']:
+            # After a bridge cutover the live build can still supply the toolchain.
+            # Never substitute a different bridge for a surviving arm.
+            bridge = evidence['bridge_sha256']
+            if len(missing) != 2 or not re.fullmatch('[0-9a-f]{64}', bridge or ''):
+                raise RuntimeError('The exact changed bridge runtime must be staged on Linux')
+            prepare_linux_revisions(home, source, missing, bridge_sha256=bridge)
+        else:
+            prepare_linux_revisions(home, source, missing)
+    # A rebuilt cache must agree with every existing score, including on retries.
+    for path in work.glob('*-seed-*.json'):
+        if not path.name.endswith(('-base.json', '-candidate.json')):
+            continue
+        arm = release.load(path)
+        if 'runtime_sha256' not in arm:
+            continue
+        revision = previous if path.name.endswith('-base.json') else current
+        if not runtimes[revision]:
+            runtimes[revision] = worker.worker('runtime', revision)
+        runtime = runtimes[revision] or {}
+        if (arm.get('revision') != revision or not arm['runtime_sha256']
+                or arm['runtime_sha256'] != runtime.get('runtime_sha256')):
+            raise RuntimeError(f'Linux comparison no longer matches the scored runtime for {revision}')
     for name in evidence['stages']:
         if results.get(name, {}).get('complete'):
             continue
