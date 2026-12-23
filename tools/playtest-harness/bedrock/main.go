@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"time"
@@ -34,18 +35,20 @@ func run() error {
 	sessionProbe := flag.String("session-probe", "", "drive an independent owner-first, owner-return, or bystander test client")
 	sessionSeconds := flag.Int("session-seconds", 900, "maximum disposable session time, 30 to 1200 seconds")
 	sessionLumber := flag.Bool("session-lumber", false, "allow harvesting the marked oak in the disposable lumber session")
+	sessionObservation := flag.String("session-observation", "", "write read-only teammate observation inside the private job")
 	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
-	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber
+	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber || *sessionObservation != ""
 	var ownerUUID uuid.UUID
 	if interactive {
 		var err error
 		ownerUUID, err = uuid.Parse(*sessionOwnerID)
 		if err != nil || !validSessionOwner(*sessionOwner) || ownerUUID == uuid.Nil || *port <= 0 || *realm != 0 || *setup ||
 			*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 ||
-			*sessionSeconds < 30 || *sessionSeconds > 1200 || !validSessionProbe(*sessionProbe, *sessionOwner, ownerUUID) {
+			*sessionSeconds < 30 || *sessionSeconds > 1200 || !validSessionProbe(*sessionProbe, *sessionOwner, ownerUUID) ||
+			(*sessionObservation != "" && *sessionProbe != "") {
 			return errors.New("the interactive teammate requires a named owner and UUID, a loopback BDS port, and an exclusive session mode")
 		}
 	}
@@ -102,6 +105,9 @@ func run() error {
 			IdentityData: login.IdentityData{DisplayName: "PicklesBot", Identity: "bb853193-b7fb-461f-9e20-c46d4ef0171f"},
 			// Keep the same local profile across separate loopback visits.
 			ClientData: login.ClientData{SelfSignedID: "eebc65f2-f066-4876-aa1d-18fb2a40c494"},
+		}
+		if interactive || *guest {
+			d.ErrorLog = slog.New(slog.NewTextHandler(os.Stderr, nil))
 		}
 		if *guest || *teammate == "owner" || *sessionProbe == "owner-first" || *sessionProbe == "owner-return" {
 			d.IdentityData = login.IdentityData{DisplayName: "PoppyGuest", Identity: "47a9ed12-565a-47d7-8750-11d7c8283936"}
@@ -175,7 +181,7 @@ func run() error {
 	}
 	observation, err := observe(ctx, conn, route, observePacket)
 	if err == nil && interactive {
-		err = session.interactiveVisit(ctx, conn, *sessionProbe, observation)
+		err = session.interactiveVisit(ctx, conn, *sessionProbe, *sessionObservation, observation)
 	}
 	if err == nil && *teammate != "" {
 		err = session.visit(ctx, conn, *teammate, observation)

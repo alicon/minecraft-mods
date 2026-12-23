@@ -92,6 +92,8 @@ type teammateSession struct {
 	runtimeID, ownerRuntimeID uint64
 	ownerEntityID             int64
 	dogEntityID               int64
+	originalDogID             int64
+	originalDogVisible        bool
 	position, ownerPosition   mgl32.Vec3
 	ready                     bool
 	transcript                []teammateChat
@@ -137,6 +139,12 @@ func (s *teammateSession) observe(pk packet.Packet) {
 	case *packet.AddActor:
 		if data.EntityType == "mushroom_yorkie:mushroom_yorkie" {
 			s.dogEntityID = data.EntityUniqueID
+			if s.originalDogID == 0 {
+				s.originalDogID = data.EntityUniqueID
+			}
+			if s.originalDogID != 0 && s.originalDogID == data.EntityUniqueID {
+				s.originalDogVisible = true
+			}
 		}
 	case *packet.PlayerList:
 		for _, entry := range data.Entries {
@@ -150,6 +158,9 @@ func (s *teammateSession) observe(pk packet.Packet) {
 			}
 		}
 	case *packet.RemoveActor:
+		if s.originalDogID != 0 && data.EntityUniqueID == s.originalDogID {
+			s.originalDogVisible = false
+		}
 		if s.ownerEntityID != 0 && data.EntityUniqueID == s.ownerEntityID {
 			s.ownerLeft()
 		}

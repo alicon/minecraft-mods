@@ -52,6 +52,7 @@ struct PrivateTeammateState: Decodable, Sendable {
     let joinRequirement: String
     let owner: String?
     let lumber: Bool?
+    let observe: Bool?
     let approval: String?
     let run: String?
     let canStart: Bool
@@ -526,7 +527,8 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
             let alert = NSAlert()
             alert.messageText = "Start a private Bedrock QA session?"
             let mode = teammate.lumber == true ? "Tagged lumber is enabled. " : ""
-            alert.informativeText = "Approved offline player \(owner). \(mode)\(teammate.joinRequirement)"
+            let observe = teammate.observe == true ? "Read-only watcher observations are enabled. " : ""
+            alert.informativeText = "Approved offline player \(owner). \(mode)\(observe)\(teammate.joinRequirement)"
             alert.addButton(withTitle: "Start Private Session")
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() == .alertFirstButtonReturn { update("teammate-start:\(approval)") }

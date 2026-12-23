@@ -1,5 +1,6 @@
 import hashlib
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import sys
@@ -68,6 +69,16 @@ class PrivateTeammateControl(unittest.TestCase):
         _scratch, unit = teammate.session_paths('f' * 32)
         self.assertEqual(unit, f"mushroom-qa-teammate-{'f' * 32}.service")
 
+    def test_extended_admission_retains_release_priority(self):
+        with patch.object(teammate.time, 'monotonic', side_effect=[100, 280, 699, 700]), \
+                patch.object(teammate.time, 'sleep'), patch.object(teammate, 'bedrock_lane'), \
+                patch.object(teammate, 'request_work'), patch.object(teammate, 'admit_workers', side_effect=TimeoutError('release first')) as admit:
+            with self.assertRaisesRegex(TimeoutError, 'No ordinary Linux seat'):
+                with teammate.admit_session(self.home, lambda *_: None, lambda: False, 600):
+                    self.fail('the release wait should not admit a seat')
+            self.assertEqual(admit.call_count, 2)
+            self.assertTrue(all(call.kwargs['defer_to_gate'] for call in admit.call_args_list))
+
     def test_payload_rechecks_both_approved_assets(self):
         helper, addon, bundle = (self.home / name for name in ('bedrock-visit', 'fixture.mcaddon', 'bundle.zip'))
         assets = (helper, addon)
@@ -97,3 +108,63 @@ class PrivateTeammateControl(unittest.TestCase):
             self.assertEqual(teammate.stop(self.home, self.control, current)['status'], 'stopping')
             self.assertTrue((evidence / 'stop').exists())
             worker.assert_not_called()
+
+    def test_observe_reads_only_a_fresh_current_opted_in_session(self):
+        self.control.mkdir()
+        run = '4' * 32
+        evidence = self.control / run
+        evidence.mkdir()
+        status = {'run': run, 'status': 'ready', 'evidence': str(evidence), 'observe': True}
+        teammate.write_json(self.control / 'status.json', status)
+        sample = {'schema': 1, 'world': 'Headless teammate lumber session', 'observed_at': '2026-12-22T12:00:00Z',
+                  'avatar': {'x': 64, 'y': 102.6, 'z': 61, 'text': 'excluded'},
+                  'owner': {'present': False, 'position': {'x': 2, 'y': 3, 'z': 4}},
+                  'mushroom': {'visible': False, 'original_actor_id': '-12'}, 'task': 'idle', 'lumber': True,
+                  'chat': 'not part of the watcher API'}
+        teammate.write_json(evidence / 'observation.json', sample)
+        fresh = datetime(2026, 12, 22, 12, 0, 5, tzinfo=timezone.utc)
+        view = teammate.observe(self.home, self.control, checked_at=fresh)
+        self.assertTrue(view['available'])
+        self.assertEqual(view['capabilities'], ['observe'])
+        self.assertEqual(view['owner'], {'present': False})
+        self.assertEqual(view['avatar']['position'], {'x': 64, 'y': 102.6, 'z': 61})
+        self.assertNotIn('chat', view)
+        expired = datetime(2026, 12, 22, 12, 0, 12, tzinfo=timezone.utc)
+        self.assertFalse(teammate.observe(self.home, self.control, checked_at=expired)['available'])
+        teammate.write_json(self.control / 'status.json', {**status, 'status': 'stopped'})
+        self.assertFalse(teammate.observe(self.home, self.control, checked_at=fresh)['available'])
+
+    def test_guest_rejects_a_stale_run_and_non_test_owner_before_contacting_worker(self):
+        self.control.mkdir()
+        run = '5' * 32
+        teammate.write_json(self.control / 'status.json', {'run': run, 'status': 'ready', 'owner': 'OtherQAOwner',
+                            'owner_uuid': teammate.TEST_OWNER_ID})
+        with patch.object(teammate, 'worker_for') as worker:
+            with self.assertRaisesRegex(RuntimeError, 'current ready'):
+                teammate.guest(self.home, self.control, '6' * 32, 'walk')
+            with self.assertRaisesRegex(RuntimeError, 'dedicated PoppyGuest'):
+                teammate.guest(self.home, self.control, run, 'walk')
+            worker.assert_not_called()
+
+    def test_guest_uses_only_the_matching_ready_private_unit_and_fixed_roles(self):
+        self.control.mkdir()
+        run = '5' * 32
+        active = {'run': run, 'status': 'ready', 'owner': teammate.TEST_OWNER, 'owner_uuid': teammate.TEST_OWNER_ID,
+                  'port': 40103, 'lumber': True}
+        teammate.write_json(self.control / 'status.json', active)
+        native = {**active, 'pid': 450, 'address': '127.0.0.1', 'world': 'Headless teammate lumber session'}
+        with patch.object(teammate, 'worker_for') as worker, patch.object(teammate, 'remote_state') as remote:
+            ssh = worker.return_value.command
+            remote.return_value = {**native, 'port': 40104}
+            with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                teammate.guest(self.home, self.control, run, 'bystander')
+            ssh.assert_not_called()
+            remote.return_value = native
+            ssh.return_value = b'{"world": "Headless teammate lumber session"}'
+            scratch, unit = teammate.session_paths(run)
+            self.assertEqual(teammate.guest(self.home, self.control, run, 'bystander')['role'], 'bystander')
+            ssh.assert_called_once_with('bash', '-c', teammate.REMOTE_GUEST, 'private-bedrock-guest', scratch, unit, 450,
+                                        'bystander', '-bds-port', 40103, '-session-owner', teammate.TEST_OWNER,
+                                        '-session-owner-id', teammate.TEST_OWNER_ID, '-session-seconds', 110,
+                                        '-session-probe', 'bystander', '-session-lumber', stdin=subprocess.DEVNULL,
+                                        timeout=128)

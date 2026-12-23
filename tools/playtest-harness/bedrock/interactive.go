@@ -116,7 +116,7 @@ func interactiveProbeInput(role string, tick uint64) (walk bool, message string,
 	return false, "", false
 }
 
-func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.Conn, probe string, evidence map[string]any) error {
+func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.Conn, probe, observationPath string, evidence map[string]any) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
@@ -196,6 +196,13 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 			}
 			if err := conn.Flush(); err != nil {
 				return err
+			}
+			if s.ready && observationPath != "" && (elapsed == 1 || elapsed%10 == 0) {
+				observation := s.watchObservation(conn.GameData().WorldName, time.Now())
+				if err := observation.publish(observationPath); err != nil {
+					fmt.Fprintln(os.Stderr, "Could not publish private teammate observation:", err)
+					observationPath = ""
+				}
 			}
 			if !s.ready && tick > 400 {
 				return errors.New("did not receive the disposable interactive fixture readiness message")

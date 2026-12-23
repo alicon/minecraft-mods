@@ -36,6 +36,8 @@ python3 tools/mushroom-qa/application.py teammate stop
 
 The Mac coordinator admits one launch at a time. An operator pause on the application or Background Bedrock holds pending starts. The temporary worker unit hosts one fresh private world and ends on an operator stop or its time limit. Status and native shutdown evidence are under `MushroomQA/bedrock-teammate`. Each separately controlled owner client must join from the private job's network.
 
+Add `--admission-seconds 600` to keep one explicit request eligible during a longer worker queue. Release work keeps first claim, and the pending request can still be stopped from a second terminal.
+
 The Mac menu shows **Private Bedrock QA** after an operator explicitly approves a checkout, offline test profile, and local assets in `MushroomQA/menu-bar/private-teammate.json`. Starting asks for confirmation of that profile and the approved file contents, then uses the same foreground coordinator in a background subprocess. An approved protocol client must share the private Linux job network to join. The test world is reachable only inside that job.
 
 ```json
@@ -47,11 +49,16 @@ The Mac menu shows **Private Bedrock QA** after an operator explicitly approves 
   "helper": "/absolute/path/to/linux-bedrock-visit",
   "addon": "/absolute/path/to/mushroom.mcaddon",
   "seconds": 900,
-  "lumber": false
+  "lumber": false,
+  "observe": false
 }
 ```
 
 Removing approval hides the entry after the session stops. The menu keeps the stop control for the run it started while that session is running. If the selected run has already changed, refresh before stopping the current session.
+
+For watcher development, add `--observe` on start or explicitly approve `"observe": true` in the menu configuration, then read `python3 tools/mushroom-qa/application.py teammate observe`. The read-only response exposes the current private run, helper position estimate, visible owner position, original Mushroom actor and visibility, and the helper's active task. Owner position disappears on departure. The coordinator reports unavailable when the session is unapproved for observation, ended, or the sample is stale. It retains no chat text in the observation and advertises only the `observe` capability. This surface uses the local command and the existing private worker connection.
+
+For protocol QA with the dedicated `PoppyGuest` test profile, copy the ready run ID from `teammate status` and run `python3 tools/mushroom-qa/application.py teammate guest --run RUN_ID`. The default guest loads the session's resource packs, spawns, and sends a short forward input. The `owner-first`, `owner-return`, and `bystander` roles drive the existing scripted multiplayer checks. Each guest runs inside the same private Linux network and downloads its packs into a fresh temporary directory. The command returns the test client's receipt. Retail clients and devices have no join route through this command.
 
 ## Mac retail Bedrock
 
