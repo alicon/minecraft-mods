@@ -1745,7 +1745,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const pasture = preferredGround === 'grass'
           ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => openGrass(tx + ox, ty, tz + oz)).length : 0;
         // Favor grass with room in both directions before descending. In IKqYX4 the lower route ended on a ledge.
-        const widePasture = preferPasture && openGrass(tx, ty, tz)
+        const widePasture = (preferPasture || (distant && !preferredGround)) && openGrass(tx, ty, tz)
           && (openGrass(tx - 1, ty, tz) || openGrass(tx + 1, ty, tz))
           && (openGrass(tx, ty, tz - 1) || openGrass(tx, ty, tz + 1));
         // rPSzMy, 1nV0dh: count the ground between stops when exploring freely or checking pasture.
@@ -1797,7 +1797,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - route.length * 0.25 + fresh * 0.1
             // bPQHPG: on a plain walk, footing below the goal gets us no closer. Stepping down toward
             // a sheep at Y=65 led from Y=68 to Y=29 underground and cost five minutes.
-            - (preferredGround || hazards.length ? 0 : 2 * Math.max(0, destination[1] - ty))
+            // D9VF9w: a broad grassy slope that closes the gap to a distant goal is still an overland route.
+            - (preferredGround || hazards.length || (widePasture && range < startRange)
+              ? 0 : 2 * Math.max(0, destination[1] - ty))
             - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
             + (explorationState?.attempt > 0
               ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
