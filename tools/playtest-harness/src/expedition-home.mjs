@@ -5305,11 +5305,11 @@ function forageAttempts() {
   return { drops: new Set(), leaves: new Set(), blocks: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
 }
 
-async function openForageFence(action, player, animal, reason, attempts) {
+async function openForageFence(action, player, target, reason, attempts) {
   if (attempts.fenceUsed || player.inWater) return false;
   const blocked = reason?.match(/blocked by (minecraft:\w+_fence) at (-?\d+),(-?\d+),(-?\d+)/);
   const hit = blocked ? { block: blocked[1], pos: blocked.slice(2).map(Number) } : player.crosshair;
-  if (!hit?.pos || !WOODEN_FENCE.test(hit.block ?? '')) return false;
+  if (!target.item && (!hit?.pos || !WOODEN_FENCE.test(hit.block ?? ''))) return false;
   // The native walker can report the collision before its jump has landed.
   for (let wait = 0; !player.onGround && wait < 6; wait++) {
     await setTimeout(125);
@@ -5318,9 +5318,12 @@ async function openForageFence(action, player, animal, reason, attempts) {
   }
   if (!player.onGround) return false;
   const here = feet(player);
-  const [x, y, z] = hit.pos;
+  // 7v9wmN: a jump can time out looking over the post while the player's feet are against it.
+  const [x, y, z] = target.item && !blocked ? here : hit.pos;
   if (Math.abs(x - here[0]) + Math.abs(z - here[2]) > 1 || y < here[1] || y > here[1] + 1) return false;
   const landing = [x, here[1], z];
+  if (target.item && Math.hypot(x + 0.5 - target.pos[0], z + 0.5 - target.pos[2])
+      >= Math.hypot(player.position.x - target.pos[0], player.position.z - target.pos[2])) return false;
   const volume = await action('get_blocks', { center: landing, size: [5, 5, 5], format: 'json' });
   if (!volume || volume.stats?.unloadedChunks) return false;
   const fence = volume.cells.filter(cell => cell.x === x && cell.z === z
@@ -5329,14 +5332,14 @@ async function openForageFence(action, player, animal, reason, attempts) {
   const opened = volume.cells.filter(cell => !fence.includes(cell));
   if (!quarryLandingIsClear(opened, landing)) return false;
   if (String(here) !== String(landing)
-      && String(dryWaypoint(opened, here, [], animal.pos, 'surface', new Set(), undefined, [landing])) !== String(landing)) return false;
-  const next = dryWaypoint(opened, landing, [], animal.pos, 'surface');
-  const distanceToAnimal = point => Math.hypot(...point.map((axis, i) => axis + 0.5 - animal.pos[i]));
-  if (!next || distanceToAnimal(next) >= distanceToAnimal(landing)) return false;
+      && String(dryWaypoint(opened, here, [], target.pos, 'surface', new Set(), undefined, [landing])) !== String(landing)) return false;
+  const next = dryWaypoint(opened, landing, [], target.pos, 'surface');
+  const distanceToTarget = point => Math.hypot(...point.map((axis, i) => axis + 0.5 - target.pos[i]));
+  if (!next || distanceToTarget(next) >= distanceToTarget(landing)) return false;
 
   attempts.fenceUsed = true;
   for (const post of fence.sort((first, second) => second.y - first.y)) {
-    if (!(await breakVisible(action, [post.x, post.y, post.z]))?.broken) return false;
+    if (!(await breakVisible(action, [post.x, post.y, post.z], undefined, { expectedBlock: post.b }))?.broken) return false;
   }
   return true;
 }
@@ -5476,6 +5479,15 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
         && await clearPickupLeaves(action, walk, attempts.leaves)) return;
     const closer = walk?.position
       && Math.hypot(...walk.position.map((axis, index) => axis - drop.pos[index])) + 0.6 < drop.distance;
+    if (!walk?.arrived && (stayNearby || !closer) && !attempts.fenceUsed
+        && /^(?:timed out|blocked by minecraft:\w+_fence )/.test(walk?.reason)) {
+      const landed = await observeAfterLanding(action);
+      if (safeCompanionWait(landed) && (!stayNearby || await stayNearby())) {
+        const items = await action('get_entities', { type: 'item', radius: 6 });
+        const meal = items?.entities.find(item => item.id === drop.id && isMeal(item));
+        if (meal && await openForageFence(action, landed, meal, walk.reason, attempts)) return;
+      }
+    }
     if (stayNearby || walk?.arrived || !closer) attempts.drops.add(drop.id);
     // Inspect inventory and footing again after the walk. The item can be
     // picked up before arrival is reported, and Mushroom may have fallen behind.

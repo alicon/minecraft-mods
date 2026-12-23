@@ -12283,6 +12283,54 @@ test('kX14Hq: look for bread in the next house before scouting the ice', async (
   assert.deepEqual(pos, [-44, 63, 13]);
 });
 
+test('7v9wmN: open the supported pen for a dropped meal after the jump lands against the fence', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const post = [10, 96, 98];
+  const meat = { id: 'minecraft:mutton', count: 1 };
+  for (const obstacle of ['fence', 'water', 'gone', 'behind']) {
+    const cuts = [], slots = [];
+    let walks = 0, aim, jumping = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots };
+        case 'observe': {
+          const onGround = !jumping;
+          jumping = false;
+          return { inWorld: true, onGround, health: 20, timeOfDay: 3123,
+            position: walks ? { x: 10.075, y: onGround ? 96 : 96.49, z: 98.53 } : { x: 9.51, y: 96, z: 101.5 },
+            crosshair: aim ? { type: 'block', pos: aim, block: 'minecraft:spruce_fence' } : { type: 'miss' } };
+        }
+        case 'get_entities':
+          if (args.type?.endsWith('mushroom_yorkie')) return { entities: [
+            { uuid: 'dog', health: 12, distance: 3, pos: [8.5, 96, 100.5] },
+          ] };
+          return { entities: obstacle === 'gone' && walks ? [] : [
+            { id: 311, item: meat, pos: [obstacle === 'behind' ? 7.5 : 13.56, 96, 98.58], distance: walks ? 3.48 : 5.05 },
+          ] };
+        case 'go_to':
+          assert.equal(args.entityId, 311);
+          walks++;
+          if (!cuts.length) {
+            jumping = true;
+            return { arrived: false, position: [10.07, 96.5, 98.55], reason: 'timed out 3.48 blocks away' };
+          }
+          slots.push(meat);
+          return { arrived: true };
+        case 'get_blocks': return { cells: [
+          ...[8, 9, 10, 11, 12].map(x => cell(x, 95, 98, x === 11 && obstacle === 'water' ? 'water' : 'grass_block')),
+          ...[97, 98, 99].map(z => cell(10, 96, z, 'spruce_fence')), cell(11, 96, 98, 'snow'),
+        ] };
+        case 'look': aim = args.at; return {};
+        case 'break_block': cuts.push(args.pos); return { broken: true, block: 'minecraft:spruce_fence' };
+        default: assert.fail(name);
+      }
+    };
+    const collected = await forageExpeditionMeal(action, { nearbyCompanion: 'dog', maxAttempts: 2 });
+    assert.equal(collected, obstacle === 'fence', obstacle);
+    assert.deepEqual(cuts, obstacle === 'fence' ? [post] : [], obstacle);
+  }
+});
+
 test('BQsJ9w: clear the head leaf and retry a dropped meal on the next scan', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const apple = { id: 'minecraft:apple', count: 1 };
