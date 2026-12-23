@@ -15796,6 +15796,50 @@ test('a dry two-block quarry stair can be climbed by building one block under th
   assert.equal(placement, 1);
 });
 
+test('RS4GCj: cut a step beside a missing stair when Mushroom shares the bottom of the hole', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  const stair = [-261, 61, 91], entrance = [-261, 62, 92];
+  let at = [-261, 60, 91], aim, released = 0;
+  const blocks = new Map();
+  const put = (x, y, z) => blocks.set(String([x, y, z]), cell(x, y, z, 'stone'));
+  put(-261, 59, 91);
+  for (let y = 60; y <= 62; y++) put(-262, y, 91);
+  for (let y = 60; y <= 61; y++) put(-261, y, 92);
+  put(-262, 61, 92);
+  const dog = { pos: [-260.79, 60, 91.21] };
+  const pick = { id: 'minecraft:iron_pickaxe', slot: 0, count: 1, damage: 20, maxDamage: 250 };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+        crosshair: aim && { pos: aim, block: blocks.get(String(aim))?.b } };
+      case 'get_blocks': return { cells: [...blocks.values()], stats: { unloadedChunks: 0 } };
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
+      case 'get_entities': return { entities: [dog] };
+      case 'select_slot': return { mainHand: pick };
+      case 'look': aim = args.at; return {};
+      case 'break_block':
+        assert.equal(args.pos[0], -262, 'protect the dog and the remaining stairs');
+        cuts.push(args.pos);
+        return { broken: blocks.delete(String(args.pos)) };
+      case 'go_to': {
+        if (String(args.pos) === String(stair)) return { arrived: true }; // same column, still below the stair
+        const [x, y, z] = args.pos;
+        assert.ok(y <= at[1] + 1 && blocks.has(String([x, y - 1, z])));
+        assert.ok(!blocks.has(String([x, y, z])) && !blocks.has(String([x, y + 1, z])));
+        at = args.pos;
+        return { arrived: true };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await leaveQuarry(action, [entrance, stair], { releaseQuarryCompanion: async () => { released++; } });
+  assert.equal(at[1], 62);
+  assert.deepEqual(cuts.sort(), [[-262, 61, 91], [-262, 62, 91]]);
+  assert.equal(released, 1);
+});
+
 test('a missing quarry stair gives way to a dry exit after the first fall (hwCNPu)', async () => {
   const { leaveQuarry } = await import('./expedition-home.mjs');
   const stair = [-65, 64, 79];

@@ -7817,7 +7817,10 @@ async function climbThroughQuarryRoof(action, player, surfaceY) {
   return raised !== player;
 }
 
-async function seekAlternateQuarrySurface(action, surfaceY, drivenBack) {
+async function seekAlternateQuarrySurface(action, stairs, drivenBack) {
+  const surfaceY = stairs[0][1];
+  const protectedGround = new Set(stairs.map(([x, y, z]) => String([x, y - 1, z])));
+  const rejectedClimbs = new Set();
   const visited = [];
   const rejected = new Set();
   const size = [35, 25, 35];
@@ -7838,8 +7841,17 @@ async function seekAlternateQuarrySurface(action, surfaceY, drivenBack) {
     const targets = quarrySurfaceLandings(volume.cells, surfaceY, here[1] + Math.floor(size[1] / 2));
     if (!targets.length) return false;
     visited.push(here);
-    if (!await stepOut(action, player, visited, undefined, 'elevation', rejected,
-      undefined, undefined, 35, { volume, exactTargets: targets })) return false;
+    if (await stepOut(action, player, visited, undefined, 'elevation', rejected,
+      undefined, undefined, 35, { volume, exactTargets: targets })) continue;
+    // RS4GCj: boxed in below a broken stair, cut a step beside it. Leave the remaining stairs intact.
+    const stuck = await action('observe');
+    if (!stuck?.inWorld || stuck.dead || stuck.onFire || !stuck.onGround || stuck.inWater) return false;
+    if (String(feet(stuck)) !== String(here)) continue;
+    const dogs = await action('get_entities', { type: DOG, radius: 3 });
+    if (!dogs?.entities || !await cutScoutingFoothold(action, stuck, {
+      anchor: stairs[0], rejectedClimbs, allowCeiling: true, protectedGround,
+      protectedDog: dogs.entities[0]?.pos, requireFooting: here,
+    })) return false;
   }
   return false;
 }
@@ -7862,7 +7874,7 @@ export async function leaveQuarry(action, stairs, {
       landed = await climbQuarry(action, pos, chooseEscape, entry[1]);
       surfaced = !landed && await reachedSurface();
     }
-    if (!landed && !surfaced) surfaced = await seekAlternateQuarrySurface(action, entry[1], drivenBack);
+    if (!landed && !surfaced) surfaced = await seekAlternateQuarrySurface(action, stairs, drivenBack);
     if (!landed && !surfaced) {
       // wsco4p: a slip into a cave left the next stair four blocks up, with dirt, stone and a
       // pickaxe in the pack. A player digs and pillars back to the stairs.
