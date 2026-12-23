@@ -4753,6 +4753,21 @@ export function carriedWoodInPlanks(inventory) {
   }, 0);
 }
 
+export function starterWoodCounter(reportProgress) {
+  let startingWood;
+  let bestCollected = 0;
+  return inventory => {
+    const wood = carriedWoodInPlanks(inventory);
+    startingWood ??= wood;
+    const collected = wood - startingWood;
+    if (collected > bestCollected) {
+      bestCollected = collected;
+      reportProgress?.('starter-wood', collected);
+    }
+    return wood;
+  };
+}
+
 export function quarryCraftingSupplies(inventory, placedTable = false) {
   const needsTable = !placedTable && !count(inventory, 'minecraft:crafting_table');
   const needsSticks = count(inventory, 'minecraft:stick') < 2;

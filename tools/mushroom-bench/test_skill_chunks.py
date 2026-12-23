@@ -30,3 +30,15 @@ class SkillChunks(unittest.TestCase):
         self.assertFalse(candidates([first, dict(action='break_block', t=2), second, milestone]))
         unknown = dict(action='prediction_error', t=3, handle='b', mismatch=None)
         self.assertFalse(candidates([first, unknown, second, milestone]))
+
+    def test_starter_wood_only_credits_a_confirmed_timber_cut_after_walking(self):
+        arrival = dict(action='avatar_skill', name='go_to', state='succeeded', t=1, handle='walk')
+        mined = dict(action='avatar_skill', name='mine_block', state='succeeded', t=3, handle='cut')
+        progress = dict(action='objective_progress', objective='starter-wood', completed=4, t=4)
+        for result in (None, {'broken': True}, {'broken': True, 'block': 'minecraft:stone'},
+                       {'broken': False, 'block': 'minecraft:oak_log'}):
+            self.assertFalse(candidates([arrival, dict(mined, result=result), progress]))
+        mined['result'] = {'broken': True, 'block': 'minecraft:oak_log'}
+        chunk, = candidates([arrival, mined, progress])
+        self.assertEqual(chunk['sequence'], ['go_to', 'mine_block'])
+        self.assertEqual(chunk['gain'], 4)

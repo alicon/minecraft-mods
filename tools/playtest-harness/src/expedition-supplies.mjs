@@ -24,13 +24,13 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, carriedWoodInPlanks, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
-  scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
+  scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, starterWoodCounter, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
   canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, lightPassage, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, isFreshTimberBank, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
@@ -3619,11 +3619,12 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   };
   const searchLength = 110;
   const woodCounts = [];
+  const observeCarriedWood = starterWoodCounter(bridgeAction.reportObjectiveProgress);
   let maxScoutSteps = searchLength;
   for (let step = 0; step <= maxScoutSteps; step++) {
     // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
     const inventory = await action('get_inventory');
-    const wood = carriedWoodInPlanks(inventory);
+    const wood = observeCarriedWood(inventory);
     if (wood >= planksNeeded) return;
     // jWJKHG: gathering planks on the same stretch of ground is progress, even without a tree in sight.
     if (wood > (woodCounts.at(-1) ?? wood)) walksWithoutTimber = 0;
@@ -3640,7 +3641,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       } else {
         // OEDdUo: the last walk can land at the tree. Finish the safe harvest without another search.
         if (await harvestAimedStarterLog(action, positionAtStart, visited, rejected, recoverLooseLogs, inventory)
-            && carriedWoodInPlanks(await action('get_inventory')) >= planksNeeded) return;
+            && observeCarriedWood(await action('get_inventory')) >= planksNeeded) return;
         break;
       }
     }

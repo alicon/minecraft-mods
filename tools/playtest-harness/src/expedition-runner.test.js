@@ -658,6 +658,10 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => {
     assert.match(error.stderr, /Reached wool scouting/, error.signal ?? error.message);
+    const progress = error.stdout.split('\n').filter(line => line.includes('"action":"objective_progress"'))
+      .map(line => JSON.parse(line));
+    assert.deepEqual(progress.map(({ objective, completed }) => [objective, completed]), [['starter-wood', 4]],
+      'The plank already held does not count as new wood');
     return true;
   });
   assert.equal(timberSweeps, 1);
@@ -1863,6 +1867,10 @@ async function replayShortHarvest(t, { wood, trunk, start, pickup, drops, creepe
       MUSHROOM_EXPEDITION_WATCHER: '0', MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
   }), error => {
     assert.equal(error.code, 'ABORT_ERR', error.stderr);
+    const progress = error.stdout.split('\n').filter(line => line.includes('"action":"objective_progress"'))
+      .map(line => JSON.parse(line));
+    assert.deepEqual(progress.map(({ objective, completed }) => [objective, completed]), [['starter-wood', 4]],
+      'Three cuts earn only the one carried log');
     return true;
   });
   assert.equal(cuts, 3);

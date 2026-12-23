@@ -12,6 +12,7 @@ SKILLS = {'go_to', 'mine_block', 'mine_vein', 'strike', 'eat', 'pillar_up', 'esc
 def candidates(rows):
     learned, sequence = [], []
     lease = active = last = None
+    timber_cut = False
     progress = {}
     unconfirmed = set()
     for row in rows:
@@ -51,6 +52,9 @@ def candidates(rows):
                     and (not active or active == row.get('handle'))):
                 sequence.append(row['name'])
                 last = at
+                result = row.get('result')
+                timber_cut = (row['name'] == 'mine_block' and isinstance(result, dict) and result.get('broken') is True
+                              and isinstance(result.get('block'), str) and result['block'].endswith(('_log', '_planks')))
             else:
                 sequence.clear()
             active = None
@@ -58,7 +62,8 @@ def candidates(rows):
             key, value = row.get('objective'), row.get('completed')
             if not isinstance(key, str) or type(value) is not int or value <= progress.get(key, 0):
                 continue
-            if not lease and not active and 2 <= len(sequence) <= 6:
+            qualified = key != 'starter-wood' or sequence == ['go_to', 'mine_block'] and timber_cut
+            if not lease and not active and 2 <= len(sequence) <= 6 and qualified:
                 learned.append(dict(sequence=sequence.copy(), situation='skills', objective=key[:64],
                                     gain=value - progress.get(key, 0)))
             progress[key] = value
