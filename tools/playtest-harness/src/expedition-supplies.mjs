@@ -808,7 +808,7 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
     if (pending?.bridgeTimeout) {
       observation = await withControllerWheel('finish the current walk', () =>
         finishPendingWalk(args, pending, () => sendPlayerAction('observe')));
-      recordPath('walk_confirmed', { args, position: observation.position });
+      recordPath(observation.arrived ? 'walk_confirmed' : 'walk_landing_pending', { args, position: observation.position });
       result = { isError: false };
     }
   }

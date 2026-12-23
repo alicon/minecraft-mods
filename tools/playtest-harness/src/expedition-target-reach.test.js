@@ -117,6 +117,34 @@ test('N1tiiE: let the original walk finish and verify its waypoint after the bri
     async ms => { elapsed += ms; assert.ok(elapsed <= 20_000); }), { message: timeout.reason });
 });
 
+test('PFRrUT: a late walk can release over the step before the player touches down', async () => {
+  const { bridgeActionObservation, finishPendingWalk } = await import('./expedition-target-reach.mjs');
+  const { stepOut } = await import('./expedition-home.mjs');
+  const timeout = bridgeActionObservation('go_to', { isError: true }, { error: 'action still running after 6300 ms' });
+  const pose = (x, y, onGround, goTo = false) => ({ inWorld: true, health: 20, onGround,
+    position: { x, y, z: 0.5 }, agent: { moveTicksLeft: 0, goTo } });
+  const landing = [2, 60, 0];
+  const volume = { cells: [2, 3, 4, 5, 6, 7].map(x => ({
+    x, y: x === 2 || x === 7 ? 59 : 60, z: 0, b: x <= 3 ? 'minecraft:bedrock' : 'minecraft:end_stone',
+  })) };
+  const late = [pose(2.8744, 61, true, true), pose(2.3569, 60.7664, false)];
+  const arrivals = [];
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'observe') return pose(2.06, 60, true);
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args, { pos: landing, stopDistance: 0.3, maxTicks: 26 });
+    const result = await finishPendingWalk(args, timeout, async () => late.shift(), async () => {});
+    assert.equal(result.arrived, false, 'airborne is not a confirmed arrival');
+    return result;
+  };
+  assert.ok(await stepOut(action, pose(7.5, 60, true), [], landing, 'elevation', new Set(), undefined, undefined, 26,
+    { volume, exactTargets: [landing], onDryArrival: at => arrivals.push(at) }));
+  assert.deepEqual(calls, ['go_to', 'observe']);
+  assert.deepEqual(arrivals, [[2.06, 60, 0.5]]);
+});
+
 test('a placement click never repositions the player into the cell it fills (d088fC)', async () => {
   const { retryTargetedAction } = await import('./expedition-target-reach.mjs');
   const support = { pos: [254, 63, 201], face: 'up' };
