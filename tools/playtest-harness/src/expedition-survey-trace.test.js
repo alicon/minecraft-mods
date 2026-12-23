@@ -4,6 +4,7 @@ const { mkdtemp, rm, stat } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
+const { gzipSync } = require('node:zlib');
 
 test('compact survey rows preserve full geometry in one compressed copy per payload', async () => {
   const { readSurvey, recordSurveys } = await import('./expedition-survey-trace.mjs');
@@ -24,6 +25,10 @@ test('compact survey rows preserve full geometry in one compressed copy per payl
     assert.deepEqual(summary.size, terrain.size);
     assert.deepEqual(summary.countsByBlock, { 'minecraft:stone': 6000, 'minecraft:cave_air': 6000 });
     assert.equal(summary.survey.sha256, createHash('sha256').update(JSON.stringify(terrain)).digest('hex'));
+
+    // A block survey is often the largest part of a trial. Compare like-for-like rows on this Node build.
+    const row = JSON.stringify({ sha256: summary.survey.sha256, observation: terrain }) + '\n';
+    assert.ok(summary.survey.length < gzipSync(row, { level: 1 }).length * 0.9);
 
     const scan = { centerRadius: 16, matches: [{ name: 'minecraft:iron_ore', count: 1, positions: [[32, 13, -58]] }] };
     const second = record('scan_blocks', scan, true);

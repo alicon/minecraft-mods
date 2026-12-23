@@ -38,7 +38,7 @@ export function recordSurveys(report) {
     const payload = JSON.stringify(observation);
     const sha256 = createHash('sha256').update(payload).digest('hex');
     if (!recorded.has(sha256)) {
-      const block = gzipSync(`{"sha256":"${sha256}","observation":${payload}}\n`, { level: 1 });
+      const block = gzipSync(`{"sha256":"${sha256}","observation":${payload}}\n`, { level: 5 });
       const offset = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
       appendFileSync(path, block);
       recorded.set(sha256, { sha256, offset, length: block.length });
