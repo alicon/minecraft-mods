@@ -41,18 +41,38 @@ class Assignment:
     fixture: Path
     sha256: str
     adapter: str = ADOPTION
+    draw: dict = None
+    expected_novelty: dict = None
 
     @property
     def metadata(self):
-        return {**({"assignment_id": self.id} if self.id else {}), "scenario_id": self.scenario, "seed": self.seed}
+        selection = {"draw": self.draw, "expected_novelty": self.expected_novelty} if self.draw else {}
+        return {**({"assignment_id": self.id} if self.id else {}), "scenario_id": self.scenario,
+                "seed": self.seed, **selection}
 
 
-def generated_trail(fixtures):
+def trail_history(previous, config, revision, now):
+    fixture = (config.get("scenario_fixtures") or {}).get(TRAIL) or {}
+    key = [revision, config.get("client"), fixture.get("sha256")]
+    prior = previous.get("trail_history", {})
+    times = prior.get("played", {}) if prior.get("key") == key else {}
+    return {"key": key, "played": {route: at for route, at in times.items() if now - 6 * 3600 < at <= now}}
+
+
+def generated_trail(fixtures, history):
     fixture = fixtures.get(TRAIL)
     if not fixture:
         return None
-    seed = time.time_ns() % 1_000_000_000
-    return Assignment("", TRAIL_ID, TRAIL_TITLE, seed, Path(fixture["fixture"]), fixture["sha256"], TRAIL)
+    # companion-trail.js uses seed % 3 east and seed % 2 south. Six seeds cover
+    # every distinct path. Rank recently played paths below unseen ones.
+    start = time.time_ns() % 6
+    order = [str(1 + (start + offset) % 6) for offset in range(6)]
+    gains = {route: 0.0 if route in history["played"] else 1.0 for route in order}
+    route = max(gains, key=gains.get)
+    if not gains[route]:
+        return None
+    return Assignment("", TRAIL_ID, TRAIL_TITLE, int(route), Path(fixture["fixture"]), fixture["sha256"],
+                      TRAIL, draw={"axis": "trail-route", "seed": start}, expected_novelty=gains)
 
 
 def pending_assignment(home, fixtures):
