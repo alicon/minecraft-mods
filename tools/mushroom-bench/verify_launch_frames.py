@@ -43,6 +43,7 @@ RECORDINGS = {
     'marked-stair-return': ('creative-cave-expedition', -7318174735143476230, 2),
     'feeding-recording': ('companion-feed', 4641236226323606131, None),
     'sleep-recording': ('creative-field-sleep', -7512993306311704879, None),
+    'garden-recording': ('creative-field-sleep', -7512993306311704879, None),
     'camp-recording': ('creative-camp-return', 3220038464522891344, None),
     'portal-recording': ('creative-portal-round-trip', 5234523512475297202, None),
     'fire-recording': ('creative-forest-fire-creep', -8452510662035336543, 0),
@@ -112,7 +113,12 @@ def scenario(home, host, mode, revision=None):
             segment['environment']['MUSHROOM_CAVE_RETURN_CHECK'] = '1'
             segment['pass'] = dict(status='finished', native_markers=[marker],
                                    log_markers=['Benchmark native | ' + marker])
-        if mode in ('feeding-recording', 'sleep-recording'):
+        if mode == 'garden-recording':
+            marker = 'Expedition native garden passed:'
+            segment['environment']['MUSHROOM_EXPEDITION_FIELD_GARDEN'] = '1'
+            segment['pass']['native_markers'].append(marker)
+            segment['pass']['log_markers'].append('Benchmark native | ' + marker)
+        if mode in ('feeding-recording', 'sleep-recording', 'garden-recording'):
             segment['environment']['MUSHROOM_DEEP_DIVE_PERIOD'] = '0.5'
         return segment, (f'seed-{seed}', seed, None), True
 
