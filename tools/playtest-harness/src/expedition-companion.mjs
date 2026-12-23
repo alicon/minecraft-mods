@@ -1,12 +1,11 @@
 import { setTimeout } from 'node:timers/promises';
-import { hold, selectShieldUseSlot } from './expedition-home.mjs';
+import { hold, selectShieldUseSlot, ZOMBIE } from './expedition-home.mjs';
 import { askReach, fireAtTarget } from './expedition-target-reach.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const DOG_FULL_HEALTH = 12;
 const NEUTRAL_PIGLIN = 'minecraft:zombified_piglin';
-const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
 const ARCHER = /^minecraft:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
