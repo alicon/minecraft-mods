@@ -218,11 +218,16 @@ final class MushroomCampRetreatGoal extends Goal {
 		List<BlockPos> cover = new ArrayList<>();
 		List<BlockPos> alternatives = new ArrayList<>();
 		List<BlockPos> awaySteps = new ArrayList<>();
+		boolean leaveWater = exposed && this.swimming(level);
+		List<BlockPos> banks = new ArrayList<>();
 		int drop = exposed ? (int) MushroomExpeditionFooting.SAFE_DROP : 1;
 		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-SEARCH_RANGE, -drop, -SEARCH_RANGE),
 				center.offset(SEARCH_RANGE, 1, SEARCH_RANGE))) {
 			if (!this.isDryFooting(level, pos, breath)) {
 				continue;
+			}
+			if (leaveWater && this.increasesClearance(pos, attacker)) {
+				banks.add(pos.immutable());
 			}
 			if (this.hasHostileClearance(pos, attacker)) {
 				if (exposed && !this.at(level, pos) && this.behindCover(level, pos, attacker)) {
@@ -233,6 +238,11 @@ final class MushroomCampRetreatGoal extends Goal {
 			} else if (!this.at(level, pos) && this.increasesClearance(pos, attacker)) {
 				awaySteps.add(pos.immutable());
 			}
+		}
+		// Reach a nearby dry bank before choosing distant cover across open water.
+		if (!banks.isEmpty() && this.reachClosest(level, banks, attacker, false)) {
+			this.headingAway = true;
+			return;
 		}
 		if (!cover.isEmpty() && this.reachClosest(level, cover, attacker, true)) {
 			return;
