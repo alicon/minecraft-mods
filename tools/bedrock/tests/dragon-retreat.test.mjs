@@ -288,6 +288,40 @@ test("new breath replaces a partial route that points into the cloud (#3033)", a
   assert.ok(horizontalDistance(dog.location, cloud) > initial, "did not immediately flee the new cloud");
 });
 
+test("step across an incoming Dragon's path instead of racing it to the edge (#3033)", async () => {
+  // Two body samples ten ticks apart from the fatal pass in job 158443444418.
+  const start = { x: 10.60455, y: 72, z: 1.5 };
+  const body = { x: 17.89925, y: 70.19135, z: 0.56239 };
+  const head = { x: 12.21176, y: 71.19135, z: 0.55057 };
+  const velocity = { x: (10.70284 - body.x) / 10, y: 0, z: (1.34653 - body.z) / 10 };
+  const floor = (x, y, z) => y === 71 && x >= 4 && x <= 19 && z >= -7 && z <= 7;
+  const dragon = { location: body, getHeadLocation: () => head, getVelocity: () => velocity };
+  const dog = await retreat({ dragon, breath: false, arena: { cloud: start, start: { ...start }, floor } });
+  for (let tick = 0; tick < 10; tick++) {
+    dog.step();
+    for (const point of [body, head]) {
+      point.x += velocity.x;
+      point.z += velocity.z;
+    }
+  }
+  assert.ok(dog.location.z > start.z + 3, JSON.stringify(dog.location));
+  assert.ok(floor(Math.floor(dog.location.x), 71, Math.floor(dog.location.z)));
+});
+
+test("a passing Dragon cannot steer the dog off a narrow causeway (#3033)", async () => {
+  const start = { x: 10.5, y: 72, z: 1.5 };
+  const dragon = {
+    location: { x: 17.9, y: 70, z: 0.5 },
+    getHeadLocation: () => ({ x: 12.2, y: 71, z: 0.5 }),
+    getVelocity: () => ({ x: -0.72, y: 0, z: 0 }),
+  };
+  const floor = (x, y, z) => y === 71 && x >= 4 && x <= 19 && z === 1;
+  const dog = await retreat({ dragon, breath: false, arena: { cloud: start, start: { ...start }, floor } });
+  dog.step();
+  assert.equal(dog.location.z, start.z);
+  assert.ok(dog.location.x < start.x);
+});
+
 test("an incoming low body warns before reaching the static collision buffer (#3033)", async () => {
   // Body and head at the first hit of bounded run 6, with the last live dog
   // sample two ticks before it. Model one scan of prior movement using the

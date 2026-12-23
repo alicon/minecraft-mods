@@ -74,7 +74,7 @@ function dragonHazards(dog) {
   const location = dog.location;
   // Stable Script API does not expose a cloud's radius or origin. In the End
   // keep clear of nearby lingering clouds, including ones thrown by a player.
-  /** @type {(import("@minecraft/server").Vector3 & { radius?: number, swoop?: boolean })[]} */
+  /** @type {(import("@minecraft/server").Vector3 & { radius?: number, swoop?: boolean, cross?: { x: number, z: number } })[]} */
   const hazards = dog.dimension.getEntities({
     type: "minecraft:area_effect_cloud", location, maxDistance: CAMP_RANGE + 6,
   }).map(cloud => cloud.location);
@@ -97,7 +97,11 @@ function dragonHazards(dog) {
         const closingSpeed = distance ? (dx * velocity.x + dz * velocity.z) / distance : 0;
         // Allow one regular scan of horizontal approach, capped at a block per tick.
         const radius = SWOOP_BODY_RADIUS + STEP_TICKS * Math.max(0, Math.min(1, closingSpeed));
-        hazards.push({ x: body.x, y: location.y, z: body.z, radius, swoop: true });
+        // #3033: step across an oncoming Dragon's flight path, away from its centerline.
+        const side = Math.sign(dx * velocity.z - dz * velocity.x) || 1;
+        const speed = Math.hypot(velocity.x, velocity.z);
+        const cross = closingSpeed > 0 ? { x: side * velocity.z / speed, z: -side * velocity.x / speed } : undefined;
+        hazards.push({ x: body.x, y: location.y, z: body.z, radius, swoop: true, cross });
       }
     }
   }
@@ -263,6 +267,16 @@ function updateRetreat(dog, tick) {
     holdPosition(dog, exposed);
     return;
   }
+  const canStep = (from, to) => canStepTo(dog.dimension, hazards, from, to, attackerLocation);
+  const sprint = exposed ? { feet, speed: ESCAPE_SPEED } : undefined;
+  const cross = hazards.find(hazard => hazard.cross && !outsideClouds([hazard], feet))?.cross;
+  if (cross && sprint) {
+    const target = { x: feet.x + cross.x, y: feet.y, z: feet.z + cross.z };
+    if (canStep(feet, target) && nudgeToward(dog, target, false, canStep, sprint)) {
+      retreat.nextPlan = 0;
+      return;
+    }
+  }
   if (tick >= retreat.nextPlan) {
     retreat.route = findRetreat(dog.dimension, feet, camp, hazards, attackerLocation);
     retreat.partialRoute = !!retreat.route.length && !outsideClouds(hazards, retreat.route.at(-1));
@@ -274,8 +288,6 @@ function updateRetreat(dog, tick) {
     retreat.route.shift();
   }
   const next = retreat.route[0];
-  const canStep = (from, to) => canStepTo(dog.dimension, hazards, from, to, attackerLocation);
-  const sprint = exposed ? { feet, speed: ESCAPE_SPEED } : undefined;
   if (!next || !canStep(feet, next) || !nudgeToward(dog, next, false, canStep, sprint)) {
     if (exposed && next) retreat.nextPlan = 0;
     holdPosition(dog, exposed);
