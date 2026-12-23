@@ -19,8 +19,8 @@ from fixtures import SnapshotUnavailable, prepare_restore, read_json, sha256, un
 from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial, source_cache_lock
-from results import (LAUNCH_PASS, classify, native_scenario_score, read_log, record_creative_kit, record_native_proof,
-                     violation_counts, wall_timeout_seconds)
+from results import (LAUNCH_PASS, classify, crashed_client, native_scenario_score, read_log, record_creative_kit,
+                     record_native_proof, violation_counts, wall_timeout_seconds)
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -577,9 +577,12 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
                         returncode = process.wait(timeout=1)
                         break
                     except subprocess.TimeoutExpired:
+                        if crashed_client(root):
+                            returncode = close_trial(process, root, 'minecraft-crash')
+                            break
                         if armed and observer is None:
                             observer = attach_observer(runtime.parent, root, revision, process.pid, observer_thread)
-                if returncode is None:
+                else:
                     timed_out = not stop.is_set()
                     reason = 'wall-clock-deadline' if timed_out else 'stop-requested'
                     returncode = close_trial(process, root, reason)

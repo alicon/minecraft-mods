@@ -293,6 +293,36 @@ def startup_failure(report, controller=None):
                  if line.lstrip().startswith('AssertionError') and port_error in line), None)
 
 
+def native_crash(game):
+    # 2IFROE: an integrated server can crash while the launcher and the bridge linger.
+    # Require Minecraft's report, not an ordinary Java exception, a chat line or a partial dump.
+    header = re.search(r'^---- Minecraft Crash Report ----\r?\n(?:[^\n]*\n){1,8}'
+                       r'Description: ([^\r\n]+)\r?\n\r?\n([^\r\n]+)', game, re.MULTILINE)
+    if header and '\n-- System Details --' in game[header.end():]:
+        return f'Minecraft crash: {header[1]} ({header[2]})'
+
+
+def crashed_client(root):
+    reports = list(root.glob('expedition-survival.*'))
+    if len(reports) != 1 or reports[0].is_symlink():
+        return False
+    log = reports[0] / 'game.log'
+    try:
+        if log.is_symlink() or not log.is_file():
+            return False
+        # Bound each check even during day-long expeditions.
+        with log.open('rb') as stream:
+            if stream.seek(0, 2) > 256 * 1024:
+                stream.seek(-256 * 1024, 2)
+                stream.readline(256 * 1024)
+            else:
+                stream.seek(0)
+            tail = stream.read(256 * 1024)
+        return b'-- System Details --' in tail and bool(native_crash(tail.decode('utf-8', 'replace')))
+    except OSError:
+        return False
+
+
 def classify(report, criteria, returncode, timed_out=False, *, include_passive=True):
     status = read_log(report, 'status').strip()
     playtest = read_log(report, 'playtest.log')
@@ -314,6 +344,8 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         return 'fail-mushroom', violation_category(events[-1])
     if monitor:
         outcome, error = 'fail-mushroom', monitor
+    elif crash := native_crash(game):
+        outcome, error = 'fail-harness', crash
     elif timed_out:
         outcome, error = 'timeout', WALL_TIMEOUT
     elif staged_error:
