@@ -796,7 +796,9 @@ export async function recallAndExitEnd(action, uuid, shelter, portals, report, t
       .sort((first, second) => Math.hypot(first.dx, first.dz) - Math.hypot(second.dx, second.dz));
     const { pos, dx, dz } = ordered.find(({ pos }) => pos !== lastJump) ?? ordered[0];
     const distance = Math.hypot(dx, dz);
-    if (distance <= 3.2 && Math.abs(pos[1] - player.position.y) <= 2) {
+    // The lip stands one block above the portal. Walk up the bank before trying to clear it.
+    const abovePortal = player.position.y - pos[1];
+    if (distance <= 3.2 && abovePortal >= 0 && abovePortal <= 2) {
       lastJump = pos;
       const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
       await action('move', { yaw, forward: true, jump: true, ticks: 12 });
