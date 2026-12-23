@@ -869,6 +869,46 @@ test('reclaiming End water aims at the reachable source after the current drifts
   assert.equal(selectedSlot, sword.slot);
 });
 
+test('Xdg9Q2: regain footing on the pillar before scooping the landing water', async () => {
+  const { refillEndBucket } = await import('./expedition-end-water.mjs');
+  const source = [-14, 85, -43];
+  const edge = { x: -14.17168, y: 85, z: -42.81132 };
+  const pillar = { x: -13.5, y: 85, z: -42.5 };
+  for (const landing of [pillar, edge]) {
+    const bucket = { id: 'minecraft:bucket', slot: 0 };
+    const stock = { selectedSlot: 6, slots: [bucket] };
+    let position = edge;
+    let strokes = 0;
+    let scoops = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return stock;
+        case 'select_slot': return { mainHand: bucket };
+        case 'look': return args;
+        case 'observe': return { inWorld: true, onGround: true, inWater: true, position, pitch: 90,
+          crosshair: position === edge ? { type: 'miss' } : { type: 'block', pos: [-14, 84, -43] } };
+        case 'scan_blocks': return { waterSourcesOnly: true,
+          matches: [{ name: 'minecraft:water', positions: [source] }] };
+        case 'get_blocks': return { cells: [{ x: -14, y: 84, z: -43, b: 'minecraft:obsidian' }] };
+        case 'move':
+          assert.ok(args.forward && args.yaw < -60 && args.yaw > -70);
+          strokes++;
+          position = landing;
+          return { completed: true };
+        case 'use_item':
+          if (++scoops === 1) return { success: false };
+          assert.equal(position, pillar, 'the current still has the player over empty space');
+          stock.slots = [{ ...bucket, id: 'minecraft:water_bucket' }];
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await refillEndBucket(action, stock), landing === pillar);
+    assert.equal(strokes, 1);
+    assert.equal(scoops, landing === pillar ? 2 : 1);
+  }
+});
+
 test('an upstream hop that makes no progress gives control back to the fighter', async () => {
   const { refillEndBucket } = await import('./expedition-end-water.mjs');
   const bucket = { id: 'minecraft:bucket', slot: 0, count: 1 };

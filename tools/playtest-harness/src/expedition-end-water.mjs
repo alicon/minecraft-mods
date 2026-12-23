@@ -1,5 +1,5 @@
 import { hold, observeAfterLanding } from './expedition-home.mjs';
-import { hasDrySupport, hazardClearance, waterExitWaypoint } from './expedition-navigation.mjs';
+import { hasDrySupport, hazardClearance, overlapsFootprint, waterExitWaypoint } from './expedition-navigation.mjs';
 
 const BUCKET = 'minecraft:bucket';
 const WATER_BUCKET = 'minecraft:water_bucket';
@@ -145,6 +145,19 @@ async function reachNearbyEndWater(action) {
   if (!scan?.waterSourcesOnly) return;
   const sources = scan.matches?.find(group => group.name === 'minecraft:water')?.positions ?? [];
   const reachable = sources.find(source => endWaterInReach(source, player));
+  // Xdg9Q2: a straight-down miss while grounded means only our toes may be on the ledge.
+  // Step back over the block supporting the water before taking it away.
+  if (reachable && player.onGround && player.crosshair?.type === 'miss') {
+    const [sx, sy, sz] = reachable;
+    if (sy !== Math.floor(player.position.y) || !overlapsFootprint(player.position, sx, sz)) return;
+    const below = await action('get_blocks', { center: [sx, sy - 1, sz], size: [1, 1, 1], format: 'json' });
+    if (!hasDrySupport(below?.cells?.[0]?.b)) return;
+    const yaw = Math.atan2(player.position.x - sx - 0.5, sz + 0.5 - player.position.z) * 180 / Math.PI;
+    await action('move', { yaw, forward: true, jump: true, ticks: 8 });
+    player = await observeAfterLanding(action);
+    if (!player?.inWorld || player.dead || !player.onGround || Math.floor(player.position.x) !== sx
+        || Math.floor(player.position.z) !== sz || player.position.y !== sy) return;
+  }
   if (reachable || !sources.length) return reachable;
 
   // fWqv26: measure the upstream hop after landing. Take one more only if we're still closing.
