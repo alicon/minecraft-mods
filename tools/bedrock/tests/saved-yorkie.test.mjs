@@ -289,3 +289,43 @@ test("the owner and guest must both see the same moving Yorkie before either ves
   assert.deepEqual(inputs, [["VestGuest", tick], ["VestOwner", tick]]);
   assert.ok(tick <= 11);
 });
+
+test("a returned vest needs a stable sightline when the guest crosses the first angle", async () => {
+  const dog = { id: "dog", location: { x: 8.5, y: 231, z: 9 }, getProperty: () => "none",
+    getComponent: () => ({ tamedToPlayerId: "owner" }) };
+  const guest = { id: "guest" };
+  const returned = { typeId: "mushroom_yorkie:plated_vest", amount: 1, damage: 8 };
+  let elapsed = 0;
+  let offered;
+  let supplies = 0;
+  let uses = 0;
+  let unstable = false;
+  const owner = {
+    name: "VestOwner", id: "owner", stopInteracting() {},
+    getComponent: () => ({ container: {
+      setItem(_, item) { supplies++; offered = item; }, getItem: () => offered,
+    } }),
+    teleport(location) { this.location = location; elapsed = 0; },
+    lookAtLocation() {},
+    getEntitiesFromViewDirection() {
+      if (this.location.z < dog.location.z) return [{ entity: guest }];
+      // A changing sightline can just touch the Yorkie for a single tick after turning.
+      return elapsed === 2 || (elapsed > 2 && !unstable) ? [{ entity: dog }] : [];
+    },
+    interact() {
+      uses++;
+      assert.equal(offered, returned);
+      assert.equal(offered.damage, 8);
+      assert.ok(elapsed >= 3, "The first clear frame after an empty ray was used too early");
+      return true;
+    },
+  };
+  const { use } = await fixtureModule({ afterEvents: { worldLoad: { subscribe() {} } } },
+    { waitTicks(ticks) { elapsed += ticks; } });
+  await use(owner, dog, returned);
+  assert.equal(uses, 1);
+  assert.equal(supplies, 1);
+  unstable = true;
+  await assert.rejects(use(owner, dog, returned), /crosshair missed/);
+  assert.equal(uses, 1, "A one-frame hit must not trigger another use");
+});
