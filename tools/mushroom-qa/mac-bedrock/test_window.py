@@ -7,7 +7,7 @@ import unittest
 
 @unittest.skipUnless(platform.system() == "Darwin", "The window helper requires macOS")
 class WindowTest(unittest.TestCase):
-    def test_blockintosh_restores_the_configured_build_before_play(self):
+    def test_blockintosh_restores_the_configured_profile_and_build_before_play(self):
         source = Path(__file__).resolve().parent
         with TemporaryDirectory() as folder:
             binary = Path(folder) / "test-build-selection"

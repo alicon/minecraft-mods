@@ -98,20 +98,27 @@ import ScreenCaptureKit
         return [item] + children.flatMap { entries($0, depth: depth + 1) }
     }
 
-    static func ensureSelectedBuild(_ build: String, labels: () -> [String],
-                                    select: (String) -> Bool) async throws {
-        let shownBuild = "selected build[ ,\\n]+" + NSRegularExpression.escapedPattern(for: build) + "(?:[ ,\\n]|$)"
-        func isSelected() -> Bool {
-            labels().contains { $0.range(of: shownBuild, options: [.regularExpression, .caseInsensitive]) != nil }
-        }
-        if isSelected() { return }
-        if select("Select \(build)") {
+    static func prepareLaunch(profile: String, build: String, profileSelected: () -> Bool,
+                              labels: () -> [String], select: (String) -> Bool) async throws {
+        func ensureSelected(_ action: String, failure: Failure, isSelected: () -> Bool) async throws {
+            if isSelected() { return }
+            guard select(action) else { throw failure }
             for _ in 0..<8 {
                 try await Task.sleep(for: .milliseconds(250))
                 if isSelected() { return }
             }
+            throw failure
         }
-        throw Failure("Blockintosh could not verify the configured retail build.")
+
+        // Blockintosh remembers a separate build for each profile.
+        let profileFailure = Failure("Blockintosh could not verify the configured QA profile.")
+        try await ensureSelected("Switch to \(profile)", failure: profileFailure, isSelected: profileSelected)
+        let shownBuild = "selected build[ ,\\n]+" + NSRegularExpression.escapedPattern(for: build) + "(?:[ ,\\n]|$)"
+        let buildFailure = Failure("Blockintosh could not verify the configured retail build.")
+        try await ensureSelected("Select \(build)", failure: buildFailure) {
+            labels().contains { $0.range(of: shownBuild, options: [.regularExpression, .caseInsensitive]) != nil }
+        }
+        guard profileSelected() else { throw profileFailure }
     }
 
     static func launch(profile: String, build: String) async throws {
@@ -133,22 +140,23 @@ import ScreenCaptureKit
             }
             try await Task.sleep(for: .milliseconds(500))
         }
-        let profileMenu = entries(root).filter { row in
-            let role = attribute(row, kAXRoleAttribute) as? String ?? ""
-            let id = attribute(row, kAXIdentifierAttribute) as? String ?? ""
-            return (["AXPopUpButton", "AXMenuButton"].contains(role) || (role == "AXButton" && id == "chevron.down"))
-                && [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].contains { key in
-                    (attribute(row, key) as? String) == profile
-                }
-        }
-        let selected = controls(kAXTitleAttribute, "Selected profile")
-        let correctProfile = profileMenu.count == 1
-            || (selected.count == 1 && (attribute(selected[0], kAXValueAttribute) as? String) == profile)
         guard controls(kAXHelpAttribute, launchHelp).count == 1 else {
             throw Failure("Blockintosh's Play view is unavailable.")
         }
-        guard correctProfile else { throw Failure("Blockintosh could not verify the configured QA profile.") }
-        try await ensureSelectedBuild(build, labels: {
+        try await prepareLaunch(profile: profile, build: build, profileSelected: {
+            let rows = entries(root)
+            let profileMenu = rows.filter { row in
+                let role = attribute(row, kAXRoleAttribute) as? String ?? ""
+                let id = attribute(row, kAXIdentifierAttribute) as? String ?? ""
+                return (["AXPopUpButton", "AXMenuButton"].contains(role) || (role == "AXButton" && id == "chevron.down"))
+                    && [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].contains { key in
+                        (attribute(row, key) as? String) == profile
+                    }
+            }
+            if !profileMenu.isEmpty { return profileMenu.count == 1 }
+            let selected = rows.filter { (attribute($0, kAXTitleAttribute) as? String) == "Selected profile" }
+            return selected.count == 1 && (attribute(selected[0], kAXValueAttribute) as? String) == profile
+        }, labels: {
             entries(root).flatMap { row in
                 [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].compactMap { key in
                     attribute(row, key) as? String
