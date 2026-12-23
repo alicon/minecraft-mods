@@ -135,6 +135,12 @@ def read_frame(frame):
 
         # These known screens need only a few lines. Skip full-window OCR
         # when any anchored read identifies the rendered UI.
+        # A rotating offer covers Play. Require the neutral Dismiss button
+        # and the dimmed Dressing Room behind it, independent of the offer.
+        if (button((.33, .776, .45, .853), 115, .7, invert=False) == "dismiss"
+                and button((.752, .817, .90, .876), 45, .7, invert=False) == "dressing room"):
+            return [{"text": "Dismiss", "title_notice": True}]
+
         # The promotional title layout moves the two central rows up.
         # Require both central labels and the fixed Dressing Room anchor.
         for play_y, settings_y in ((.535, .640), (.478, .592)):

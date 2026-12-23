@@ -262,6 +262,7 @@ class Session:
         self.world = Path(config["worlds"]) / FOLDER
         self.profile = Path(config["profile_directory"])
         self.pid = None
+        self.dismissed_for = None
         self.run = None
         self.out = None
         self.ocr = None
@@ -535,12 +536,23 @@ class Session:
             return None
         return rows[0]
 
+    def menu_frame(self):
+        frame = self.frame()
+        if not (exact_label(frame, "Dismiss") or {}).get("title_notice"):
+            return frame
+        # Only back out of an identified title overlay, once per launch.
+        # Always read a fresh menu before choosing a world.
+        if self.pid and self.dismissed_for != self.pid and not self.attached():
+            self.dismissed_for = self.pid
+            self.ui("key", "escape")
+        return []
+
     def enter(self, *, expect_position=True, proof=None):
         def world_row():
             return self.fixture_row(self.frame())
 
         def ready_menu():
-            frame = self.frame()
+            frame = self.menu_frame()
             row = self.fixture_row(frame)
             play = title_play_button(frame)
             return (row, play) if row or play else None
@@ -687,7 +699,7 @@ class Session:
                 raise OtherWorldOpen("A different local world is open. Waiting for the player to leave it.")
             if worlds:
                 return True
-            frame = self.frame()
+            frame = self.menu_frame()
             return worlds_menu(frame) or title_play_button(frame)
 
         self.waits_for(ready_for_reset, "Waiting for the local Worlds list or title menu to be available.", seconds=40)
