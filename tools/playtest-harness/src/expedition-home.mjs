@@ -13,7 +13,7 @@ import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
-  dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
+  dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -2939,15 +2939,22 @@ async function clearSnowLayer(action, pos) {
 }
 
 async function walkScoutingRoute(action, expected, route, searched) {
-  for (const tile of route) {
-    const current = await action('observe');
+  let arrival;
+  while (route.length) {
+    // K37w5S: cross a straight, level stretch in one walk, within the 17-block survey.
+    const length = Math.min(8, straightWalkLength(expected, route));
+    const tile = route[length - 1];
+    const current = arrival ?? await action('observe');
     const drop = expected[1] - tile[1];
     if (!safeCompanionWait(current) || String(feet(current)) !== String(expected)
         || !await stepOut(action, current, [], undefined, undefined, new Set(), undefined, undefined, 45,
           { exactTargets: [tile], longDryRoute: true, maxDrop: drop > 1 ? 3 : 1, checkDropExit: drop > 1 })) break;
+    arrival = length > 1 ? await action('observe') : undefined;
+    if (length > 1 && (!arrival?.position || String(feet(arrival)) !== String(tile))) break;
     // 51qdH2: remember the footing we walked off so scouting won't immediately retrace the climb.
-    searched?.push(expected);
+    searched?.push(expected, ...route.slice(0, length - 1));
     expected = tile;
+    route = route.slice(length);
   }
   return expected;
 }

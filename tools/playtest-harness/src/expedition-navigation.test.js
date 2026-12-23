@@ -1986,7 +1986,8 @@ test('vbGFAL: cross the hollow to the only stair instead of pacing in the middle
   const floor = [-1, -2, -3, -4, -5, -6].map(x => cell(x, 64, 0, 'stone'));
   const history = [-4, -5, -6, -5, -4, -5, -6, -5].map(x => [x, 65, 0]);
   const walks = await climbWoolLedge([-4, 65, 0], floor, history);
-  assert.deepEqual(walks, [[-3, 65, 0], [-2, 65, 0], [-1, 65, 0], [0, 64, 0], [1, 65, 0], [2, 66, 0]]);
+  // Cross the flat floor in one walk. Land separately on each change of height.
+  assert.deepEqual(walks, [[-1, 65, 0], [0, 64, 0], [1, 65, 0], [2, 66, 0]]);
 });
 
 test('the wool scout cuts a snow-covered step back to dry ground on 09EZBf', async () => {
@@ -3877,9 +3878,10 @@ test('CtQ042: walk around a bare wall even when the path starts away from the tr
     ...[151, 152, 153].map(x => cell(x, 79, -201, 'terracotta')),
     ...Array.from({ length: 10 }, (_, i) => cell(153, 79, -202 - i, 'terracotta')),
   ];
-  const run = async danger => {
+  const run = async (danger, bumped = false) => {
     let here = start;
     const walked = [];
+    const visited = [];
     const player = () => ({ inWorld: true, health: 20, onGround: true,
       threats: danger && walked.length ? [{ distance: 4 }] : [],
       position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } });
@@ -3887,19 +3889,27 @@ test('CtQ042: walk around a bare wall even when the path starts away from the tr
       if (name === 'observe') return player();
       if (name === 'get_blocks') return { cells };
       assert.equal(name, 'go_to');
-      here = args.pos;
+      here = bumped && walked.length === 1 ? [153, 80, -203] : args.pos;
       walked.push(here);
       return { arrived: true, position: here };
     };
     assert.ok(await cutScoutingFoothold(action, player(), {
-      anchor: [122, 88, -243], allowCeiling: true, handCutBareRock: true, rejectedClimbs: new Set(),
+      visited, anchor: [122, 88, -243], allowCeiling: true, handCutBareRock: true, rejectedClimbs: new Set(),
     }));
+    if (bumped) {
+      assert.deepEqual(visited, [start, [152, 80, -201]], 'leave an unfinished leg open for the next survey');
+    } else if (!danger) {
+      assert.deepEqual(walked, [[153, 80, -201], [153, 80, -209], [153, 80, -211]],
+        'K37w5S: walk a level stretch in one go, stopping at the bend or the survey edge');
+      assert.deepEqual(visited, [start, [152, 80, -201], ...Array.from({ length: 10 }, (_, i) => [153, 80, -201 - i])]);
+    }
     return walked;
   };
   const walks = await run(false);
   assert.ok(walks[0][0] > start[0]);
   assert.deepEqual(walks.at(-1), [153, 80, -211]);
   assert.equal((await run(true)).length, 1, 'stop at the first threat');
+  assert.equal((await run(false, true)).length, 2);
 });
 
 for (const [type, start, landing, base = type, top = type] of [

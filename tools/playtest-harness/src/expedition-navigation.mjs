@@ -1276,6 +1276,16 @@ export function missingQuarryExitSupport(cells, [x, y, z]) {
   return { stances, blocksToPlace };
 }
 
+export function straightWalkLength(start, route, splitAtHeightChange = true) {
+  if (!route.length) return 0;
+  const dx = route[0][0] - start[0];
+  const dz = route[0][2] - start[2];
+  const straight = route.findIndex((step, index) =>
+    step[0] !== start[0] + (index + 1) * dx || step[2] !== start[2] + (index + 1) * dz
+    || (splitAtHeightChange && step[1] !== start[1]));
+  return straight < 0 ? route.length : Math.max(1, straight);
+}
+
 // A straight walk also searches the tiles between stops. Estimate the height on slopes.
 export function* walkedBetween([x, y, z], [endX, endY, endZ]) {
   const dx = endX - x;
@@ -1807,10 +1817,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const splitAtHeightChange = longDryRoute || surveyedLava || (maxDrop === 3 && checkDropExit
     && best.some((step, i) => (i ? best[i - 1] : start)[1] - step[1] > 1));
   if (splitAtHeightChange && first[1] !== start[1]) return first;
-  const straight = best.findIndex((step, index) =>
-    step[0] !== start[0] + (index + 1) * dx || step[2] !== start[2] + (index + 1) * dz
-    || (splitAtHeightChange && step[1] !== start[1]));
-  const length = straight < 0 ? best.length : straight;
+  const length = straightWalkLength(start, best, splitAtHeightChange);
   const end = Math.min(MAX_WALK_SEGMENT, length) - 1;
   const next = best[end];
   // 64c0UR: back away under fire, but leave one block for knockback before a surveyed cliff.
