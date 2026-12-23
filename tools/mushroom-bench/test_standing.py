@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 from random import Random
 from pathlib import Path
@@ -497,3 +498,81 @@ class StandingBacklogTests(unittest.TestCase):
             findings = creative_findings(root / KNOWLEDGE_DATABASE)
             self.assertEqual([(row['failure_kind'], row['outcome']) for row in findings],
                              [('companion-feeding', 'pass')])
+
+    def test_protected_creative_inputs_are_never_opened_or_echoed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = root
+            protected = root / 'separate'
+            report = protected / 'reports' / 'expedition-survival.hidden'
+            report.mkdir(parents=True)
+            receipt = protected / 'creative-result.json'
+            receipt.write_text('not a public receipt')
+            public = root / 'creative-result.json'
+            result = {'report': str(report), 'host': 'linux', 'outcome': 'pass'}
+            payload = {'revision': 'a' * 40, 'scenario': 'creative-portal-round-trip',
+                       'segments': {'portal': {'runs': [result]}}}
+            for flag in ['.mushroom-private-benchmark', '.mushroom-text-only']:
+                marker = protected / flag
+                marker.touch()
+                pending = {'creative_imports': {'run': str(receipt)}}
+                with patch('standing.read_json', side_effect=AssertionError('read protected receipt')):
+                    backlog.sync_creative(pending)
+                self.assertFalse(pending['creative_imports'])
+                self.assertFalse(receipt.with_name('knowledge-import.json').exists())
+                write_json(public, payload)
+                with patch('standing.mac_report', side_effect=AssertionError('read protected report')):
+                    backlog.sync_creative({'creative_imports': {'run': str(public)}})
+                rejection = read_json(public.with_name('knowledge-import.json'))
+                self.assertEqual(rejection['status'], 'rejected')
+                self.assertNotIn(str(report), str(rejection))
+                self.assertFalse((root / KNOWLEDGE_DATABASE).exists())
+                marker.unlink()
+            for flags in ({'private': True}, {'sealed': True},
+                          {'environment': {'MUSHROOM_EXPEDITION_PRIVATE_RUN': '1'}}):
+                write_json(public, {**payload, **flags})
+                with patch('standing.mac_report', side_effect=AssertionError('read protected result')):
+                    backlog.sync_creative({'creative_imports': {'run': str(public)}})
+                self.assertEqual(read_json(public.with_name('knowledge-import.json'))['status'], 'rejected')
+
+    def test_linux_creative_import_uses_exact_native_revision_and_attested_baritone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = root
+            report = root / 'expedition-survival.portal'
+            report.mkdir()
+            native_revision, overlay = 'b' * 40, 'c' * 64
+            (report / 'source-build.txt').write_text(
+                f'Revision {native_revision}\nBaritone 1.17.0 SHA-256 {overlay}\n')
+            (report / 'campaign-launch').write_text('stage=portal\nwalk_driver=baritone\n')
+            (report / 'playtest.log').write_text(f'[2026-12-13T12:03:35Z] {LAUNCH_PASS}\n')
+            (report / 'game.log').write_text('Expedition Nether round trip passed: dog=example\n')
+            receipt = root / 'creative-result.json'
+            result = {'report': str(report), 'host': 'linux', 'outcome': 'pass', 'baritone_sha256': 'd' * 64}
+            payload = {'revision': 'a' * 40, 'native_revision': native_revision,
+                       'scenario': 'creative-portal-round-trip', 'segments': {'portal': {'runs': [result]}}}
+            imported = receipt.with_name('knowledge-import.json')
+
+            def sync():
+                write_json(receipt, payload)
+                pending = {'creative_imports': {'one': str(receipt)}}
+                backlog.sync_creative(pending)
+                self.assertEqual(pending['creative_imports'], {})
+                return read_json(imported)
+
+            self.assertEqual(sync()['status'], 'rejected')
+            result['baritone_sha256'] = overlay
+            self.assertEqual(sync(), {'reports': 1, 'creative_evidence_added': 1, 'native_runs_added': 1})
+            self.assertEqual(sync()['creative_evidence_added'], 0)
+            with sqlite3.connect(root / KNOWLEDGE_DATABASE) as db:
+                self.assertEqual(db.execute('SELECT run_id FROM creative_evidence').fetchall(),
+                                 [('linux:expedition-survival.portal',)])
+            payload['hosts'] = ['mac']
+            self.assertEqual(sync()['status'], 'rejected')
+            payload.update(hosts=['linux'], platform='linux')
+            self.assertEqual(sync()['creative_evidence_added'], 0)
+            findings = creative_findings(root / KNOWLEDGE_DATABASE)
+            self.assertEqual([(row['failure_kind'], row['outcome'], row['runs']) for row in findings],
+                             [('companion-dimension-travel', 'pass', 1)])

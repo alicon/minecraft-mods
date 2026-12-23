@@ -82,6 +82,23 @@ class KnowledgeTests(unittest.TestCase):
         })
         self.assertEqual((mac_report(report).outcome, mac_report(report).segment), ('pass', 'iron'))
 
+    def test_direct_creative_import_rejects_linked_and_marked_reports_before_parsing(self):
+        hidden = self.root / 'protected'
+        report = hidden / 'reports' / 'expedition-survival.excluded'
+        report.mkdir(parents=True)
+        (hidden / '.mushroom-text-only').touch()
+        (self.root / 'alias').symlink_to(hidden, target_is_directory=True)
+        alias = self.root / 'alias' / 'reports' / report.name
+        linked = self.report('linked')
+        (linked / 'game.log').symlink_to(report / 'game.log')
+        holdout = self.root / 'held-out' / report.name
+        holdout.mkdir(parents=True)
+        with patch('kb.mac_report', side_effect=AssertionError('parsed protected input')):
+            for path in (report, alias, linked, holdout):
+                with self.assertRaisesRegex(ValueError, 'public'):
+                    record_creative(self.database, 'companion-feed', [path])
+        self.assertFalse(self.database.exists())
+
     def test_creative_intake_reuses_native_identity_and_reports_finding_kind(self):
         revision = 'a' * 40
         report = self.report('Feeding', **{'source-build.txt': f'Revision {revision}\n',
