@@ -139,3 +139,34 @@ func TestWatcherStagingRespectsOwnerTaskAndStopsWhenPathIsOccupied(t *testing.T)
 		t.Fatal("owner stop did not cancel the move and revoke the grant")
 	}
 }
+
+func TestWatcherGatherOnlyOffersAnAvailableMarkedOak(t *testing.T) {
+	s := teammateSession{policy: teammatePolicy{ownerPresent: true}, ready: true, interactive: true,
+		ownerName: teammateOwner, watcher: &watcherActions{},
+		position: mgl32.Vec3{64.5, 102, 58}, ownerPosition: mgl32.Vec3{62.5, 102, 60}}
+	if s.watcherGatherReady() {
+		t.Fatal("the plain world offered to gather")
+	}
+	s.gather = &gatherTask{markerSeen: true, targetSeen: true}
+	s.delivery = &deliveryTask{}
+	if s.watcherGatherReady() {
+		t.Fatal("gathering without the owner's grant")
+	}
+	s.interactiveCommand(teammateOwner, followRequest, 1)
+	if s.watcherGatherReady() {
+		t.Fatal("the active follow order must finish first")
+	}
+	s.policy.step(65)
+	if !s.watcherGatherReady() {
+		t.Fatal("the idle helper should offer to harvest the marked oak")
+	}
+	s.gather.targetChanged = true
+	if s.watcherGatherReady() {
+		t.Fatal("the old marker did not authorize a second or different harvest")
+	}
+	s.gather.targetChanged = false
+	s.interactiveCommand(teammateOwner, stopRequest, 66)
+	if s.watcherGatherReady() {
+		t.Fatal("the old grant survived stop")
+	}
+}

@@ -274,6 +274,8 @@ def run(args):
                     if helper.wait() != 0:
                         raise RuntimeError("the interactive helper exited unexpectedly")
                     receipt = json.loads(helper.stdout.read())
+                    if args.watcher_actions:
+                        (args.artifacts_dir / "helper-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
                     write_status(status, basis, "helper finished", reason=receipt["reason"])
                     # Dismissing the helper keeps the owner's game open until the session ends.
                     deadline = time.monotonic() + max(0, args.seconds - (time.monotonic() - started))

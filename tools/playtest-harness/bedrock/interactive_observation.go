@@ -41,6 +41,7 @@ type watchObservation struct {
 	Lumber      bool              `json:"lumber"`
 	WatcherChat bool              `json:"watcher_chat,omitempty"`
 	StagingSpot *observedPosition `json:"staging_spot,omitempty"`
+	GatherLog   bool              `json:"gather_log,omitempty"`
 }
 
 func (s *teammateSession) watchObservation(world string, now time.Time) watchObservation {
@@ -73,7 +74,7 @@ func (s *teammateSession) watchObservation(world string, now time.Time) watchObs
 	}
 	return watchObservation{Schema: 1, ObservedAt: now.UTC().Format(time.RFC3339), World: world,
 		Avatar: positionFromNative(s.position), Owner: owner, Mushroom: mushroom, Task: task, Lumber: s.gather != nil,
-		WatcherChat: s.watcherReady(), StagingSpot: stage}
+		WatcherChat: s.watcherReady(), StagingSpot: stage, GatherLog: s.watcherGatherReady()}
 }
 
 func (o watchObservation) publish(path string) error {

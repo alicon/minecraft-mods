@@ -82,7 +82,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
           event.cancel = true;
         }
       });
-      if (proof) {
+      if (proof || watcherActions) {
         world.afterEvents.playerBreakBlock.subscribe(({ player, block, brokenBlockPermutation }) => {
           breaks.push({ tick: system.currentTick, player: player.id, at: block.location, type: brokenBlockPermutation.type.id });
         });
@@ -130,7 +130,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
       if (initialSpawn) system.run(() => introduce(player).catch(error => console.warn("MUSHROOM_TEST_FAIL " + String(error))));
     });
-    if (proof) {
+    if (proof || (watcherActions && lumber)) {
       system.runInterval(() => {
         const online = world.getAllPlayers();
         const owner = online.find(player => player.name === ownerName);
