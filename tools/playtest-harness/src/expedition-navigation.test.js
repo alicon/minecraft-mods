@@ -1889,6 +1889,23 @@ test('nyYWdZ: shave the loose top off a two-block step without undercutting a st
   }
 });
 
+test('oWhWC2: cut a step out of a packed ice pocket without opening water', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const start = [-154, 68, -21];
+  const step = [-154, 69, -20];
+  const bank = [cell(-154, 67, -21, 'packed_ice'), cell(-154, 68, -20, 'packed_ice')];
+  for (let z = -19; z <= -12; z++) bank.push(cell(-154, 69, z, 'packed_ice'));
+  const exit = (cap, extra = [], dog) => scoutingStairExit([...bank, cell(...step, cap), ...extra],
+    start, new Set(), dog, { onlyIfTrapped: true, allowHandRock: true });
+  for (const cap of ['packed_ice', 'blue_ice']) {
+    assert.deepEqual(exit(cap), [{ landing: step, clear: [step] }]);
+    assert.equal(exit(cap, [cell(-153, 69, -20, 'water')]), undefined);
+    assert.equal(exit(cap, [cell(-154, 70, -20, 'gravel')]), undefined);
+    assert.equal(exit(cap, [], step), undefined);
+  }
+  for (const cap of ['ice', 'frosted_ice']) assert.equal(exit(cap), undefined);
+});
+
 test('6J8Ij5: shave the top block of a supported sand bank to step out of the gully', async () => {
   const { uphillScoutingStep } = await import('./expedition-navigation.mjs');
   const here = [-73, 76, 44];
