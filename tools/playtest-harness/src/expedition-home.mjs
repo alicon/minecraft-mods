@@ -230,6 +230,10 @@ export function woolColor(inventory) {
   return [...colors].find(color => count(inventory, `minecraft:${color}_wool`) >= 3);
 }
 
+function woolCount({ slots }) {
+  return slots.reduce((total, stack) => total + (WOOL.test(stack.id) ? stack.count : 0), 0);
+}
+
 // xES9fS: young livestock cannot drop meat, wool or leather. Older bridges omit age.
 export function canYieldDrops(entity) {
   return !entity.baby;
@@ -255,7 +259,7 @@ function availableDye(inventory, color) {
 }
 
 export async function matchWoolWithDye(action, craft, inventory) {
-  if (inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) < 3) return;
+  if (woolCount(inventory) < 3) return;
   const options = Object.keys(WOOL_DYES).map(color => {
     const wool = `minecraft:${color}_wool`;
     const dye = `minecraft:${color}_dye`;
@@ -290,12 +294,28 @@ const dyeSources = (() => {
   return sources;
 })();
 
+function bedColorSupply(stock, incomingColor) {
+  const supply = new Map(Object.keys(WOOL_DYES).map(color =>
+    [color, availableDye(stock, color) + count(stock, `minecraft:${color}_wool`) + (color === incomingColor ? 1 : 0)]));
+  return { supply, ready: [...supply.values()].some(n => n >= 3) };
+}
+
 // cdJLIG: pocket a full bed color on the way to sheep if the whole patch is within reach.
 export function bedDyePatch(player, cells, stock, tried) {
+  const { supply, ready } = bedColorSupply(stock);
+  if (!ready) return reachableBedDye(player, cells, supply, tried);
+}
+
+async function canMatchLastWool(action, player, stock, color, tried) {
+  const { supply, ready } = bedColorSupply(stock, color);
+  if (ready) return true;
+  const width = 2 * Math.ceil(DYE_HARVEST_REACH) + 1;
+  const patch = await action('get_blocks', { center: feet(player), size: [width, width, width], format: 'json' });
+  return Boolean(reachableBedDye(player, patch?.cells ?? [], supply, tried));
+}
+
+function reachableBedDye(player, cells, supply, tried) {
   const { x, y, z } = player.position;
-  const supply = new Map(Object.keys(WOOL_DYES).map(color =>
-    [color, availableDye(stock, color) + count(stock, `minecraft:${color}_wool`)]));
-  if ([...supply.values()].some(n => n >= 3)) return;
   const nearby = [];
   for (const cell of cells) {
     const source = dyeSources.get(cell.b);
@@ -3860,6 +3880,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       }
     }
     sheep ??= pickWoolSheep(inventory, await reachableSheep());
+    // D4hnVa: take the last wool here if dye in reach can finish the bed without chasing a distant color match.
+    if (craft && sheep?.distance > NEARBY_FLOCK_RANGE && woolCount(inventory) === 2) {
+      const local = nearby.entities.find(entity => entity.distance <= LIVESTOCK_HUNT_RANGE && !entity.sheared && canPursue(entity, 8));
+      if (local && await canMatchLastWool(action, player, inventory, local.color, triedDyeSources)) sheep = local;
+    }
     // ch3JL4: a blocked walk to visible sheep can still guide a crossing to fresh ground.
     const visibleSheep = sheep ?? pickWoolSheep(inventory, nearby.entities);
     if (sheep) sighting = sheep.distance > LIVESTOCK_HUNT_RANGE
@@ -3932,7 +3957,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (target === sheep) sheep = current;
       target = current;
     }
-    const mixed = craft && inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) >= 3;
+    const mixed = craft && woolCount(inventory) >= 3;
     // RLCOu8: take a nearby dye source that can finish the bed before chasing a distant flock.
     if (mixed && !dyeTarget && (!target || target.distance > LIVESTOCK_HUNT_RANGE)
         && count(inventory, 'minecraft:black_wool') + availableDye(inventory, 'black') === 2
