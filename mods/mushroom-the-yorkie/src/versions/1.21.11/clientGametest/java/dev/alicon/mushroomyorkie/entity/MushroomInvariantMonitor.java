@@ -139,6 +139,7 @@ final class MushroomInvariantMonitor {
 	private ResourceKey<Level> stayDimension;
 	private boolean ownerLeftStay;
 	private boolean stayOrdered;
+	private int stayMoves;
 	private String friendlyFireVictim;
 	private long badlyHurtSince = -1;
 
@@ -402,16 +403,18 @@ final class MushroomInvariantMonitor {
 	private void checkStay(MinecraftServer server, ServerPlayer owner, MushroomYorkieEntity dog) {
 		boolean ordered = dog.isOrderedToSit();
 		boolean staying = ordered || dog.isHoldingExpeditionShelter();
-		// A retreat can begin between samples of an owner's stay order. It gets a new anchor on settling.
-		if (!staying || ordered != stayOrdered) {
+		// 9GlbSC: a second escape can start and finish between samples of the same shelter hold.
+		int moves = dog.expeditionCamp.shelterMoves();
+		if (!staying || ordered != stayOrdered || !ordered && moves != stayMoves) {
 			stayPosition = null;
 			ownerLeftStay = false;
 		}
 		stayOrdered = ordered;
-		if (!staying) return;
+		stayMoves = moves;
+		if (!staying || !ordered && dog.hurtTime > 0) return;
 		if (stayPosition == null) {
 			// Dvl0f1: a retreat starts holding before the walk to shelter. Anchor only once he settles.
-			if (!ordered && (dog.hurtTime > 0 || !dog.onGround() || !dog.getNavigation().isDone())) return;
+			if (!ordered && (!dog.onGround() || !dog.getNavigation().isDone())) return;
 			stayPosition = dog.position();
 			stayDimension = dog.level().dimension();
 		}
