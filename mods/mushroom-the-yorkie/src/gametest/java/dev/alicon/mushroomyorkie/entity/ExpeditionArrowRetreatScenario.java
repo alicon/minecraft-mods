@@ -34,7 +34,7 @@ enum ExpeditionArrowRetreatScenario {
 		skeleton.setInvulnerable(true);
 		int[] groundedTicks = {0};
 		boolean[] leftBank = {false};
-		helper.startSequence()
+		var retreat = helper.startSequence()
 				.thenWaitUntil(() -> helper.assertTrue(startOnBank ? dog.onGround() && !dog.isInWater() : dog.isInWater(),
 						"The original dog did not reach the starting position"))
 				.thenExecute(() -> {
@@ -49,7 +49,16 @@ enum ExpeditionArrowRetreatScenario {
 					}
 					helper.assertTrue(dog.getLastHurtByMob() == skeleton && dog.getHealth() == 4.0F,
 							"The arrow did not leave the expected wounded dog");
-				})
+				});
+		if (this == WATER) {
+			retreat.thenExecuteAfter(3, () -> {
+				BlockPos bank = helper.absolutePos(new BlockPos(6, 2, 4));
+				BlockPos target = dog.getNavigation().getTargetPos();
+				helper.assertTrue(bank.equals(target),
+						"Expected the nearest bank away from the shooter at " + bank + ", target=" + target);
+			});
+		}
+		retreat
 				.thenWaitUntil(() -> helper.assertTrue(dog.isHoldingExpeditionShelter() && !dog.isInWater() && dog.onGround()
 						&& dog.distanceToSqr(skeleton) >= (archerLeaves ? 36 : 25),
 						"Mushroom did not hold on a dry bank away from the archer: dog=" + dog.position()
