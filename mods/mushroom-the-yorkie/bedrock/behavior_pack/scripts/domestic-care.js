@@ -103,6 +103,9 @@ function safeSleep(pup, spot) {
 }
 
 function update(pup, state, day, time, now) {
+  // Starting move_to_block mid-jump or on first contact with the mattress can strand Mushroom beside it.
+  const wasGrounded = state.grounded;
+  state.grounded = pup.isOnGround;
   if (pup.getProperty(FLIGHT_MODE) !== "ground" || pup.getProperty(WALKING_AFTER_STAY)
     || waitingForExpeditionSafety(pup)) {
     state.name = undefined;
@@ -169,7 +172,7 @@ function update(pup, state, day, time, now) {
     state.retryAt[name] = now + RETRY_DELAY;
     state.name = undefined;
     requestGoal(pup, "idle");
-  } else {
+  } else if (!spot || (wasGrounded && state.grounded)) {
     requestGoal(pup, name);
   }
 }

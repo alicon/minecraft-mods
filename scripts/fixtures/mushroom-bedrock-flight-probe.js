@@ -195,8 +195,16 @@ world.afterEvents.worldLoad.subscribe(async () => {
     dimension.setBlockType({ x: 8, y: FLOOR + 1, z: 6 }, "mushroom_yorkie:dog_bed");
     owner.setGameMode(GameMode.Creative);
     pet.teleport({ ...bed, y: bed.y + 3 / 16 });
+    // Night falls mid-jump. Mushroom must walk back to the mattress after landing.
+    pet.applyImpulse({ x: 0.2, y: 0.42, z: 0 });
+    await waitFor(() => !pet.isOnGround && pet.location.y > bed.y + 0.5,
+      "Mushroom did not jump off the dog bed", 10);
     world.setTimeOfDay(14500);
-    await waitFor(() => pet.getProperty(HOME_GOAL) === "sleep", "Mushroom did not settle on the dog bed");
+    await waitFor(() => pet.getProperty(HOME_GOAL) === "sleep"
+      && Math.hypot(pet.location.x - bed.x, pet.location.z - bed.z) < 0.05,
+      () => "Mushroom did not return to the dog bed after landing " + JSON.stringify({
+        goal: pet.getProperty(HOME_GOAL), location: pet.location, grounded: pet.isOnGround,
+      }), 100);
     const settled = pet.location;
     const facing = pet.getRotation().y;
     owner.fly();
