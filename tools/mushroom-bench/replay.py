@@ -54,13 +54,15 @@ def read_checkpoint(manifest, world, report):
     return None
 
 
-def checkpoint_for(report):
+def checkpoint_for(report, *, permitted=None):
     failed = report / 'saved-world'
     paths = [(report / 'saved-world.restore.json', failed, 'failure-save'),
              (failed / 'restore.json', failed, 'failure-save')]
     paths.extend((path, path.parent / 'world', 'preceding-checkpoint')
                  for path in sorted(report.glob('campaign-checkpoint-*/restore.json'), reverse=True))
     for manifest, world, start in paths:
+        if permitted and not permitted(manifest, world):
+            continue
         data = read_checkpoint(manifest, world, report)
         if data is not None:
             return manifest, world, start, data
@@ -146,7 +148,7 @@ def replay_metadata(fixture):
     return data
 
 
-def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=False):
+def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=False, permitted=None):
     target = root / hashlib.sha256(category.encode()).hexdigest()
     if target.exists():
         return target
@@ -156,7 +158,7 @@ def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=Fal
         report = Path(report_name)
         seed = seed_start(report) if use_seed else None
         checkpoint = None if use_seed else (
-            external_checkpoint(checkpoint_path, report) if checkpoint_path else checkpoint_for(report))
+            external_checkpoint(checkpoint_path, report) if checkpoint_path else checkpoint_for(report, permitted=permitted))
         if seed is None and checkpoint is None:
             continue
         root.mkdir(parents=True, exist_ok=True)

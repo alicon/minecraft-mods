@@ -323,6 +323,13 @@ queued gate. The creative receipts go under `bench/creative` and the native
 outcome goes into the knowledge store by finding kind. The frozen benchmark
 roster and gate receipts exclude these trials.
 
+The standing Creative eligibility check can freeze a public checkpoint when
+the same native terminal failure is recorded in a stage on distinct exact
+revisions. The wider scout turn can select the pending replay. Standing imports
+its finding only when the native report verifies the recorded checkpoint,
+and saves the reproduction verdict alongside the Creative receipt. Private
+and text-only paths are excluded before opening source reports or checkpoints.
+
 ```sh
 python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /path/to/state
 ```
