@@ -18668,15 +18668,28 @@ test('VOjK6p: only dig out the floor over Mushroom when the next step can hold t
   }
 });
 
+test('EJ07eT, pqetdg: count a sideways approach that still gets closer to the same tree', async () => {
+  const { finishTimberApproach } = await import('./expedition-home.mjs');
+  const scout = { inWorld: true, onGround: true, health: 20, food: 6, dimension: 'minecraft:overworld',
+    timeOfDay: 5678, position: { x: -165.77, y: 69, z: -193.5 } };
+  const tree = { target: [-163, 71, -204], trail: [[-176, 67, -194]] };
+  const first = finishTimberApproach(scout, tree, 32);
+  const next = { ...scout, position: { x: -160.59, y: 69, z: -193.5 } };
+  const closer = finishTimberApproach(next, tree, 32, first);
+  assert.ok(closer && closer.remaining < first.remaining, 'The walk closed the gap from 10.63 to 10.39 blocks');
+  assert.equal(finishTimberApproach(next, tree, 32, closer), undefined);
+  assert.equal(finishTimberApproach(scout, tree, 32, closer), undefined);
+});
+
 test('kuBWio: closing on timber stops for a repeated distance, a new tree, darkness or danger', async () => {
   const { finishTimberApproach } = await import('./expedition-home.mjs');
   const scout = { inWorld: true, onGround: true, health: 20, food: 6, dimension: 'minecraft:overworld',
     timeOfDay: 9646, position: { x: -162.3, y: 69, z: -275.5 } };
   const tree = { target: [-167, 72, -292], trail: [[-146, 72, -276], [-153, 72, -276]] };
   const progress = finishTimberApproach(scout, tree, 32);
-  assert.equal(progress.remaining, 16);
+  assert.equal(progress.remaining, Math.hypot(4, 3, 16));
   const next = { ...scout, position: { x: -162.3, y: 69, z: -276.5 } };
-  assert.equal(finishTimberApproach(next, tree, 32, progress).remaining, 15);
+  assert.equal(finishTimberApproach(next, tree, 32, progress).remaining, Math.hypot(4, 3, 15));
   assert.equal(finishTimberApproach(next, { ...tree }, 32, progress), undefined);
   assert.equal(finishTimberApproach(scout, tree, 32, progress), undefined);
   assert.equal(finishTimberApproach(scout, { ...tree, trail: [[-167, 72, -280]] }, 32), undefined);
