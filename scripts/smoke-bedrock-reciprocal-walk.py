@@ -132,10 +132,11 @@ def verify(proof):
     actual_dog(death["ownerCue"]["dog"], "owner")
     dead_at, lowered_at, respawned_at = death["died"]["tick"], death["lowered"]["tick"], death["respawned"]["tick"]
     floor = xyz(death["floor"])
+    lowered = xyz(death["lowered"]["position"])
     if (death["died"]["id"] != ids["owner"] or death["died"]["cause"] != "fall"
             or death["respawned"]["player"]["id"] != ids["owner"] or not dead_at <= lowered_at <= respawned_at
             or xyz(death["lifted"]["position"])[1] - floor[1] < 0.45
-            or math.dist(xyz(death["lowered"]["position"]), floor) >= 1.5
+            or abs(lowered[1] - floor[1]) >= 0.1 or math.dist(lowered, floor) >= 1.5
             or death["ownerCue"]["wasSeated"] is death["ownerCue"]["dog"]["seated"]
             or not all(proof["clients"]["returning-owner"][key] is True
                        for key in ("deathReported", "respawnRequested", "respawnReady"))
