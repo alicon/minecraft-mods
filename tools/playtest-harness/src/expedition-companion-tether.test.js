@@ -232,6 +232,19 @@ test('path polling flags separation and recovery waits until the mover releases 
   assert.deepEqual(calls.map(call => call.name), ['stop', 'go_to', 'regroup']);
 });
 
+test('LAP25S: walk back from the bank supporting Mushroom’s paws, even when his center is over air', async () => {
+  const { hasCompanionWalkRoute } = await import('./expedition-companion-tether.mjs');
+  const player = { onGround: true, position: { x: 228.5, y: 65, z: 245.5 } };
+  const cells = [228, 229, 230, 231].map(x => ({ x, y: 64, z: 245, b: 'minecraft:grass_block' }));
+  const route = (z, y = 65) => hasCompanionWalkRoute(
+    async () => ({ cells, stats: { unloadedChunks: 0 } }), player, { pos: [231.13, y, z] });
+  assert.equal(await route(244.8), true);
+  assert.equal(await route(244.78), false, 'the paws miss the edge');
+  assert.equal(await route(244.8, 64.8), false, 'still jumping beside the edge');
+  cells.splice(1, 1);
+  assert.equal(await route(244.8), false, 'the path across the bank must still connect');
+});
+
 test('Mushroom standing on a slab still has a walk route to the owner one step down', async () => {
   const { hasCompanionWalkRoute, standingTile } = await import('./expedition-companion-tether.mjs');
   assert.deepEqual(standingTile([3.5, 16.5, 0.5]), [3, 17, 0]);

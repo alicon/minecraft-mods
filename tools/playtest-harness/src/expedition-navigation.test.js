@@ -1986,7 +1986,8 @@ test('vbGFAL: cross the hollow to the only stair instead of pacing in the middle
   const floor = [-1, -2, -3, -4, -5, -6].map(x => cell(x, 64, 0, 'stone'));
   const history = [-4, -5, -6, -5, -4, -5, -6, -5].map(x => [x, 65, 0]);
   const walks = await climbWoolLedge([-4, 65, 0], floor, history);
-  assert.deepEqual(walks, [[-3, 65, 0], [-2, 65, 0], [-1, 65, 0], [0, 64, 0], [1, 65, 0], [2, 66, 0]]);
+  // Cross the flat floor in one walk. Land separately on each change of height.
+  assert.deepEqual(walks, [[-1, 65, 0], [0, 64, 0], [1, 65, 0], [2, 66, 0]]);
 });
 
 test('the wool scout cuts a snow-covered step back to dry ground on 09EZBf', async () => {
@@ -3602,6 +3603,24 @@ test('a quarry stair skips leaf litter above headroom and still removes the soli
   ];
   assert.deepEqual(quarryStep(forest, start, bed, [[317, 70, 289]]),
     { landing: [318, 68, 288], clear: [[318, 69, 288], [318, 68, 288]] });
+});
+
+test('qcNzF0: water behind the stone corner cannot flood a jump up intact quarry stairs', async () => {
+  const { quarryLandingIsClear } = await import('./expedition-navigation.mjs');
+  const corner = [cell(274, 53, 64, 'stone'), cell(275, 53, 63, 'stone')];
+  const stairs = [cell(274, 52, 63, 'stone'), cell(273, 53, 63, 'stone'), cell(274, 55, 62, 'stone')];
+  const water = cell(275, 53, 64, 'water');
+  const takeoff = [274, 53, 63];
+  const landing = [273, 54, 63];
+  const walk = (walls, hazard = water, step = takeoff) =>
+    quarryLandingIsClear([...stairs, ...walls, hazard], step, false, { walking: true });
+  assert.equal(walk(corner), true);
+  assert.equal(walk(corner, water, landing), true);
+  assert.equal(walk(corner.slice(1)), false, 'water can flow around the broken corner');
+  assert.equal(walk(corner.slice(0, 1)), false);
+  assert.equal(walk(corner, cell(275, 53, 64, 'lava')), false);
+  assert.equal(walk(corner, cell(274, 53, 62, 'water')), false, 'water on the approach');
+  assert.equal(quarryLandingIsClear([...stairs, ...corner, water], takeoff), false, 'do not cut the wall');
 });
 
 test('a quarry can cut through a terracotta cap and stand on the next layer (B7X9kU)', async () => {
