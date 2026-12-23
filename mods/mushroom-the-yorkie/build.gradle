@@ -54,6 +54,8 @@ ext {
 
 apply from: rootProject.file('gradle/fabric-mod.gradle')
 
+sourceSets.main.resources.srcDir "src/versions/${project.ext.active_minecraft_version}/main/resources"
+
 apply from: rootProject.file('gradle/legacy-crafting-recipes.gradle')
 
 tasks.named('processGametestResources') {
