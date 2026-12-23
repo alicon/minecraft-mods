@@ -127,6 +127,15 @@ class RunnerTest(unittest.TestCase):
             runner.reset_world(archive, world)
             self.assertEqual(runner.fixture_pack_lists(world), packs)
 
+    def test_pack_stack_comparison_ignores_order_and_formatting_but_not_content(self):
+        a = {"world_behavior_packs.json": [{"pack_id": "a", "version": [1, 0, 0]},
+                                           {"pack_id": "b", "version": [0, 1, 29]}]}
+        b = {"world_behavior_packs.json": [{"pack_id": "b", "version": [0, 1, 29], "extra": 1},
+                                           {"pack_id": "a", "version": [1, 0, 0]}]}
+        self.assertTrue(runner.same_pack_stack(a, b))
+        b["world_behavior_packs.json"][0]["version"] = [0, 1, 30]
+        self.assertFalse(runner.same_pack_stack(a, b))
+
     def test_seeded_trail_replaces_the_legacy_probe_with_the_pinned_source(self):
         probe = "behavior_packs/bedrock_smoke_test/scripts/probe.js"
         marker = b"const TRAIL_SEED = -1;"

@@ -147,6 +147,14 @@ def fixture_pack_lists(world):
     return {name: json.loads(path.read_text()) for name in PACK_LISTS if (path := world / name).is_file()}
 
 
+def same_pack_stack(left, right):
+    # The retail client may reorder or reformat the lists when it saves; only the set of packs matters.
+    def stack(lists):
+        return {name: sorted((pack["pack_id"], tuple(pack["version"])) for pack in packs)
+                for name, packs in lists.items()}
+    return stack(left) == stack(right)
+
+
 def isolate_fixture_packs(world):
     # A globally installed pack can otherwise replace the requested version in a local save.
     manifests = {
@@ -725,7 +733,11 @@ class Session:
 
         self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
         self.progress = "save-closed"
-        if self.fixture_packs is not None and fixture_pack_lists(self.world) != self.fixture_packs:
+        saved_packs = fixture_pack_lists(self.world)
+        if self.fixture_packs is not None and not same_pack_stack(saved_packs, self.fixture_packs):
+            if self.out:
+                with suppress(OSError):
+                    write_json(self.out / "pack-lists.json", {"staged": self.fixture_packs, "saved": saved_packs})
             raise Blocked("The retail client saved different pack references than the staged fixture.")
         self.publish("starting", "The disposable world saved and returned to the menu.", verified_progress=True)
 
