@@ -54,10 +54,15 @@ export async function finishPendingWalk({ pos: [tx, ty, tz], stopDistance = 1.5 
     if (!player?.inWorld || player.dead || !player.agent || !player.position) break;
     if (!player.agent.goTo) {
       const { x, y, z } = player.position;
-      if (player.agent.moveTicksLeft === 0 && player.onGround && Math.floor(y + 0.01) === ty
+      if (player.agent.moveTicksLeft === 0 && Math.floor(y + 0.01) === ty
           && Math.hypot(x - tx - 0.5, z - tz - 0.5) <= stopDistance) {
         const position = [x, y, z];
-        return { arrived: true, position, player: { ...player, position } };
+        const pose = { position, player: { ...player, position } };
+        if (player.onGround) return { arrived: true, ...pose };
+        // PFRrUT: walking can end over a step before touchdown. Let the route verify the landing.
+        if (player.onGround === false && !player.inWater && y > ty) {
+          return { ...timeout, ...pose, landingPending: true };
+        }
       }
       break;
     }

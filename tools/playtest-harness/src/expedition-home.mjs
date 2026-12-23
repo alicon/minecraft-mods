@@ -1887,7 +1887,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     return !avoid && !stayNear && await recoverWalkRoute(action, finalGoal ?? exactTargets ?? destination,
       visited, rejectedSteps, preferredGround);
   }
-  if (!result?.arrived && result?.reason) onBlocked?.(result.reason);
+  if (!result?.arrived && !result?.landingPending && result?.reason) onBlocked?.(result.reason);
   const displacement = Math.hypot(result?.position?.[0] - player.position.x,
     result?.position?.[2] - player.position.z);
   if (!result?.arrived && fence && displacement < 0.35) {
@@ -1927,10 +1927,10 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
   }
   // cF0g1k, OI7r1X: wait for footing even when the walker reports arrival mid-jump.
-  const needsLanding = result?.reason?.startsWith('landed at y ')
+  const needsLanding = result?.landingPending || result?.reason?.startsWith('landed at y ')
     || (result?.arrived && (result.player?.onGround === false || Math.abs(result.position?.[1] - pos[1]) >= 0.9));
   if (needsLanding && await settleOnDryStep(action, pos, setTimeout, false, 8, surveyedFeet,
-    { onLanding: onDryArrival })) return true;
+    { allowNudge: !result.landingPending, onLanding: onDryArrival })) return true;
   // TwHOl4: momentum or a hit can carry a scout past the planned landing.
   // Replan a retreat from the new footing before resuming the old task.
   if (needsLanding && displacement >= 0.6
