@@ -21114,6 +21114,33 @@ test('wpAxVT: cut the next bamboo stalk before stepping back uphill away from th
   }
 });
 
+test('G4IOv1: run along the open bank when the only step straight away ends at water', async () => {
+  const { giveBearsSpace } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -523.42, y: 63, z: -206.75 } };
+  const cells = Array.from({ length: 12 }, (_, i) => cell(-524, 62, -206 - i, 'ice'));
+  cells.push(cell(-524, 62, -205, 'water'));
+  async function escape(x) {
+    const entities = [[x, 63, -207.35], [-517.4, 63, -207.28]].map((pos, id) => ({
+      id, pos, type: 'minecraft:polar_bear', distance: Math.hypot(pos[0] + 523.42, pos[2] + 206.75),
+    }));
+    let goal;
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities };
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return player;
+      if (name === 'set_reflexes' || name === 'look') return {};
+      assert.equal(name, 'go_to');
+      goal = args.pos;
+      return { arrived: true, position: goal };
+    };
+    await giveBearsSpace(action, player, [], new Set(), undefined, entities);
+    return goal;
+  }
+  assert.deepEqual(await escape(-520.2), [-524, 63, -206], 'Keep the sidestep clear of the nearer bear');
+  const goal = await escape(-519.98);
+  assert.ok(goal[2] <= -212, `Expected a clear run north, got ${goal}`);
+});
+
 test('7apKmQ: check beyond the warning radius before retreating between bears', async () => {
   const { giveBearsSpace } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, position: { x: -199.56, y: 63, z: 363.37 } };

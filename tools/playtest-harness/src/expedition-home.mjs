@@ -1747,11 +1747,12 @@ export async function stepOut(action, player, visited, destination, preferredGro
       if (turn) {
         pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, hazards, exactTargets, routeFooting);
       }
+      const sidestepClearance = allowRetreatGap ? 3.5 : 5;
       // i7YnGx: when flanked, take a clear lane that opens distance from every pursuer on this walk.
       // RJ3IHh: after reversing, try a clear lane that gains distance before retracing the same dead end.
       if (!pos && allowRetreatGap && (turn || hazards.length > 1) && !volume.stats?.unloadedChunks) {
         // t5kchV: inside five blocks, gain clearance on each step until the lane gets us clear.
-        const clear = step => hazards.every(hazard => hazardClearance(hazard, blockCenter(step)) >= 5);
+        const clear = (step, margin = 5) => hazards.every(hazard => hazardClearance(hazard, blockCenter(step)) >= margin);
         // 0gGfcJ: a distant mob behind a ridge should not veto the run away from both visible attackers.
         const chasing = pursuers?.length ? pursuers : hazards;
         const from = blockCenter(center);
@@ -1762,15 +1763,18 @@ export async function stepOut(action, player, visited, destination, preferredGro
           return clear(step) && saferHazardStep(hazards, from, to)
             && chasing.every(hazard => saferHazardStep([hazard], from, to));
         };
-        pos = dryWaypoint(volume.cells, center, visited, undefined, preferredGround, exits, hazards,
-          undefined, { ...routeFooting, stayOutsideHazards: clear(center), minimumHazardClearance: 5, acceptEndpoint: opensSpace });
+        const lane = margin => dryWaypoint(volume.cells, center, visited, undefined, preferredGround, exits, hazards,
+          undefined, { ...routeFooting, stayOutsideHazards: clear(center, margin), minimumHazardClearance: margin, acceptEndpoint: opensSpace });
+        pos = lane(5);
+        // G4IOv1: before settling for a single step, try a straight run that stays outside the sidestep buffer.
+        if (!pos && !turn && !clear(center) && clear(center, sidestepClearance)) pos = lane(sidestepClearance);
       }
       pos ??= dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, hazards,
         exactTargets, routeFooting);
       // UZLpFJ, sOJj3Q: a sidestep must stay clear of every mob and open more space beyond the first turn.
       if (!pos && (allowRetreatGap || hazards.length > 1) && !exactTargets && !volume.stats?.unloadedChunks) {
         // zZt6OW: when already trapped, take a clear exit in any direction.
-        routeFooting = { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: allowRetreatGap ? 3.5 : 5,
+        routeFooting = { ...routeFooting, stayOutsideHazards: true, minimumHazardClearance: sidestepClearance,
           acceptEndpoint: step => saferHazardStep(hazards, blockCenter(center), blockCenter(step)) };
         pos = dryWaypoint(volume.cells, center, visited, allowRetreatGap ? undefined : destination, preferredGround, rejectedSteps, hazards,
           undefined, routeFooting);
