@@ -260,6 +260,37 @@ test('an End camp detour keeps the fighter out of the cloud just escaped', async
   assert.equal(await moveAwayFromEndCamp(action, player, camp, [cloud]), true);
 });
 
+test('TmaeGS: the fighter wades away from camp when the dry bank has no safe step', async () => {
+  const { moveAwayFromEndCamp } = await import('./expedition-end-crystals.mjs');
+  const camp = [20, 60, 3];
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20,
+    position: { x: 16.48, y: 60, z: -3.52 } };
+  const breath = { pos: [9.41, 61, -2.68], radius: 5 };
+  const fountain = { pos: [0.5, 59, 0.5], radius: 13, halfHeight: Infinity };
+  const cells = [15, 16, 17].flatMap(x => [-5, -4, -3].map(z =>
+    ({ x, y: 59, z, b: 'minecraft:end_stone' })));
+  for (const [x, z] of [[15, -4], [15, -5], [16, -5], [17, -5]]) {
+    cells.push({ x, y: 60, z, b: 'minecraft:water' });
+  }
+  let strokes = 0;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'observe') return player;
+    if (name === 'move') {
+      assert.ok(args.forward && args.yaw < -170 && args.ticks === 10);
+      strokes++;
+      return { completed: true, player: { position: [16.5, 60, -4.5] } };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await moveAwayFromEndCamp(action, player, camp, [breath, fountain]), true);
+  const northBreath = { pos: [16.5, 60, -8.5], radius: 3 };
+  assert.equal(await moveAwayFromEndCamp(action, player, camp, [breath, fountain, northBreath]), false);
+  cells.find(({ x, y, z }) => x === 16 && y === 59 && z === -5).b = 'minecraft:water';
+  assert.equal(await moveAwayFromEndCamp(action, player, camp, [breath, fountain]), false);
+  assert.equal(strokes, 1);
+});
+
 test('a fighter landing in water beside camp swims away before fighting', async () => {
   const { moveAwayFromEndCamp } = await import('./expedition-end-crystals.mjs');
   const camp = [20, 62, 3];

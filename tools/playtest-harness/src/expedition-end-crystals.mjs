@@ -99,11 +99,20 @@ export async function moveAwayFromEndCamp(action, player, shelter, routeHazards 
   if (player.inWater) return swimAwayFromHazards(action, player, hazards);
   const away = [Math.floor(px) + 8 * Math.sign(px - camp.pos[0]), Math.floor(py),
     Math.floor(pz) + 8 * Math.sign(pz - camp.pos[2])];
-  return stepOut(action, player, [], away, 'surface', undefined, undefined, hazards, 35,
-    { hazardsUseBlockCenters: true });
+  if (await stepOut(action, player, [], away, 'surface', undefined, undefined, hazards, 35,
+    { hazardsUseBlockCenters: true })) return true;
+  // TmaeGS: when water cuts off the dry bank, take a checked stroke away from the shelter.
+  const current = await action('observe');
+  if (!current?.inWorld || current.dead || current.onFire || current.agent?.goTo
+      || (!current.onGround && !current.inWater)) return false;
+  const { x, y, z } = current.position;
+  const currentCamp = endCampHazard(shelter, y);
+  return hazardClearance(currentCamp, [x, y, z]) >= 0
+    || await swimAwayFromHazards(action, current, [currentCamp, ...routeHazards], undefined,
+      { shallowEntry: !current.inWater });
 }
 
-export async function swimAwayFromHazards(action, player, danger, toward) {
+export async function swimAwayFromHazards(action, player, danger, toward, { shallowEntry = false } = {}) {
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [9, 7, 9], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
@@ -121,6 +130,7 @@ export async function swimAwayFromHazards(action, player, danger, toward) {
     .filter(([tx, tz]) => [y, y + 1].some(height => {
       const footing = at(tx, height - 1, tz);
       const feetBlock = at(tx, height, tz);
+      if (shallowEntry && (!isWaterColumnBlock(feetBlock) || !hasDrySupport(footing))) return false;
       const throughWater = isWaterColumnBlock(feetBlock) || isWaterColumnBlock(footing);
       return (player.inWater || throughWater) && passable(feetBlock)
         && passable(at(tx, height + 1, tz)) && passable(at(x, height + 1, z))
