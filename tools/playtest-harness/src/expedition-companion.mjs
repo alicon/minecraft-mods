@@ -74,14 +74,14 @@ export async function defendCompanion(action, player, dogUuid, record = () => {}
   for (const creeper of nearbyCreepers) {
     if (!injured && await quarryRockBlocksApproach(action, player, dog, creeper)) continue;
     const retreated = await avoidCreeper(action, player, creeper, record);
-    await guardEmptyHand(action, player);
+    await guardEmptyHand(action, player, threats);
     return retreated;
   }
   creeperRetreats.delete(action);
   let attacker = threats.filter(entity => shouldIntercept(entity, dog, player))
     .sort((a, b) => distance(a.pos, dog.pos) - distance(b.pos, dog.pos))[0];
   if (!attacker) {
-    await guardEmptyHand(action, player);
+    await guardEmptyHand(action, player, threats);
     return false;
   }
   // JabcEy: let knockback finish before starting a chase. A swing already in reach can still protect Mushroom.
@@ -321,9 +321,13 @@ async function equipSword(action) {
 }
 
 // SYxk3F: the reflex can restore an empty food slot while another threat is still in sight.
-async function guardEmptyHand(action, player) {
+async function guardEmptyHand(action, player, threats) {
+  // 6sUhtC: a neutral Enderman in view equipped a pickaxe between aiming at Mushroom and giving the stay cue.
+  const needsBackup = threat => threat.type !== 'minecraft:enderman'
+    || threats.some(mob => mob.id === threat.id)
+    || player.events?.some(event => event.includes(`damage from ${threat.type} #${threat.id},`));
   if (player.mainHand || player.screen || !Number.isInteger(player.selectedSlot)
-      || !player.threats?.some(threat => threat.lineOfSight && threat.distance <= 8)) return;
+      || !player.threats?.some(threat => threat.lineOfSight && threat.distance <= 8 && needsBackup(threat))) return;
   const inventory = await action('get_inventory');
   if (inventory?.selectedSlot === player.selectedSlot && !inventory.mainHand) await drawBackup(action, inventory);
 }
