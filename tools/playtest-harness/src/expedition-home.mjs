@@ -729,10 +729,13 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       // 7MnKUE, RKUrMg: a single block above or below can put the animal behind the rim.
       const detourDownhill = livestock && player.position.y - target.pos[1] >= 1;
       const higherGround = livestock && target.pos[1] >= player.position.y + 1;
+      // K37w5S: take a two-block drop on a surveyed route into reach only with a dry way out.
+      const checkedDescent = useSurveyedRoute && detourDownhill && player.onGround && !player.inWater && !player.onFire;
       let detourBlockage;
       if (!await stepOut(action, player, visited, target.pos, detourDownhill || higherGround ? 'elevation' : 'surface', rejectedSteps,
         undefined, undefined, paired || detourDownhill ? 22 : undefined,
-        { volume, exactTargets, onBlocked: reason => { detourBlockage = reason; } })) {
+        { volume, exactTargets, allowTwoBlockDrop: checkedDescent, checkDropExit: checkedDescent,
+          onBlocked: reason => { detourBlockage = reason; } })) {
         if (clearObstruction) {
           const landing = detourBlockage ? await action('observe') : player;
           if (landing?.inWorld && !landing.dead && landing.health >= 8
