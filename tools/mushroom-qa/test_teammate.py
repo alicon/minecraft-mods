@@ -138,7 +138,7 @@ class PrivateTeammateControl(unittest.TestCase):
         self.control.mkdir()
         run = '5' * 32
         teammate.write_json(self.control / 'status.json', {'run': run, 'status': 'ready', 'owner': 'OtherQAOwner',
-                            'owner_uuid': teammate.TEST_OWNER_ID})
+                            'owner_uuid': teammate.TEST_OWNER_ID, 'evidence': str(self.control / run)})
         with patch.object(teammate, 'worker_for') as worker:
             with self.assertRaisesRegex(RuntimeError, 'current ready'):
                 teammate.guest(self.home, self.control, '6' * 32, 'walk')
@@ -150,7 +150,7 @@ class PrivateTeammateControl(unittest.TestCase):
         self.control.mkdir()
         run = '5' * 32
         active = {'run': run, 'status': 'ready', 'owner': teammate.TEST_OWNER, 'owner_uuid': teammate.TEST_OWNER_ID,
-                  'port': 40103, 'lumber': True}
+                  'port': 40103, 'lumber': True, 'evidence': str(self.control / run)}
         teammate.write_json(self.control / 'status.json', active)
         native = {**active, 'pid': 450, 'address': '127.0.0.1', 'world': 'Headless teammate lumber session'}
         with patch.object(teammate, 'worker_for') as worker, patch.object(teammate, 'remote_state') as remote:
@@ -168,3 +168,32 @@ class PrivateTeammateControl(unittest.TestCase):
                                         '-session-owner-id', teammate.TEST_OWNER_ID, '-session-seconds', 110,
                                         '-session-probe', 'bystander', '-session-lumber', stdin=subprocess.DEVNULL,
                                         timeout=128)
+
+    def test_watcher_chat_requires_exact_run_approval_and_refuses_freeform(self):
+        self.control.mkdir()
+        run = '7' * 32
+        state = {'status': 'ready', 'run': run, 'owner_uuid': teammate.TEST_OWNER_ID,
+                 'port': 40103, 'evidence': str(self.control / run), 'watcher_actions': False}
+        status = self.control / 'status.json'
+        teammate.write_json(status, state)
+        with patch.object(teammate, 'worker_for') as worker, patch.object(teammate, 'remote_state') as remote:
+            with self.assertRaisesRegex(RuntimeError, 'current ready'):
+                teammate.watcher_chat(self.home, self.control, '8' * 32, teammate.WATCHER_CHAT_MESSAGES[0])
+            with self.assertRaisesRegex(RuntimeError, 'not approved'):
+                teammate.watcher_chat(self.home, self.control, run, teammate.WATCHER_CHAT_MESSAGES[0])
+            state['watcher_actions'] = True
+            teammate.write_json(status, state)
+            with self.assertRaisesRegex(ValueError, 'approved'):
+                teammate.watcher_chat(self.home, self.control, run, '/give PoppyGuest diamond')
+            worker.assert_not_called()
+            remote.return_value = {**state, 'port': 40104}
+            with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                teammate.watcher_chat(self.home, self.control, run, teammate.WATCHER_CHAT_MESSAGES[0])
+            worker.return_value.command.assert_not_called()
+            remote.return_value = state
+            worker.return_value.command.return_value = b'{"sent":false,"reason":"Owner stopped"}'
+            reply = teammate.watcher_chat(self.home, self.control, run, teammate.WATCHER_CHAT_MESSAGES[0])
+            self.assertEqual(reply, {'run': run, 'sent': False, 'reason': 'Owner stopped'})
+            args, kwargs = worker.return_value.command.call_args
+            self.assertEqual(args[-1], teammate.session_paths(run)[0] / 'artifacts/watcher.sock')
+            self.assertEqual(kwargs['payload'], b'{"message": "I\'m ready to help."}')

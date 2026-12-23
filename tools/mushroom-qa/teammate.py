@@ -38,7 +38,9 @@ OBSERVED_WORLDS = {'Headless teammate session', 'Headless teammate lumber sessio
 OBSERVED_TASKS = {'idle', 'follow', 'gather', 'deliver', 'awaiting_pickup'}
 TEST_OWNER = 'PoppyGuest'
 TEST_OWNER_ID = '47a9ed12-565a-47d7-8750-11d7c8283936'
-GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander')
+GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander', 'watcher-owner', 'watcher-return')
+WATCHER_CHAT_MESSAGES = ("I'm ready to help.", 'Say Pickles, stop whenever you want me to wait.',
+                         'Ask me to gather a log from the marked oak.')
 
 REMOTE = r'''
 set -eu
@@ -92,6 +94,18 @@ sudo -n nsenter --net="/proc/$pid/ns/net" --setuid="$(id -u)" --setgid="$(id -g)
     /usr/bin/python3 -B -c "import runpy, sys; sys.path.insert(0, \"scripts\"); runpy.run_path(\"scripts/run-bedrock-teammate.py\")[\"require_loopback_network\"]()"
     exec timeout 118s "$@"
 ' teammate-guest "$scratch/bedrock-visit" "$@"
+'''
+
+REMOTE_CHAT = r'''
+import socket, sys
+
+with socket.socket(socket.AF_UNIX) as client:
+    client.settimeout(4)
+    client.connect(sys.argv[1])
+    client.sendall(sys.stdin.buffer.read(256))
+    client.shutdown(socket.SHUT_WR)
+    with client.makefile('r', encoding='utf-8') as reader:
+        sys.stdout.write(reader.readline(512))
 '''
 
 
@@ -222,6 +236,8 @@ def run_remote(worker, base, args, evidence, locks, publish, cancelled):
         remote.append('--lumber')
     if args.observe:
         remote.append('--observe')
+    if args.watcher_actions:
+        remote.append('--watcher-actions')
     receipt = evidence / 'native-status.json'
     with bundle.open('rb') as payload, receipt.open('wb') as output, (evidence / 'server.log').open('wb') as log:
         if cancelled() or paused(args.qa_home):
@@ -268,6 +284,7 @@ def start(args, directory):
         evidence = directory / run
         evidence.mkdir(mode=0o700)
         base = {'run': run, 'owner': args.owner, 'owner_uuid': str(args.owner_id), 'lumber': args.lumber, 'observe': args.observe,
+                'watcher_actions': args.watcher_actions,
                 'pid': os.getpid(), 'evidence': str(evidence), 'started_at': now()}
         interrupted = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -339,26 +356,56 @@ def observe(home, directory, checked_at=None):
         if (mushroom['visible'] or actor is not None) and (not isinstance(actor, str) or not re.fullmatch('-?[0-9]+', actor)):
             return unavailable
         owner_position = {'position': watcher_position(owner['position'])} if owner['present'] else {}
-        return {'available': True, 'capabilities': ['observe'], 'schema': 1, 'run': run,
+        capabilities = ['observe']
+        if active.get('watcher_actions') is True and owner['present'] and native.get('watcher_chat') is True:
+            capabilities.append('chat')
+        chat_tools = {'chat_messages': list(WATCHER_CHAT_MESSAGES)} if 'chat' in capabilities else {}
+        return {'available': True, 'capabilities': capabilities, 'schema': 1, 'run': run,
                 'observed_at': native['observed_at'], 'world': native['world'], 'task': native['task'], 'lumber': native['lumber'],
                 'avatar': {'position': watcher_position(native['avatar']), 'source': 'client prediction corrected by BDS'},
                 'owner': {'present': owner['present'], **owner_position},
-                'mushroom': {'visible': mushroom['visible'], 'original_actor_id': actor}}
+                'mushroom': {'visible': mushroom['visible'], 'original_actor_id': actor}, **chat_tools}
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
         return unavailable
 
 
-def guest(home, directory, run, role):
-    scratch, unit = session_paths(run)
+def ready_run(home, directory, run):
     selected = status(directory)
     active = status(home / 'bedrock-teammate')
     if (selected.get('run') != run or selected.get('status') != 'ready'
             or active.get('run') != run or active.get('status') != 'ready'):
-        raise RuntimeError('Select the current ready private Bedrock session before joining a guest')
+        raise RuntimeError('Select the current ready private Bedrock session')
+    evidence = Path(active.get('evidence', ''))
+    if evidence.name != run:
+        raise ValueError('Invalid private Bedrock session receipt')
+    if paused(home) or (evidence / 'stop').exists():
+        raise RuntimeError('The QA loop is paused or the private Bedrock session is stopping')
+    return active
+
+
+def watcher_chat(home, directory, run, message):
+    scratch, _unit = session_paths(run)
+    active = ready_run(home, directory, run)
+    if active.get('watcher_actions') is not True:
+        raise RuntimeError('Watcher actions were not approved for this private Bedrock session')
+    if message not in WATCHER_CHAT_MESSAGES:
+        raise ValueError('Choose an approved teammate message')
+    worker = worker_for(home)
+    native = remote_state(worker, run)
+    if (native.get('status') != 'ready' or native.get('watcher_actions') is not True
+            or native.get('owner_uuid') != active.get('owner_uuid') or native.get('port') != active.get('port')):
+        raise RuntimeError('The worker receipt does not match the approved watcher session')
+    payload = json.dumps({'message': message}).encode()
+    receipt = worker.command('/usr/bin/python3', '-c', REMOTE_CHAT, scratch / 'artifacts/watcher.sock',
+                             payload=payload, timeout=8)
+    return {'run': run, **json.loads(receipt)}
+
+
+def guest(home, directory, run, role):
+    scratch, unit = session_paths(run)
+    active = ready_run(home, directory, run)
     if active.get('owner') != TEST_OWNER or active.get('owner_uuid') != TEST_OWNER_ID:
         raise RuntimeError('The scripted guest requires the dedicated PoppyGuest test profile')
-    if paused(home):
-        raise RuntimeError('Resume the paused QA loop or Background Bedrock runner before joining')
     if role not in GUEST_ROLES:
         raise ValueError('Select a supported private guest role')
 
@@ -425,10 +472,14 @@ def main(argv=None):
     launch.add_argument('--addon-sha256', help='SHA-256 of the approved add-on')
     launch.add_argument('--lumber', action='store_true')
     launch.add_argument('--observe', action='store_true', help='publish read-only watcher observations for this private session')
+    launch.add_argument('--watcher-actions', action='store_true', help='allow owner-authorized watcher chat in this private session')
     launch.add_argument('--seconds', type=int, default=900)
     launch.add_argument('--admission-seconds', type=int, default=180, help='ordinary Linux seat wait, 30 to 900 seconds')
     actions.add_parser('status')
     actions.add_parser('observe')
+    chat = actions.add_parser('chat', help='send an approved owner-authorized teammate message')
+    chat.add_argument('--run', required=True)
+    chat.add_argument('--message', required=True, choices=WATCHER_CHAT_MESSAGES)
     join = actions.add_parser('guest', help='join the current private run with a scripted QA client')
     join.add_argument('--run', required=True)
     join.add_argument('--role', choices=GUEST_ROLES, default='walk')
@@ -443,6 +494,8 @@ def main(argv=None):
                 parser.error('Supply a distinct QA owner and UUID, the Linux client and add-on files, and 30–1200 seconds')
             if not 30 <= args.admission_seconds <= 900:
                 parser.error('Allow 30–900 seconds for ordinary admission')
+            if args.watcher_actions and (not args.observe or args.owner != TEST_OWNER or str(args.owner_id) != TEST_OWNER_ID):
+                parser.error('Watcher actions require --observe and the dedicated PoppyGuest test profile')
             digests = (args.helper_sha256, args.addon_sha256)
             if any(digest is not None for digest in digests) and any(
                 not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest) for digest in digests
@@ -455,6 +508,8 @@ def main(argv=None):
             result = observe(args.qa_home, directory)
         elif args.action == 'guest':
             result = guest(args.qa_home, directory, args.run, args.role)
+        elif args.action == 'chat':
+            result = watcher_chat(args.qa_home, directory, args.run, args.message)
         else:
             result = status(directory)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
