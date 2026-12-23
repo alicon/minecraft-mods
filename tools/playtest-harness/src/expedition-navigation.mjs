@@ -943,7 +943,8 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   // j8n7rA: solid terracotta can support a scouting stair and be cut for headroom like stone.
-  const foothold = block => quarryBlock(block) || block === 'minecraft:snow_block';
+  // oWhWC2: cut only ice that stays dry when broken. Ordinary ice can flood the step.
+  const foothold = block => quarryBlock(block) || /^minecraft:(?:snow_block|packed_ice|blue_ice)$/.test(block);
   // zPG1IK: clear leaves in the headroom of a surveyed stair out of the hollow.
   const removable = block => LEAVES.test(block) || block === 'minecraft:dirt_path' || block === 'minecraft:snow'
     || foothold(block) && (!allowHandRock || !block.endsWith('_ore'));
