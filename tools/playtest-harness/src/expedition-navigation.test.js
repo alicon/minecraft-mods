@@ -2614,6 +2614,17 @@ test('a trapped swimmer follows rising water out of a hollow (7avQtN)', async ()
   assert.deepEqual(plan([...hollow, cell(-241, 66, 143, 'stone')]), [-241, 143]);
 });
 
+test('a3q9Oj: step off the ice only where there is standing room over the water', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const shore = [cell(-243, 62, -126, 'ice'), cell(-244, 62, -126, 'water'),
+    cell(-244, 62, -125, 'ice'), cell(-243, 62, -125, 'ice')];
+  const cross = cells => waterExitWaypoint(cells, [-243, 63, -126], 69, {
+    fromShore: true, toward: [-290.23, 64, -145.31], acceptBank: () => true,
+  });
+  assert.equal(cross([...shore, cell(-244, 64, -126)]).waypoint, null);
+  assert.deepEqual(cross(shore).waypoint, [-244, -126]);
+});
+
 test('45hoC7: compare a whole sandbar with one walk along the bank', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const beach = Array.from({ length: 40 }, (_, x) => [cell(x, 62, 0, 'sand'), cell(x, 62, 1, 'water')]).flat();
