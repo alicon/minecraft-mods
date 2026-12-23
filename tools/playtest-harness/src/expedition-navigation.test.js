@@ -759,6 +759,47 @@ test('a treeless starter scout walks to and collects exposed planks on dry footi
   assert.equal(moves.at(-1), 'plank-drop');
 });
 
+test('rdYpVS: walk down to a falling board only when the floor connects to a dry exit', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const beam = [182, 87, -107];
+  const material = 'minecraft:dark_oak_planks';
+  for (const passage of [true, false]) {
+    let tile = [180, 88, -107];
+    const moves = [];
+    let broken = false;
+    const observe = () => ({ inWorld: true, onGround: true, health: 20, food: 17, threats: [],
+      position: { x: tile[0] + 0.5, y: tile[1], z: tile[2] + 0.5 },
+      crosshair: { type: 'block', pos: beam, block: material } });
+    const survey = () => ({ cells: [
+      cell(180, 87, -107, 'terracotta'), cell(181, 87, -107, 'terracotta'),
+      ...(broken ? [] : [cell(...beam, 'dark_oak_planks')]),
+      cell(182, 84, -107, 'terracotta'),
+      ...(passage ? [183, 184, 185, 186].map(x => cell(x, 84, -107, 'terracotta')) : []),
+    ], stats: { unloadedChunks: 0 } });
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return survey();
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'observe') return observe();
+      if (name === 'look') return {};
+      if (name === 'break_block') {
+        assert.deepEqual(args.pos, beam);
+        broken = true;
+        return { broken };
+      }
+      if (name === 'get_entities') return { entities: broken
+        ? [{ id: 440, item: { id: material }, pos: [182.57, 87.35, -106.25] }] : [] };
+      assert.equal(name, 'go_to');
+      assert.ok(args.pos, 'the moving item can leave us standing at the rim');
+      tile = args.pos;
+      moves.push(tile);
+      return { arrived: true, position: tile };
+    };
+    assert.ok(await stepOut(action, observe(), [], undefined, 'surface',
+      undefined, undefined, undefined, 90, { volume: survey(), salvagePlanks: true }));
+    assert.deepEqual(moves, passage ? [[181, 88, -107], [182, 85, -107]] : []);
+  }
+});
+
 test('a starter scout takes a reachable plank before stepping down beside it (aPgH8j)', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const plank = [-59, 75, -71];
@@ -11905,6 +11946,42 @@ test('a blocked trunk base leaves upper logs to collect from dry footing (GjwYE9
     assert.equal(await chopStarterTrunk(action, logs, [], new Set(), () => { collected = true; }), 'partial');
     assert.deepEqual(swings, logs);
     assert.equal(collected, true);
+  }
+});
+
+test('cw1YPw: finish a bed set from exposed planks when the logs under them cannot be reached', async () => {
+  const { ensurePlanks } = await import('./expedition-home.mjs');
+  const plank = 'minecraft:dark_oak_planks';
+  const beam = [[181, 87, -106], [182, 87, -106], [183, 87, -106], [183, 87, -107]];
+  for (const floor of ['terracotta', 'water']) {
+    const slots = [{ id: 'minecraft:white_wool', count: 3 }];
+    const cells = [cell(180, 87, -107, 'dark_oak_planks'), cell(180, 86, -107, 'stone'),
+      ...beam.flatMap(([x, y, z]) => [cell(x, y, z, 'dark_oak_planks'), cell(x, y - 3, z, floor)])];
+    let aim, left;
+    let cuts = 0;
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots };
+      if (name === 'observe') return { inWorld: true, health: 20, onGround: true,
+        position: { x: 180.86, y: 88, z: -106.7 }, crosshair: { type: 'block', block: plank, pos: aim } };
+      if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:dark_oak_log', positions: [[181, 86, -107]] }] };
+      if (name === 'go_to') {
+        if (String(args.pos) !== '181,86,-107') left = true;
+        return { arrived: true };
+      }
+      if (name === 'get_blocks') return { cells: left ? [] : [...cells, cell(180, 87, -108), cell(180, 87, -109)] };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'look') { aim = args.at[1] === 86 ? [181, 87, -107] : args.at; return {}; }
+      assert.equal(name, 'break_block');
+      assert.equal(floor, 'terracotta');
+      assert.ok(!left, 'Qx41Ql: take exposed boards before walking away from the covered log');
+      assert.deepEqual(args.pos, beam[cuts++]);
+      cells.splice(cells.findIndex(c => String([c.x, c.y, c.z]) === String(args.pos)), 1);
+      slots.push({ id: plank, count: 1 });
+      return { broken: true };
+    };
+    if (floor === 'water') await assert.rejects(ensurePlanks(action, assert.fail, 3), /reachable log/);
+    else assert.equal(await ensurePlanks(action, assert.fail, 3), true);
+    assert.equal(cuts, floor === 'water' ? 0 : 3);
   }
 });
 
