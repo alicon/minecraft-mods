@@ -82,6 +82,28 @@ class SupervisorTest(unittest.TestCase):
             packet = supervisor.read_json(home / 'bench/results' / revision / 'bedrock-linux-bedrock-bedrock-server-gameplay.json')
             self.assertEqual(packet['segments']['fetch']['runs'][0]['gameplay_evidence'], proof)
 
+    def test_mac_bedrock_invariant_in_shared_receipt_requires_typed_native_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            revision = 'a' * 40
+            terminal = []
+            for run, status, invariant in [('mac-bedrock-real', 'failed', 'M1-exists'),
+                                           ('mac-bedrock-untyped', 'failed', 'unknown'),
+                                           ('mac-bedrock-blocked', 'blocked', 'M6-care')]:
+                native = home / 'mac-bedrock/evidence' / run / 'mac-bedrock-result.json'
+                source = {'revision': revision, 'status': status, 'scenario_id': 'adopt',
+                          'mushroom_invariant': invariant, 'reason': 'Rendered checkpoint failed'}
+                terminal.append(('Mac · Bedrock', native, source, NOW))
+            supervisor.publish_bedrock_results(home, terminal)
+            root = home / 'bench/results' / revision
+            def result(run):
+                return supervisor.read_json(root / f'bedrock-mac-bedrock-mac-bedrock-{run}.json')['segments']['adopt']
+            self.assertEqual(result('real')['mushroom_violations_by_id'], {'M1-exists': 1})
+            self.assertEqual(result('real')['fail-mushroom'], 1)
+            self.assertEqual(result('untyped')['mushroom_violations'], 0)
+            self.assertEqual(result('blocked')['mushroom_violations'], 0)
+            self.assertEqual(result('blocked')['fail-harness'], 1)
+
     def test_frontier_age_survives_the_supervisor_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'pool.log'
