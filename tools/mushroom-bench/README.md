@@ -22,6 +22,11 @@ bridge on both sides of a comparison. It launches from a verified source
 archive of the requested commit. A nondefault tick rate requires support in
 that revision's Java client test.
 
+Use `run --max-workers 2` to leave seats for other QA jobs while running
+a full roster. The limit applies across hosts. Reattached trials count
+toward the limit and keep their existing seats. Each new start still needs
+normal admission, memory headroom and release clearance.
+
 To continue an interrupted baseline, pass its attempt JSON via `--resume`
 with the same revision, suite and bridge. The runner reclassifies the settled
 reports from their saved logs. Pass a Windows `launch.json` via `--reattach`

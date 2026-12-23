@@ -367,6 +367,9 @@ def native_bridge(qa_home, expected=None):
 def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=None):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
+    max_workers = getattr(args, 'max_workers', None)
+    if max_workers is not None and max_workers < 1:
+        raise ValueError('--max-workers must be positive')
     unknown = (set(args.segments) if args.segments else set()) - definitions.keys()
     if unknown:
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
@@ -857,7 +860,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                                 continue
                             with pending_lock:
                                 waiting = sum(host == 'mac' or not item[3] for item in pending)
-                            if not waiting:
+                            if max_workers is not None:
+                                # Reattached trials keep their leases and count toward the shared limit.
+                                waiting = min(waiting, max_workers - len(jobs) - len(mac_recovery_jobs))
+                            if waiting <= 0:
                                 continue
                             try:
                                 endowment = {'work_type': work_type} if allocation else {}
@@ -1542,6 +1548,7 @@ def parse_args():
     execute.add_argument('--tick-rate', type=int, default=20, choices=range(1, 1001),
                          metavar='TPS')
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
+    execute.add_argument('--max-workers', type=int, help='cap concurrent workers across hosts for this run')
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--after-promotion', action='store_true',
                          help='refresh the fixed baseline without repeating End-entry guard coverage')

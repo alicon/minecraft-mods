@@ -193,6 +193,11 @@ class AdmissionTests(unittest.TestCase):
                 self.addCleanup(handle.close)
             self.assertEqual([slot for slot, _ in claims], [0, 2])
 
+    def test_nonpositive_worker_limit_stops_before_dispatch(self):
+        for limit in (0, -1):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, '--max-workers'):
+                run_benchmark(Namespace(slot_wait=1, max_workers=limit), None, {})
+
     def test_windows_cohort_checks_memory_again_before_replacing_a_trial(self):
         with tempfile.TemporaryDirectory() as directory:
             qa = Path(directory)
@@ -200,7 +205,7 @@ class AdmissionTests(unittest.TestCase):
             runtime = qa / 'mac-runtime'
             runtime.mkdir()
             (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
-            slots = {'windows': 1}
+            slots = {'windows': 2}
             write_json(pool / 'pool-config.json', {'bench_slots': slots})
             write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': slots, 'windows': {}})
             sample = {'available_gib': 9, 'commit_headroom_gib': 20, 'bench_active_slots': [],
@@ -208,7 +213,7 @@ class AdmissionTests(unittest.TestCase):
             self.probe.return_value = sample
             revision = 'a' * 40
             args = Namespace(revision=revision, segments=None, k=2, tick_rate=20, baseline=False,
-                             host='windows', slot_wait=10, resume=[], reattach=[], reattach_mac=[])
+                             host='windows', max_workers=1, slot_wait=10, resume=[], reattach=[], reattach_mac=[])
             definitions = {'S0': {'id': 'S0', 'stage': 'adoption',
                                   'start': {'kind': 'fresh', 'origin': 'natural'}, 'max_ticks': 200}}
             roster = [('seed-1', 1, None), ('seed-2', 2, None)]
@@ -216,6 +221,7 @@ class AdmissionTests(unittest.TestCase):
 
             def admit(*arguments, **options):
                 self.assertTrue(options['defer_to_gate'])
+                self.assertEqual(arguments[1], 1, 'keep the second seat free across both starts')
                 if sample['available_gib'] == 7:
                     with self.assertRaises(TimeoutError):
                         admit_workers(*arguments)
