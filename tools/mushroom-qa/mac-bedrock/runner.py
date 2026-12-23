@@ -882,8 +882,11 @@ def tick(home):
         else:
             detail = session.exercise()
             status, reason = "passed", "Retail Survival movement, inventory, and saved position verified after reopen."
-            if managed:
-                preflight = session.client_identity(session.pid)
+        # Changing fixture packs restarts Bedrock. A verified scenario proves
+        # that replacement is ready too. An unrelated restart still has to pass
+        # the local movement, inventory and save check before any assignment.
+        if managed and session.pid:
+            preflight = session.client_identity(session.pid)
     except OtherWorldOpen:
         with suppress(OSError):
             session.out.rmdir()

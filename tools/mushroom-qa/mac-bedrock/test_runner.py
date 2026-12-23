@@ -172,6 +172,74 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(failure.exception.invariant, "M2-identity")
         session.ui.assert_not_called()
 
+    def test_verified_pack_restart_continues_trails_but_another_client_repeats_inventory(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            fixtures = {retail_scenarios.TRAIL: {"fixture": "trail.mcworld", "sha256": "fixture"}}
+            config = {"worlds": tmp, "profile_directory": tmp, "client": "Mac test",
+                      "scenario_fixtures": fixtures, "fixture_sha256": "local"}
+            runner.write_json(home / "config.json", config)
+            runner.write_json(home / "rotation.json", {"preflight": [2, "original", "Mac test"]})
+            pid, started, clock = 2, "original", 100000
+
+            def change_packs(session, assignment):
+                nonlocal pid, started
+                pid, started = 3, "new pack"
+                session.pid = pid
+                return {"verified": ["same dog and health after reopen"]}
+
+            def inventory(session):
+                session.pid = pid
+                return {}
+
+            with (patch("runner.executable", side_effect=lambda *args, **kwargs:
+                        started if args[0] == "/bin/ps" else "true true"),
+                  patch("runner.client_pid", side_effect=lambda: pid),
+                  patch("runner.verified_revision", return_value="rev"),
+                  patch("runner.pending_assignment", return_value=None),
+                  patch("runner.exercise_adoption", side_effect=change_packs) as play,
+                  patch.object(runner.Session, "exercise", autospec=True, side_effect=inventory) as check,
+                  patch("time.time", side_effect=lambda: clock)):
+                runner.tick(home)
+                clock += 60
+                runner.tick(home)
+                self.assertEqual(play.call_count, 2)
+                check.assert_not_called()
+                result = runner.read_json(home / "rotation.json")
+                self.assertEqual(len(result["trail_history"]["played"]), 2)
+                self.assertEqual(result["preflight"], [3, "new pack", "Mac test"])
+
+                # Even a recycled PID with a different launch time needs its own preflight.
+                started = "external restart"
+                clock += 60
+                runner.tick(home)
+                check.assert_called_once()
+                self.assertEqual(play.call_count, 2)
+
+    def test_unverified_pack_restart_does_not_carry_the_previous_preflight(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            client = [2, "original", "Mac test"]
+            fixtures = {retail_scenarios.TRAIL: {"fixture": "trail.mcworld", "sha256": "fixture"}}
+            runner.write_json(home / "config.json", {"worlds": tmp, "profile_directory": tmp,
+                              "client": "Mac test", "scenario_fixtures": fixtures})
+            runner.write_json(home / "rotation.json", {"preflight": client})
+
+            def interrupted(session, assignment):
+                session.pid = 3
+                raise runner.Blocked("Stopped before the reopened dog was verified.")
+
+            with (patch("runner.executable", return_value="true true"), patch("runner.client_pid", return_value=2),
+                  patch.object(runner.Session, "client_identity", side_effect=lambda pid: [pid, "original", "Mac test"]),
+                  patch("runner.verified_revision", return_value="rev"),
+                  patch("runner.pending_assignment", return_value=None),
+                  patch("runner.exercise_adoption", side_effect=interrupted)):
+                runner.tick(home)
+            rotation = runner.read_json(home / "rotation.json")
+            self.assertEqual(rotation["preflight"], client)
+            self.assertEqual(rotation["trail_history"]["played"], {})
+            self.assertEqual(rotation["result"]["status"], "blocked")
+
     def test_generated_routes_exhaust_six_real_trails_and_yield_to_assigned_work(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
