@@ -130,6 +130,18 @@ test('hMaOy8: take the longer visible descent over a nearer sheltered hollow', a
   assert.deepEqual(caveSurvey(cells).opening([-48, 65, -16]).at(-1), [-42, 64, -16]);
 });
 
+test('3XDYGl: take the walled descent into a ravine over a deeper slope out in the open', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const ground = [[0, 9, 0], [-1, 8, 0], [-2, 7, 0], [-3, 6, 0], [-4, 5, 0],
+    [1, 9, 0], [2, 8, 0], [3, 7, 0], [4, 6, 0]].map(pos => block(pos));
+  const walls = [[2, 9, 1], [2, 10, 1], [2, 9, -1], [2, 10, -1]].map(pos => block(pos));
+  const here = [0, 10, 0];
+  assert.deepEqual(caveSurvey([...ground, ...walls]).opening(here), [[1, 10, 0], [2, 9, 0]]);
+  assert.deepEqual(caveSurvey(ground).opening(here), [[-1, 9, 0]]);
+  const lava = block([3, 8, 0], 'minecraft:lava');
+  assert.deepEqual(caveSurvey([...ground, ...walls, lava]).opening(here), [[-1, 9, 0]]);
+});
+
 test('5fylEL: isolate water on a supported step with clear headroom before trying a temporary plug', async () => {
   const { caveSurvey } = await import('./expedition-cave-route.mjs');
   const from = [4, -12, 19];

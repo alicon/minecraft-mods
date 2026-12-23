@@ -58,13 +58,17 @@ export function caveSurvey(cells) {
         const path = [...route, next];
         const floor = next[1] < from[1] ? descentFloor(next) : next[1];
         if (floor < next[1]) {
-          choices.push({ floor, route: path.slice(1), sheltered: roof(next) });
+          // 3XDYGl: a cut between two walls is a better cave entrance than an open hillside.
+          const dx = next[0] - here[0], dz = next[2] - here[2];
+          const walled = [-1, 1].every(side => footing(at(offset(next, side * dz, 1, side * dx))));
+          choices.push({ floor, route: path.slice(1), sheltered: roof(next), walled });
         }
         // EGZSTB: search the connected surface in view, including detours around obstacles.
         if (next[1] === from[1]) queue.push(path);
       }
     }
-    choices.sort((a, b) => a.floor - b.floor || Number(b.sheltered) - Number(a.sheltered) || a.route.length - b.route.length);
+    choices.sort((a, b) => Number(b.walled) - Number(a.walled) || a.floor - b.floor
+      || Number(b.sheltered) - Number(a.sheltered) || a.route.length - b.route.length);
     return choices[0]?.route;
   }
   // 5fylEL: only consider draining a walkable downhill step with no water feeding it from the sides.
