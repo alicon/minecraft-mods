@@ -241,9 +241,11 @@ export async function reachEndCampEntrance(action, entrance, dogPosition) {
   if (reached?.arrived) return true;
 
   // b5Z5nt: a wall we just built can cut off the direct walk back.
-  const player = await action('observe');
   const failure = 'Could not reach the supported End camp entrance';
-  assert.ok(reached?.reason?.startsWith('blocked by ') && player?.inWorld && player.dimension === END
+  assert.ok(reached?.reason?.startsWith('blocked by '), failure);
+  // qRKpeG: the direct walk can stop mid-descent from a raised sill.
+  const player = await observeAfterLanding(action);
+  assert.ok(player?.inWorld && player.dimension === END
     && player.onGround && !player.dead && !player.inWater && !player.onFire && player.health >= 12, failure);
   const here = tile([player.position.x, player.position.y, player.position.z]);
   const area = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
@@ -256,6 +258,28 @@ export async function reachEndCampEntrance(action, entrance, dogPosition) {
   assert.ok(route?.length && String(route.at(-1)) === String(entrance), failure);
   await walkCampRoute(action, here, route);
   return true;
+}
+
+// Walk around a finished wall to face a support from the open side of the gap.
+// The entrance and the tiles beside it can all be behind the same corner.
+export function endRoofRoute(area, here, target, dog) {
+  if (!area?.cells || !area.origin || !area.size || area.stats?.unloadedChunks) return [];
+  const blocks = new Map(area.cells.filter(c => !AIR.test(c.b)).map(c => [String([c.x, c.y, c.z]), c.b]));
+  if (blocks.has(String(target))) return [];
+  const approaches = [];
+  for (const [dx, dz] of SIDES) {
+    if (!hasDrySupport(blocks.get(String(offset(target, -dx, 0, -dz))))) continue;
+    // Aiming at the opposite face from two blocks back needs clearance over the intervening sill.
+    if ([0, -1].some(dy => blocks.has(String(offset(target, dx, dy, dz))))) continue;
+    approaches.push(offset(target, 2 * dx, -2, 2 * dz));
+  }
+  if (!approaches.length) return [];
+  let route;
+  dryWaypoint(area.cells, here, [], target, 'surface', undefined, dog, approaches, {
+    survey: area, stayOutsideHazards: true, hazardsUseBlockCenters: true, minimumHazardClearance: 1,
+    searchSteps: 8, plannedRoute: steps => { route = steps; },
+  });
+  return route ?? [];
 }
 
 export async function shelterAtEndArrival(action, uuid, report, saved) {
@@ -329,9 +353,28 @@ export async function shelterAtEndArrival(action, uuid, report, saved) {
         for (const side of plan.sideSteps) {
           await reachEntrance();
           const moved = await action('go_to', { pos: side, stopDistance: 0.3, maxTicks: 28 });
-          if (!moved?.arrived || !await settleOnDryStep(action, side, setTimeout, false, 12)) continue;
+          if (!moved?.arrived) continue;
+          const top = offset(side, 0, 1, 0);
+          const onSill = Array.isArray(moved.position) && close(tile(moved.position), top) === 0
+            && plan.threshold.slice(0, -1).some(sill => close(side, sill) === 0);
+          if (!await settleOnDryStep(action, onSill ? top : side, setTimeout, false, 12)) continue;
           placed = (await action('place_block', { pos }))?.blockAtPos;
           if (placed === COBBLE) break;
+        }
+        if (placed !== COBBLE) {
+          await reachEntrance();
+          const owner = await action('observe');
+          const dog = await observeDog();
+          if (dog?.sitting && owner.onGround && !owner.inWater && !owner.onFire && owner.health >= 12) {
+            const here = tile([owner.position.x, owner.position.y, owner.position.z]);
+            const area = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
+            const route = endRoofRoute(area, here, pos, dog.pos);
+            if (route.length) {
+              await walkCampRoute(action, here, route);
+              const reach = await askReach(action, { pos, operation: 'place', suggest: false });
+              if (reach?.ok) placed = (await action('place_block', { pos }))?.blockAtPos;
+            }
+          }
         }
       }
       assert.equal(placed, COBBLE, `Could not build End cover at ${pos}`);

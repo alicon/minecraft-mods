@@ -316,6 +316,44 @@ test('b5Z5nt: go around the new wall to return to the entrance', async () => {
   assert.equal(await reachEndCampEntrance(action, entrance, dog), false);
 });
 
+test('qRKpeG: recheck the landing after the return from a roof corner hits the new wall', async () => {
+  const { reachEndCampEntrance } = await import('./expedition-end-camp.mjs');
+  const entrance = [-357, 68, -327];
+  const landed = { x: -356.37, y: 68, z: -329.3 };
+  for (const water of [true, false]) {
+    const walks = [];
+    let checks = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        const airborne = walks.length === 1 && ++checks === 1;
+        const position = !walks.length ? { x: -354.41, y: 69, z: -329.53 }
+          : airborne ? { ...landed, y: 68.9216 }
+            : walks.length === 1 ? landed : { x: walks.at(-1)[0] + 0.5, y: 68, z: walks.at(-1)[2] + 0.5 };
+        return { inWorld: true, dimension: 'minecraft:the_end', position, onGround: !airborne,
+          health: 20, inWater: water && checks > 1 };
+      }
+      if (name === 'go_to') {
+        walks.push(args.pos);
+        return walks.length === 1 ? { arrived: false, reason: 'blocked by minecraft:cobblestone at -357,69,-329 (feet)' }
+          : { arrived: true };
+      }
+      if (name === 'get_blocks') {
+        assert.ok(!water && checks >= 2);
+        return { cells: [-330, -329, -328, -327].map(z => ({ x: -357, y: 67, z, b: 'minecraft:end_stone' })) };
+      }
+      assert.fail(name);
+    };
+    const returning = reachEndCampEntrance(action, entrance, [-355.5, 68, -328.5]);
+    if (water) {
+      await assert.rejects(returning, /supported End camp entrance/);
+      assert.deepEqual(walks, [entrance]);
+    } else {
+      assert.equal(await returning, true);
+      assert.deepEqual(walks, [entrance, [-357, 68, -329], [-357, 68, -328], entrance]);
+    }
+  }
+});
+
 test('a blocked lower terrace roof can be built from the supported side of the entrance', async () => {
   const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
   // sueXrq: the two wall tops hid [48,56,2] after the bridge moved to the south side.
@@ -620,5 +658,84 @@ test('wEZG0b, sbCQlm: build from the low opening beside the dog on a narrow End 
     const plan = planEndCamp(cells, [-17.5, 60, z], owner);
     const last = plan.threshold.at(-1);
     assert.ok(plan.sideSteps.some(step => String(step) === String(last)), 'keep the walk-in side open');
+  }
+});
+test('L5pjps: walk around the outside to finish the mat roof when both near faces are hidden', async () => {
+  const { shelterAtEndArrival } = await import('./expedition-end-camp.mjs');
+  const cells = [];
+  for (let x = -44; x <= -30; x++) for (let z = -15; z <= -1; z++) {
+    cells.push({ x, y: 59, z, b: 'minecraft:end_stone' });
+    if (x + z >= -40) cells.push({ x, y: 60, z, b: 'minecraft:end_stone' });
+  }
+  const dog = { uuid: 'original', health: 12, sitting: true, pos: [-35.5, 60, -8.27], distance: 2 };
+  const slots = [{ slot: 0, id: 'minecraft:cobblestone', count: 64 },
+    { slot: 1, id: 'mushroom_yorkie:camp_mat', count: 1 }];
+  let position = { x: -36.70, y: 60, z: -7.45 };
+  let selected;
+  let blocked = 0;
+  const hasFace = () => position.x > -34.99 || position.z < -8.01;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, position };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_blocks': return { cells, size: args.size, origin: args.center.map((n, i) => n - (args.size[i] >> 1)),
+        stats: { unloadedChunks: 0 } };
+      case 'set_reflexes': return {};
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        const onSill = cells.some(c => c.x === x && c.y === y && c.z === z && c.b === 'minecraft:cobblestone');
+        position = { x: x + 0.5, y: y + Number(onSill), z: z + 0.5 };
+        assert.notDeepEqual([x, z], [-36, -9]);
+        assert.notDeepEqual([x, z], [-35, -9]);
+        return { arrived: true, position: [position.x, position.y, position.z] };
+      }
+      case 'get_inventory': return { slots, mainHand: selected };
+      case 'select_slot':
+        selected = slots.find(slot => slot.slot === args.slot);
+        return { mainHand: selected };
+      case 'can_reach': return hasFace() ? { ok: true, status: 'ok' } : { status: 'blocked', blockedAt: [-36, 62, -9] };
+      case 'interact_block': return { success: true };
+      case 'place_block': {
+        const [x, y, z] = args.pos;
+        if (String(args.pos) === '-35,62,-9' && !hasFace()) {
+          blocked++;
+          return { status: 'blocked', blockedAt: [-36, 62, -9] };
+        }
+        cells.push({ x, y, z, b: selected.id });
+        return { blockAtPos: selected.id };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await shelterAtEndArrival(action, dog.uuid, () => {}), {
+    shelter: [-36, 60, -9], mat: [-35, 60, -9],
+  });
+  assert.ok(blocked > 0);
+  assert.equal(cells.filter(c => c.b === 'minecraft:cobblestone').length, 13);
+});
+
+test('roof approach faces the support in every orientation and rejects unsafe or unknown floors', async () => {
+  const { endRoofRoute } = await import('./expedition-end-camp.mjs');
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const cells = [];
+    for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) cells.push({ x, y: 59, z, b: 'minecraft:end_stone' });
+    const here = [dz * 3, 60, dx * 3];
+    const supported = { x: -dx, y: 62, z: -dz, b: 'minecraft:cobblestone' };
+    const area = { origin: [-5, 57, -5], size: [11, 9, 11], cells, stats: { unloadedChunks: 0 } };
+    const route = () => endRoofRoute(area, here, [0, 62, 0], [0.5 - dx, 60, 0.5 - dz]);
+    assert.deepEqual(route(), []);
+    cells.push(supported);
+    assert.deepEqual(route().at(-1), [dx * 2, 60, dz * 2]);
+    area.stats.unloadedChunks = 1;
+    assert.deepEqual(route(), []);
+    area.stats.unloadedChunks = 0;
+    cells.push({ x: dx, y: 62, z: dz, b: 'minecraft:cobblestone' });
+    assert.deepEqual(route(), []);
+    cells.pop();
+    cells.push({ x: dx * 2, y: 60, z: dz * 2, b: 'minecraft:lava' });
+    assert.deepEqual(route(), []);
+    cells.pop();
+    area.cells = cells.filter(c => c.x !== dx * 2 || c.z !== dz * 2);
+    assert.deepEqual(route(), []);
   }
 });
