@@ -110,17 +110,6 @@ export async function returnToCaveMark(action, mark, player, retried = false) {
   return Boolean(landed?.inWorld && sameTile(feet(landed), target)) && returnToCaveMark(action, mark, landed, true);
 }
 
-async function placeRightTorch(action, here, cells, heading) {
-  const mark = rightWallTorch(cells, here, heading);
-  if (!mark) return;
-  await hold(action, 'minecraft:torch');
-  const result = await action('interact_block', { pos: mark.wall, face: mark.face });
-  if (result?.success) {
-    await setTimeout(125);
-    return mark.torch;
-  }
-}
-
 // VoaVUq, xqEr8h: mobs behind stone are not in the passage. A fuse or a
 // nearby Warden still means turn back. Each walk also checks the next step.
 function caveThreats(player) {
@@ -322,7 +311,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
       let lit = false;
       if (survey.roof(current) && (step - lastTorchAt >= 5 || depthShot)) {
         const torch = await lightPassage(action, { reserve: 12, smelt: false,
-          placeTorch: (act, here, cells) => placeRightTorch(act, here, cells, heading) });
+          wallTorch: (cells, here) => rightWallTorch(cells, here, heading) });
         if (torch) {
           lastTorchAt = step;
           lit = true;
