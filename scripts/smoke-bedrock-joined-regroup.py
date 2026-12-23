@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from bedrock_smoke import (
     PINNED_BDS_SHA256, PINNED_BDS_VERSION, SmokeWorld, expect_line, install_addon,
-    install_companion_addons, install_probe, prepare_server,
+    install_companion_addons, install_probe, loaded_behavior_pack, prepare_server,
 )
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -198,10 +198,11 @@ def main():
             if visit == 2 and args.upgrade_from:
                 install_addon(args.narwhal, server_dir, world)
             port = private["configure_loopback_port"](server_dir, settings)
-            with private["running_server"](server_dir) as lines, ExitStack() as stack:
+            startup = [] if args.upgrade_from else None
+            with private["running_server"](server_dir, startup_log=startup) as lines, ExitStack() as stack:
                 if args.upgrade_from:
                     digest, version = steps[visit - 1]
-                    loaded = expect_line(lines, loaded_pack_marker(version), startup_timeout=35).strip()
+                    loaded = loaded_behavior_pack(startup, loaded_pack_marker(version))
                     boot = {"sha256": digest, "packStack": loaded}
                     proof["narwhalBoots"].append(boot)
                     print("NARWHAL_UPGRADE_BOOT " + json.dumps(boot), flush=True)

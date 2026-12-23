@@ -1,6 +1,7 @@
 import copy
 import json
 from pathlib import Path
+from queue import Queue
 import runpy
 import sys
 import unittest
@@ -126,3 +127,14 @@ class RegroupUpgradeBootTests(unittest.TestCase):
         proof["narwhalBoots"][1]["packStack"] = proof["narwhalBoots"][0]["packStack"]
         with self.assertRaisesRegex(RuntimeError, "must load"):
             regroup["verify_upgrade_boots"](proof)
+
+    def test_pack_stack_evidence_is_captured_before_the_server_ready_marker(self):
+        lines = Queue()
+        pack = self.proof["narwhalBoots"][0]["packStack"]
+        for line in (pack, "[2026-12-23 06:00:01:000 INFO] Server started.", "NARWHAL_JOINED_READY"):
+            lines.put(line)
+        observed = []
+        regroup["expect_line"](lines, "Server started.", observed=observed)
+        marker = regroup["loaded_pack_marker"]("0.1.0")
+        self.assertEqual(regroup["loaded_behavior_pack"](observed, marker), pack)
+        self.assertEqual(lines.get_nowait(), "NARWHAL_JOINED_READY")

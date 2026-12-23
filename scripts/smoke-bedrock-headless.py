@@ -38,7 +38,7 @@ def verify_walk(port, artifacts, lines):
 
 
 @contextmanager
-def running_server(server_dir):
+def running_server(server_dir, *, startup_log=None):
     prefix = shlex.split(os.environ.get("MUSHROOM_BEDROCK_SERVER_PREFIX", ""))
     with subprocess.Popen([*prefix, str(server_dir / "bedrock_server")], cwd=server_dir,
                           env={**os.environ, "LD_LIBRARY_PATH": str(server_dir)}, text=True,
@@ -47,7 +47,7 @@ def running_server(server_dir):
         reader = threading.Thread(target=collect_output, args=(server.stdout, lines), daemon=True)
         reader.start()
         try:
-            expect_line(lines, "Server started.", startup_timeout=90)
+            expect_line(lines, "Server started.", startup_timeout=90, observed=startup_log)
             yield lines
         finally:
             if server.poll() is None:
