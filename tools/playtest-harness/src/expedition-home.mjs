@@ -4046,7 +4046,18 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     let target = sheep;
     const lookForFood = !meal && player.food <= 15;
-    const entities = (await action('get_entities', { radius: 24, max: 64 }))?.entities ?? [];
+    const scoutRadius = 24;
+    const entities = (await action('get_entities', { radius: scoutRadius, max: 64 }))?.entities ?? [];
+    // KX2B5y: tridents landing beside us put their thrower in range even outside the short threat list.
+    if (entities.some(entity => entity.type === 'minecraft:trident' && entity.distance <= EXTENDED_RETREAT_DISTANCE)) {
+      const threats = entities.filter(entity => entity.type === 'minecraft:drowned' && entity.hostile);
+      if (threats.length && await retreatFromNearbyMob(action, { ...player, threats }, visited, rejectedSteps,
+        scoutRadius, undefined, undefined, rememberEscape)) {
+        pursuit = undefined;
+        await reportScouting?.('Moving away from the tridents before looking for sheep.');
+        continue;
+      }
+    }
     if (await giveBearsSpace(action, player, visited, rejectedSteps, rememberEscape, entities)) {
       pursuit = undefined;
       await reportScouting?.('Giving the polar bears space before resuming the wool search.');

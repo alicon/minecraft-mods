@@ -5759,6 +5759,39 @@ test('a hungry wool scout retreats from observed polar bears even when the threa
   assert.deepEqual(reflexChanges, [false, true]);
 });
 
+test('KX2B5y: leave a beach a trident can reach even when the thrower is outside the threat list', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 12, food: 6,
+    position: { x: -554.5, y: 63, z: -223.64 }, threats: [] };
+  const drowned = { id: 2826, type: 'minecraft:drowned', hostile: true, distance: 20.75, pos: [-571.86, 60.56, -212.54] };
+  const spear = { id: 4863, type: 'minecraft:trident', distance: 9.89, pos: [-544.87, 63.05, -221.38] };
+  const cells = Array.from({ length: 10 }, (_, index) => cell(-555, 62, -224 + index, 'sand'));
+  cells.push(cell(-554, 62, -224, 'sand'), cell(-553, 62, -224, 'sand'), cell(-552, 62, -224, 'sand'));
+  for (const entities of [[spear, drowned], [drowned], [spear]]) {
+    let walk;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: walk ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+        case 'observe': return player;
+        case 'get_entities': return { entities: args.type ? [] : entities };
+        case 'get_blocks': return { cells };
+        case 'set_reflexes': case 'look': return {};
+        case 'go_to':
+          walk = args;
+          return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await gatherWool(action, () => assert.fail('The beach is dry')), 'white');
+    if (entities.length === 2) {
+      assert.equal(walk.pos[2], -224, 'Leave the exposed shoreline instead of walking closer to the thrower');
+      assert.ok(walk.pos[0] > player.position.x);
+    } else {
+      assert.ok(walk.pos[2] > -224, 'A swimmer or a stray trident alone leaves the longer route open');
+    }
+  }
+});
+
 test('0iXPTo: stay on the ridge when solid ground separates the scout from a creeper below', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [-143, 84, -157];
