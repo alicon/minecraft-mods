@@ -28702,3 +28702,30 @@ test('Ym8tIJ: keep the whole ascent clear of creepers, the seated dog, cave-ins 
   }
   assert.equal(plan(roof.filter(c => c.y !== 57), creep), undefined);
 });
+
+test('vcqXFL: follow food down village shelves only when the lower path continues', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const chicken = { id: 10, type: 'minecraft:chicken', pos: [6.8, 95, 32.5], distance: 28.8, baby: false };
+  const owner = { inWorld: true, health: 20, food: 20, timeOfDay: 931, onGround: true,
+    position: { x: 20.5, y: 116, z: 14.5 } };
+  const rim = Array.from({ length: 10 }, (_, i) => cell(20, 115, 12 + i));
+  const shelf = [cell(19, 113, 14), cell(18, 110, 14)];
+  const pasture = [17, 16, 15, 14].map(x => cell(x, 109, 14));
+  async function firstStep(terrain) {
+    const walks = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'observe': return owner;
+        case 'get_entities': return { entities: !args.type && args.radius >= 32 ? [chicken] : [] };
+        case 'get_blocks': return { cells: terrain, stats: { unloadedChunks: 0 } };
+        case 'go_to': walks.push(args.pos); return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await forageExpeditionMeal(action, { maxAttempts: 1 });
+    return walks[0];
+  }
+  assert.deepEqual(await firstStep([...rim, ...shelf, ...pasture]), [19, 114, 14]);
+  assert.notDeepEqual(await firstStep([...rim, ...shelf]), [19, 114, 14], 'no exit beneath the shelf');
+});
