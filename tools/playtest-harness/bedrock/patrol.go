@@ -15,13 +15,17 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-const patrolWorld = "Headless Cops Patrol"
+const (
+	patrolWorld     = "Headless Cops Patrol"
+	kitUpgradeWorld = "Headless Cops Kit Upgrade"
+)
 
 type patrolInstruction struct {
-	Action string  `json:"action"`
-	Stage  string  `json:"stage"`
-	X      float32 `json:"x"`
-	Z      float32 `json:"z"`
+	Action string            `json:"action"`
+	Stage  string            `json:"stage"`
+	X      float32           `json:"x"`
+	Z      float32           `json:"z"`
+	Block  protocol.BlockPos `json:"block"`
 }
 
 type patrolVehicle struct {
@@ -48,19 +52,38 @@ type patrolVisit struct {
 	actions        []string
 	driverTicks    int
 	passengerTicks int
+	kitBlocks      map[protocol.BlockPos]uint32
+	kitItems       map[int32]int32
 }
 
 func newPatrolVisit(data minecraft.GameData, role string) (patrolVisit, error) {
-	if requireInteractiveWorld(data, patrolWorld) != nil || data.PlayerPermissions != 1 {
+	kitUpgrade := requireInteractiveWorld(data, kitUpgradeWorld) == nil
+	if (!kitUpgrade && requireInteractiveWorld(data, patrolWorld) != nil) || data.PlayerPermissions != 1 {
 		return patrolVisit{}, errors.New("patrol requires its dedicated loopback Survival world and member permission")
 	}
+	visit := patrolVisit{role: role, playerID: data.EntityUniqueID, runtimeID: data.EntityRuntimeID, position: data.PlayerPosition}
+	if kitUpgrade {
+		visit.kitBlocks = make(map[protocol.BlockPos]uint32)
+		visit.kitItems = make(map[int32]int32)
+	}
 	for _, item := range data.Items {
-		if item.Name == "cops_robbers:vehicle_controls" {
-			return patrolVisit{role: role, playerID: data.EntityUniqueID, runtimeID: data.EntityRuntimeID,
-				position: data.PlayerPosition, controlsID: int32(item.RuntimeID)}, nil
+		switch item.Name {
+		case "cops_robbers:vehicle_controls":
+			visit.controlsID = int32(item.RuntimeID)
+		case "cops_robbers:bank_kit":
+			if kitUpgrade {
+				visit.kitItems[8], visit.kitItems[52] = int32(item.RuntimeID), int32(item.RuntimeID)
+			}
+		case "cops_robbers:police_station_kit":
+			if kitUpgrade {
+				visit.kitItems[32] = int32(item.RuntimeID)
+			}
 		}
 	}
-	return patrolVisit{}, errors.New("the joined world does not register the patrol controls")
+	if visit.controlsID == 0 || kitUpgrade && (visit.kitItems[8] == 0 || visit.kitItems[32] == 0) {
+		return patrolVisit{}, errors.New("the joined world does not register the Cops items")
+	}
+	return visit, nil
 }
 
 func (p *patrolVisit) observeLink(link protocol.EntityLink) {
@@ -71,6 +94,14 @@ func (p *patrolVisit) observeLink(link protocol.EntityLink) {
 
 func (p *patrolVisit) observe(pk packet.Packet) {
 	switch data := pk.(type) {
+	case *packet.UpdateBlock:
+		if data.Layer == 0 {
+			p.trackKitBlock(data.Position, data.NewBlockRuntimeID)
+		}
+	case *packet.UpdateSubChunkBlocks:
+		for _, block := range data.Blocks {
+			p.trackKitBlock(block.BlockPos, block.BlockRuntimeID)
+		}
 	case *packet.AddActor:
 		if data.EntityType == "cops_robbers:police_cruiser" {
 			p.car = patrolVehicle{runtimeID: data.EntityRuntimeID, actorID: data.EntityUniqueID, position: data.Position}
@@ -130,14 +161,99 @@ func (p *patrolVisit) observe(pk packet.Packet) {
 			for _, part := range title.RawText {
 				if strings.HasPrefix(part.Translate, "cops_robbers.") {
 					p.feedback = append(p.feedback, part.Translate)
+					if p.kitBlocks != nil {
+						fmt.Fprintf(os.Stderr, "Kit upgrade %s observed %s\n", p.role, part.Translate)
+					}
 				}
 			}
 		}
 	}
 }
 
+func kitTarget(block protocol.BlockPos) bool {
+	return block[2] == 6 && ((block[1] == 210 && (block[0] == 8 || block[0] == 32 || block[0] == 52)) ||
+		(block[1] == 212 && block[0] == 52))
+}
+
+func (p *patrolVisit) trackKitBlock(block protocol.BlockPos, runtimeID uint32) {
+	if p.kitBlocks != nil && kitTarget(block) {
+		p.kitBlocks[block] = runtimeID
+	}
+}
+
+func (p *patrolVisit) useKitBlock(conn *minecraft.Conn, input *packet.PlayerAuthInput) error {
+	block := p.instruction.Block
+	id := p.kitBlocks[block]
+	if id == 0 {
+		return nil
+	}
+	face, click := int32(1), mgl32.Vec3{0.5, 1, 0.5}
+	wantItem := p.kitItems[block[0]]
+	if block[1] == 212 {
+		face, click = 2, mgl32.Vec3{0.5, 0.45, 0}
+		wantItem = 0
+	}
+	if p.controls.Stack.NetworkID != wantItem || wantItem != 0 && p.controls.Stack.Count != 1 {
+		if p.stepTicks%20 == 1 {
+			if err := conn.WritePacket(&packet.Interact{ActionType: packet.InteractActionOpenInventory}); err != nil {
+				return err
+			}
+			return conn.WritePacket(&packet.InventoryTransaction{TransactionData: &protocol.MismatchTransactionData{}})
+		}
+		return nil
+	}
+	if p.inventory != nil {
+		if err := conn.WritePacket(&packet.ContainerClose{WindowID: p.inventory.WindowID, ContainerType: p.inventory.ContainerType}); err != nil {
+			return err
+		}
+		p.inventory = nil
+	}
+	lookAt := mgl32.Vec3{float32(block[0]), float32(block[1]), float32(block[2])}.Add(click)
+	if lookAt.Sub(p.position).Len() > 5 {
+		return nil
+	}
+	aimGatherInput(input, lookAt.Sub(p.position))
+	if p.stepTicks <= 3 {
+		return nil
+	}
+	if err := conn.WritePacket(&packet.MobEquipment{EntityRuntimeID: p.runtimeID, NewItem: p.controls}); err != nil {
+		return err
+	}
+	if err := p.kitUseAction(conn, protocol.PlayerActionStartItemUseOn, face); err != nil {
+		return err
+	}
+	action := &protocol.UseItemTransactionData{
+		ActionType: protocol.UseItemActionClickBlock, TriggerType: protocol.TriggerTypePlayerInput,
+		BlockPosition: block, BlockFace: face, HeldItem: p.controls, Position: p.position,
+		ClickedPosition: click, BlockRuntimeID: id, ClientPrediction: protocol.ClientPredictionSuccess,
+	}
+	p.requested = true
+	p.actions = append(p.actions, p.instruction.Stage)
+	fmt.Fprintf(os.Stderr, "Patrol %s used block %v (%s) at %v with item %d and block runtime %d\n",
+		p.role, block, p.instruction.Stage, p.position, wantItem, id)
+	return conn.WritePacket(&packet.InventoryTransaction{TransactionData: action})
+}
+
+func (p *patrolVisit) kitUseAction(conn *minecraft.Conn, action, face int32) error {
+	return conn.WritePacket(&packet.PlayerAction{EntityRuntimeID: p.runtimeID, ActionType: action,
+		BlockPosition: p.instruction.Block, ResultPosition: p.instruction.Block, BlockFace: face})
+}
+
 func (p *patrolVisit) controlRequest(conn *minecraft.Conn, input *packet.PlayerAuthInput) error {
 	action := p.instruction.Action
+	if action == "kit-block" && p.kitBlocks != nil && kitTarget(p.instruction.Block) {
+		if !p.requested {
+			return p.useKitBlock(conn, input)
+		}
+		if p.stepTicks == 12 {
+			face := int32(1)
+			if p.instruction.Block[1] == 212 {
+				face = 2
+			}
+			return p.kitUseAction(conn, protocol.PlayerActionStopItemUseOn, face)
+		}
+		return nil
+	}
 	if p.requested || (action != "board" && action != "use" && action != "leave") {
 		return nil
 	}
