@@ -25,6 +25,7 @@ export function cageApproach(cells, crystal, player) {
     const bars = [-1, 0, 1].flatMap(height => [0, -1, 1]
       .map(offset => [x + dx * 2 + dz * offset, y + height, z + dz * 2 + dx * offset]));
     if (!bars.some(pos => block(...pos) === BARS)) continue;
+    const partial = bars.some(pos => !block(...pos));
     // ZFlySz: step to either side of a blocked climb while the whole window is in reach.
     for (const [offset, side] of [[4, 0], [4, -1], [4, 1], [5, 0], [5, -1], [5, 1], [6, 0]]) {
       const baseX = x + dx * offset + dz * side;
@@ -41,14 +42,17 @@ export function cageApproach(cells, crystal, player) {
           }
         }
         if (clear) {
-          approaches.push({ base: [baseX, baseY, baseZ], top, dx, dz, bars });
+          approaches.push({ base: [baseX, baseY, baseZ], top, dx, dz, bars, partial });
           break;
         }
       }
     }
   }
-  return approaches.sort((a, b) => horizontal(a.base, here) - horizontal(b.base, here)
-    || Math.abs(a.base[1] - here[1]) - Math.abs(b.base[1] - here[1]))[0];
+  approaches.sort((a, b) => horizontal(a.base, here) - horizontal(b.base, here)
+    || Math.abs(a.base[1] - here[1]) - Math.abs(b.base[1] - here[1]));
+  const nearest = approaches[0];
+  if (nearest && !nearest.partial) nearest.otherWindow = approaches.find(candidate => candidate.partial);
+  return nearest;
 }
 
 async function leaveShallowWater(action, line, dangerous) {
@@ -218,7 +222,7 @@ export async function dismantleCrystalPillar(action, player, base, material, pic
   return safeStance(player, floor);
 }
 
-async function firingGround(action, crystal, plan) {
+async function firingGround(action, crystal, plan, { reuseOnly = false } = {}) {
   const [x, y, z] = crystal.pos.map(Math.floor);
   const bottom = plan.base[1] - 6;
   const top = y + 5;
@@ -264,7 +268,7 @@ async function firingGround(action, crystal, plan) {
 
   // A previous climb may have opened a clear line before an interrupted descent.
   const alreadyOpen = findFiringLine(new Set());
-  if (alreadyOpen) return alreadyOpen;
+  if (alreadyOpen || reuseOnly) return alreadyOpen;
 
   const [pillarX, pillarY, pillarZ] = plan.base;
   for (let height = pillarY; height < plan.top; height++) {
@@ -285,6 +289,12 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
   if (!terrain || terrain.stats?.unloadedChunks) return null;
   const plan = cageApproach(terrain.cells, crystal, player);
   if (!plan) return null;
+  // A retreat can leave the nearest climb on the wrong side of an existing window.
+  if (plan.otherWindow) {
+    const reuse = await firingGround(action, crystal, plan.otherWindow, { reuseOnly: true });
+    if (await dangerous()) return null;
+    if (reuse) return { line: reuse.line, heights: reuse.heights };
+  }
   const firing = await firingGround(action, crystal, plan);
   if (!firing) return null;
   const { line, heights, bars } = firing;
