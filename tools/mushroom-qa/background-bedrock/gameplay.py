@@ -1,5 +1,6 @@
 """Run a pinned Bedrock companion circuit in an ordinary Linux QA seat."""
 
+from contextlib import ExitStack
 from pathlib import Path
 import re
 import shlex
@@ -67,7 +68,7 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
     if gate_priority:
         admit_kwargs.update(gate_priority=True, release_smoke=True)
     # A release canary has first claim on a free seat only until admitted.
-    with request_work(pool, "linux", "release" if gate_priority else work_type):
+    with request_work(pool, "linux", "release" if gate_priority else work_type), ExitStack() as pending:
         deadline = time.monotonic() + CAPACITY_WAIT_SECONDS
         while True:
             try:
@@ -77,6 +78,9 @@ def run_linux(home, settings, bundle, case, seed, seconds, log, *, on_admitted=N
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise CapacityUnavailable(str(error)) from error
+                if work_type == "exploration" and not gate_priority and "bedrock_waiter" not in admit_kwargs:
+                    pending.enter_context(request_work(pool, "linux", "bedrock"))
+                    admit_kwargs["bedrock_waiter"] = True
                 time.sleep(min(5, remaining))
             else:
                 break

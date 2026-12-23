@@ -484,11 +484,15 @@ class BackgroundBedrockTest(unittest.TestCase):
                 finally:
                     demand.append(("end", host, role))
 
-            def unavailable(_pool, _wanted, timeout, host, *, defer_to_gate, work_type):
+            def unavailable(_pool, _wanted, timeout, host, *, defer_to_gate, work_type, bedrock_waiter=False):
                 self.assertEqual(work_type, "exploration")
                 self.assertTrue(defer_to_gate)
                 self.assertEqual(host, "linux")
-                self.assertEqual(demand, [("start", "linux", "exploration")])
+                self.assertEqual(bedrock_waiter, bool(attempts))
+                expected = [("start", "linux", "exploration")]
+                if attempts:
+                    expected.append(("start", "linux", "bedrock"))
+                self.assertEqual(demand, expected)
                 attempts.append(timeout)
                 clock[0] += timeout
                 raise TimeoutError("No reserved linux benchmark slot")
@@ -505,7 +509,8 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(report["status"], "cooldown")
             self.assertLessEqual(report["retry_at"] - clock[0], 60)
             self.assertGreater(len(attempts), 1)
-            self.assertEqual(demand, [("start", "linux", "exploration"), ("end", "linux", "exploration")])
+            self.assertEqual(demand, [("start", "linux", "exploration"), ("start", "linux", "bedrock"),
+                                      ("end", "linux", "bedrock"), ("end", "linux", "exploration")])
             self.assertEqual(read_json(request)["seed"], 3872)
             self.assertFalse(read_json(request).get("finished"))
             self.assertFalse((home / "evidence" / report["run"] / "result.json").exists())
