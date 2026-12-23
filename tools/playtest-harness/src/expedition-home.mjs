@@ -5495,9 +5495,13 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       const rise = Math.abs(destination[1] - y);
       if (rise > 2 && rise * 3 >= Math.hypot(destination[0] - x, rise, destination[2] - z)) ground = 'elevation';
     }
+    // vcqXFL: follow a meal down the same checked shelves as the wool scout.
+    const downhill = Boolean((visibleFood || remembered) && destination[1] < here[1] - 1
+      && player.onGround && !player.inWater && !player.onFire && player.health >= 8);
     // Check the dog again before a long bank walk takes the player up several levels.
     if (await stepOut(action, player, visited, destination, ground, rejectedSteps,
       undefined, undefined, keepCompanion ? 22 : FORAGE_WALK_TICKS, {
+        maxDrop: downhill ? 3 : undefined, checkDropExit: downhill,
         preferPasture: ground === 'grass', explorationSector,
         // 3LvxFf: a ten-block food walk can put us back in range of the mob we just fled.
         scoutHazardPositions: (nearby?.entities ?? []).filter(mob => mob.hostile && !isDistantDaylightSpider(player, mob)
