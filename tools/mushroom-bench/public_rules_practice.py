@@ -1,0 +1,178 @@
+"""Nominate timber practice from explicitly selected, completed public native reports."""
+
+import argparse
+from collections import defaultdict
+from math import dist, isfinite
+from pathlib import Path
+import json
+import re
+import sys
+
+from postmortem import position_of, read_rows
+from skill_chunks import MUTATIONS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-dojo'))
+from curriculum import public_evidence
+
+
+SEGMENTS = Path(__file__).with_name('segments.json')
+TIMBER = re.compile(r'minecraft:[a-z_]+_log')
+
+
+def stock(slots):
+    if not isinstance(slots, list):
+        return None
+    carried = set()
+    for stack in slots:
+        if (not isinstance(stack, dict) or not isinstance(stack.get('id'), str)
+                or type(stack.get('count')) is not int or stack['count'] < 0):
+            return None
+        if stack['count'] and stack['id'].endswith(('_log', '_planks')):
+            carried.add(stack['id'])
+    return carried
+
+
+def horizontal(position):
+    return position[::2]
+
+
+def log_center(row):
+    target = row.get('args')
+    target = target.get('pos') if isinstance(target, dict) else None
+    if isinstance(target, list) and len(target) == 3 and all(type(v) in (int, float) and isfinite(v) for v in target):
+        return tuple(v + 0.5 for v in target)
+    return None
+
+
+def timber_sequence(rows):
+    """Recognize the first carried timber, with movement and the typed break witnessed by the bridge."""
+    pose = walk = cut = None
+    empty = pickup = False
+    watcher_owns = avatar_owns = False
+    for row in rows:
+        name, at = row['action'], row['t']
+        if name == 'watcher_wheel' or name == 'avatar_skill':
+            if name == 'watcher_wheel':
+                watcher_owns = row.get('state') != 'resumed'
+            else:
+                avatar_owns = row.get('state') == 'running'
+            pose = walk = cut = None
+            empty = pickup = False
+            continue
+        if row.get('by') not in (None, 'rules'):
+            pose = walk = cut = None
+            empty = pickup = False
+            continue
+        if watcher_owns or avatar_owns:
+            continue
+        if walk and not 0 <= at - walk[2] <= 35:
+            walk = cut = None
+        observation = row.get('observation')
+        if name == 'companion_emergency':
+            pose = walk = cut = None
+            continue
+        if row.get('ok') is not True or not isinstance(observation, dict):
+            continue
+        if name == 'get_inventory':
+            carried = stock(observation.get('slots'))
+            if carried is None:
+                walk = cut = None
+            elif carried:
+                if empty and cut and cut[0] in carried and 0 <= at - cut[2] <= 10:
+                    return ('go_to', 'mine_block', 'go_to') if pickup else ('go_to', 'mine_block')
+                return None
+            else:
+                empty = True
+        elif name == 'observe':
+            feet = position_of(row)
+            if (feet and observation.get('inWorld') is True and observation.get('onGround') is True
+                    and not any(observation.get(flag) for flag in ('inWater', 'dead', 'onFire'))):
+                pose = (feet, at)
+            else:
+                pose = walk = cut = None
+        elif name == 'go_to':
+            feet, view = position_of(row), observation.get('player')
+            if (not feet or not isinstance(view, dict) or view.get('onGround') is not True
+                    or not pose or not 0 <= at - pose[1] <= 10):
+                pose = walk = cut = None
+                continue
+            start = pose[0]
+            moved = dist(horizontal(start), horizontal(feet))
+            ticks = observation.get('ticks')
+            walked = type(ticks) is int and ticks > 0
+            arrived = observation.get('arrived') is True
+            # The bridge can lose its item target because the player collected it during the walk.
+            args = row.get('args')
+            lost_item_target = (isinstance(args, dict) and type(args.get('entityId')) is int
+                                and observation.get('reason') == 'target entity is gone')
+            if (cut and (arrived or lost_item_target)
+                    and dist(horizontal(feet), horizontal(cut[1])) <= 2 and abs(feet[1] - cut[1][1]) <= 3):
+                pickup |= walked and moved >= 0.25
+            else:
+                walk = (start, feet, at) if arrived and walked and moved >= 0.75 else None
+                cut = None
+                pickup = False
+            pose = (feet, at)
+        elif name == 'break_block':
+            if observation.get('broken') is not True or observation.get('already'):
+                continue
+            block, center = observation.get('block'), log_center(row)
+            if not walk or not empty or not center or not isinstance(block, str) or not TIMBER.fullmatch(block):
+                walk = cut = None
+                continue
+            start, arrived, _ = walk
+            eye = (arrived[0], arrived[1] + 1.62, arrived[2])
+            approached = dist(horizontal(start), horizontal(center)) - dist(horizontal(arrived), horizontal(center))
+            if (approached < 0.25 or dist(eye, center) > 5
+                    or (cut and (block != cut[0] or horizontal(center) != horizontal(cut[1])))):
+                walk = cut = None
+                continue
+            cut = (block, min(center, cut[1], key=lambda point: point[1]) if cut else center, at)
+        elif name in MUTATIONS:
+            pose = walk = cut = None
+    return None
+
+
+def nominate(reports, root):
+    eligible = {segment['id']: segment['pass']['native_markers']
+                for segment in json.loads(SEGMENTS.read_text()) if segment['id'] in ('S0-adopt', 'S1-stone')}
+    cohorts = defaultdict(set)
+    for report in reports:
+        if not public_evidence(report, root) or not report.is_dir():
+            continue
+        parts = report.relative_to(root).parts
+        if len(parts) != 6 or parts[4] != 'reports' or parts[1] not in eligible:
+            continue
+        stage = parts[1]
+        seed = re.fullmatch(r'seed-(-?\d+)', parts[2])
+        if not seed:
+            continue
+        actions, status, native, build = (report / name for name in ('actions.jsonl', 'status', 'game.log', 'source-build.txt'))
+        if not all(public_evidence(path, root) and path.is_file() for path in (actions, status, native, build)):
+            continue
+        if status.read_text().strip() != 'finished':
+            continue
+        revision = re.search(r'^Revision ([a-f0-9]{40})\b', build.read_text(), re.M)
+        if not revision:
+            continue
+        with native.open(encoding='utf-8', errors='replace') as log:
+            if not any(marker in line for line in log for marker in eligible[stage]):
+                continue
+        sequence = timber_sequence(read_rows(actions))
+        if sequence:
+            cohorts[revision[1], stage, sequence].add(int(seed[1]))
+    return [dict(drill='log', situation='rules', objective='starter-wood', revision=revision, stage=stage,
+                 sequence=list(sequence), starts=len(seeds))
+            for (revision, stage, sequence), seeds in sorted(cohorts.items()) if len(seeds) >= 2]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('report', type=Path, nargs='+', help='absolute path beneath the ordinary bench/runs directory')
+    args = parser.parse_args()
+    root = Path.home() / 'Library/Application Support/MushroomQA/bench/runs'
+    print(json.dumps(nominate(args.report, root), indent=2))
+
+
+if __name__ == '__main__':
+    main()
