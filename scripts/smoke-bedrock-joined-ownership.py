@@ -16,6 +16,7 @@ from bedrock_smoke import (
 SCRIPTS = Path(__file__).resolve().parent
 WORLD = SmokeWorld("Headless Mushroom Meadow", "mushroom_yorkie",
                    "4471186b-3ffc-4813-a970-1d78d687b3b1", "780de24e-8afc-4a8c-b459-e4129c288981")
+PRIOR_MUSHROOM_SHA256 = "408d7f38461abfc5ed41ec7d7897536972e2637a869a8c6fe7c4bfa48f022852"
 PUBLIC_MUSHROOM_SHA256 = "b8a98a2aa1c5fc5bc31c3a0b9b85bc9af8732f97dd0a4465e029654b11c23798"
 PLAYERS = {"owner": "MeadowOwner", "guest": "MeadowGuest"}
 
@@ -38,7 +39,8 @@ def verify(visits):
         raise RuntimeError("The two players must adopt distinct dogs without creating a duplicate")
     refused = first["refused"]
     if (refused["attempted"] is not True or refused["guest"]["harnesses"] != 1
-            or refused["ownerDog"]["id"] != first["adopted"]["owner"]["id"] or refused["ownerDog"]["harnessed"] is not False):
+            or refused["ownerDog"]["id"] != first["adopted"]["owner"]["id"]
+            or refused["ownerDog"]["owner"] != first["before"]["owner"]["id"] or refused["ownerDog"]["harnessed"] is not False):
         raise RuntimeError("The guest must try and fail to equip the owner's dog with a harness")
     for index, visit in enumerate(visits):
         for role in PLAYERS:
@@ -56,20 +58,26 @@ def verify(visits):
         dog_key = role + "Dog"
         before = first["before"][role]
         adopted = first["adopted"][role]
+        equipped = first["harnesses"][role]
         at_save = first["atSave"][role]
         saved_dog = first["atSave"][dog_key]
         reopened = second["entry"][role]
         reopened_dog = second["entry"][dog_key]
-        if (any(row["name"] != name or row["id"] != before["id"] or row["survival"] is not True
+        saved_position, return_position = ([row["position"][axis] for axis in "xyz"] for row in (at_save, reopened))
+        after_dog = second["after"][dog_key]
+        if (not before["id"] or any(row["name"] != name or row["id"] != before["id"] or row["survival"] is not True
                 for row in (before, at_save, reopened, second["after"][role]))
+                or not 0 <= math.dist(saved_position, return_position) < 0.8
                 or any(row["owner"] != before["id"] or row["id"] != adopted["id"] or not math.isfinite(row["health"])
-                       or row["health"] <= 0 for row in (adopted, saved_dog, reopened_dog, second["after"][dog_key]))
+                       or row["health"] <= 0 for row in (adopted, equipped, saved_dog, reopened_dog, after_dog))
                 or before["inventory"]["eggs"] != 2 or first["duplicates"][role]["eggs"] != 1
-                or not first["harnesses"][role]["harnessed"] or at_save["inventory"] != reopened["inventory"]
+                or equipped["harnessed"] is not True or at_save["inventory"] != reopened["inventory"]
                 or at_save["inventory"]["eggs"] != 1 or at_save["inventory"]["harnesses"] != 0
+                or at_save["inventory"]["guides"] != 1
                 or reopened_dog["harnessed"] is not True or reopened_dog["holder"] is not None
                 or reopened_dog["health"] != saved_dog["health"]
-                or reopened_dog["seated"] == second["after"][dog_key]["seated"]):
+                or any(type(row["seated"]) is not bool for row in (reopened_dog, after_dog))
+                or reopened_dog["seated"] is after_dog["seated"]):
             raise RuntimeError(f"The original {role}, inventory and living dog must survive restart and respond to their owner")
     if first["before"]["owner"]["id"] == first["before"]["guest"]["id"]:
         raise RuntimeError("The owner and guest must have separate identities")
@@ -91,6 +99,8 @@ def main():
     parser.add_argument("client", type=Path)
     parser.add_argument("artifacts", type=Path)
     parser.add_argument("--mushroom-sha256", default=PUBLIC_MUSHROOM_SHA256)
+    parser.add_argument("--upgrade-from", type=Path, help="start the disposable save on this prior Mushroom archive")
+    parser.add_argument("--prior-sha256", default=PRIOR_MUSHROOM_SHA256)
     args = parser.parse_args()
 
     private = runpy.run_path(str(SCRIPTS / "run-bedrock-teammate.py"))
@@ -99,6 +109,11 @@ def main():
     if assets["archive"] != PINNED_BDS_SHA256 or assets["mushroom"] != args.mushroom_sha256:
         raise RuntimeError("Use the pinned dedicated server and the nominated exact Mushroom add-on")
 
+    if args.upgrade_from:
+        assets["upgradeFrom"] = digest(args.upgrade_from)
+        if assets["upgradeFrom"] != args.prior_sha256:
+            raise RuntimeError("The prior Mushroom archive does not match its nominated SHA-256")
+
     args.artifacts.mkdir(exist_ok=False)
     proof = {"sha256": assets, "visits": []}
     print("MEADOW_LOOPBACK_ASSETS " + json.dumps(assets), flush=True)
@@ -106,12 +121,16 @@ def main():
         server_dir = Path(directory)
         prepare_server(args.archive, server_dir, WORLD, transport="nethernet")
         install_probe(server_dir, WORLD, SCRIPTS / "fixtures/mushroom-bedrock-joined-ownership.js")
-        install_addon(args.mushroom, server_dir, WORLD)
+        install_addon(args.upgrade_from or args.mushroom, server_dir, WORLD)
         settings = (server_dir / "server.properties").read_text().replace("allow-list=true", "allow-list=false")
         settings += ("online-mode=false\nserver-ip=127.0.0.1\nserver-public-ip=198.18.0.44\n"
                      "default-player-permission-level=member\nlevel-type=FLAT\n")
         client = str(args.client.resolve())
         for index in (1, 2):
+            if index == 2 and args.upgrade_from:
+                install_addon(args.mushroom, server_dir, WORLD)
+            pack_sha = assets.get("upgradeFrom", assets["mushroom"]) if index == 1 else assets["mushroom"]
+            print(f"MEADOW_BOOT_ASSET {index} {pack_sha}", flush=True)
             port = private["configure_loopback_port"](server_dir, settings)
             with private["running_server"](server_dir) as lines, ExitStack() as stack:
                 expect_line(lines, "MEADOW_JOINED_READY", startup_timeout=45)
