@@ -261,6 +261,18 @@ test('5aflzo: take the stronger sideways leg of a ground dodge first', async () 
   assert.deepEqual(dodge.target, [3, 61, 14]);
 });
 
+test('DPvlQT: the ground sidestep itself must lead toward the island', async () => {
+  const { dragonSweepDodge } = await import('./expedition-dragon-fight.mjs');
+  const player = { onGround: true, position: { x: -16.604, y: 60, z: 60.5 } };
+  const frame = (tick, center) => ({ tick, dragon: { uuid: 'original', perched: false,
+    parts: [{ name: 'head', id: 32, center }] } });
+  const previous = frame(6032, [-2.72, 64.92, 31.65]);
+  const current = frame(6047, [-9.36, 64.75, 44.67]);
+  const dodge = pose => dragonSweepDodge(pose, previous, current, [0, 60, 0]);
+  assert.deepEqual(dodge(player).target, [-10, 60, 60]);
+  assert.deepEqual(dodge({ ...player, inWater: true }).target, [-24, 60, 56]);
+});
+
 test('y5nYbd: wade sideways before stopping to eat in the path of a charge', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true,

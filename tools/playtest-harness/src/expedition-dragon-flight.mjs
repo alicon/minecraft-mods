@@ -32,15 +32,17 @@ export function dragonSweepDodge(player, previous, current, fountain) {
     if (tracked && (closest < 1 || closest > 23 + elapsed)) continue;
     if (Math.abs(py + closest * dy - y - 1) > 6) continue;
     const [fx, , fz] = fountain;
-    const options = [-1, 1].map(side => [x - side * 8 * dz / speed, y, z + side * 8 * dx / speed]);
-    options.sort((a, b) => Math.hypot(a[0] - fx, a[2] - fz) - Math.hypot(b[0] - fx, b[2] - fz));
-    // 5aflzo: the ground walker takes one axis at a time. Start with the
-    // leg that gains the most clearance from the sweep per block walked.
-    const target = options[0].map(Math.floor);
+    let stepX = -8 * dz / speed;
+    let stepZ = 8 * dx / speed;
+    // 5aflzo, DPvlQT: the walker takes only the stronger sideways leg.
+    // Compare those steps to the fountain first. An inward diagonal can start outward.
     if (player.onGround && !player.inWater) {
-      if (Math.abs(dx) > Math.abs(dz)) target[0] = Math.floor(x);
-      else target[2] = Math.floor(z);
+      if (Math.abs(stepX) < Math.abs(stepZ)) stepX = 0;
+      else stepZ = 0;
     }
+    const options = [-1, 1].map(side => [x + side * stepX, y, z + side * stepZ]);
+    options.sort((a, b) => Math.hypot(a[0] - fx, a[2] - fz) - Math.hypot(b[0] - fx, b[2] - fz));
+    const target = options[0].map(Math.floor);
     return { target, part: part.name, ...(tracked ? { ticks: closest } : { distance: along }) };
   }
   return null;
