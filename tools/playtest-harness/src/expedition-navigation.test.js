@@ -28632,3 +28632,73 @@ test('uaX77u, c0LR71: swim past bends in the searched coast to new land', async 
   assert.equal(await cross(true), true);
   assert.equal(Math.floor(x), bank);
 });
+
+test('Ym8tIJ: when creepers guard the quarry stair, climb through the dry roof from cover', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  const stair = [228, 63, 73], entrance = [225, 70, 74];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 229.5, y: 62, z: 73.5 } };
+  const creep = { type: 'minecraft:creeper', id: 2936, distance: 5.7, lineOfSight: false };
+  const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, damage: 52, maxDamage: 131 },
+    { id: 'minecraft:cobblestone', slot: 1, count: 63 }];
+  let held = slots[0], walks = 0, released = 0;
+  const blocks = new Map();
+  const put = (x, y, z, b) => blocks.set(String([x, y, z]), cell(x, y, z, b));
+  put(231, 58, 74, 'stone');
+  for (let y = 62; y <= 69; y++) put(231, y, 74, y < 66 ? 'stone' : y < 69 ? 'dirt' : 'grass_block');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, threats: walks && player.position.y < 65 ? [creep] : [] };
+      case 'go_to':
+        assert.equal(++walks, 1, 'do not march back to the guarded step');
+        assert.deepEqual(args.pos, stair);
+        player.position = { x: 231.68, y: 59, z: 74.5 };
+        return { arrived: false, reason: 'backed away from a creeper' };
+      case 'get_blocks': return { cells: [...blocks.values()], stats: { unloadedChunks: 0 } };
+      case 'get_inventory': return { slots, selectedSlot: held.slot, mainHand: held };
+      case 'select_slot': held = slots[args.slot]; return { selectedSlot: held.slot, mainHand: held };
+      case 'get_entities': return { entities: [] };
+      case 'break_block':
+        assert.equal(held, slots[0]);
+        assert.deepEqual(args.pos, [231, player.position.y + 2, 74]);
+        return { broken: blocks.delete(String(args.pos)) };
+      case 'place_block':
+        assert.equal(held, slots[1]);
+        assert.deepEqual(args.pos, [231, player.position.y, 74]);
+        assert.ok(!blocks.has(String([231, player.position.y + 2, 74])));
+        put(...args.pos, 'cobblestone');
+        player.position = { ...player.position, y: player.position.y + 1 };
+        return { placed: true, blockAtPos: held.id };
+      default: assert.fail(name);
+    }
+  };
+  await leaveQuarry(action, [entrance, stair], { releaseQuarryCompanion: async () => { released++; } });
+  assert.equal(player.position.y, 70);
+  assert.equal(walks, 1);
+  assert.equal(released, 1);
+});
+
+test('Ym8tIJ: keep the whole ascent clear of creepers, the seated dog, cave-ins and flooded walls', async () => {
+  const { quarryRoofExit } = await import('./expedition-home.mjs');
+  const here = [232, 58, 74];
+  const roof = [cell(232, 57, 74, 'stone'), cell(232, 57, 75, 'stone')];
+  for (let y = 58; y < 70; y++) {
+    if (y >= 61) roof.push(cell(232, y, 74, 'stone'));
+    roof.push(cell(232, y, 75, y < 60 ? 'dirt' : 'stone'));
+  }
+  const plan = (cells, ...entities) => quarryRoofExit(cells, entities, here, 70);
+  assert.equal(plan(roof).step, null);
+  const creep = { type: 'minecraft:creeper', pos: [230.25, 63, 71.46] };
+  const landing = plan(roof, creep);
+  assert.deepEqual(landing.step, [232, 58, 75]);
+  assert.deepEqual(landing.cuts, [[232, 59, 75], [232, 58, 75]]);
+  assert.equal(landing.top, 70);
+  const dog = { type: 'mushroom_yorkie:mushroom_yorkie', pos: [232.5, 70, 75.5], sitting: true };
+  assert.equal(plan(roof, creep, dog), undefined);
+  for (const danger of ['water', 'lava', 'powder_snow']) {
+    assert.equal(plan([...roof, cell(232, 64, 76, danger)], creep), undefined);
+  }
+  for (const loose of ['sand', 'gravel']) {
+    assert.equal(plan(roof.map(c => c.z === 75 && c.y === 66 ? cell(c.x, c.y, c.z, loose) : c), creep), undefined);
+  }
+  assert.equal(plan(roof.filter(c => c.y !== 57), creep), undefined);
+});
