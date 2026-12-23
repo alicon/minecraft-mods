@@ -1675,8 +1675,15 @@ export async function stepOut(action, player, visited, destination, preferredGro
       const screened = leaveCrossfire.hiddenEyes.filter(eye =>
         !seesAnyBlock([eye], blockAt, center, ARCHER_WARNING_DISTANCE));
       const stride = crossfireRoute.slice(0, crossfireRoute.indexOf(pos) + 1);
-      const exposed = stride.findIndex(tile => seesAnyBlock(screened, blockAt, tile, ARCHER_WARNING_DISTANCE));
-      if (exposed > 0) pos = stride[exposed - 1];
+      let lowest = y;
+      const reassess = stride.findIndex(tile => {
+        // C3UyHg: the shooters moved during the descent. Reobserve from
+        // the hollow before climbing out of it on the same walk.
+        if (screened.length && lowest < y && tile[1] > lowest) return true;
+        lowest = Math.min(lowest, tile[1]);
+        return seesAnyBlock(screened, blockAt, tile, ARCHER_WARNING_DISTANCE);
+      });
+      if (reassess > 0) pos = stride[reassess - 1];
     }
   }
   // MGYcmg: keep a lead over the pursuing archers, but dig when there is no long escape lane.
