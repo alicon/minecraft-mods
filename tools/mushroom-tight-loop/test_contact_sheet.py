@@ -42,6 +42,8 @@ class ContactSheetTests(unittest.TestCase):
                 return out.read_bytes()
 
             original = draw(first, '001')
+            # The black backing makes the composite opaque. Keep the label in an 8-bit RGB PNG.
+            self.assertEqual(struct.unpack_from('>IIBB', original, 16), (160, 160, 8, 2))
             self.assertEqual(draw(second, '001'), original)
             self.assertFalse(first.samefile(second))
             if clone_id(first) is not None:

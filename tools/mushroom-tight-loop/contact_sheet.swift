@@ -40,4 +40,6 @@ func publish(_ png: Data, to output: URL) throws {
     try png.write(to: output, options: .atomic)
 }
 
+// The backing is solid black. Drop the redundant alpha channel after drawing so row edges blend identically.
+rep.hasAlpha = false
 try publish(rep.representation(using: .png, properties: [:])!, to: URL(fileURLWithPath: a[1]))
