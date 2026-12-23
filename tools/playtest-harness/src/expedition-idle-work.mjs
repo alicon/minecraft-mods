@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareCookingFuel, spareQuarryRecipe } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, carriedWoodInPlanks, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareCookingFuel, spareQuarryRecipe } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors, withinPickupWidth } from './expedition-navigation.mjs';
 
@@ -98,7 +98,7 @@ async function plantSapling(action, soil, sapling, due) {
 
 /** One job inside a known work area. The caller owns the main task and its deadline. */
 export async function doIdleWork(action, pose, { activity, anchor, due, tried, leash = 3,
-  lookOnly = false, surveyFirst = false, gatherSupplies = true }) {
+  lookOnly = false, surveyFirst = false, gatherSupplies = true, housePlanks = 0 }) {
   if (!safeIdleWork(pose) || due - pose.gameTime < 12) return;
   const lookAround = async cells => {
     // drMdJj, 7BpYP6: check each blocked view once. A chore can change what we face without moving us.
@@ -262,6 +262,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     if (tried.delete(`planted:${site}`)) {
       tried.delete(site);
       tried.delete('no-tree');
+      tried.delete('no-nearby-tree');
     }
   }
   // ls4shL: mushrooms on an unbroken row of logs identify a fallen trunk without a crown.
@@ -354,8 +355,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   // 4Ol0G3: short of wood with a tree a short walk from the bed, walk over and take it.
   // L6jcG5: seven minutes at the bed with no wood, and the half-chopped starter oak 16 blocks away.
   // Any leafy log we can reach from the ground counts, even where the bottom of the trunk is gone.
-  // hHr1jk: the reserve decides what comes first, never whether to stand still. With minutes left before
-  // bed, a player with stocked reserves can still go on chopping.
+  // hHr1jk: a stocked player can still cut nearby timber after other camp work.
   if (canFellTree) {
     // PQKyLg: take iron already within reach before heading out or waiting for bedtime.
     const ironHere = `iron:${origin}`;
@@ -527,6 +527,16 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   async function findTree() {
     if (tried.has('no-tree')) return;
+    const lacksWood = stock => {
+      const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
+        .reduce((sum, item) => sum + item.count, 0) ?? 0;
+      return carried < woodReserve || (housePlanks > 0 && carriedWoodInPlanks(stock) < housePlanks);
+    };
+    let stock;
+    if (tried.has('no-nearby-tree')) {
+      stock = await action('get_inventory');
+      if (!lacksWood(stock)) return;
+    }
     // UQ2bi8, 7u0h2l: six minutes at the bed, and only trees rooted at camp height counted. Look down a
     // hillside too, and stand on the ground under the trunk, wherever that is.
     // The walk is measured from the bed, so look from there: the only oak was 32 blocks from the bed and
@@ -558,26 +568,31 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       .map(visit => ({ ...visit, targets: reachableFrom(view.cells, visit) }))
       .filter(visit => visit.targets.length > 0)
       .sort((a, b) => walkPerLog(a) - walkPerLog(b));
+    if (!visits.length) {
+      tried.add('no-tree');
+      return;
+    }
+    stock ??= await action('get_inventory');
+    const short = lacksWood(stock);
+    // odVvWP: leave the camp work area for needed timber and keep optional cuts close to the bed.
     // kwKXAd: count the walk around the trunk. Straight-line distance only bounds it from below.
     let best, bestCost = Infinity;
     for (const visit of visits) {
       if (walkPerLog(visit) >= bestCost) break;
+      if (!short && !inBounds(visit.stance)) continue;
       const legs = outboundLegs(view, visit.stance);
-      if (!legs) continue;
+      if (!legs || (!short && !legs.every(inBounds))) continue;
       const distance = legs.reduce((sum, leg, i) => sum + range(tileCenter(leg),
         i ? tileCenter(legs[i - 1]) : coords(pose)), 0);
       const cost = distance / visit.targets.length;
-      if (cost >= bestCost || !walkLegs(view, visit.stance, home)) continue;
+      if (cost >= bestCost) continue;
+      const returning = walkLegs(view, visit.stance, home);
+      if (!returning || (!short && !returning.every(inBounds))) continue;
       best = { ...visit, legs };
       bestCost = cost;
     }
-    if (best) {
-      const stock = await action('get_inventory');
-      const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
-        .reduce((sum, item) => sum + item.count, 0);
-      return { ...best, view, logLimit: logsUntilCampAxe(stock), short: carried < woodReserve };
-    }
-    tried.add('no-tree');
+    if (best) return { ...best, view, logLimit: logsUntilCampAxe(stock), short };
+    tried.add(short ? 'no-tree' : 'no-nearby-tree');
   }
   // What shows of this tree from the stance, bottom first.
   function reachableFrom(cells, { log: { x, y, z, b }, stance }) {
