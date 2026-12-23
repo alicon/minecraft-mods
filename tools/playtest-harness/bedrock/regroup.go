@@ -24,6 +24,8 @@ type regroupVisit struct {
 	role, actionBar string
 	lastTitle       string
 	charmID         int32
+	hotbarSlot      byte
+	crafter         *regroupCrafter
 	hand            protocol.ItemInstance
 	inventory       *packet.ContainerOpen
 	requestedSlot   bool
@@ -33,24 +35,27 @@ type regroupVisit struct {
 	teleported      bool
 }
 
-func newRegroupVisit(data minecraft.GameData, role string) (regroupVisit, error) {
-	if requireInteractiveWorld(data, regroupWorld) != nil || data.PlayerPermissions != 1 {
+func newRegroupVisit(data minecraft.GameData, role, world string) (regroupVisit, error) {
+	if requireInteractiveWorld(data, world) != nil || data.PlayerPermissions != 1 {
 		return regroupVisit{}, errors.New("Regroup requires its dedicated loopback Survival world and member permission")
 	}
 	var charmID int32
-	items := map[string]bool{}
+	items := map[string]int32{}
 	for _, item := range data.Items {
-		items[item.Name] = true
+		items[item.Name] = int32(item.RuntimeID)
 		if item.Name == regroupCharm {
 			charmID = int32(item.RuntimeID)
 		}
 	}
-	if charmID == 0 || !items["mushroom_yorkie:padded_vest"] || !items["cops_robbers:vehicle_controls"] {
+	if charmID == 0 || items["mushroom_yorkie:padded_vest"] == 0 || items["cops_robbers:vehicle_controls"] == 0 {
 		return regroupVisit{}, errors.New("all three Bedrock add-ons must be in the client item registry")
 	}
-	return regroupVisit{
-		role: role, charmID: charmID, runtimeID: data.EntityRuntimeID, position: data.PlayerPosition,
-	}, nil
+	visit := regroupVisit{role: role, charmID: charmID, runtimeID: data.EntityRuntimeID, position: data.PlayerPosition}
+	if world == regroupCraftWorld && role == "guest" {
+		visit.hotbarSlot = regroupCraftSlot
+		visit.crafter = newRegroupCrafter(items)
+	}
+	return visit, nil
 }
 
 type regroupTitle struct {
@@ -80,17 +85,20 @@ func (title regroupTitle) ready(raw string) bool {
 }
 
 func (v *regroupVisit) observe(pk packet.Packet) {
+	if v.crafter != nil {
+		v.crafter.observe(pk)
+	}
 	switch data := pk.(type) {
 	case *packet.ContainerOpen:
 		if v.requestedSlot && data.WindowID == protocol.WindowIDInventory {
 			v.inventory = data
 		}
 	case *packet.InventoryContent:
-		if data.WindowID == protocol.WindowIDInventory && len(data.Content) > 0 {
-			v.hand = data.Content[0]
+		if data.WindowID == protocol.WindowIDInventory && len(data.Content) > int(v.hotbarSlot) {
+			v.hand = data.Content[v.hotbarSlot]
 		}
 	case *packet.InventorySlot:
-		if data.WindowID == protocol.WindowIDInventory && data.Slot == 0 {
+		if data.WindowID == protocol.WindowIDInventory && data.Slot == uint32(v.hotbarSlot) {
 			v.hand = data.NewItem
 		}
 	case *packet.MovePlayer:
@@ -140,6 +148,11 @@ func (v *regroupVisit) useAndObserve(ctx context.Context, conn *minecraft.Conn, 
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-failure:
+			if c := v.crafter; c != nil {
+				slots, _ := c.ingredientSlots()
+				fmt.Fprintf(os.Stderr, "Regroup crafting stalled: recipe=%t table=%d ingredients=%d opened=%t workbench=%t requested=%t accepted=%t\n",
+					c.recipe != nil, c.tableID, len(slots), c.opened, c.workbench != nil, c.requested, c.accepted)
+			}
 			return fmt.Errorf("Regroup %s read (ready=%t sent=%t slotItem=%d stackID=%d): %w", v.role, v.ready, v.sent, v.hand.Stack.NetworkID, v.hand.StackNetworkID, err)
 		case pk := <-packets:
 			v.observe(pk)
@@ -152,6 +165,9 @@ func (v *regroupVisit) useAndObserve(ctx context.Context, conn *minecraft.Conn, 
 				proof["position"], proof["member"] = v.position, true
 				if v.role == "guest" {
 					proof["retainedCharm"] = v.hand.Stack.NetworkID == v.charmID && v.hand.Stack.Count == 1
+					if v.crafter != nil {
+						proof["craftedCharm"] = v.crafter.accepted
+					}
 				}
 				return nil
 			}
@@ -161,6 +177,11 @@ func (v *regroupVisit) useAndObserve(ctx context.Context, conn *minecraft.Conn, 
 			if v.teleported {
 				input.InputData.Set(packet.InputFlagHandledTeleport)
 				v.teleported = false
+			}
+			if v.ready && v.crafter != nil {
+				if err := v.crafter.advance(v, conn, input); err != nil {
+					return err
+				}
 			}
 			if err := conn.WritePacket(input); err != nil {
 				return err
@@ -175,19 +196,18 @@ func (v *regroupVisit) useAndObserve(ctx context.Context, conn *minecraft.Conn, 
 					return err
 				}
 			} else if v.role == "guest" && v.ready && !v.sent && v.hand.Stack.NetworkID == v.charmID &&
-				v.hand.Stack.Count == 1 && v.hand.StackNetworkID != 0 {
-				if v.inventory != nil {
-					if err := conn.WritePacket(&packet.ContainerClose{WindowID: v.inventory.WindowID, ContainerType: v.inventory.ContainerType}); err != nil {
-						return err
-					}
+				v.hand.Stack.Count == 1 && v.hand.StackNetworkID != 0 && (v.crafter == nil || v.crafter.workbench == nil) {
+				if err := v.closeInventory(conn); err != nil {
+					return err
 				}
 				fmt.Fprintf(os.Stderr, "Regroup guest sent Use for the server-issued charm at %v\n", v.position)
-				if err := conn.WritePacket(&packet.MobEquipment{EntityRuntimeID: v.runtimeID, NewItem: v.hand}); err != nil {
+				if err := conn.WritePacket(&packet.MobEquipment{EntityRuntimeID: v.runtimeID, NewItem: v.hand,
+					InventorySlot: v.hotbarSlot, HotBarSlot: v.hotbarSlot}); err != nil {
 					return err
 				}
 				action := &protocol.UseItemTransactionData{
 					ActionType: protocol.UseItemActionClickAir, TriggerType: protocol.TriggerTypePlayerInput,
-					HeldItem: v.hand, Position: v.position, ClientPrediction: protocol.ClientPredictionSuccess,
+					HeldItem: v.hand, HotBarSlot: int32(v.hotbarSlot), Position: v.position, ClientPrediction: protocol.ClientPredictionSuccess,
 				}
 				if err := conn.WritePacket(&packet.InventoryTransaction{TransactionData: action}); err != nil {
 					return err
@@ -199,4 +219,13 @@ func (v *regroupVisit) useAndObserve(ctx context.Context, conn *minecraft.Conn, 
 			}
 		}
 	}
+}
+
+func (v *regroupVisit) closeInventory(conn *minecraft.Conn) error {
+	if v.inventory == nil {
+		return nil
+	}
+	close := &packet.ContainerClose{WindowID: v.inventory.WindowID, ContainerType: v.inventory.ContainerType}
+	v.inventory = nil
+	return conn.WritePacket(close)
 }

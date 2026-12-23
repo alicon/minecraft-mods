@@ -26,6 +26,7 @@ func run() error {
 	port := flag.Int("bds-port", 0, "port of a disposable loopback Bedrock dedicated server")
 	realm := flag.Int("test-realm-id", 0, "numeric ID of the designated test Realm")
 	setup := flag.Bool("setup-realm-login", false, "interactively provision the macOS QA account")
+	regroupCraft := flag.Bool("regroup-craft", false, "craft the Regroup Charm on the dedicated disposable crafting layout")
 	regroup := flag.String("regroup-role", "", "play host or guest in the disposable Bedrock Regroup fixture")
 	carry := flag.Int("carry-visit", 0, "carry and disconnect (1) or rejoin and set down (2) on disposable loopback BDS")
 	teammate := flag.String("teammate-role", "", "play owner, helper, or bystander in the disposable loopback BDS teammate fixture")
@@ -43,6 +44,9 @@ func run() error {
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
+	if *regroupCraft && *regroup == "" {
+		return errors.New("-regroup-craft requires a disposable Regroup role")
+	}
 	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber || *sessionObservation != "" || *sessionActions != "" || *sessionSupervised
 	if *regroup != "" && ((*regroup != "host" && *regroup != "guest") || *port <= 0 || *realm != 0 || *setup ||
 		*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 || interactive) {
@@ -152,7 +156,11 @@ func run() error {
 	var session teammateSession
 	var regroupClient regroupVisit
 	if *regroup != "" {
-		regroupClient, err = newRegroupVisit(conn.GameData(), *regroup)
+		world := regroupWorld
+		if *regroupCraft {
+			world = regroupCraftWorld
+		}
+		regroupClient, err = newRegroupVisit(conn.GameData(), *regroup, world)
 		if err != nil {
 			conn.Close()
 			return err
