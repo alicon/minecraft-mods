@@ -34,7 +34,8 @@ NATIVE_OWNER_DEATH = 'java.lang.AssertionError: The Survival player is dead'
 WORLD_CLOSED_ERRORS = {
     prefix + message
     for prefix in ('Error: ', 'Run stopped. ')
-    for message in ('The world closed during the wool search', 'The world closed while waiting in the dugout')
+    for message in ('The world closed during the wool search', 'The world closed while waiting in the dugout',
+                    'The world closed while waiting beside the bed')
 }
 OWNER_DEATH_CATEGORY = 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'
 MUSHROOM_INVARIANT = re.compile(
