@@ -236,6 +236,114 @@ class RunnerTest(unittest.TestCase):
                 session.save()
         keyboard.assert_not_called()
 
+    def test_stalled_quit_preserves_disposable_timeline_and_scoped_thread_sample(self):
+        with TemporaryDirectory() as root:
+            session = runner.Session(Path(root), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
+            session.pid = 123
+            session.out = Path(root)
+            pause = [{"text": "Save & Quit", "selected": True}]
+            def frame(proof=None):
+                return [{"text": "Loading"}] if proof and "stall" in proof else pause
+
+            def sample(argv, **options):
+                self.assertEqual(argv[:4], ["/usr/bin/sample", "123", "1", "10"])
+                self.assertLessEqual(options["timeout"], 10)
+                Path(argv[-1]).write_text("Path: /other/name\nCall graph:\n thread 0 waiting\nBinary Images:\n/other/path\n")
+                return subprocess.CompletedProcess(argv, 0)
+
+            def timeout(check, message, seconds):
+                if seconds == 50:
+                    self.assertFalse(check())
+                    self.assertFalse(check())
+                    raise runner.Blocked(message)
+                return check()
+
+            with patch.object(session, "attached", return_value={session.world}), \
+                    patch.object(session, "frame", side_effect=frame), patch.object(session, "ui") as keyboard, \
+                    patch.object(session, "waits_for", side_effect=timeout), patch("runner.client_pid", return_value=123), \
+                    patch("runner.subprocess.run", side_effect=sample) as run:
+                with self.assertRaisesRegex(runner.Blocked, "disposable save did not close"):
+                    session.save()
+            keyboard.assert_called_once_with("key", "enter")
+            run.assert_called_once()
+            packet = json.loads((session.out / "save-1.json").read_text())
+            self.assertTrue(packet["loading"])
+            self.assertEqual(packet["threads"], "captured")
+            self.assertEqual([row["attached"] for row in packet["timeline"]], [True, True])
+            self.assertNotIn("/profile", str(packet))
+            self.assertIsNone(session.verified_progress_at)
+            sample_file = session.out / "save-1-threads.txt"
+            self.assertIn("thread 0 waiting", sample_file.read_text())
+            self.assertNotIn("/other", sample_file.read_text())
+            self.assertEqual(sample_file.stat().st_mode & 0o077, 0)
+
+    def test_save_diagnostics_stop_at_the_world_and_process_boundary(self):
+        for pid, worlds in ((456, "own"), (123, "other"), (123, "none"), (123, "changes")):
+            with self.subTest(pid=pid, worlds=worlds), TemporaryDirectory() as root:
+                session = runner.Session(Path(root), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
+                session.pid, session.out = 123, Path(root)
+                own, other = {session.world}, {Path("/some/unrelated/world")}
+                attachments = {"own": [own], "other": [other], "none": [set()], "changes": [own, other]}
+                with patch("runner.client_pid", return_value=pid), patch.object(session, "frame", return_value=[{"text": "Loading"}]), \
+                        patch.object(session, "attached", side_effect=attachments[worlds]), patch("runner.subprocess.run") as run, \
+                        patch.object(session, "ui") as keyboard:
+                    session.record_save_stall("save-1", {})
+                keyboard.assert_not_called()
+                run.assert_not_called()
+                self.assertFalse((session.out / "save-1-threads.txt").exists())
+
+    def test_sample_failure_or_world_switch_does_not_report_or_keep_the_sample(self):
+        for change in (False, True):
+            with self.subTest(change=change), TemporaryDirectory() as root:
+                session = runner.Session(Path(root), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
+                session.pid, session.out = 123, Path(root)
+                own = {session.world}
+
+                def sample(argv, **options):
+                    Path(argv[-1]).write_text("Call graph:\n test trace\nBinary Images:\n")
+                    if not change:
+                        raise subprocess.TimeoutExpired("sample", 8)
+                    return subprocess.CompletedProcess(argv, 0)
+
+                packet = {}
+                with patch("runner.client_pid", return_value=123), patch.object(session, "frame", return_value=[{"text": "Loading"}]), \
+                        patch.object(session, "attached", side_effect=[own, own, set()]), \
+                        patch("runner.subprocess.run", side_effect=sample) as run:
+                    session.record_save_stall("save-1", packet)
+                run.assert_called_once()
+                self.assertNotEqual(packet.get("threads"), "captured")
+                self.assertEqual(list(session.out.iterdir()), [])
+
+    def test_close_records_each_save_and_yields_immediately_to_another_world(self):
+        with TemporaryDirectory() as root:
+            session = runner.Session(Path(root), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
+            session.out = Path(root)
+            with patch.object(session, "attached", side_effect=[{session.world}, set(), set(), {Path("/other")}]), \
+                    patch("runner.time.sleep"), patch.object(session, "ui") as keyboard, \
+                    patch.object(session, "record_save_stall") as capture:
+                session.wait_for_save_close()
+                session.wait_for_save_close()
+                with self.assertRaises(runner.OtherWorldOpen):
+                    session.wait_for_save_close()
+            keyboard.assert_not_called()
+            capture.assert_not_called()
+            for n, expected in enumerate(([True, False], [False], []), 1):
+                rows = json.loads((session.out / f"save-{n}.json").read_text())["timeline"]
+                self.assertEqual([row["attached"] for row in rows], expected)
+                self.assertTrue(all(row["elapsed_ms"] >= 0 for row in rows))
+
+    def test_only_a_confirmed_loading_dialog_can_start_a_thread_sample(self):
+        with TemporaryDirectory() as root:
+            session = runner.Session(Path(root), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
+            session.pid, session.out = 123, Path(root)
+            with patch.object(session, "attached", return_value={session.world}), \
+                    patch.object(session, "frame", return_value=[{"text": "Save & Quit"}]), \
+                    patch("runner.client_pid", return_value=123), patch("runner.subprocess.run") as run:
+                packet = {}
+                session.record_save_stall("save-1", packet)
+            self.assertEqual(packet, {"loading": False})
+            run.assert_not_called()
+
     def test_save_uses_verified_focus_after_loading_clears(self):
         session = runner.Session(Path("/qa"), {
             "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
