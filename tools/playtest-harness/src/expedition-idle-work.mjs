@@ -170,16 +170,19 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     && direct(cells, from, tile) && (tile[1] === from[1] || direct(cells, tile, from));
   // j7PHVo: count the same dry turn before cutting a log as when collecting its drop.
   const pickupTurn = tile => {
-    const [tx, , tz] = tile;
-    if (tx === origin[0] || tz === origin[2] || !inBounds(tile)) return;
-    return [[tx, origin[1], origin[2]], [origin[0], origin[1], tz]].find(turn => inBounds(turn)
+    const [tx, ty, tz] = tile;
+    if (tx === origin[0] || tz === origin[2] || Math.abs(ty - origin[1]) > 1 || !inBounds(tile)) return;
+    const turns = y => [[tx, y, origin[2]], [origin[0], y, tz]];
+    const levelTurn = turns(origin[1]).find(turn => inBounds(turn)
       && direct(area.cells, origin, turn, 0) && viable(tile, area.cells, turn));
+    if (levelTurn || ty === origin[1]) return levelTurn;
+    // a3g0hC: the reversible step to the pickup spot can come before the turn too.
+    return turns(ty).find(turn => viable(turn) && direct(area.cells, turn, tile, 0));
   };
-  // JV31RP: a player standing beside a one-block rise can collect items on top of it.
+  // JV31RP, a3g0hC: a drop is reachable from one block below it, wherever the walk starts.
   const pickupStances = (tile, pos) => {
     const beside = pickupNeighbors(tile, pos, adjacentStop);
-    return tile[1] === origin[1] + 1
-      ? [...beside, ...beside.map(([x, y, z]) => [x, y - 1, z])] : beside;
+    return [...beside, ...beside.map(([x, y, z]) => [x, y - 1, z])];
   };
   const drops = gatherSupplies && await action('get_entities', { type: 'item', radius: Math.min(6, Math.ceil(leash + 1)) });
   const wanted = (drops?.entities ?? []).filter(item => Array.isArray(item.pos) && useful.test(item.item?.id ?? ''));
