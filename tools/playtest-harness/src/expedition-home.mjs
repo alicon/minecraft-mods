@@ -12,6 +12,7 @@ import { doIdleWork, IDLE_WORK_THREAT_RANGE, safeIdleWork } from './expedition-i
 import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
+  SWIM_TICKS_PER_BLOCK, WALK_TICKS_PER_BLOCK,
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, workbenchNotches,
   dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, seesAnyBlock, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep, withinPickupWidth,
@@ -95,8 +96,6 @@ export const FIELD_CAMP_WORK_END = 11_500;
 const CAMP_SUPPLY_RADIUS = 12;
 const CAMP_FURNACE_HANDLING_TICKS = 200;
 const SWIM_STROKE_TICKS = 14;
-const SWIM_TICKS_PER_BLOCK = 8;
-const WALK_TICKS_PER_BLOCK = 5;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
   'minecraft:cow': 'minecraft:beef',

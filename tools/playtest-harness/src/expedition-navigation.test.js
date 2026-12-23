@@ -2986,6 +2986,20 @@ test('exploration skips a swim around a walkable sandbar (1R6tIr)', async () => 
   assert.deepEqual(plan(cells.filter(block => block !== sand[8])).bank, bank);
 });
 
+test('45Kjiv: a 25-block swim along the sandbar loses to a 29-step walk', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const sandbar = [80, 103].flatMap(x => [60, 61, 62].map(z => cell(x, 62, z, 'sand')));
+  for (let x = 80; x <= 103; x++) sandbar.push(cell(x, 62, 63, 'sand'), cell(x, 62, 59, 'water'));
+  const east = Array.from({ length: 40 }, (_, i) => cell(104 + i, 62, 60, 'water'));
+  for (let x = 144; x <= 147; x++) east.push(cell(x, 62, 60, 'sand'));
+  const plan = cells => waterExitWaypoint(cells, [103, 63, 60], 69, {
+    fromShore: true, acceptBank: ([x, , z]) => z === 60 && (x === 80 || x === 144),
+  });
+  assert.deepEqual(plan([...sandbar, ...east]).bank, [144, 63, 60]);
+  assert.equal(plan(sandbar).waypoint, null);
+  assert.deepEqual(plan(sandbar.filter(c => c.x !== 90 || c.z !== 63)).bank, [80, 63, 60]);
+});
+
 test('a scout skips a swim back to the bank it can walk along (utLUeg)', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const entry = [134, 63, 16];
