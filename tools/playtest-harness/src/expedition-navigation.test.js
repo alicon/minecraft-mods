@@ -10509,6 +10509,33 @@ test('aJY3eQ: walk out from under the hillside before returning to the village d
   assert.deepEqual(route.at(-1), entrance);
 });
 
+test('YpcUza: get out of the pond before walking home to the shelter door', async () => {
+  const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
+  const entrance = [-369, 68, 7];
+  const cells = [
+    ...[-362, -363].flatMap(x => [cell(x, 66, 7), cell(x, 67, 7, 'water')]),
+    ...[-364, -365, -366, -367, -368, -369].map(x => cell(x, 67, 7)),
+  ];
+  let here = [-362, 67, 7];
+  const moves = [];
+  const action = async (name, args) => {
+    const [x, y, z] = here;
+    if (name === 'observe') return { inWorld: true, onGround: y === 68, inWater: y === 67,
+      air: 300, health: 20, food: 15, position: { x: x + 0.5, y, z: z + 0.5 } };
+    if (name === 'get_blocks') return { cells };
+    if (name === 'move') {
+      assert.ok(args.forward && args.jump && Math.abs(args.yaw - 90) < 1);
+      here = [-364, 68, 7];
+    } else if (name === 'go_to') here = args.pos;
+    else return {};
+    moves.push(name);
+    return { arrived: true };
+  };
+  await walkBackToShelterEntrance(action, entrance);
+  assert.deepEqual(moves, ['move', 'go_to']);
+  assert.deepEqual(here, entrance);
+});
+
 test('4AJgQ8: build one step out of the quarry to get home even with a pickaxe in hand', async () => {
   const { walkBackToShelterEntrance } = await import('./expedition-home.mjs');
   const entrance = [266, 95, 74];

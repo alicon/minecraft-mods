@@ -6537,6 +6537,11 @@ export async function walkBackToShelterEntrance(action, entrance) {
   for (let stalled = 0; stalled < 12; stalled++) {
     const current = await action('observe');
     if (atShelterEntrance(current, entrance)) break;
+    // YpcUza: a timber trip can end in a pond. Reach the bank before planning the walk home.
+    if (current.inWater) {
+      if (!await swimToDryGround(action, current, false, entrance)) break;
+      continue;
+    }
     const center = feet(current);
     const remaining = Math.hypot(...center.map((n, axis) => n - entrance[axis]));
     if (remaining < closest) {
