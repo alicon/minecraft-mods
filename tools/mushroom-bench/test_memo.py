@@ -1,4 +1,5 @@
 from datetime import timedelta
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -6,9 +7,11 @@ from unittest.mock import patch
 
 from fixtures import read_json, write_json
 from kb import KNOWLEDGE_DATABASE, writer
-from memo import knowledge_facts, owner_memo, publish_due_memos
+from memo import knowledge_facts, owner_memo, publish_due_memos, render
 from plateau import SEGMENTS, check, finish_review, utc
 from thermostat import cycle
+from bedrock_results import bench_receipts
+from incidents import RUNNERS
 
 
 PIN = 'a' * 40
@@ -127,6 +130,71 @@ class MemoTests(unittest.TestCase):
         next_week, _ = owner_memo(self.qa, at=AT + timedelta(days=7))
         self.assertIn('S0 ▲ 6/9 (4/9)', next_week.read_text())
 
+    def test_all_bedrock_lanes_use_only_matching_public_native_receipts(self):
+        def settled(lane, suffix, status='passed', when=AT, **evidence):
+            directory, prefix, filename = RUNNERS[lane]
+            run = prefix + suffix
+            native = self.qa / directory / run / filename
+            sample = {'run': run, 'revision': PIN, 'status': status, 'observed_at': when.isoformat(),
+                      'scenario_id': 'adopt', **evidence}
+            write_json(native, sample)
+            packets = list(bench_receipts(lane, native, sample, when.timestamp()))
+            for packet in packets:
+                shared = self.qa / 'bench/results' / PIN / f'bedrock-{packet["platform"]}-{run}.json'
+                write_json(shared, packet)
+            return native
+
+        linux = 'Windows · Bedrock server'
+        settled(linux, 'pass', execution_platform='linux')
+        settled(linux, 'gameplay-fail', status='failed', execution_platform='linux')
+        settled(linux, 'blocked', status='blocked', execution_platform='linux')
+        settled(linux, 'unverified-windows-server')
+        settled(linux, 'future', when=AT + timedelta(minutes=1), execution_platform='linux')
+        settled(linux, 'prior-week', when=AT - timedelta(days=7), execution_platform='linux')
+        settled('Mac · Bedrock', 'pass')
+        marked = settled('Mac · Bedrock', 'marked')
+        (marked.parent / '.mushroom-private-benchmark').touch()
+        linked = settled('Mac · Bedrock', 'linked')
+        linked.rename(linked.with_suffix('.saved'))
+        linked.symlink_to(linked.with_suffix('.saved'))
+        hard_link = settled('Mac · Bedrock', 'hard-link')
+        os.link(hard_link, hard_link.with_suffix('.saved'))
+        marked_shared = settled('Mac · Bedrock', 'marked-shared')
+        marked_shared_path = self.qa / 'bench/results' / PIN / f'bedrock-mac-bedrock-{marked_shared.parent.name}.json'
+        marked_shared_path.rename(marked_shared_path.with_suffix('.saved'))
+        marked_shared_path.symlink_to(marked_shared_path.with_suffix('.saved'))
+        stale = settled('Mac · Bedrock', 'mismatch')
+        packet = read_json(stale)
+        write_json(stale, dict(packet, status='failed'))
+        watched = settled('Mac · Bedrock', 'watcher')
+        shared = self.qa / 'bench/results' / PIN / f'bedrock-mac-bedrock-{watched.parent.name}.json'
+        write_json(shared, dict(read_json(shared), observer_handoff=True))
+        settled('Switch · Bedrock', 'pass')
+        paired = settled('Switch · Bedrock', 'with-retail-host', retail_host_verified=True,
+                         host_platform='Minecraft for Windows', host_input='Native Windows keyboard and mouse')
+        windows = self.qa / 'bench/results' / PIN / f'bedrock-windows-bedrock-{paired.parent.name}.json'
+        windows_packet = read_json(windows)
+        windows.unlink()
+
+        with patch('memo.read_json', side_effect=read_json) as reads:
+            memo, _ = owner_memo(self.qa, at=AT)
+        opened = {entry.args[0] for entry in reads.call_args_list}
+        self.assertEqual(opened.intersection({marked, linked, hard_link, marked_shared_path, watched}), set())
+        text = memo.read_text()
+        self.assertIn('Switch Bedrock** 2/2 passed', text)
+        self.assertIn('Mac Bedrock** 1/1 passed', text)
+        self.assertIn('Windows Bedrock** No verified results', text)
+        self.assertIn('Linux BDS** 1/2 passed · 1 harness failure excluded', text)
+        self.assertLessEqual(len(text.splitlines()), 40)
+
+        write_json(windows, windows_packet)
+        self.assertEqual(owner_memo(self.qa, at=AT)[0].read_text(), text)
+        next_week = AT + timedelta(days=7)
+        settled('Switch · Bedrock', 'next-week', when=next_week, retail_host_verified=True,
+                host_platform='Minecraft for Windows', host_input='Native Windows keyboard and mouse')
+        text = owner_memo(self.qa, at=next_week)[0].read_text()
+        self.assertIn('Windows Bedrock** 1/1 passed', text)
+
     def test_linux_attempt_with_same_pin_does_not_replace_mac_memo_scores(self):
         root = self.qa / 'bench/results'
         old = read_json(root / f'{PIN}.json')
@@ -137,6 +205,20 @@ class MemoTests(unittest.TestCase):
         })
         memo, _ = owner_memo(self.qa, at=newer)
         self.assertIn('S0 4/9', memo.read_text())
+
+    def test_busy_memo_compacts_the_bedrock_rows_without_losing_lanes(self):
+        memo, _ = owner_memo(self.qa, at=AT)
+        facts = read_json(memo.parent / '.receipts' / memo.stem / 'facts.json')
+        facts['bets'] = [dict(issue=issue, claim='Test', status='open', experiment='Observe', success='Repeat')
+                         for issue in range(5)]
+        facts['highlights'] = [dict(kind='test', score=2, what='Observation', screenshot=str(self.qa / 'frame.png'))] * 3
+        facts['linux_score'] = {'pin': PIN, 'score': facts['score']}
+        facts['exploration'] = {host: {'S0-adopt': {'pass': 1}} for host in ('mac', 'linux')}
+        text = render(self.qa, facts)
+        self.assertLessEqual(len(text.splitlines()), 40)
+        row, = [line for line in text.splitlines() if '**Bedrock checks this week**' in line]
+        for lane in ('Switch Bedrock', 'Mac Bedrock', 'Windows Bedrock', 'Linux BDS'):
+            self.assertIn(f'**{lane}** No verified results', row)
 
     def test_post_promotion_baseline_marks_the_guard_without_losing_other_scores(self):
         root = self.qa / 'bench/results'
