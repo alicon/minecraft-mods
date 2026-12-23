@@ -98,10 +98,41 @@ def public_report(home, run):
             if len(rows) != 1:
                 return None
             key = hashlib.sha256(rows[0][0].encode()).hexdigest()[:24]
-            return reviewed_replay(home, home / 'tight-loop/claims' / (key + '.json'))
+            return (reviewed_replay(home, home / 'tight-loop/claims' / (key + '.json'))
+                    or unscored_practice(home, rows[0][0]))
         return indexed_report(home, rows[0][0]) if len(rows) == 1 else None
     except (sqlite3.Error, OSError, ValueError, RuntimeError, TypeError):
         return None
+
+
+def unscored_practice(home, raw):
+    """lHZYY4: a later bridge failure excluded a recorded death from scored metrics."""
+    report = indexed_report(home, raw)
+    base = home.resolve() / 'bench'
+    if not report or not report.is_relative_to(base / 'runs'):
+        return None
+    revision, segment, _, attempt, *_ = report.relative_to(base / 'runs').parts
+    match = re.fullmatch(r'\d{8}T\d{6}\.\d{6}Z-standing-(mac|linux)', attempt)
+    if not match or not re.fullmatch(r'[0-9a-f]{40}', revision):
+        return None
+    receipt = base / 'results' / revision / (attempt + '.json')
+    status = report / 'status'
+    try:
+        if (not available(receipt) or receipt.resolve(strict=True) != receipt or not available(status)
+                or status.read_bytes().strip() != b'failed'):
+            return None
+        data = json.loads(receipt.read_bytes())
+        if (not isinstance(data, dict) or data.get('revision') != revision or data.get('run_id') != attempt
+                or data.get('standing_backlog') != 'prepared-practice' or data.get('scope') is not None
+                or not data.get('finished_at')):
+            return None
+        for trial in data['segments'][segment]['runs']:
+            if (isinstance(trial, dict) and trial.get('outcome') == 'fail-harness'
+                    and trial.get('host') == match[1] and trial.get('report') == raw):
+                return report
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        return None
+    return None
 
 
 def indexed_report(home, raw):
@@ -163,7 +194,7 @@ def reviewed_cause(report, frames, notes, coaching_tag):
         if not isinstance(item, dict):
             return None
         name, cause, tag = item.get('first_frame'), item.get('cause'), item.get('tag')
-        if (not isinstance(name, str) or name not in frames or not name.startswith('95-deep-')
+        if (not isinstance(name, str) or name not in frames or not PROGRESS.fullmatch(name)
                 or not isinstance(tag, str) or len(tag) > 64 or not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', tag)
                 or not isinstance(cause, str) or not cause.strip() or len(cause.splitlines()) != 1):
             return None
@@ -173,7 +204,7 @@ def reviewed_cause(report, frames, notes, coaching_tag):
             confidence = item['confidence']
             if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
                 return None
-        elif name not in notes or tag != coaching_tag:
+        elif not name.startswith('95-deep-') or name not in notes or tag != coaching_tag:
             return None
         result = dict(first_frame=name, cause=cause[:500], tag=tag[:100])
         seconds = item.get('seconds_from_first_frame')
