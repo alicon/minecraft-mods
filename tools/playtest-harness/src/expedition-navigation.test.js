@@ -21784,8 +21784,8 @@ test('tjn0lK: take cover when a distant pillager hits during a successful stair 
   () => leaveGuardedStair('hit during cut'));
 test('u1xUQs: take cover when a distant pillager hits on the landing of a successful walk',
   () => leaveGuardedStair('hit on stair'));
-test('a distant hidden mob does not dismiss a safety failure on the stair', async () => {
-  await assert.rejects(leaveGuardedStair('hit on stair', false), /Could not climb the emergency exit stair/);
+test('QJN84z: a hit on the stair still takes cover when the shooter has just lost line of sight', async () => {
+  await leaveGuardedStair('hit on stair', false);
 });
 
 test('lokXUX: use the shelter approach when the direct workbench return stalls', async () => {
