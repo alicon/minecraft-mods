@@ -83,6 +83,44 @@ function looseToys(dimension, name, location = { x: 10, y: 231, z: 6 }) {
     .filter((item) => item.getComponent("minecraft:item")?.itemStack.nameTag === name);
 }
 
+async function testAbandonedPractice(dimension, owner, pupil, ownerStart, pupStart) {
+  const name = "Abandoned Creative practice ball";
+  const inventory = owner.getComponent("minecraft:inventory").container;
+  const daylight = world.gameRules.doDayLightCycle;
+  world.gameRules.doDayLightCycle = false;
+  try {
+    owner.teleport(ownerStart);
+    pupil.teleport(pupStart);
+    inventory.setItem(0);
+    owner.interactWithEntity(pupil);
+    await waitFor(() => pupil.getProperty("mushroom_yorkie:ordered_sit"), "Mushroom to sit out this toss");
+    throwToy(owner, TOY, name);
+    await waitFor(() => looseToys(dimension, name).length === 1, "one real practice copy to be thrown");
+    const [copy] = looseToys(dimension, name);
+    const copyId = copy.id;
+    const started = { tick: system.currentTick, absolute: world.getAbsoluteTime() };
+    await system.waitTicks(100);
+    if (!copy.isValid || !copy.hasTag("mushroom_fetch_toy")) {
+      throw new Error("The abandoned practice copy disappeared before its lifetime ended");
+    }
+    await system.waitTicks(325);
+    const receipt = { dog: pupil.id, owner: owner.id, copy: copyId, copyRemaining: copy.isValid,
+      simulationTicks: system.currentTick - started.tick, absoluteTicks: world.getAbsoluteTime() - started.absolute,
+      ownerBalls: inventoryCount(owner, TOY, name) };
+    if (receipt.copyRemaining || receipt.simulationTicks < 420 || receipt.absoluteTicks !== 0 || receipt.ownerBalls !== 1
+        || !pupil.getProperty("mushroom_yorkie:ordered_sit")
+        || pupil.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id || carried(pupil)) {
+      throw new Error("The frozen-daylight practice copy did not expire without affecting the owner or dog " + JSON.stringify(receipt));
+    }
+    console.warn("MUSHROOM_SIM_PRACTICE_EXPIRED " + JSON.stringify(receipt));
+    inventory.setItem(0);
+    owner.interactWithEntity(pupil);
+    await waitFor(() => !pupil.getProperty("mushroom_yorkie:ordered_sit"), "Mushroom to follow after the practice check");
+  } finally {
+    world.gameRules.doDayLightCycle = daylight;
+  }
+}
+
 function placeFetchTarget(dimension, owner, name, position) {
   const ball = new ItemStack(TOY);
   ball.nameTag = name;
@@ -236,6 +274,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
       throw new Error("Creative practice produced a recoverable copy");
     }
     console.warn("MUSHROOM_SIM_CREATIVE");
+    await testAbandonedPractice(dimension, owner, pupil, ownerStart, pupStart);
 
     owner.setGameMode(GameMode.Survival);
     const pocket = owner.getComponent("minecraft:inventory").container;
