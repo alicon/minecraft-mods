@@ -1367,3 +1367,68 @@ test('rJWdwl: return on surveyed dry stone only while flight leaves time to feed
   assert.equal(await rescue(player, dragon, []), false);
   assert.equal(moves.length, 1);
 });
+
+test('DfpJqy: at a 3.18-block crosshair miss walk around the low wall before offering a meal', async () => {
+  const { createEndCampCare } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: 5.5, y: 63, z: 0.63 }, onGround: true, health: 20, gameTime: 15145 };
+  const dragon = { distance: 32, pos: [29, 80, -12], perched: false };
+  const dog = { uuid: 'original', pos: [6.08, 63, 3.75], distance: 3.18, health: 2 };
+  const cells = [];
+  for (let x = -5; x <= 16; x++) for (let z = -11; z <= 11; z++) {
+    cells.push({ x, y: 62, z, b: 'minecraft:end_stone' });
+  }
+  for (const [x, z] of [[6, 0], [7, 0], [5, 1], [8, 1], [6, 2], [8, 2], [7, 3]]) {
+    cells.push({ x, y: 63, z, b: 'minecraft:cobblestone' });
+  }
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [dog] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:cooked_beef', count: 11 }] };
+      case 'get_blocks': return { cells };
+      case 'go_to': moves.push(args.pos); return { arrived: true };
+      default: throw new Error('Premature interaction: ' + name);
+    }
+  };
+  const care = createEndCampCare(action, 'original', [7, 63, 1], assert.fail);
+  assert.equal(await care(player, dragon, []), true);
+  assert.equal(moves.length, 1);
+  assert.ok(moves[0][0] <= 5 && moves[0][2] >= 0, 'stay outside the occupied block');
+  assert.equal(await care(player, dragon, [{ pos: [5.5, 63, 1.5], radius: 3 }]), false);
+  assert.equal(moves.length, 1, 'check the flight path again before taking the next step');
+});
+
+test('DfpJqy: refresh a partial walk with real progress and allow more than four short turns', async () => {
+  const { createEndCampCare } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: -4.5, y: 63, z: 1.5 }, onGround: true, health: 20, gameTime: 9249 };
+  const dragon = { distance: 40, pos: [-27, 85, -20], perched: false };
+  const dog = { uuid: 'original', pos: [7.3, 63, 2.4], distance: 11.83, health: 2 };
+  const cells = [];
+  for (let x = -16; x <= 14; x++) for (let z = -10; z <= 12; z++) {
+    cells.push({ x, y: 62, z, b: 'minecraft:end_stone' });
+  }
+  let walks = 0;
+  let progress = true;
+  const action = async name => {
+    switch (name) {
+      case 'get_entities': return { entities: [dog] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:cooked_beef', count: 4 }] };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        walks++;
+        if (progress) player.position.x += 1;
+        return { arrived: false, position: [player.position.x, 63, 1.5] };
+      default: throw new Error(name);
+    }
+  };
+  const care = createEndCampCare(action, 'original', [7, 63, 1], assert.fail);
+  for (let i = 0; i < 6; i++) {
+    player.gameTime += 20;
+    dog.distance = Math.hypot(player.position.x - dog.pos[0], 0.9);
+    if (i === 5) progress = false;
+    assert.equal(await care(player, dragon, []), true);
+  }
+  assert.equal(walks, 6);
+  player.gameTime += 20;
+  assert.equal(await care(player, dragon, []), false, 'a stalled walk still backs off');
+});
