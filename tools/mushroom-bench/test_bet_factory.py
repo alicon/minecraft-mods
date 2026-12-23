@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import bet_queue
-from bet_factory import assign, build_directory, claims, focused_tests, main, request_build_retry
+from bet_factory import assign, build_directory, claims, command, focused_tests, main, request_build_retry
 from bet_selection import confirmed_pass, private_roster
 from fixtures import sha256, write_json
 from gate_transfer import publish_transfer
@@ -93,6 +93,30 @@ class BetFactoryTests(unittest.TestCase):
         with patch('bet_factory.git', side_effect=['', changed, '']), patch('bet_factory.command', side_effect=run):
             self.assertEqual(focused_tests(worktree, self.home), [changed])
         self.assertEqual(syntax, list(map(str, sorted([implementation, *tests]))))
+
+    def test_retry_accepts_the_actual_factory_timeout_and_preserves_its_argv(self):
+        def expired(argv, **options):
+            raise subprocess.TimeoutExpired(argv, options['timeout'] - 0.000044)
+
+        with patch('bet_factory.subprocess.run', side_effect=expired), self.assertRaises(subprocess.TimeoutExpired) as exc:
+            command(self.home, '/tmp/runtime/bin/node', '--test', '/tmp/my suite/a.test.js', '/tmp/b.test.mjs', timeout=300)
+        reason = str(exc.exception)
+        with writer(self.database) as db:
+            self.block_build(db, 1, reason=reason)
+            bet_queue.retry_legacy_build(db, 1, BASE, CANDIDATE, 'linux', 1)
+            self.assertEqual(db.execute('SELECT worker_reason FROM candidate_build_retry').fetchone(), (reason,))
+            self.assertEqual(db.execute('SELECT state, base FROM candidate_bet').fetchone(), ('building', CANDIDATE))
+
+    def test_retry_rejects_malformed_or_non_suite_timeout_commands(self):
+        with writer(self.database) as db:
+            self.block_build(db, 1)
+            for reason in (OLD_TIMEOUT.replace(']', ')'), OLD_TIMEOUT.replace('.test.mjs', '.mjs'),
+                           OLD_TIMEOUT.replace('--test', '--check'), OLD_TIMEOUT.replace('299.9999', '900'),
+                           OLD_TIMEOUT.replace("'/tmp/candidate/suite.test.mjs'", "'--watch'")):
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, 'no legacy five-minute'):
+                    db.execute('UPDATE candidate_job SET reason=? WHERE issue=1', (reason,))
+                    bet_queue.retry_legacy_build(db, 1, BASE, CANDIDATE, 'linux', 1)
+            self.assertEqual(db.execute('SELECT count(*) FROM candidate_build_retry').fetchone(), (0,))
 
     def test_explicit_retry_cli_rebuilds_only_one_legacy_timeout(self):
         with writer(self.database) as db:

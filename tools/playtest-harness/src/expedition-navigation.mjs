@@ -83,7 +83,7 @@ function stallSpotPenalty([tx, , tz]) {
   return explorationState.failedZones.some(([fx, , fz]) => Math.hypot(tx - fx, tz - fz) <= 1.5) ? 12 : 0;
 }
 export const GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter|pink_petals|dandelion|poppy|cornflower|oxeye_daisy|azure_bluet|allium|blue_orchid|lily_of_the_valley|[a-z_]+_tulip|torchflower|snow)$/;
-export const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
+export const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass|rose_bush|lilac|peony|sunflower)$/;
 const ICE = /:(?:ice|packed_ice|blue_ice)$/;
 const SAND = /^minecraft:(?:red_)?sand$/;
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
@@ -1496,6 +1496,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   let heading = CARDINAL;
   const startRange = destination ? distance(start, destination) : 0;
   const distant = startRange > searchSteps;
+  // nb61ym: count height toward a lower goal when the route checks each steep drop for a way out.
+  const checkedDescent = checkDropExit && destination?.[1] < start[1];
+  const heightWeight = preferredGround === 'surface' && !checkedDescent ? 0
+    : ['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25;
   if (distant && !exactTargets && !hazards.length) {
     const along = ([dx, dz]) => (destination[0] - start[0]) * dx + (destination[2] - start[2]) * dz;
     heading = [...CARDINAL].sort((a, b) => along(b) - along(a));
@@ -1778,9 +1782,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const range = destination ? distance(destination, step) : 0;
         const retreat = preferredGround === 'elevation' && distant ? Math.max(0, range - startRange) : 0;
         const score = (destination
-          ? -2 * range - 3 * retreat
-            - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
-              * Math.abs(destination[1] - climbHeight))
+          ? -2 * range - 3 * retreat - heightWeight * Math.abs(destination[1] - climbHeight)
             - route.length * 0.25 + fresh * 0.1
             // bPQHPG: on a plain walk, footing below the goal gets us no closer. Stepping down toward
             // a sheep at Y=65 led from Y=68 to Y=29 underground and cost five minutes.

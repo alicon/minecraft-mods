@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { cp, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } = require('node:fs/promises');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { basename, dirname, join, resolve } = require('node:path');
@@ -9,6 +9,24 @@ const test = require('node:test');
 const { promisify } = require('node:util');
 
 const run = promisify(execFile);
+
+// 7BpYP6 suite: a recursive copy outlasted a scout test. Each replay needs only its own modules and data.
+async function stageController(source) {
+  await mkdir(source, { recursive: true });
+  const files = (await readdir(__dirname)).filter(name => name.endsWith('.mjs') || name.endsWith('.json'));
+  await Promise.all(files.map(name => copyFile(join(__dirname, name), join(source, name))));
+}
+
+function listenForController(t, server) {
+  // Setup can finish after the test's cleanup hook has already closed the server.
+  t.signal.throwIfAborted();
+  return new Promise(resolve => server.listen({ host: '127.0.0.1', port: 0, signal: t.signal }, resolve));
+}
+
+test('a cancelled controller replay cannot reopen the bridge after cleanup', () => {
+  const server = { listen: () => assert.fail('started a listener after cancellation') };
+  assert.throws(() => listenForController({ signal: AbortSignal.abort() }, server), { name: 'AbortError' });
+});
 
 test('the first iron return and Overworld Nether departure each receive a checkpoint', async () => {
   const { campaignMilestone, campaignSaveDue, milestoneRank } = await import('./expedition-checkpoint.mjs');
@@ -495,7 +513,7 @@ const restoreCaseTimeout = 12_000;
 test('assisted benchmark restores enter their native campaign phases', {
   // The cases run serially. Allow each child its budget plus fixture setup and cleanup.
   timeout: restoreCases.length * restoreCaseTimeout + 5_000,
-}, async () => {
+}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-benchmark-start-'));
   const source = join(root, 'tools/playtest-harness/src');
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
@@ -527,8 +545,7 @@ test('assisted benchmark restores enter their native campaign phases', {
     response.end(JSON.stringify(reply));
   });
   try {
-    await mkdir(dirname(source), { recursive: true });
-    await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+    await stageController(source);
     const startupClock = join(root, 'startup-clock.mjs');
     await writeFile(startupClock, `
       let elapsed = 0;
@@ -543,7 +560,7 @@ test('assisted benchmark restores enter their native campaign phases', {
       };
     `);
     await mkdir(config, { recursive: true });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    await listenForController(t, server);
     await writeFile(join(config, 'mcagent.json'), JSON.stringify({
       bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
     }));
@@ -637,11 +654,10 @@ test('the adoption scout moves on to wool when it already has enough wood for a 
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await mkdir(report);
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken, port: server.address().port,
   }));
@@ -758,7 +774,7 @@ async function replayStarterHandoff(t, { stage, gameTime, position, ground, tabl
     if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
     res.end(JSON.stringify(reply));
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   let watcherResponded = false;
   const watcher = setInterval(async () => {
     const granted = await readFile(join(root, grantName), 'utf8').catch(() => '');
@@ -780,8 +796,7 @@ async function replayStarterHandoff(t, { stage, gameTime, position, ground, tabl
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await writeFile(status, 'held');
   await writeFile(join(root, 'controller-checkpoint.json'), JSON.stringify({
@@ -1585,12 +1600,11 @@ async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells,
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await mkdir(report);
   await writeFile(status, 'ready');
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
@@ -1674,12 +1688,11 @@ async function replayBlockedTimberClimb(t, { solidFace = false } = {}) {
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await mkdir(report);
   await writeFile(status, 'ready');
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
@@ -1749,11 +1762,10 @@ async function assertStarterTimberCrossing(t, logs, food = 14) {
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await writeFile(status, 'ready');
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
@@ -1852,11 +1864,10 @@ async function replayShortHarvest(t, { wood, trunk, start, pickup, drops, creepe
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await writeFile(status, 'ready');
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
@@ -1952,11 +1963,10 @@ test('the starter scout resumes a productive chop after defending itself (kPY8bt
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await writeFile(status, 'ready');
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
@@ -2025,11 +2035,10 @@ test('the timber scout waits for a landing and swims back to shore after a fall 
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await writeFile(status, 'ready');
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
@@ -2094,11 +2103,10 @@ test('the timber scout keeps descending past the first bench of a barren ridge (
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await writeFile(status, 'ready');
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
@@ -2168,11 +2176,10 @@ test('the timber scout resumes searching when backtracking reaches open air at t
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await writeFile(status, 'ready');
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   await writeFile(join(config, 'mcagent.json'), JSON.stringify({
     bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
   }));
@@ -2242,7 +2249,7 @@ test('the timber scout finishes a productive climb or leaves it when all safe up
     if (!reply.error) reply.result = method === 'initialize' ? {} : { structuredContent: result };
     res.end(JSON.stringify(reply));
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   const watcher = setInterval(async () => {
     if (await readFile(join(report, grantName), 'utf8').catch(() => '')) await rm(request, { force: true });
   }, 25);
@@ -2251,8 +2258,7 @@ test('the timber scout finishes a productive climb or leaves it when all safe up
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await mkdir(report);
   await writeFile(status, 'ready');
@@ -2279,8 +2285,7 @@ test('a prepared trial records its chosen brain settings before opening the watc
   const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
   const report = join(root, 'report');
   try {
-    await mkdir(dirname(source), { recursive: true });
-    await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+    await stageController(source);
     await mkdir(config, { recursive: true });
     // Stop at bridge publication so the test checks the ordering without starting a game or a server.
     await mkdir(join(report, 'bridge.json'), { recursive: true });
@@ -2656,13 +2661,12 @@ test('i95i1h: the adoption player heads out to work before waiting indoors for b
     } else reply.result = method === 'initialize' ? {} : { structuredContent: result };
     res.end(JSON.stringify(reply));
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenForController(t, server);
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   });
-  await mkdir(dirname(source), { recursive: true });
-  await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+  await stageController(source);
   await mkdir(config, { recursive: true });
   await writeFile(status, 'held');
   await writeFile(join(root, 'controller-checkpoint.json'), JSON.stringify({

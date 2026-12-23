@@ -452,7 +452,7 @@ export async function scoutNetherFortress(action, uuid, exit, readFortressScent 
               && area.cells.some(c => c.x === x && c.y === y - 1 && c.z === z && hasDrySupport(c.b))
               && !area.cells.some(c => c.x === x && c.z === z && (c.y === y || c.y === y + 1) && !gap(c.b))
               && coverColumn(area.cells, [flank.pos], { ...player, position: center }, new Set(), occupied)
-              && (await action('go_to', { pos: here, stopDistance: 0.15, maxTicks: 6 }))?.arrived) continue;
+              && (await action('go_to', { pos: here, stopDistance: 0.3, maxTicks: 6 }))?.arrived) continue;
         }
       }
     }
