@@ -117,7 +117,8 @@ test('cIKLSG: meet a stalled Mushroom on the dry part of the pier', async () => 
       assert.ok(walk);
       const [x, y, z] = args.pos;
       assert.ok(cells.some(b => b.x === x && b.z === z && b.y === y - 1));
-      assert.ok(Math.hypot(x - deck[0], z - deck[2]) + args.stopDistance <= 4.5);
+      assert.ok(args.stopDistance >= 0.3, "0s35e3: native go_to refuses tighter stops");
+      assert.ok(Math.hypot(x - deck[0], z - deck[2]) <= 4.5);
       assert.ok(++walks <= 3);
       here = { ...here, position: { x: x + 0.5, y, z: z + 0.5 } };
       return { arrived: true };

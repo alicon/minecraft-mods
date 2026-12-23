@@ -113,7 +113,7 @@ export async function regroupOnPier(action, dry, uuid, deck, wait = setTimeout) 
     if (!onPier(player)) return returnToPier(player);
     if (!pos) return true;
     const [dogX, dogY, dogZ] = pos;
-    const stopDistance = 0.25;
+    const stopDistance = 0.3;
     const gap = ([x, y, z]) => Math.hypot(dogX - x, dogY - y, dogZ - z);
     for (let turn = 0; turn < 3; turn++) {
       const { x, y, z } = player.position;
@@ -125,7 +125,7 @@ export async function regroupOnPier(action, dry, uuid, deck, wait = setTimeout) 
           survey, maxDrop: 0, searchSteps: 6,
           // Lu9kF2: a diagonal bank can be inside both radii even with room to stop.
           acceptEndpoint: ([a, b, c], path) => gap([a + 0.5, b, c + 0.5]) + stopDistance <= near
-            && path.every(([u, v, w]) => v === deck[1] && Math.hypot(u - deck[0], w - deck[2]) + stopDistance <= pierRadius),
+            && path.every(([u, v, w]) => v === deck[1] && Math.hypot(u - deck[0], w - deck[2]) <= pierRadius),
         });
       if (!step) break;
       const moved = await action('go_to', { pos: step, stopDistance, maxTicks: 35 });
