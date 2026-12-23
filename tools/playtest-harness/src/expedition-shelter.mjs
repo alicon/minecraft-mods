@@ -229,8 +229,9 @@ async function walkCenteredDoorway(action, door, [targetX, , targetZ]) {
     }
     if (Math.abs(y - height) > 1.1) return false;
     if (Math.floor(x) === targetX && Math.floor(z) === targetZ) return true;
-    // ZWOBCo: if the door faces us at the center of the threshold, open it before trying hinge maneuvers.
-    if (fromCenter < 0.1 && player.crosshair?.face === nearFace && hitDoor(player, door)) return false;
+    // ZWOBCo, 6Na5Kn: line up across the opening. A closed door can stop us short of its block center.
+    const lateralOffset = acrossX ? z - doorZ - 0.5 : x - doorX - 0.5;
+    if (Math.abs(lateralOffset) < 0.1 && player.crosshair?.face === nearFace && hitDoor(player, door)) return false;
     // An open hinge can catch the player a fraction off center. Steer across
     // and forward in the same pulse, then try either side of the centerline.
     const offset = attempt < 5 ? 0 : attempt < 10 ? 0.1 : -0.1;
