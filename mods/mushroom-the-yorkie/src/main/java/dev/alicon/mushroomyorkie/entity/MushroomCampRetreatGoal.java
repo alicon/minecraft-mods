@@ -203,6 +203,7 @@ final class MushroomCampRetreatGoal extends Goal {
 		if (step == null) return false;
 		this.dog.getNavigation().stop();
 		this.dog.getMoveControl().setWantedPosition(step.x, step.y, step.z, 1.25D);
+		this.dog.expeditionCamp.recordShelterMove();
 		return true;
 	}
 
@@ -284,6 +285,7 @@ final class MushroomCampRetreatGoal extends Goal {
 					|| !this.dog.getNavigation().moveTo(path, speed)) {
 				return false;
 			}
+			this.dog.expeditionCamp.recordShelterMove();
 		}
 		this.destination = pos;
 		return true;

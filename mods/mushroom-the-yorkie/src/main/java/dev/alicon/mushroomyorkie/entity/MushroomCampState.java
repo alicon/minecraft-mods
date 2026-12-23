@@ -8,6 +8,16 @@ final class MushroomCampState {
 
 	private GlobalPos anchor;
 	private boolean holding;
+	// A single shelter hold can include several escapes. Only count movement the retreat goal actually started.
+	private int shelterMoves;
+
+	int shelterMoves() {
+		return this.shelterMoves;
+	}
+
+	void recordShelterMove() {
+		this.shelterMoves++;
+	}
 
 	GlobalPos anchor() {
 		return this.anchor;
