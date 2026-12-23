@@ -271,6 +271,12 @@ To read it alongside a Linux candidate result from the same suite, use
 In the knowledge store, `kb.py categories --source bench-linux` reports
 Linux benchmark failures.
 
+For a Java benchmark with a native verifier, declare its `game.log` marker in
+`native_markers` and require the corresponding `Benchmark native |` line in
+`log_markers`. The scorer copies that line from `game.log` after the launcher
+reports a native game test pass with exit code zero. The benchmark also requires
+the configured terminal status and every declared `log_markers` line.
+
 The fast loop records evidence automatically. Sol picks the next structural
 bet or eligible failure category from the knowledge brief and verifies it
 through the gate. The plateau detector starts the convergence review.
