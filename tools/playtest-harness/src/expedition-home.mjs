@@ -6632,6 +6632,7 @@ async function prepareCampWithCover(action, craft, camp,
   const { bed, door, entrance } = camp;
   const inside = [2 * door[0] - entrance[0], door[1], 2 * door[2] - entrance[2]];
   if (!await leaveShelter(action, camp)) return;
+  let failure;
   try {
     await reportScouting?.(prepareStoneKit
       ? 'Use daylight to collect food and stone near the shelter.'
@@ -6664,9 +6665,15 @@ async function prepareCampWithCover(action, craft, camp,
       await walkBackToShelterEntrance(action, entrance);
       await workOutsideShelter(action, entrance);
     }
+  } catch (error) {
+    failure = { error };
   } finally {
-    await walkBackToShelterEntrance(action, entrance);
-    assert.ok(await enterShelter(action, { door, inside }), 'Could not return through the shelter door before bedtime');
+    // V0zyno: the wool/food trip threw 350 blocks from the door and this assert replaced the real error.
+    // Still try to get home, but report what actually went wrong first.
+    await walkBackToShelterEntrance(action, entrance).catch(() => {});
+    const home = await enterShelter(action, { door, inside }).catch(() => false);
+    if (failure) throw failure.error;
+    assert.ok(home, 'Could not return through the shelter door before bedtime');
   }
 }
 
