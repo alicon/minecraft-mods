@@ -92,3 +92,15 @@ class BedrockJoinedOwnershipTests(unittest.TestCase):
                     node = node[key]
                 node[path[-1]] = value
                 verify(altered)
+
+    def test_upgrade_requires_recovering_the_released_lead_before_save(self):
+        visits = sample_visits()
+        first, second = (visit["server"] for visit in visits)
+        first["before"]["guest"]["inventory"]["leads"] = 2
+        first["atSave"]["guest"]["inventory"]["leads"] = 2
+        second["entry"]["guest"]["inventory"]["leads"] = 2
+        first["lead"]["recovered"] = 2
+        verify(visits, require_recovered_lead=True)
+        with self.assertRaisesRegex(RuntimeError, "pick up their released lead"):
+            first["lead"]["recovered"] = 1
+            verify(visits, require_recovered_lead=True)
