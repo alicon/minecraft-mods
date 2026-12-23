@@ -1,18 +1,19 @@
 """Versioned ladder rosters and comparable native results for the gate and memo."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256 as hash_bytes
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from tempfile import TemporaryDirectory
 from typing import Optional
 
 from fixtures import (K, cases, multiverse_route, practice_cases, read_json, sha256,
                       verify_prepared_manifest, write_json)
-from java_priority import learning_weight
+from java_priority import ROOT, learning_weight
 from results import OUTCOMES, classify, read_log, summarize
 
 
@@ -133,6 +134,54 @@ def validate_route_rungs(definitions):
                          + ', '.join(f'{start} → {finish}' for start, finish in sorted(missing)))
 
 
+def prior_ladder_revisions(roster, pin):
+    """Only walk the pin's first-parent history, never an unmerged experiment."""
+    results = roster.root / 'results'
+    if not REVISION.fullmatch(pin) or not results.is_dir() or results.is_symlink():
+        return []
+    available = {path.name for path in results.iterdir()
+                 if REVISION.fullmatch(path.name) and path.name != pin and path.is_dir() and not path.is_symlink()}
+    if not available:
+        return []
+    try:
+        history = subprocess.run(['git', 'rev-list', '--first-parent', pin], cwd=ROOT, text=True,
+                                 capture_output=True, check=True, timeout=15).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [revision for revision in history if revision in available]
+
+
+def frozen_passes(home, host, version, core, missing):
+    """Look for native passes on this host's public roster in production history."""
+    root = home / 'bench/ladders' / host / f'v{version}'
+    if (root.is_symlink() or (root / 'roster.json').is_symlink()
+            or not (root / 'roster.json').is_file() or not (root / 'results').is_dir()):
+        return set()
+    try:
+        release = read_json(home / 'releases' / f'production-{host}-java.json')
+        pin = release['revision']
+        if (not REVISION.fullmatch(pin) or release['pin']['exact_revision'] != pin
+                or release['native']['verified'] is not True):
+            return set()
+        roster = load_roster(home, host, version, core)
+        require_prepared_route(roster, core)
+    except (OSError, KeyError, TypeError, ValueError):
+        return set()
+
+    passed = set()
+    now = datetime.now(timezone.utc)
+    for revision in [pin, *prior_ladder_revisions(roster, pin)]:
+        try:
+            for name, _, score in baseline_results(roster, revision, now, names=missing - passed, exact_source=True):
+                if score['pass']:
+                    passed.add(name)
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+        if passed >= missing:
+            break
+    return passed
+
+
 def from_scratch_ready(home, ladder, core):
     try:
         require_prepared_route(ladder, core)
@@ -145,6 +194,13 @@ def from_scratch_ready(home, ladder, core):
             progress = read_json(path)
             if progress.get('version') == ladder.version:
                 passed.update(name for name, score in progress['rungs'].items() if score.get('passed_once') is True)
+    # A frozen cohort does not write to practice history. A native success there
+    # satisfies the same one-time prerequisite, without changing practice weights.
+    for host in ('mac', 'linux'):
+        missing = ladder.definitions.keys() - passed
+        if not missing:
+            return True
+        passed.update(frozen_passes(home, host, ladder.version, core, missing))
     return ladder.definitions.keys() <= passed
 
 
@@ -346,14 +402,19 @@ def verified_trials(ladder, revision, name, trials):
     return True
 
 
-def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
-    """Select the latest complete score per rung at matching native conditions."""
+def baseline_results(ladder, revision, at, *, bridge=None, live_view=False, names=None, exact_source=False):
+    """Yield complete, independently verified native cohorts at matching conditions."""
     results = ladder.root / 'results' / revision
     identity = ladder.identity
-    newest = {}
+    if results.is_symlink() or results.parent.is_symlink():
+        return
     for path in sorted(results.glob('*.json')):
+        if path.is_symlink():
+            continue
         attempt = read_json(path)
         stamp = attempt.get('finished_at')
+        if exact_source and attempt.get('native_revision', revision) != revision:
+            continue
         if (attempt.get('revision') != revision or attempt.get('scope') != 'ladder'
                 or attempt.get('ladder_roster') != identity or attempt.get('suite_sha256') != ladder.core_digest
                 or attempt.get('hosts') != [ladder.host]
@@ -366,16 +427,26 @@ def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
         if when > at:
             continue
         for name, segment in attempt['segments'].items():
-            if name not in ladder.starts or (name in newest and when <= newest[name][0]):
+            if name not in ladder.starts or (names is not None and name not in names):
                 continue
             trials = segment['runs']
+            if exact_source and len({Path(row['report']).resolve() for row in trials}) != len(trials):
+                continue
             if not verified_trials(ladder, attempt.get('native_revision', revision), name, trials):
                 continue
             summary = summarize(trials)
             if not summary['invalid'] and summary['pass_rate'] is not None:
-                newest[name] = when, {'pass': summary['pass'], 'scored': len(trials),
-                                      'attempt': path.name, 'sha256': sha256(path),
-                                      'bridge_sha256': attempt['bridge_sha256']}
+                yield name, when, {'pass': summary['pass'], 'scored': len(trials),
+                                   'attempt': path.name, 'sha256': sha256(path),
+                                   'bridge_sha256': attempt['bridge_sha256']}
+
+
+def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
+    """Select the latest complete score per rung at matching native conditions."""
+    newest = {}
+    for name, when, score in baseline_results(ladder, revision, at, bridge=bridge, live_view=live_view):
+        if name not in newest or when > newest[name][0]:
+            newest[name] = when, score
     return {name: result for name, (_, result) in newest.items()}
 
 

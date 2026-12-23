@@ -338,6 +338,58 @@ class LadderScoreboardTests(unittest.TestCase):
                           'segments': {RUNG: {'runs': trials}}})
         return path
 
+    def test_native_cohort_pass_counts_toward_route_without_rewriting_practice(self):
+        path = self.receipt('complete', wins=1)
+        release = self.home / 'releases/production-mac-java.json'
+        write_json(release, {'revision': REVISION, 'pin': {'exact_revision': REVISION}, 'native': {'verified': True}})
+        progress = self.home / 'bench/ladders/progress-mac.json'
+        write_json(progress, {'version': self.ladder.version, 'rungs': {RUNG: {'passed_once': False}}})
+        original = progress.read_bytes()
+        with patch('ladders.require_prepared_route'):
+            self.assertTrue(from_scratch_ready(self.home, self.ladder, self.core))
+            self.assertEqual(progress.read_bytes(), original)
+            self.receipt('later', wins=0, stamp=AT + timedelta(seconds=1))
+            self.assertTrue(from_scratch_ready(self.home, self.ladder, self.core))
+            self.assertEqual(baseline_scores(self.ladder, REVISION, AT + timedelta(seconds=1))[RUNG]['pass'], 0)
+            payload = read_json(path)
+            payload['segments'][RUNG]['runs'][2]['report'] = payload['segments'][RUNG]['runs'][1]['report']
+            write_json(path, payload)
+            self.assertFalse(from_scratch_ready(self.home, self.ladder, self.core))
+            self.receipt('complete', wins=1)
+            native = self.root / 'runs/complete/0/playtest.log'
+            native.unlink()
+            self.assertFalse(from_scratch_ready(self.home, self.ladder, self.core))
+            self.receipt('complete', wins=1)
+            payload = read_json(path)
+            payload['segments'][RUNG]['runs'].pop()
+            write_json(path, payload)
+            self.assertFalse(from_scratch_ready(self.home, self.ladder, self.core))
+
+    def test_unverified_or_experimental_results_cannot_open_the_route(self):
+        receipt = self.receipt('complete', wins=1)
+        release = self.home / 'releases/production-mac-java.json'
+        pin = 'b' * 40
+        with (patch('ladders.require_prepared_route'),
+              patch('ladders.prior_ladder_revisions', return_value=[], create=True) as earlier):
+            self.assertFalse(from_scratch_ready(self.home, self.ladder, self.core))
+            write_json(release, {'revision': pin, 'pin': {'exact_revision': pin}, 'native': {'verified': True}})
+            self.assertFalse(from_scratch_ready(self.home, self.ladder, self.core))
+            earlier.return_value = [REVISION]
+            self.assertTrue(from_scratch_ready(self.home, self.ladder, self.core))
+            payload = read_json(receipt)
+            override = 'c' * 40
+            for trial in payload['segments'][RUNG]['runs']:
+                (Path(trial['report']) / 'source-build.txt').write_text(f'Revision {override}\n')
+            write_json(receipt, {**payload, 'native_revision': override})
+            self.assertFalse(from_scratch_ready(self.home, self.ladder, self.core))
+            self.receipt('complete', wins=1)
+            payload['ladder_roster']['sha256'] = 'c' * 64
+            write_json(receipt, payload)
+            self.assertFalse(from_scratch_ready(self.home, self.ladder, self.core))
+            self.receipt('complete', wins=1)
+            write_json(release, {'revision': pin, 'pin': {'exact_revision': pin}, 'native': {'verified': False}})
+            self.assertFalse(from_scratch_ready(self.home, self.ladder, self.core))
+
     def test_scores_require_frozen_starts_and_native_exact_source(self):
         valid = self.receipt('valid')
         self.receipt('unmatched-bridge', stamp=AT + timedelta(seconds=2), bridge='other', wins=10)
@@ -402,7 +454,7 @@ class LadderScoreboardTests(unittest.TestCase):
         git('checkout', '-q', 'main')
         second = commit('newer')
         pin = commit('production')
-        with patch('memo.ROOT', root):
+        with patch('ladders.ROOT', root):
             self.assertEqual(prior_ladder_revisions(self.ladder, pin), [second, first])
             self.assertEqual(prior_ladder_revisions(self.ladder, 'c' * 40), [])
 
