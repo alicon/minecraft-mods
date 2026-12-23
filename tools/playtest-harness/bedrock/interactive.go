@@ -35,7 +35,11 @@ func validSessionProbe(role, ownerName string, ownerUUID uuid.UUID) bool {
 }
 
 func interactiveOwnerProbe(role string) bool {
-	return role == "owner-first" || role == "owner-return" || role == "watcher-owner" || role == "watcher-return"
+	switch role {
+	case "owner-first", "owner-return", "watcher-owner", "watcher-return", "watcher-staging-owner":
+		return true
+	}
+	return false
 }
 
 func requireInteractiveWorld(data minecraft.GameData, world string) error {
@@ -77,12 +81,14 @@ func (s *teammateSession) interactiveCommand(sender, message string, tick uint64
 		return "", false
 	}
 	request := teammateRequest(message)
-	if s.watcherChat != nil {
+	if s.watcher != nil {
 		switch request {
 		case "follow me":
-			s.watcherChat.granted = true
+			s.cancelWatcherMove()
+			s.watcher.granted = true
 		case "stop", "dismiss":
-			s.watcherChat.granted = false
+			s.cancelWatcherMove()
+			s.watcher.granted = false
 		}
 	}
 	if request == "dismiss" {
@@ -140,6 +146,16 @@ func interactiveProbeInput(role string, tick uint64) (walk bool, message string,
 			return false, dismissRequest, false
 		}
 		return false, "", tick >= 220
+	case "watcher-staging-owner":
+		switch tick {
+		case 30, 190:
+			return false, followRequest, false
+		case 138:
+			return false, stopRequest, false
+		case 389:
+			return false, dismissRequest, false
+		}
+		return false, "", tick >= 420
 	}
 	return false, "", false
 }
@@ -147,12 +163,12 @@ func interactiveProbeInput(role string, tick uint64) (walk bool, message string,
 func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.Conn, probe, observationPath, actionPath string, evidence map[string]any) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	requests, err := openWatcherChat(ctx, actionPath)
+	requests, err := openWatcherActions(ctx, actionPath)
 	if err != nil {
 		return fmt.Errorf("open private watcher actions: %w", err)
 	}
 	if requests != nil {
-		s.watcherChat = &watcherChat{}
+		s.watcher = &watcherActions{}
 	}
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return err
@@ -189,7 +205,7 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 				}
 			}
 		case request := <-requests:
-			request.Result <- s.speakForWatcher(conn, request, elapsed)
+			request.Result <- s.handleWatcher(conn, request, elapsed)
 		case <-ticker.C:
 			tick++
 			input := walkInput(tick)
@@ -203,12 +219,13 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 					if err != nil {
 						return err
 					}
+					s.stepWatcherMove(input, elapsed)
 					if err := sendTeammateChat(conn, reply); err != nil {
 						return err
 					}
 				} else {
 					walk, message, done := interactiveProbeInput(probe, elapsed)
-					if s.gather != nil && probe != "watcher-owner" && probe != "watcher-return" {
+					if s.gather != nil && !strings.HasPrefix(probe, "watcher-") {
 						walk, message, done = s.lumberProbeInput(probe, elapsed, input)
 					}
 					if walk {

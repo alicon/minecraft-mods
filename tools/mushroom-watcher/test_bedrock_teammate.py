@@ -29,3 +29,16 @@ class BedrockWatcherBridgeTest(unittest.TestCase):
             result = bridge.call('tools/call', {'name': 'chat', 'arguments': {'message': "I'm ready to help."}})
             self.assertTrue(result['isError'])
             self.assertEqual(result['structuredContent']['reason'], 'The owner stopped.')
+
+    def test_watcher_can_start_the_advertised_staging_position(self):
+        run = '5' * 32
+        bridge = BedrockTeammateBridge(run)
+        staging = {'x': 64.5, 'y': 101, 'z': 51.5}
+        with patch.object(bridge, 'invoke') as invoke:
+            invoke.return_value = {'run': run, 'available': True, 'capabilities': ['observe', 'go_to'], 'staging_spot': staging}
+            tools = bridge.call('tools/list', {})['tools']
+            self.assertEqual(tools[1]['inputSchema']['properties']['z']['enum'], [51.5])
+            invoke.return_value = {'started': True}
+            receipt = bridge.call('tools/call', {'name': 'go_to', 'arguments': staging})
+            self.assertFalse(receipt['isError'])
+            invoke.assert_called_with('go-to', '--run', run, '--x=64.5', '--y=101', '--z=51.5', timeout=12)

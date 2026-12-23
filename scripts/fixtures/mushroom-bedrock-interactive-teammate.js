@@ -1,5 +1,5 @@
 import { BlockVolume, system, world } from "@minecraft/server";
-import { ownerName, proof, lumber } from "./teammate-profile.js";
+import { ownerName, proof, lumber, watcherActions } from "./teammate-profile.js";
 
 const helperName = "PicklesBot";
 const guestName = "CloverVisitor";
@@ -17,6 +17,7 @@ const lumberStarts = {
 const target = { x: 64, y: 101, z: 60 };
 const protectedLog = { x: 67, y: 101, z: 62 };
 const oak = "minecraft:oak_log";
+const stagingFloor = { x: 64, y: 100, z: 51 };
 
 function countLogs(player) {
   const inventory = player?.getComponent("minecraft:inventory")?.container;
@@ -47,6 +48,29 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const introduced = new Set();
     const breaks = [];
     const drops = [];
+
+    if (watcherActions && !lumber) {
+      dimension.getBlock(stagingFloor).setType("minecraft:yellow_wool");
+      world.beforeEvents.playerBreakBlock.subscribe(event => {
+        const { x, y, z } = event.block.location;
+        if (event.block.dimension.id === dimension.id && x === stagingFloor.x && y === stagingFloor.y && z >= 51 && z <= 59) {
+          event.cancel = true;
+        }
+      });
+      system.runInterval(() => {
+        const players = world.getAllPlayers();
+        const helper = players.find(player => player.name === helperName);
+        if (!helper || !dog?.isValid) return;
+        const owner = players.find(player => player.name === ownerName);
+        console.warn("TEAM_STAGING_SAMPLE " + JSON.stringify({
+          tick: system.currentTick, helper: helper.location, owner: owner?.location ?? null,
+          dog: dog.id, ownerId: owner?.id ?? null,
+          dogOwner: dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId ?? null,
+          dogHealth: dog.getComponent("minecraft:health").currentValue,
+          stage: dimension.getBlock(stagingFloor).typeId,
+        }));
+      }, 4);
+    }
 
     if (lumber) {
       dimension.getBlock(protectedLog).setType(oak);

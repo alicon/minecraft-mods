@@ -8,10 +8,15 @@ import (
 	"os"
 	"time"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 const watcherChatInterval = 60
+const watcherMoveLimit = 56
+
+var stagingSpot = observedPosition{X: 64.5, Y: 101, Z: 51.5}
 
 const (
 	watcherOffer    = "I'm ready to help."
@@ -19,29 +24,32 @@ const (
 	watcherWoodHint = "Ask me to gather a log from the marked oak."
 )
 
-type watcherChatRequest struct {
-	Message string                 `json:"message"`
-	Expires time.Time              `json:"-"`
-	Result  chan watcherChatResult `json:"-"`
+type watcherRequest struct {
+	Message string             `json:"message"`
+	GoTo    *observedPosition  `json:"go_to,omitempty"`
+	Expires time.Time          `json:"-"`
+	Result  chan watcherResult `json:"-"`
 }
 
-type watcherChatResult struct {
-	Sent   bool   `json:"sent"`
-	Reason string `json:"reason,omitempty"`
+type watcherResult struct {
+	Sent    bool   `json:"sent"`
+	Started bool   `json:"started,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
-type watcherChat struct {
-	granted bool
-	next    uint64
+type watcherActions struct {
+	granted   bool
+	nextChat  uint64
+	moveUntil uint64
 }
 
-func (s *teammateSession) watcherChatReady() bool {
-	return s.watcherChat != nil && s.watcherChat.granted && s.ready && s.policy.ownerPresent &&
+func (s *teammateSession) watcherReady() bool {
+	return s.watcher != nil && s.watcher.granted && s.ready && s.policy.ownerPresent &&
 		inInteractiveMeadow(s.position) && inInteractiveMeadow(s.ownerPosition) && horizontalDistance(s.position, s.ownerPosition) <= 10
 }
 
 func (s *teammateSession) watcherChatRefusal(message string, tick uint64) string {
-	if !s.watcherChatReady() {
+	if !s.watcherReady() {
 		return "The nearby owner must ask PicklesBot to follow in this visit."
 	}
 	switch message {
@@ -53,30 +61,76 @@ func (s *teammateSession) watcherChatRefusal(message string, tick uint64) string
 	default:
 		return "Choose an approved teammate message."
 	}
-	if tick < s.watcherChat.next {
+	if tick < s.watcher.nextChat {
 		return "The teammate just spoke."
 	}
 	return ""
 }
 
-func (s *teammateSession) speakForWatcher(conn *minecraft.Conn, request watcherChatRequest, tick uint64) watcherChatResult {
+func (s *teammateSession) handleWatcher(conn *minecraft.Conn, request watcherRequest, tick uint64) watcherResult {
 	if !time.Now().Before(request.Expires) {
-		return watcherChatResult{Reason: "The watcher request expired."}
+		return watcherResult{Reason: "The watcher request expired."}
+	}
+	if request.GoTo != nil {
+		if request.Message != "" || *request.GoTo != stagingSpot {
+			return watcherResult{Reason: "Choose only the marked staging spot."}
+		}
+		return s.startWatcherMove(tick)
 	}
 	if reason := s.watcherChatRefusal(request.Message, tick); reason != "" {
-		return watcherChatResult{Reason: reason}
+		return watcherResult{Reason: reason}
 	}
 	if err := sendTeammateChat(conn, request.Message); err != nil {
-		return watcherChatResult{Reason: "The Bedrock connection could not send the message."}
+		return watcherResult{Reason: "The Bedrock connection could not send the message."}
 	}
 	if err := conn.Flush(); err != nil {
-		return watcherChatResult{Reason: "The Bedrock connection could not confirm the send."}
+		return watcherResult{Reason: "The Bedrock connection could not confirm the send."}
 	}
-	s.watcherChat.next = tick + watcherChatInterval
-	return watcherChatResult{Sent: true}
+	s.watcher.nextChat = tick + watcherChatInterval
+	return watcherResult{Sent: true}
 }
 
-func openWatcherChat(ctx context.Context, path string) (<-chan watcherChatRequest, error) {
+func inStagingLane(position mgl32.Vec3) bool {
+	return position[0] >= 64.1 && position[0] <= 64.9 && position[1] >= 101 && position[1] <= 103 &&
+		position[2] >= 51.1 && position[2] <= 59
+}
+
+func (s *teammateSession) watcherMoveReady() bool {
+	owner := s.ownerPosition
+	ownerBlocking := owner[0] >= 63.7 && owner[0] <= 65.3 && owner[2] >= 50.7 && owner[2] <= 59.7
+	return s.watcherReady() && s.gather == nil && s.policy.until == 0 && inStagingLane(s.position) &&
+		!ownerBlocking && s.position[2] > stagingSpot.Z+.25
+}
+
+func (s *teammateSession) startWatcherMove(tick uint64) watcherResult {
+	if !s.watcherMoveReady() {
+		return watcherResult{Reason: "Moving to the marked spot requires a nearby owner grant and a free staging lane."}
+	}
+	if s.watcher.moveUntil != 0 {
+		return watcherResult{Reason: "The teammate is already moving to the marked spot."}
+	}
+	s.watcher.moveUntil = tick + watcherMoveLimit
+	return watcherResult{Started: true}
+}
+
+func (s *teammateSession) stepWatcherMove(input *packet.PlayerAuthInput, tick uint64) {
+	if s.watcher == nil || s.watcher.moveUntil == 0 {
+		return
+	}
+	if tick >= s.watcher.moveUntil || !s.watcherMoveReady() {
+		s.watcher.moveUntil = 0
+		return
+	}
+	walkDelivery(input, &s.position, mgl32.Vec3{stagingSpot.X, s.position[1], stagingSpot.Z})
+}
+
+func (s *teammateSession) cancelWatcherMove() {
+	if s.watcher != nil {
+		s.watcher.moveUntil = 0
+	}
+}
+
+func openWatcherActions(ctx context.Context, path string) (<-chan watcherRequest, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -88,7 +142,7 @@ func openWatcherChat(ctx context.Context, path string) (<-chan watcherChatReques
 		listener.Close()
 		return nil, err
 	}
-	requests := make(chan watcherChatRequest)
+	requests := make(chan watcherRequest)
 	go func() {
 		<-ctx.Done()
 		listener.Close()
@@ -99,13 +153,13 @@ func openWatcherChat(ctx context.Context, path string) (<-chan watcherChatReques
 			if err != nil {
 				return
 			}
-			readWatcherChat(ctx, conn, requests)
+			readWatcherRequest(ctx, conn, requests)
 		}
 	}()
 	return requests, nil
 }
 
-func readWatcherChat(ctx context.Context, conn net.Conn, requests chan<- watcherChatRequest) {
+func readWatcherRequest(ctx context.Context, conn net.Conn, requests chan<- watcherRequest) {
 	defer conn.Close()
 	deadline := time.Now().Add(2 * time.Second)
 	if err := conn.SetDeadline(deadline); err != nil {
@@ -115,10 +169,10 @@ func readWatcherChat(ctx context.Context, conn net.Conn, requests chan<- watcher
 	defer timer.Stop()
 	decoder := json.NewDecoder(io.LimitReader(conn, 256))
 	decoder.DisallowUnknownFields()
-	request := watcherChatRequest{Expires: deadline, Result: make(chan watcherChatResult, 1)}
+	request := watcherRequest{Expires: deadline, Result: make(chan watcherResult, 1)}
 	encoder := json.NewEncoder(conn)
 	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF {
-		_ = encoder.Encode(watcherChatResult{Reason: "Expected one watcher chat request."})
+		_ = encoder.Encode(watcherResult{Reason: "Expected one watcher action request."})
 		return
 	}
 	select {

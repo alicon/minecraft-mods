@@ -31,15 +31,16 @@ type observedMushroom struct {
 }
 
 type watchObservation struct {
-	Schema      int              `json:"schema"`
-	ObservedAt  string           `json:"observed_at"`
-	World       string           `json:"world"`
-	Avatar      observedPosition `json:"avatar"`
-	Owner       observedOwner    `json:"owner"`
-	Mushroom    observedMushroom `json:"mushroom"`
-	Task        string           `json:"task"`
-	Lumber      bool             `json:"lumber"`
-	WatcherChat bool             `json:"watcher_chat,omitempty"`
+	Schema      int               `json:"schema"`
+	ObservedAt  string            `json:"observed_at"`
+	World       string            `json:"world"`
+	Avatar      observedPosition  `json:"avatar"`
+	Owner       observedOwner     `json:"owner"`
+	Mushroom    observedMushroom  `json:"mushroom"`
+	Task        string            `json:"task"`
+	Lumber      bool              `json:"lumber"`
+	WatcherChat bool              `json:"watcher_chat,omitempty"`
+	StagingSpot *observedPosition `json:"staging_spot,omitempty"`
 }
 
 func (s *teammateSession) watchObservation(world string, now time.Time) watchObservation {
@@ -63,10 +64,16 @@ func (s *teammateSession) watchObservation(world string, now time.Time) watchObs
 		task = "awaiting_pickup"
 	case s.policy.until != 0:
 		task = "follow"
+	case s.watcher != nil && s.watcher.moveUntil != 0:
+		task = "go_to"
+	}
+	var stage *observedPosition
+	if s.watcherMoveReady() && s.watcher.moveUntil == 0 {
+		stage = &stagingSpot
 	}
 	return watchObservation{Schema: 1, ObservedAt: now.UTC().Format(time.RFC3339), World: world,
 		Avatar: positionFromNative(s.position), Owner: owner, Mushroom: mushroom, Task: task, Lumber: s.gather != nil,
-		WatcherChat: s.watcherChatReady()}
+		WatcherChat: s.watcherReady(), StagingSpot: stage}
 }
 
 func (o watchObservation) publish(path string) error {
