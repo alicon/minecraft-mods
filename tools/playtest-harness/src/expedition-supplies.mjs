@@ -60,7 +60,7 @@ import {
   navigateToStronghold, observedTimberAnchor, restockQuarryWood,
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
-import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
+import { collectRouteGear, gearSightings, gearNeeds, COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   askCompanionToStay, prepareCompanionGear, prepareShelteredCampMat, recallNearbySeatedCompanion,
   useEmptyHandOnCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { playStyle } from './expedition-persona.mjs';
@@ -2290,6 +2290,9 @@ async function playExpedition(start, stage, continued, takeover, kit) {
   assert.ok(checkpoint.scentBearings === undefined || (checkpoint.scentBearings
     && Object.entries(checkpoint.scentBearings).every(([kind, position]) =>
       ['portal', 'village'].includes(kind) && blockPosition(position))), 'Invalid recorded scent bearings');
+  const sightings = gearSightings();
+  const collectGear = (player, dog, stock) =>
+    collectRouteGear(action, player, dog, checkpoint.dog, stock, checkpoint.equipment, sightings);
   const recordEquipped = async item => {
     checkpoint.equipment ??= [];
     checkpoint.equipment.push(item);
@@ -2989,7 +2992,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
           && !checkpoint.quarry?.length && !ironOreAlreadyEarned(await action('get_inventory'), orePolicy)) {
         await narrate('Objective', 'Scout for a ruined portal with Mushroom before mining iron.');
         const ruin = await prepareNetherPortal(action, craft, checkpoint.camp, {
-          companionUuid: checkpoint.dog, chooseRoute: policy.choosePortalScoutRoute, readPortalScent, ruinOnly: true,
+          companionUuid: checkpoint.dog, collectGear, chooseRoute: policy.choosePortalScoutRoute, readPortalScent, ruinOnly: true,
           rememberedScent: checkpoint.scentBearings?.portal,
         });
         if (ruin) {
@@ -3068,6 +3071,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
         if (await writeCheckpoint(checkpoint, { forceSave: true })) savedCastingLayer = casting.prepared.layer;
       });
     } : undefined;
+    let landing = checkpoint.portalSite;
     const preparePortal = async () => {
       if (checkpoint.earlyPortalOpening) {
         const opening = await action('get_blocks', { center: checkpoint.earlyPortalOpening, size: [1, 1, 1], format: 'json' });
@@ -3079,7 +3083,9 @@ async function playExpedition(start, stage, continued, takeover, kit) {
         assert.ok(ruin?.frame.lit, 'The repaired portal must still be lit before leaving for the fortress');
         return ruin;
       }
-      if (!checkpoint.portalCasting) {
+      // A short trip may have used its water casting the frame. Survey the
+      // landing again after the gear search before repairing or lighting it.
+      if (!checkpoint.portalCasting && (full || !landing)) {
         let inventoryCheck = await action('get_inventory');
         if (!inventoryCheck?.slots) inventoryCheck = await action('get_inventory');
         const slots = inventoryCheck?.slots ?? [];
@@ -3096,7 +3102,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
       const preferNaturalCasting = full && Boolean(restored) && rewindAttempt % 2 === 0;
       if (preferNaturalCasting) await narrate('Decision', 'Scout for natural lava pools in daylight before searching for distant ruins.');
       return prepareNetherPortal(action, craft, checkpoint.camp, {
-        companionUuid: checkpoint.dog,
+        companionUuid: checkpoint.dog, collectGear,
         chooseRoute: policy.choosePortalScoutRoute,
         readPortalScent: full ? readPortalScent : undefined,
         rememberedScent: checkpoint.scentBearings?.portal,
@@ -3113,20 +3119,26 @@ async function playExpedition(start, stage, continued, takeover, kit) {
         onCastingPrepared,
       });
     };
-    if (full && checkpoint.phase === 'iron') {
-      await narrate('Objective', 'Scout a dry Nether portal approach with Mushroom.');
-      const { frame } = await preparePortal();
-      await stageNetherPortal(action, checkpoint.dog, frame.landing);
-      delete checkpoint.portalCasting;
-      checkpoint.portalSite = frame.landing;
-      checkpoint.phase = 'portal-site';
-      if (saveProgress) await writeCheckpoint(checkpoint);
-      await narrate('Result', 'Reached a dry portal landing together and have the materials to open the frame.');
+    if (checkpoint.phase === 'iron') {
+      const needs = gearNeeds(await action('get_inventory'), checkpoint.equipment);
+      if (full || needs.leather || needs.wool || needs.string || needs.ink) {
+        await narrate('Objective', 'Scout a dry Nether portal approach and gather missing gear supplies with Mushroom.');
+        const { frame } = await preparePortal();
+        landing = frame.landing;
+        await stageNetherPortal(action, checkpoint.dog, landing);
+        if (full) {
+          delete checkpoint.portalCasting;
+          checkpoint.portalSite = landing;
+          checkpoint.phase = 'portal-site';
+          if (saveProgress) await writeCheckpoint(checkpoint);
+        }
+        await narrate('Result', 'Reached a dry portal landing together and have the materials to open the frame.');
+      }
     }
     if (checkpoint.phase !== 'nether') {
       await narrate('Objective', 'Equip Mushroom and pack the camp mat before crossing.');
       checkpoint.equipment ??= [];
-      await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, recordEquipped);
+      await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, recordEquipped, sightings);
     }
     const packForFortress = huntBlazes && start.dimension === OVERWORLD;
     if (packForFortress) {
@@ -3136,9 +3148,9 @@ async function playExpedition(start, stage, continued, takeover, kit) {
         if (kind === 'packed') await narrate('Result', 'Packed ranged gear and meals for the player and Mushroom.');
       });
     }
-    if (checkpoint.portalSite && (checkpoint.phase !== 'nether' || packForFortress)) {
+    if (landing && (checkpoint.phase !== 'nether' || packForFortress)) {
       const trace = await recentActions();
-      const site = checkpoint.portalSite;
+      const site = landing;
       await returnToCampWithCompanion(action, checkpoint.dog, site, campOutboundTrail(trace, site), {
         report: message => narrate('Decision', message, 15_000),
         regroupTrail: companionRegroupTrail(trace, checkpoint.dog),

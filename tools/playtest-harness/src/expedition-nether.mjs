@@ -244,7 +244,7 @@ export function prepareNetherPortal(action, craft, camp, options) {
 }
 
 async function surveyAndPrepareNetherPortal(action, craft, camp, {
-  companionUuid, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false,
+  companionUuid, collectGear, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false,
   preferNaturalCasting = false, casting, onCastingPrepared, portalCoach, coachHandoff, onScoutReplan, fieldShelter = false,
 } = {}) {
   if (casting) {
@@ -780,6 +780,8 @@ async function surveyAndPrepareNetherPortal(action, craft, camp, {
       }
       continue;
     }
+    // Reobserve both travelers and the terrain after any pickup or hunt.
+    if (dog && !parkedScout && await collectGear?.(player, dog, stock)) continue;
     const budget = count(stock, OBSIDIAN);
     const area = await action('get_blocks', { center: here, size: [19, 13, 19], format: 'json' });
     if (player.onGround && !player.inWater && !player.onFire && player.health >= 14

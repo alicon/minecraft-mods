@@ -42,10 +42,102 @@ export function gearNeeds(stock, equipped = [], gear = GEAR) {
     dye: Boolean(harness && !count(stock, DYE)), ink: Boolean(harness && !count(stock, DYE) && !count(stock, INK)) };
 }
 
-async function gatherGearSupplies(action, uuid, equipped) {
+const gearSources = {
+  'minecraft:cow': { need: 'leather', drops: item => item === LEATHER || item === 'minecraft:beef' },
+  'minecraft:sheep': { need: 'wool', drops: item => WOOL.test(item) || item === 'minecraft:mutton' },
+  'minecraft:spider': { need: 'string', drops: item => item === STRING },
+  'minecraft:squid': { need: 'ink', drops: item => item === INK },
+};
+
+function ingredient(entity) {
+  const item = entity.item?.id;
+  if (item === LEATHER) return 'leather';
+  if (item === STRING) return 'string';
+  if (item === INK || item === DYE) return 'ink';
+  if (WOOL.test(item)) return 'wool';
+  if (canYieldDrops(entity) && !entity.sheared) return gearSources[entity.type]?.need;
+}
+
+// A last sighting is a walking direction only. Interactions require a live scan.
+export function gearSightings() {
+  const seen = new Map();
+  const tried = new Map();
+  let round = 0;
+  let pursuit;
+  return (player, wanted, entities, scouting = false) => {
+    round++;
+    const { x, y, z } = player.position;
+    const distance = ([a, b, c]) => Math.hypot(a - x, b - y, c - z);
+    for (const [id, until] of tried) if (round > until) tried.delete(id);
+    for (const [id, sight] of seen) {
+      if (!wanted[sight.need] || round - sight.round > 8 || distance(sight.pos) <= 4
+          || distance(sight.pos) > 40) seen.delete(id);
+    }
+    const targets = [];
+    for (const entity of entities) {
+      const need = ingredient(entity);
+      seen.delete(entity.id);
+      if (!wanted[need] || tried.has(entity.id) || !entity.pos || Math.abs(entity.pos[1] - y) > 2.5
+          || (entity.type === 'minecraft:spider' && player.health < 14)) continue;
+      seen.set(entity.id, { id: entity.id, need, pos: entity.pos, round });
+      if (entity.distance <= 6) targets.push(entity);
+    }
+    const target = targets.sort((a, b) => Number(!!b.item) - Number(!!a.item) || a.distance - b.distance)[0];
+    if (target) {
+      pursuit = undefined;
+      tried.set(target.id, round + 3);
+      seen.delete(target.id);
+      return { target };
+    }
+    if (scouting) return {};
+    for (const sight of [...seen.values()].sort((a, b) => distance(a.pos) - distance(b.pos))) {
+      const gap = distance(sight.pos);
+      if (pursuit?.id !== sight.id || gap < pursuit.best - 0.5) {
+        pursuit = { id: sight.id, best: gap, round };
+      }
+      if (round - pursuit.round < 4) return { toward: sight.pos };
+      tried.set(sight.id, round + 8);
+      seen.delete(sight.id);
+      pursuit = undefined;
+    }
+    return {};
+  };
+}
+
+async function takeIngredient(action, target, together) {
+  if (target.item) {
+    await action('go_to', { entityId: target.id, stopDistance: 0.3, maxTicks: 22 });
+  } else {
+    await hunt(action, target, gearSources[target.type].drops, together, undefined, { paired: true });
+  }
+  // Movement or combat invalidates the terrain survey even if the drop missed.
+  return true;
+}
+
+export async function collectRouteGear(action, player, dog, uuid, stock, equipped, scan) {
+  const safe = (owner, companion, huntingSpider) => owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater
+    && !owner.onFire && !owner.screen && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12
+      && !(huntingSpider && threat.type === 'minecraft:spider'))
+    && companion?.uuid === uuid && companion.health >= 9 && !companion.recentlyHurt
+    && !companion.sitting && !companion.sleeping && companion.distance <= 8
+    && Math.abs(companion.pos[1] - owner.position.y) <= 3;
+  const wanted = gearNeeds(stock, equipped);
+  if (!safe(player, dog, wanted.string)) return false;
+  if (!(wanted.leather || wanted.wool || wanted.string || wanted.ink)) return false;
+  const area = await action('get_entities', { radius: 32, max: 96 });
+  const { target } = scan(player, wanted, area?.entities ?? [], true);
+  const huntingSpider = target?.type === 'minecraft:spider';
+  if (!target || !safe(player, dog, huntingSpider)) return false;
+  return takeIngredient(action, target, async () => {
+    const owner = await action('observe');
+    const view = await action('get_entities', { type: DOG, radius: 8 });
+    return safe(owner, view?.entities.find(entity => entity.uuid === uuid), huntingSpider);
+  });
+}
+
+async function gatherGearSupplies(action, uuid, equipped, scan) {
   const visited = [];
   const rejectedSteps = new Set();
-  const tried = new Map();
   let lastSeen;
   let bestMaterialsLeft = Infinity;
   let lastSupplyProgress = 0;
@@ -73,14 +165,8 @@ async function gatherGearSupplies(action, uuid, equipped) {
       const meal = spareExpeditionMeal(inventory);
       if (meal && await eatExpeditionMeal(action, player, meal)) continue;
     }
-    const sources = {
-      'minecraft:cow': wanted.leather ? item => item === LEATHER || item === 'minecraft:beef' : null,
-      'minecraft:sheep': wanted.wool ? item => WOOL.test(item) || item === 'minecraft:mutton' : null,
-      'minecraft:spider': wanted.string && player.health >= 14 ? item => item === STRING : null,
-      'minecraft:squid': wanted.ink ? item => item === INK : null,
-    };
     // A deliberate, healthy hunt for string still yields to other nearby hostiles.
-    const fleeing = sources['minecraft:spider'] ? {
+    const fleeing = wanted.string && player.health >= 14 ? {
       ...player, threats: player.threats?.filter(threat => threat.type !== 'minecraft:spider'),
     } : player;
     if (await retreatFromNearbyMob(action, fleeing, visited, rejectedSteps)) continue;
@@ -106,26 +192,18 @@ async function gatherGearSupplies(action, uuid, equipped) {
       continue;
     }
     const area = await action('get_entities', { radius: 32, max: 96 });
-    const loose = area?.entities.find(entity => entity.distance <= 6 && entity.item?.id
-      && (wanted.leather && entity.item.id === LEATHER || wanted.string && entity.item.id === STRING
-        || wanted.wool && WOOL.test(entity.item.id) || wanted.ink && entity.item.id === INK));
-    if (loose && (await action('go_to', { entityId: loose.id, stopDistance: 0.3, maxTicks: 22 }))?.arrived) continue;
-    const animal = area?.entities.find(entity => sources[entity.type] && canYieldDrops(entity)
-      && (tried.get(entity.id) ?? -10) < round - 3
-      && Math.abs(entity.pos[1] - player.position.y) <= 2.5
-      && (entity.type !== 'minecraft:squid' || entity.distance <= 8));
-    if (animal?.distance <= 6) {
-      tried.set(animal.id, round);
+    const { target, toward } = scan(player, wanted, area?.entities ?? []);
+    if (target) {
       const together = async () => {
         const owner = await action('observe');
         const companion = await findOriginal();
         return nearby(owner, companion) && !awakeAndSeated(companion);
       };
-      await hunt(action, animal, sources[animal.type], together, undefined, { paired: true });
+      await takeIngredient(action, target, together);
       continue;
     }
     visited.push(feet(player));
-    await stepOut(action, player, visited, animal?.pos, animal ? undefined : 'grass', rejectedSteps,
+    await stepOut(action, player, visited, toward, toward ? undefined : 'grass', rejectedSteps,
       undefined, undefined, 24, { stayNear: { pos: dog.pos, distance: 10 } });
   }
   throw new Error('Could not gather wool, leather, string and black dye for Mushroom’s expedition gear');
@@ -422,8 +500,9 @@ export async function equipCarriedCompanionGear(action, craft, uuid, equipped, r
   }
 }
 
-export async function prepareCompanionGear(action, craft, uuid, equipped = [], recordEquipped = async () => {}) {
-  const wanted = await gatherGearSupplies(action, uuid, equipped);
+export async function prepareCompanionGear(action, craft, uuid, equipped = [], recordEquipped = async () => {},
+  scan = gearSightings()) {
+  const wanted = await gatherGearSupplies(action, uuid, equipped, scan);
   await craftCompanionGear(action, craft, wanted);
   for (const item of COMPANION_WEARABLES) {
     if (equipped.includes(item)) continue;

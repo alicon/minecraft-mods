@@ -1432,3 +1432,71 @@ test('qO90hu: recheck the empty hand if the approach equipped a sword before the
     assert.equal(clicks, Number(changed === 'none'));
   }
 });
+
+test('portal sightings guide a short search but never authorize stale attacks', async () => {
+  const { gearSightings, gearNeeds } = await import('./expedition-gear.mjs');
+  const scan = gearSightings();
+  const player = { position: { x: 0, y: 64, z: 0 }, health: 20 };
+  const cow = { type: 'minecraft:cow', id: 5, pos: [14, 64, 0], distance: 14 };
+  const needs = gearNeeds(stock());
+  assert.deepEqual(scan(player, needs, [{ ...cow, baby: true }, { ...cow, type: 'minecraft:sheep', sheared: true }]), {});
+  assert.deepEqual(scan(player, needs, [cow]).toward, cow.pos);
+  assert.deepEqual(scan(player, needs, []), { toward: cow.pos });
+  assert.deepEqual(scan(player, { ...needs, leather: 0 }, []), {});
+  scan(player, needs, [cow]);
+  for (let i = 0; i < 12; i++) scan(player, needs, []);
+  assert.deepEqual(scan(player, needs, []), {});
+});
+
+test('portal scout takes only missing drops with a healthy original companion', async () => {
+  const { collectRouteGear, gearSightings } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, position: { x: 0, y: 64, z: 0 }, onGround: true, health: 20 };
+  const dog = { uuid: 'original', health: 12, distance: 2, pos: [2, 64, 0], sitting: false, sleeping: false };
+  const drops = ['leather', 'black_dye'].map((item, id) => ({
+    item: { id: 'minecraft:' + item }, pos: [2, 64, 0], distance: 2, id,
+  }));
+  const picked = [];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: drops };
+    assert.equal(name, 'go_to');
+    picked.push(args.entityId);
+    return { arrived: true };
+  };
+  const scan = gearSightings();
+  const collect = companion => collectRouteGear(action, player, companion, 'original', stock(['minecraft:leather', 3]), [], scan);
+  assert.equal(await collect({ ...dog, health: 7 }), false);
+  assert.equal(await collect({ ...dog, uuid: 'other' }), false);
+  assert.equal(await collect(dog), true);
+  assert.deepEqual(picked, [1]);
+});
+
+test('a blocked approach yields to another productive sighting', async () => {
+  const { gearSightings, gearNeeds } = await import('./expedition-gear.mjs');
+  const scan = gearSightings();
+  const player = { position: { x: 0, y: 64, z: 0 }, health: 20 };
+  const squid = { id: 5, type: 'minecraft:squid', pos: [10, 64, 0], distance: 10 };
+  const spider = { id: 6, type: 'minecraft:spider', pos: [14, 64, 0], distance: 14 };
+  const next = () => scan(player, gearNeeds(stock()), [squid, spider]).toward;
+  assert.deepEqual(next(), squid.pos);
+  assert.ok(Array.from({ length: 8 }, next).some(pos => pos === spider.pos));
+});
+
+test('a portal hunt checks the original dog again before pursuing prey', async () => {
+  const { collectRouteGear, gearSightings } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, position: { x: 0, y: 64, z: 0 }, onGround: true, health: 20 };
+  const dog = { uuid: 'original', health: 12, distance: 2, pos: [2, 64, 0], sitting: false, sleeping: false };
+  const cow = { type: 'minecraft:cow', id: 3, pos: [5, 64, 0], distance: 5 };
+  let rechecked = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return stock();
+    if (name === 'get_entities' && !args.type) return { entities: [cow] };
+    if (name === 'get_entities' && args.type === 'mushroom_yorkie:mushroom_yorkie') {
+      rechecked = true;
+      return { entities: [{ ...dog, uuid: 'other' }] };
+    }
+    assert.fail(name);
+  };
+  await collectRouteGear(action, player, dog, dog.uuid, stock(), [], gearSightings());
+  assert.ok(rechecked);
+});
