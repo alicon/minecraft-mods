@@ -99,13 +99,33 @@ export async function descendCrystalPillar(action, player, plan, line, dangerous
     size: [1, y - bottom + 1, 1],
     format: 'json',
   };
+  let riding = false;
+  let depth = 0;
+  const waterDepth = view => {
+    // The planned shaft was clear down to a dry landing. Only count water
+    // connected to the top, with no new obstacles farther down.
+    if (!view || view.stats?.unloadedChunks || view.cells.some(cell => cell.b !== WATER)) return 0;
+    const levels = new Set(view.cells.map(cell => cell.y));
+    let count = 0;
+    while (levels.has(y - count)) count++;
+    return count === view.cells.length ? count : 0;
+  };
   for (let check = 0; check < 100; check++) {
-    const view = await action('get_blocks', column);
-    if (view?.cells.filter(cell => cell.b === WATER).length === column.size[1]) break;
+    const before = depth;
+    depth = waterDepth(await action('get_blocks', column));
+    if (depth === column.size[1]) break;
     const waiting = await action('observe');
     if (!waiting?.inWorld || waiting.dead) return false;
     const [currentX, , currentZ] = feet(waiting);
     if (!waiting.onGround && !waiting.inWater && (currentX !== x || currentZ !== z)) return false;
+    // KrH4gx: a second pass hit the exposed climber before the water reached
+    // the island. Step into the stream once it is four blocks deep.
+    if (closeDragon(player) && waiting.onGround && waiting.inWater && currentX === x && currentZ === z
+        && Math.floor(waiting.position.y) === y
+        && before > 0 && depth > before && depth >= 4) {
+      riding = true;
+      break;
+    }
     if (check === 99) return false;
     await setTimeout(200);
   }
@@ -118,6 +138,15 @@ export async function descendCrystalPillar(action, player, plan, line, dangerous
     const dx = waterX + 0.5 - landing.position.x;
     const dz = waterZ + 0.5 - landing.position.z;
     const drift = Math.hypot(dx, dz);
+    if (riding && landing.inWater && landing.position.y < y - depth + 4) {
+      depth = waterDepth(await action('get_blocks', column));
+      riding = depth < column.size[1];
+      // Float instead of swimming below the last confirmed water block.
+      if (riding && landing.position.y < y - depth + 4) {
+        await action('move', { jump: true, ticks: 3 });
+        continue;
+      }
+    }
     if (drift > 0.2 || landing.onGround) {
       // Water first flows off the pillar horizontally. Correct toward the
       // surveyed column before that current carries us into a dry fall.
