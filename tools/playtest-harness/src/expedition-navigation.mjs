@@ -85,6 +85,7 @@ function stallSpotPenalty([tx, , tz]) {
 export const GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter|pink_petals|dandelion|poppy|cornflower|oxeye_daisy|azure_bluet|allium|blue_orchid|lily_of_the_valley|[a-z_]+_tulip|torchflower|snow)$/;
 export const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
 const ICE = /:(?:ice|packed_ice|blue_ice)$/;
+const SAND = /^minecraft:(?:red_)?sand$/;
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
 const WALKABLE_COVER = /:(?:\w+_carpet|vine|glow_lichen|bush|short_dry_grass|tall_dry_grass|allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
@@ -629,7 +630,7 @@ export function planEmergencyDugout(cells, [x, y, z], acceptExit, { allowSand = 
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
   // ahncgQ: follow sand down to a solid base. Unknown ground, gaps and liquids stop the column.
-  const sand = id => allowSand && /^minecraft:(?:red_)?sand$/.test(id);
+  const sand = id => allowSand && SAND.test(id);
   const supported = ([bx, by, bz]) => {
     while (sand(block([bx, by, bz]))) by--;
     return isShelterBlock(block([bx, by, bz]));
@@ -1718,10 +1719,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const radialGain = fromCentre(tx, tz) - fromCentre(start[0], start[2]);
         const retracing = backStep && dryStepKey(start, route[0]) === backStep;
         const outward = preferredGround === 'timber' ? (retracing ? 0 : Math.max(0, radialGain)) : radialGain;
-        // 6omImc: a longer crossing of the ice doesn't expand the search for pasture.
         let progress = reach + outward;
+        // 6omImc, T7w5yc: walking farther across ice or sand doesn't bring a sheep scout closer to pasture.
         // Ig1Ocs, WuCdTw: a sandbar adds no timber range, but keep the full walk along the shore.
-        if ((preferredGround === 'grass' && ICE.test(support))
+        if ((preferredGround === 'grass' && (ICE.test(support) || SAND.test(support)))
             || (seekingTimber && surfaceWater.size && shoreRisk(tx, ty, tz))) progress = Math.min(0, progress);
         // dBRLLv: steps back along the approach don't earn distance toward new pasture.
         if (approach && progress > 0) {
