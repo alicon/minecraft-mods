@@ -27,7 +27,7 @@ import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
-  packCampChestMeals, packRecoveryMeal,
+  canStartSurveyedSwim, packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
@@ -3998,11 +3998,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   }
   assert.ok(chopped, 'Could not reach and chop a tree safely during the Survival scout');
 
-  // dM8FSW: a surveyed swim uses ordinary forward strokes, even when hunger prevents sprinting.
   function canCrossBank(player) {
-    return !companion && player?.inWorld && player.onGround && !player.inWater && !player.onFire && !player.dead
-      && player.health >= 12 && player.food > 0 && player.air >= 270
-      && !isBedtime(player) && !player.threats?.some(threat => threat.distance <= 12);
+    return !companion && canStartSurveyedSwim(player);
   }
 
   async function crossToFreshBank(player, target, { survey, alternatives = [] } = {}) {
