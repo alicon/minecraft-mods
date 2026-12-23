@@ -3792,6 +3792,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let otherFlock;
   let shelterSteps = 0;
   let stalls = 0;
+  let threatWaits = 0; // SGeRfu: bounded waits for mobs outside the hole
   let previousThreats = [];
   let walksWithoutTarget = 0;
   let recoveredFromWater = false;
@@ -4486,6 +4487,14 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         stalls = 0;
         scoutingTrail.length = 0;
         continue;
+      }
+      // SGeRfu: at dawn, a spider and skeleton milling outside the dugout blocked every step for five quick rounds
+      // and ended the run. A player waits in the hole for a mob outside to wander off; only a quiet stall is a dead end.
+      // A mob within a few blocks is a fight, not something to wait out.
+      if (here.threats?.length && here.threats.every(threat => threat.distance >= 4 && threat.distance <= EXTENDED_RETREAT_DISTANCE) && stalls >= 3 && threatWaits < 6) {
+        threatWaits++;
+        stalls = 2;
+        await setTimeout(2_000);
       }
       assert.ok(stalls < 5, 'Could not find a dry way out while looking for sheep');
     }

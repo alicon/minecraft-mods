@@ -22021,3 +22021,24 @@ test('Oxyirk: step down through the leaves instead of searching the treetops for
   assert.ok(await stepOut(action, player, [start], undefined, 'stone'));
   assert.deepEqual(cuts, [[152, 119, -8]]);
 });
+
+test('SGeRfu: a scout waits out mobs milling outside its hole instead of failing the run', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const run = async threats => {
+    let walks = 0;
+    const action = async name => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 8,
+        position: { x: 265.5, y: 86, z: -130.3 }, threats };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_blocks') return { cells: [cell(265, 85, -131, 'stone')] };
+      if (name === 'set_reflexes') return {};
+      assert.fail(name);
+    };
+    await assert.rejects(gatherWool(action, async () => false, undefined, undefined, () => { walks++; }),
+      /Could not find a dry way out|ended/);
+    return walks;
+  };
+  assert.equal(await run([{ id: 1, type: 'minecraft:zombie', distance: 2, health: 20 }]), 5);
+  assert.ok(await run([{ id: 5303, type: 'minecraft:spider', distance: 4.7, health: 16 }]) > 5);
+});
