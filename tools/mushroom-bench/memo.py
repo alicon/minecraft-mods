@@ -10,24 +10,36 @@ import os
 import re
 from pathlib import Path
 import sqlite3
+from stat import S_ISDIR, S_ISREG
 import subprocess
 import sys
 from urllib.error import URLError
 from uuid import UUID
 
 from bench import benchmark_host_receipts, production_pin
+from bedrock_results import bench_receipts
 from convergence_filing import github_client, post_memo
 from dojo_jobs import reel as dojo_reel
 from display_profile import display_runtime
 from file_violations import filing_lock
 from fixtures import read_json, sha256, write_json
 from information_value import samples
+from incidents import RUNNERS
 from java_information import java_build
 from java_priority import ROOT, JavaEvidence, gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
 from ladders import available_roster, baseline_scores, prior_ladder_revisions, rung_specs
 from plateau import LAST_REVIEW, SEGMENTS, utc
-from visual_review import public_trial
+from visual_review import MARKERS, public_trial
+
+
+BEDROCK_LANES = {
+    'switch': ('Switch Bedrock', 'Switch · Bedrock'),
+    'mac-bedrock': ('Mac Bedrock', 'Mac · Bedrock'),
+    'windows-bedrock': ('Windows Bedrock', 'Switch · Bedrock'),
+    'linux-bedrock': ('Linux BDS', 'Windows · Bedrock server'),
+}
+BEDROCK_RESULT = re.compile(r'bedrock-(switch|mac-bedrock|windows-bedrock|linux-bedrock)-([\w-]+)\.json', re.ASCII)
 
 
 def reference(root, path):
@@ -94,7 +106,7 @@ def frozen_score(qa_home, pin, at, host='mac'):
     baseline = root / f'baseline-{key}.json'
     newest = None
     for path in [baseline, root / f'{key}.json', *(root / key).glob('*.json')]:
-        if not path.is_file():
+        if path.name.startswith('bedrock-') or not path.is_file():
             continue
         result = read_json(path)
         stamp = result.get('finished_at')
@@ -242,6 +254,96 @@ def exploration_lines(rows):
                 parts.append(f'{count} {label}' + ('s' if count != 1 else '')
                              + (' excluded' if outcome == 'fail-harness' else ''))
         yield f'**{host.title()} exploration this week** ' + ' · '.join(parts) + ' · all builds'
+
+
+RESTRICTED_BEDROCK = {'held-out', 'heldout', 'sealed', 'private', 'private-run', 'private-benchmark', 'text-only'}
+
+
+def public_bedrock_metadata(row):
+    if not isinstance(row, dict) or any(row.get(key) for key in (
+            'private', 'sealed', 'held_out', 'text_only', 'watcher_enabled', 'observer_handoff')):
+        return False
+    return all(str(row.get(key)).casefold().strip().replace('_', '-') not in RESTRICTED_BEDROCK
+               for key in ('origin', 'scope'))
+
+
+def public_bedrock_path(home, path, *, directory=False):
+    """Check the public receipt layout without following a linked file or directory."""
+    relative = path.relative_to(home)
+    if any(part == '..' or part.casefold().replace('_', '-') in RESTRICTED_BEDROCK for part in relative.parts):
+        return False
+    try:
+        folders = list(path.parents)[:len(relative.parts)]
+        for folder in [*reversed(folders), *([path] if directory else [])]:
+            if not S_ISDIR(folder.lstat().st_mode) or any(
+                    (folder / flag).is_symlink() or (folder / flag).exists() for flag in MARKERS):
+                return False
+        if directory:
+            return True
+        stat = path.lstat()
+        return S_ISREG(stat.st_mode) and stat.st_nlink == 1
+    except OSError:
+        return False
+
+
+def weekly_bedrock(qa_home, since, until):
+    """Count ordinary native reports whose shared receipt still matches the source."""
+    root = qa_home / 'bench/results'
+    counts = {platform: {} for platform in BEDROCK_LANES}
+    if not public_bedrock_path(qa_home, root, directory=True):
+        return counts
+    for revision in root.iterdir():
+        if not REVISION.fullmatch(revision.name) or not public_bedrock_path(qa_home, revision, directory=True):
+            continue
+        for receipt_path in revision.iterdir():
+            match = BEDROCK_RESULT.fullmatch(receipt_path.name)
+            if not match or not public_bedrock_path(qa_home, receipt_path):
+                continue
+            platform, run = match.groups()
+            _, runner = BEDROCK_LANES[platform]
+            folder, prefix, filename = RUNNERS[runner]
+            if not run.startswith(prefix):
+                continue
+            native = qa_home / folder / run / filename
+            try:
+                receipt = read_json(receipt_path)
+                stamp = utc(receipt['finished_at'])
+                if (receipt.get('scope') != 'bedrock' or receipt.get('platform') != platform
+                        or receipt.get('revision') != revision.name or receipt.get('run_id') != run
+                        or not since <= stamp <= until or not public_bedrock_metadata(receipt)
+                        or not public_bedrock_path(qa_home, native)):
+                    continue
+                source = read_json(native)
+                if (source.get('run', run) != run or source.get('revision') != revision.name
+                        or source.get('status') not in {'passed', 'failed', 'blocked'}
+                        or not public_bedrock_metadata(source)
+                        or utc(source.get('finished_utc') or source['observed_at']) != stamp):
+                    continue
+                lane = next((packet for packet in bench_receipts(runner, native, source, stamp.timestamp())
+                             if packet['platform'] == platform), None)
+                if lane is None or any(receipt.get(key) != value for key, value in lane.items()):
+                    continue
+                section, = lane['segments'].values()
+                trial, = section['runs']
+                outcome = trial['outcome']
+                counts[platform][outcome] = counts[platform].get(outcome, 0) + 1
+            except (AttributeError, KeyError, OSError, TypeError, ValueError):
+                continue
+    return counts
+
+
+def bedrock_lines(lanes):
+    for platform, (label, _) in BEDROCK_LANES.items():
+        counts = lanes[platform]
+        if not counts:
+            yield f'**{label}** No verified results'
+            continue
+        harness = counts.get('fail-harness', 0)
+        scored = sum(counts.values()) - harness
+        score = f'{counts.get("pass", 0)}/{scored} passed' if scored else 'No scored results'
+        if harness:
+            score += f' · {harness} harness ' + ('failure' if harness == 1 else 'failures') + ' excluded'
+        yield f'**{label}** {score}'
 
 
 def knowledge_facts(database, pin, since, until, *, confirmed=()):
@@ -455,6 +557,7 @@ def render(qa_home, facts):
                              for stage, score in row['stages'].items())
         paired.append(f'**Latest Linux pairs** `{row["base"][:8]}` → `{row["candidate"][:8]}` · {results}')
     title = 'Mushroom QA stall memo' if facts['stall'] else 'Mushroom QA'
+    bedrock = ['**Bedrock checks this week**', *bedrock_lines(facts['bedrock'])] if 'bedrock' in facts else []
     lines = [f'# {title}, week of {facts["week"]}', '', f'**Bottom line** {bottom}', '',
              f'**Scoreboard** Mac production `{facts["pin"][:12]}`'
              + (f' · measured {this["measurement_at"][:10]}' if this['measurement_at'] else ''),
@@ -462,6 +565,7 @@ def render(qa_home, facts):
              (f'{"Active-stage" if omitted else "Headline"} product {float(product):.2%}'
               if product is not None else 'Headline product unavailable'),
              *(ladder_line(host, rows) for host, rows in facts.get('ladders', {}).items()), '',
+             *bedrock,
              '**What shipped** ' + (' · '.join(shipped) or 'No matching gated release receipt this week.'),
              *(paired or ['']), '**What’s stuck**']
     if linux := facts.get('linux_score'):
@@ -536,6 +640,11 @@ def render(qa_home, facts):
     lines += ['', '**Decision needed** None.']
     while len(lines) > 40 and '' in lines:
         lines.remove('')
+    if len(lines) > 40 and bedrock:
+        start = lines.index(bedrock[0])
+        lines[start:start + len(bedrock)] = [f'{bedrock[0]} ' + ' · '.join(bedrock[1:])]
+        if len(lines) > 40:
+            lines[start - 1:start + 1] = [' · '.join(lines[start - 1:start + 1])]
     if len(lines) > 40:
         raise ValueError('Memo exceeds the one-screen line budget')
     return '\n'.join(lines) + '\n'
@@ -570,6 +679,7 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                      'promotion': mac, 'forward_promotions': forwarded,
                      'main_deployments': main, 'latest_pairs': latest_pairs(qa_home, since, at),
                      'exploration': weekly_exploration(qa_home, since, at),
+                     'bedrock': weekly_bedrock(qa_home, since, at),
                      'dojo_highlights': [{key: row[key] for key in ('drill', 'day', 'kind')}
                                          for row in dojo_reel(qa_home / 'dojo', at.date())],
                      'java_weights': weekly_java_weights(qa_home, pin, at),
