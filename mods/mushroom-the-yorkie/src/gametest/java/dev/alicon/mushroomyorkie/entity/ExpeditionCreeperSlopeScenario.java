@@ -42,4 +42,52 @@ final class ExpeditionCreeperSlopeScenario {
 				})
 				.thenSucceed();
 	}
+
+	// lG5NWG: the dog's paws straddled the lip of a descending slope as the creeper caught up.
+	static void ledge(GameTestHelper helper) {
+		String[] height = {
+			"33322221110000", "33333222111000", "33333322211000", "33333322211100",
+			"44333332221110", "44443332222111", "44443333222211"
+		};
+		for (int z = 1; z <= 7; z++) {
+			for (int x = 1; x <= 14; x++) {
+				for (int y = 0; y <= height[z - 1].charAt(x - 1) - '0'; y++) {
+					helper.setBlock(x, y, z, Blocks.STONE);
+				}
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(6.99, 4, 4.36)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 7, 4, 4);
+		dog.claimFor(owner);
+		dog.setPos(helper.absoluteVec(new Vec3(7.01, 4, 4.98)));
+		var identity = dog.getUUID();
+		var creeper = helper.spawn(EntityType.CREEPER, 3, 5, 5);
+		creeper.setNoAi(true);
+		creeper.setPos(helper.absoluteVec(new Vec3(3.52, 4.85, 5.5)));
+		helper.runAfterDelay(6, () -> {
+			owner.setPos(helper.absoluteVec(new Vec3(7.58, 3.92, 4.05)));
+			creeper.setPos(helper.absoluteVec(new Vec3(4.12, 4, 5.47)));
+		});
+		helper.runAfterDelay(13, () -> {
+			owner.setPos(helper.absoluteVec(new Vec3(8.47, 3, 3.61)));
+			creeper.setPos(helper.absoluteVec(new Vec3(4.91, 4, 5)));
+		});
+		var blast = helper.absoluteVec(new Vec3(5.64, 4, 4.34));
+		helper.runAfterDelay(20, () -> {
+			creeper.setPos(blast);
+			creeper.ignite();
+		});
+		helper.runAfterDelay(30, () -> owner.setPos(helper.absoluteVec(new Vec3(10.23, 2, 1.41))));
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(!creeper.isAlive(), "The creeper did not explode"))
+				.thenExecute(() -> {
+					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(identity) && dog.isOwnedBy(owner)
+							&& dog.getHealth() == dog.getMaxHealth() && dog.distanceToSqr(blast) >= 36,
+							"The original Mushroom failed to escape the ledge before the blast");
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+				})
+				.thenSucceed();
+	}
 }
