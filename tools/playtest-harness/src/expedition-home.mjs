@@ -686,8 +686,9 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     // HTTUMs: once a drop stops the direct chase, follow surveyed footing that reaches the animal.
     useSurveyedRoute ||= Boolean(livestock && movement?.reason?.startsWith('drop of more than '));
     if (!clearFirst && aimed?.crosshair?.id !== animal.id) aimed = await aimAtEntity(action, animal.id);
-    // o8oEDS: give moving prey two chances to line up before detouring.
-    if (!aimFirst && movement?.arrived && aimed?.inWorld && !aimed.dead && aimed.health >= 8 && aimed.crosshair?.id !== animal.id) {
+    // o8oEDS, 2ADM1w: an aim before the walk doesn't count from the new footing.
+    if (movement?.arrived && (!aimFirst || movement.ticks > 0)
+        && aimed?.inWorld && !aimed.dead && aimed.health >= 8 && aimed.crosshair?.id !== animal.id) {
       aimed = await aimAtEntity(action, animal.id);
     }
     if (canContinue && !await canContinue()) return false;
