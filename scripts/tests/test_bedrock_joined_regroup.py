@@ -1,3 +1,4 @@
+import copy
 import json
 from pathlib import Path
 import runpy
@@ -95,3 +96,33 @@ class MixedRegroupReceiptTests(unittest.TestCase):
         server["mixed"]["before"]["car"]["riders"] = ["replacement-guest"]
         with self.assertRaisesRegex(RuntimeError, "Original player"):
             self.verify()
+
+
+class RegroupUpgradeBootTests(unittest.TestCase):
+    def setUp(self):
+        prior = regroup["NARWHAL_PREVIOUS_SHA256"]
+        target = regroup["RELEASE_PACKS"]["narwhal"]
+        self.proof = {
+            "sha256": {"upgradeFrom": prior, "narwhal": target},
+            "narwhalBoots": [
+                {"sha256": digest, "packStack": "[2026-12-23 06:00:00:000 INFO] Pack Stack - [00] "
+                 + "NARwhal Together (Behavior) " + regroup["loaded_pack_marker"](version)}
+                for digest, version in ((prior, "0.1.0"), (target, "0.1.1"))
+            ],
+        }
+
+    def test_requires_the_exact_old_then_new_pack(self):
+        regroup["verify_upgrade_boots"](self.proof)
+        self.proof["sha256"]["upgradeFrom"] = self.proof["sha256"]["narwhal"]
+        with self.assertRaisesRegex(RuntimeError, "exact NARwhal"):
+            regroup["verify_upgrade_boots"](self.proof)
+
+    def test_rejects_missing_or_stale_startup_evidence(self):
+        for stale in ([], self.proof["narwhalBoots"][:1], list(reversed(self.proof["narwhalBoots"]))):
+            with self.subTest(stale=stale):
+                with self.assertRaisesRegex(RuntimeError, "must load"):
+                    regroup["verify_upgrade_boots"]({**self.proof, "narwhalBoots": stale})
+        proof = copy.deepcopy(self.proof)
+        proof["narwhalBoots"][1]["packStack"] = proof["narwhalBoots"][0]["packStack"]
+        with self.assertRaisesRegex(RuntimeError, "must load"):
+            regroup["verify_upgrade_boots"](proof)
