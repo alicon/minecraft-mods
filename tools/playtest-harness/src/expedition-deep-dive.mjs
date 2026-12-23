@@ -83,10 +83,11 @@ export function swimToPier(action, player, deck) {
 
 export async function regroupOnPier(action, dry, uuid, deck, wait = setTimeout) {
   if (!dry.onGround || dry.inWater || !uuid) return false;
+  const pierRadius = 4.5;
   const onPier = player => {
     if (!player?.onGround || player.inWater || player.dead) return false;
     const { dx, dy, dz } = towards(deck, player);
-    return Math.hypot(dx, dy, dz) <= 4.5;
+    return Math.hypot(dx, dy, dz) <= pierRadius;
   };
   // ZU1le6: a creeper can drive the player off the pier while they watch Mushroom.
   const canReturn = player => player?.inWorld && !player.dead && !player.threats?.some(isCloseCreeper);
@@ -112,6 +113,7 @@ export async function regroupOnPier(action, dry, uuid, deck, wait = setTimeout) 
     if (!onPier(player)) return returnToPier(player);
     if (!pos) return true;
     const [dogX, dogY, dogZ] = pos;
+    const stopDistance = 0.25;
     const gap = ([x, y, z]) => Math.hypot(dogX - x, dogY - y, dogZ - z);
     for (let turn = 0; turn < 3; turn++) {
       const { x, y, z } = player.position;
@@ -121,11 +123,12 @@ export async function regroupOnPier(action, dry, uuid, deck, wait = setTimeout) 
       const step = dryWaypoint(survey.cells, [x, y, z].map(Math.floor), [], pos,
         undefined, undefined, undefined, undefined, {
           survey, maxDrop: 0, searchSteps: 6,
-          acceptEndpoint: ([a, b, c], path) => gap([a + 0.5, b, c + 0.5]) <= near - 0.3
-            && path.every(([u, v, w]) => v === deck[1] && Math.hypot(u - deck[0], w - deck[2]) <= 4),
+          // Lu9kF2: a diagonal bank can be inside both radii even with room to stop.
+          acceptEndpoint: ([a, b, c], path) => gap([a + 0.5, b, c + 0.5]) + stopDistance <= near
+            && path.every(([u, v, w]) => v === deck[1] && Math.hypot(u - deck[0], w - deck[2]) + stopDistance <= pierRadius),
         });
       if (!step) break;
-      const moved = await action('go_to', { pos: step, stopDistance: 0.25, maxTicks: 35 });
+      const moved = await action('go_to', { pos: step, stopDistance, maxTicks: 35 });
       player = await action('observe');
       if (!onPier(player) || !moved?.arrived) break;
     }

@@ -92,8 +92,10 @@ test('sw2aAK: watch Mushroom stay close at the pier instead of ending on a passi
 test('cIKLSG: meet a stalled Mushroom on the dry part of the pier', async () => {
   const { regroupOnPier } = await import('./expedition-deep-dive.mjs');
   const deck = [-166, 64, -208];
-  const dog = { uuid: 'original', health: 12, pos: [-168.51, 64, -212.09] };
-  for (const scenario of ['pier', 'water gap', 'threat']) {
+  for (const scenario of ['pier', 'corner', 'water gap', 'threat']) {
+    const corner = scenario === 'corner'; // Lu9kF2: he stopped on the bank just beyond the corner.
+    const walk = scenario === 'pier' || corner;
+    const dog = { uuid: 'original', health: 12, pos: corner ? [-168.49, 64, -213.86] : [-168.51, 64, -212.09] };
     const cells = [];
     for (let x = -169; x <= -166; x++) {
       for (let z = -210; z <= -206; z++) {
@@ -101,6 +103,7 @@ test('cIKLSG: meet a stalled Mushroom on the dry part of the pier', async () => 
         cells.push({ x, y: 63, z, b: 'minecraft:oak_planks' });
       }
     }
+    if (corner) cells.push({ x: -169, y: 63, z: -211, b: 'minecraft:stone' });
     let here = { inWorld: true, onGround: true, health: 20, position: { x: -165.2, y: 64, z: -207.5 },
       threats: scenario === 'threat' ? [{ type: 'minecraft:creeper', distance: 3, lineOfSight: true }] : [] };
     let walks = 0;
@@ -111,16 +114,16 @@ test('cIKLSG: meet a stalled Mushroom on the dry part of the pier', async () => 
       if (name === 'get_entities') return { entities: [{ ...dog,
         distance: Math.hypot(here.position.x - dog.pos[0], here.position.z - dog.pos[2]) }] };
       assert.equal(name, 'go_to');
-      assert.equal(scenario, 'pier');
+      assert.ok(walk);
       const [x, y, z] = args.pos;
       assert.ok(cells.some(b => b.x === x && b.z === z && b.y === y - 1));
-      assert.ok(Math.hypot(x - deck[0], z - deck[2]) <= 4);
+      assert.ok(Math.hypot(x - deck[0], z - deck[2]) + args.stopDistance <= 4.5);
       assert.ok(++walks <= 3);
       here = { ...here, position: { x: x + 0.5, y, z: z + 0.5 } };
       return { arrived: true };
     };
-    assert.equal(await regroupOnPier(action, here, dog.uuid, deck, async () => {}), scenario === 'pier');
-    assert.equal(walks > 0, scenario === 'pier');
+    assert.equal(await regroupOnPier(action, here, dog.uuid, deck, async () => {}), walk);
+    assert.equal(walks > 0, walk);
   }
 });
 
