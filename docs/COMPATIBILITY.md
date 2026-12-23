@@ -62,10 +62,11 @@ python3 scripts/smoke-bedrock-joined-regroup.py /path/to/bedrock-server.zip /pat
   /path/to/cops.mcaddon /path/to/mushroom.mcaddon /path/to/bedrock-visit /path/to/new-artifacts
 ```
 
-The fixture stocks one Regroup Charm at first join. The guest uses it in Survival before and after a server
-save and restart. The outcome includes each player's action-bar message, the guest's change in position,
-and the saved identity, position and inventory. Use a retail controller or touch client for crafting,
-rendering and controller or touch checks. The Realm check uses its own join route.
+The fixture stocks one Regroup Charm at first join. Add `--craft` to have the guest pick up one paper and
+one copper ingot and craft the charm at a workbench in Survival. Both modes verify that the guest uses
+the same inventory item before and after a server save and restart. The outcome includes each player's
+action-bar message, the guest's change in position, and the saved identity, position and inventory.
+Use a retail device for rendering and controller or touch menu checks. The Realm check uses its own join route.
 
 Use the [Bedrock release checklist](RELEASING.md#release-a-bedrock-add-on) to record client and Realm evidence alongside server results.
 
