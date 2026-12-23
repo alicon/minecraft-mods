@@ -253,12 +253,11 @@ def practice_pool(qa, drill, level, lane, revision):
     """Most recent 256 distinct public fixed arenas at this level, one vote per start."""
     recent = {}
     used = set()
-    for row in rows_in(qa / 'dojo' / drill / 'results.jsonl'):
+    for row in rows_in(qa / 'dojo' / drill / 'results.jsonl', public_root=qa / 'dojo'):
         seed, arena = row.get('session_seed'), row.get('arena')
         if (row.get('drill') != drill or row.get('level') != level or row.get('arm') != 'fixed'
                 or row.get('mode') != 'fixed' or row.get('origin') != 'assisted' or row.get('dogVariant')
-                or row.get('committed_profile') is not True or 'held-out' in str(row.get('report', ''))
-                or row.get('private') or row.get('sealed') or row.get('platform') not in ('mac', 'linux')
+                or row.get('committed_profile') is not True or row.get('platform') not in ('mac', 'linux')
                 or type(row.get('score')) not in (float, int) or not 0 <= row['score'] <= 100
                 or type(seed) is not int or type(arena) is not int or success(row) is None
                 or not isinstance(row.get('biome'), str) or not row['biome'].startswith('minecraft:')
@@ -363,7 +362,8 @@ def queue_practice(qa, pins, busy, db, as_of, *, transfer_lanes=()):
         ratings = board(qa / 'dojo', {lane: revision}, practice_history=recent)
         known = {row['drill']: row for row in ratings}
         hour = int(as_of.timestamp() // 3600)
-        focus = [item['drill'] for item in recommend(db, as_of, ratings=ratings, pins=(revision,))]
+        focus = [item['drill'] for item in recommend(db, as_of, ratings=ratings, pins=(revision,),
+                                                    public_runs=qa / 'bench/runs')]
         transfer = lane in transfer_lanes and lane not in busy
         drills = ('walk', 'log') if transfer else FOUNDATIONS
         if transfer:
@@ -558,7 +558,7 @@ def following_wave(qa, lane, revision, plan, index):
     db_uri = (qa / KNOWLEDGE_DATABASE).resolve().as_uri() + '?mode=ro'
     with closing(sqlite3.connect(db_uri, uri=True)) as db:
         focus = [item['drill'] for item in recommend(db, datetime.now(timezone.utc),
-                                                    ratings=ratings, pins=(revision,))]
+                                                    ratings=ratings, pins=(revision,), public_runs=qa / 'bench/runs')]
     known = {row['drill']: row for row in ratings}
     sessions = wave(DRILLS, known, focus, plan['seats'], MINIMUM, plan['count'], plan['hour'])
     seed = plan['seed'] + 40 * index
