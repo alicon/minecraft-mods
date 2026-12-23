@@ -128,7 +128,11 @@ function updateTrail(dog) {
   // A lead can slide Mushroom away from the step he stopped for.
   // Ignore small tugs. Once he moves a block, check the same edge at his
   // new footing, even if the original warning started before the brink.
-  const warning = sameHandler && !former.route ? former : undefined;
+  // A sideways skid can point at water even when the owner is straight ahead on the bridge.
+  // After braking, check the step toward the owner. A lead can still pull across that old edge.
+  const turned = holding && !lead?.isLeashed && direction
+    && (direction.dx !== former?.dx || direction.dz !== former?.dz);
+  const warning = sameHandler && !former.route && !turned ? former : undefined;
   const moved = warning && distanceSquared(dog.location, warning.from) >= 1;
   const heading = warning ?? direction;
   const checking = warning && !moved ? warning : direction && {
