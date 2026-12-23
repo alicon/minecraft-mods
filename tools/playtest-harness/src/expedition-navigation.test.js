@@ -20880,6 +20880,56 @@ test('U5FcCv: cut a step toward the flock before dropping farther away', async (
   assert.deepEqual(cuts, [[93, 93, 1], [93, 92, 1]]);
 });
 
+test('33AHZT: a fresh attacker can be within sword reach even when its center is over three blocks away', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const piglin = { id: 183, type: 'minecraft:piglin', health: 16, hostile: true, distance: 3.31, pos: [-6.08, 74, -0.12] };
+  const reachable = { ok: true, status: 'ok' };
+  for (const [changes, reach, aimedId, expectedChecks, expectedHits] of [
+    [{}, reachable, 183, 1, 1],
+    [{}, reachable, 109, 1, 0],
+    [{}, { ok: false, status: 'out_of_range' }, 183, 1, 0],
+    [{}, { ok: false, status: 'blocked' }, 183, 1, 0],
+    [{}, { error: 'unknown tool: can_reach' }, 183, 1, 0],
+    [{}, undefined, 183, 1, 0],
+    [{ events: [] }, reachable, 183, 0, 0],
+    [{ attackStrength: 0.2 }, reachable, 183, 0, 0],
+    [{ onGround: false }, reachable, 183, 0, 0],
+    [{ inWater: true }, reachable, 183, 0, 0],
+    [{ lineOfSight: false }, reachable, 183, 0, 0],
+    [{ distance: 5 }, reachable, 183, 0, 0],
+    [{ type: 'minecraft:creeper' }, reachable, 183, 0, 0],
+  ]) {
+    const mob = { ...piglin, type: changes.type ?? piglin.type, distance: changes.distance ?? piglin.distance };
+    const player = { inWorld: true, position: { x: -4.165, y: 74, z: 2.191 }, onGround: true,
+      health: 6, attackStrength: 1, mainHand: { id: 'minecraft:iron_sword' }, gameTime: 670,
+      threats: [{ ...mob, lineOfSight: changes.lineOfSight ?? true }],
+      events: [`took 8.0 damage from ${mob.type} #183, health 6.0/20`], ...changes };
+    const retreat = new Error('retreat');
+    let checks = 0;
+    const hits = [];
+    const attempt = retreatFromNearbyMob(async (name, args) => {
+      if (name === 'get_entities') return { entities: [mob] };
+      if (name === 'can_reach') {
+        assert.deepEqual(args, { entityId: 183, operation: 'melee', suggest: false });
+        checks++;
+        return reach;
+      }
+      if (name === 'look') return {};
+      if (name === 'observe') return { ...player, crosshair: { type: 'entity', id: aimedId } };
+      if (name === 'attack_entity') {
+        hits.push(args.entityId);
+        return { attackStrength: 1 };
+      }
+      if (name === 'set_reflexes' || name === 'get_blocks') throw retreat;
+      assert.fail(name);
+    }, player, [], new Set());
+    if (expectedHits) assert.equal(await attempt, true);
+    else await attempt.catch(err => { if (err !== retreat) throw err; });
+    assert.equal(checks, expectedChecks, JSON.stringify(changes));
+    assert.deepEqual(hits, expectedHits ? [183] : []);
+  }
+});
+
 test('HXdqck: knock a pursuer back once when it catches up to a retreating player', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const piglin = { id: 228, type: 'minecraft:piglin', hostile: true, health: 8, distance: 2.23,

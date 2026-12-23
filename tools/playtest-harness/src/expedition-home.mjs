@@ -2148,13 +2148,19 @@ const recentAttacker = new WeakMap();
 async function repelAttacker(action, player, target, trail) {
   const hit = player.events?.some(event => event.includes(`damage from ${target.type} #${target.id},`));
   if (hit && Number.isFinite(player.gameTime)) recentAttacker.set(trail, { id: target.id, tick: player.gameTime });
-  if (!(target.health > 0 && target.distance <= 3 && SWORDS.includes(player.mainHand?.id))) return false;
+  if (!(target.health > 0 && target.distance <= 4.25 && SWORDS.includes(player.mainHand?.id))) return false;
   let aimed = player;
-  if (!(hit && target.health <= 3)) {
+  if (!(hit && target.health <= 3 && target.distance <= 3)) {
     // HXdqck: if the same pursuer catches up within four seconds, knock it back with a ready sword.
     const last = recentAttacker.get(trail);
     if (!last || last.id !== target.id || !(player.gameTime >= last.tick && player.gameTime <= last.tick + 80)
         || target.type === 'minecraft:creeper' || !player.onGround || player.inWater || !(player.attackStrength >= 0.95)) return false;
+    // 33AHZT: the center can be beyond three blocks while the near face is in reach.
+    if (target.distance > 3) {
+      if (!hit || !player.threats?.some(t => t.id === target.id && t.lineOfSight)) return false;
+      const reach = await askReach(action, { entityId: target.id, operation: 'melee', suggest: false });
+      if (!reach?.ok || reach.status !== 'ok') return false;
+    }
     aimed = await aimAtEntity(action, target.id);
   }
   for (let check = 0; check <= 4; check++) {
