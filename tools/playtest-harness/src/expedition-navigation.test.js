@@ -27533,6 +27533,41 @@ test('Fy3XZN: take exposed stone on a quiet wool scout only until the kit is cov
   }
 });
 
+test('17EaKv: check the lower stone after a pickup without stepping toward a screened zombie', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:wooden_pickaxe', count: 1, damage: 1, maxDamage: 59 };
+  const upper = [-332, 68, -208], lower = [-332, 67, -208], dirt = [-333, 68, -208];
+  for (const lineOfSight of [false, true]) {
+    const cuts = [];
+    let aim = upper;
+    let walked = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { mainHand: pick, slots: [pick,
+          { id: 'minecraft:cobblestone', count: cuts.length }, { id: 'minecraft:white_wool', count: walked ? 3 : 0 }] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18, timeOfDay: cuts.length ? 8533 : 8470,
+          dimension: 'minecraft:overworld', position: { x: -330.581, y: 67, z: -207.5 },
+          threats: cuts.length ? [{ type: 'minecraft:zombie', distance: 14.9, lineOfSight }] : [],
+          crosshair: { type: 'block', pos: aim, block: aim === dirt ? 'minecraft:dirt' : 'minecraft:stone' } };
+        case 'get_blocks': return { origin: [-336, 63, -213], size: [11, 9, 11], cells: [
+          ...[upper, lower].slice(cuts.length).map(pos => cell(...pos, 'stone')), cell(...dirt, 'dirt'),
+          ...[-331, -330, -329].map(x => cell(x, 66, -208))] };
+        case 'look': aim = args.at; return {};
+        case 'break_block': cuts.push(args.pos); aim = dirt; return { broken: true };
+        case 'get_entities': return { entities: args.type === 'item' && cuts.length === 2
+          ? [{ id: 1, pos: [-333, 67, -208], item: { id: 'minecraft:cobblestone' } }] : [] };
+        case 'go_to':
+          assert.equal(args.entityId, undefined, 'stay put for the pickup');
+          walked = true;
+          return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    await gatherWool(action, async () => false, undefined, undefined, undefined, [], { prepareStoneKit: true });
+    assert.deepEqual(cuts, lineOfSight ? [upper] : [upper, lower]);
+  }
+});
+
 test('zvVFAH: keep climbing instead of walking ten blocks back for one new bank tile', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const heights = [66, 67, 68, 69, ...Array(16).fill(70), 71, 71, 71];
