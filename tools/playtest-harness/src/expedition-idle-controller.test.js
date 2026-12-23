@@ -1522,6 +1522,49 @@ test('4Ol0G3: a player short of wood walks to the oak beside the bed and fells i
   assert.equal(Math.abs(x + 85) + Math.abs(z + 138), 1, 'chops from beside the trunk');
 });
 
+test('ZaUzJL: finish the active oak cut before aiming at the stump and walking for drops', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4834, { timeOfDay: 4834, position: { x: 16.5, y: 63, z: 1.48 } });
+  const stump = [20, 63, -6], log = [20, 64, -6];
+  const cells = [63, 64, 65].map(y => ({ x: 20, y, z: -6, b: y === 65 ? 'minecraft:oak_leaves' : 'minecraft:oak_log' }));
+  for (let x = 16; x <= 20; x++) for (let z = -6; z <= 1; z++) cells.push({ x, y: 62, z, b: 'minecraft:dirt' });
+  const cuts = [], walks = [];
+  const swing = [String(log), null];
+  let checked = false;
+  const action = async (name, args) => {
+    if (name === 'get_blocks' && args.size[0] === 1) {
+      assert.equal(swing.length, 0, 'wait for the swing to finish before checking the log');
+      assert.deepEqual(args.center, log);
+      checked = true;
+      return { cells: [], stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'get_blocks') return { cells };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'observe') {
+      const breaking = cuts.length === 1 ? swing.shift() : null;
+      return { ...player, agent: { breaking }, crosshair: { pos: checked ? stump : log, block: 'minecraft:oak_log' } };
+    }
+    if (cuts.length) assert.ok(checked, 'verify the active cut before turning or walking away');
+    if (name === 'look') return;
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    cuts.push(args.pos);
+    return cuts.length === 1 ? null : { broken: true };
+  };
+  const work = await doIdleWork(action, player, { activity: 'before-bed', anchor: [16.5, 63, 0.5],
+    due: 12542, leash: 5, tried: new Set() });
+  assert.deepEqual(cuts, [log, stump]);
+  assert.equal(work.logs, 2);
+  assert.ok(walks.some(tile => String(tile) === String(stump)));
+  assert.deepEqual(walks.at(-1), [16, 63, 1]);
+});
+
 test('ORJ0LN: a survey ending at Y98 cannot show a walk over the ridge at Y99', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(3739, { position: { x: 54.5, y: 94, z: 34.5 } });

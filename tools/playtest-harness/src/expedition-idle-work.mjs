@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, carriedWoodInPlanks, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareCookingFuel, spareQuarryRecipe } from './expedition-home.mjs';
+import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, carriedWoodInPlanks, chopLog, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareCookingFuel, spareQuarryRecipe } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors, withinPickupWidth } from './expedition-navigation.mjs';
 
@@ -358,7 +358,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       }
     }
     if (safeIdleWork(aimed) && aimed.gameTime + logTicks < due && String(aimed.crosshair?.pos) === String(tile)) {
-      const broken = await action('break_block', { pos: tile, maxTicks: logTicks });
+      const broken = await chopLog(action, tile, logTicks);
       return { job: 'gather-wood', block: tree.b, broken: broken?.broken === true };
     }
   }
@@ -644,7 +644,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         }
         const [tile] = cuts.splice(hit, 1);
         tried.add(String(tile));
-        if (!(await action('break_block', { pos: tile, maxTicks: logTicks }))?.broken) continue;
+        if (!(await chopLog(action, tile, logTicks))?.broken) continue;
         removed.add(String(tile));
         columns.set(String([tile[0], tile[2]]), [tile[0], foot, tile[2]]);
       }
