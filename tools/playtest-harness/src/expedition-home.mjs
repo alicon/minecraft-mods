@@ -3856,7 +3856,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     let sheep;
     const reachableSheep = async () => {
       nearby ??= await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
-      return nearby.entities.filter(entity => canPursue(entity, 8));
+      // mQTUiU: between equally useful sheep, weigh the climb or drop just as we do when hunting for food.
+      return nearby.entities.filter(entity => canPursue(entity, 8))
+        .sort((a, b) => compareLivestockApproach(a, b, player.position.y));
     };
     if (player.dimension === 'minecraft:overworld' && player.onGround
         && player.timeOfDay >= FIELD_CAMP_WORK_END && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
