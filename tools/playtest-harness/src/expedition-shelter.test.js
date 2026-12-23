@@ -881,6 +881,32 @@ test('ZWOBCo opens the door straight ahead before backing into it under a low he
   assert.equal(await leaveShelter(action, { door, entrance }), true);
 });
 
+test('6Na5Kn opens the door from the center of the porch step before trying to sidestep', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [-245, 89, -258];
+  const upper = [-245, 90, -258];
+  const inside = [-245, 89, -259];
+  let open = false;
+  let crossed = false;
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, inside);
+      if (!open) return { arrived: false, reason: 'blocked by minecraft:oak_door at -245,89,-258 (feet)' };
+      crossed = true;
+      return { arrived: true };
+    }
+    if (name === 'observe') return { onGround: true,
+      position: crossed ? { x: -244.49, y: 89, z: -258.64 } : { x: -244.49999, y: 89, z: -256.7 },
+      crosshair: { pos: upper, block: 'minecraft:oak_door', face: crossed ? 'west' : 'south' } };
+    assert.equal(name, 'interact_block', 'Use the door already in sight before moving again');
+    assert.deepEqual(args.pos, upper);
+    open = !open;
+    return { success: true };
+  };
+  assert.ok(await enterShelter(action, { door, inside }, { requireClosed: true }));
+  assert.ok(crossed && !open);
+});
+
 test('FdxCUb uses the door already under the crosshair before walking down the step', async () => {
   const { leaveShelter } = await import('./expedition-shelter.mjs');
   const door = [2, 68, 91];
