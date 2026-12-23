@@ -8557,6 +8557,18 @@ test('hIod6q: leave a level scouting lap when it closes beside the starting poin
   assert.equal(scoutingDetour([...shore.slice(0, -1), [281, 64, -304]]), null, 'gained height');
 });
 
+test('a3Qzbm: returning beside the middle of the first walk closes a scouting lap', async () => {
+  const { scoutingDetour } = await import('./expedition-home.mjs');
+  const trail = [
+    [236, 65, 26], [244, 64, 26], [245, 64, 26], [245, 64, 27],
+    [245, 66, 33], [241, 66, 33], [242, 66, 30],
+  ];
+  const landing = [242, 64, 25];
+  assert.deepEqual(scoutingDetour([...trail, landing])?.origin, landing);
+  assert.equal(scoutingDetour([...trail, [242, 66, 25]]), null, 'still on the ridge');
+  assert.equal(scoutingDetour([...trail, [242, 64, 23]]), null, 'continued beyond the trail');
+});
+
 test('i2nKWr: coming back to the foot of the same hill is a loop even after climbing it', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const lap = [

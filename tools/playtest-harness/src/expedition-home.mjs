@@ -2982,8 +2982,9 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   const origin = recent.at(-1);
   // Ahr2ek, 7Q3K0L: retracing a slope one block over is still pacing. Compare height too so switchbacks can climb.
   // zkredp: the whole straight walk has been searched, including tiles between stops.
-  const earlier = recent.slice(0, 4);
-  for (let i = 1; i < 4; i++) earlier.push(...walkedBetween(recent[i - 1], recent[i]));
+  const firstWalk = [recent[0], ...walkedBetween(recent[0], recent[1]), recent[1]];
+  const earlier = [...firstWalk, recent[2], recent[3]];
+  for (let i = 2; i < 4; i++) earlier.push(...walkedBetween(recent[i - 1], recent[i]));
   // EnoOhr: count exact returns from a longer lap without penalizing a fresh parallel path.
   const older = new Set(trail.slice(-12, -8).map(String));
   const retraced = recent.slice(4).every(([x, y, z]) => older.has(String([x, y, z]))
@@ -2993,9 +2994,9 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   const beside = ([x, , z], [px, , pz]) => Math.abs(x - px) <= 1 && Math.abs(z - pz) <= 1;
   const repeatedWalk = recent.slice(-4).every(([, y]) => y === origin[1])
     && Math.hypot(from[0] - to[0], from[2] - to[2]) > 4 && beside(from, back) && beside(to, again);
-  // hIod6q: a level lap ends beside its start even when every stop along the way was new.
-  const levelLap = beside(recent[0], origin) && recent.every(([, y]) => y === origin[1]);
-  if (!retraced && !repeatedWalk && !levelLap
+  // hIod6q, a3Qzbm: returning beside the first walk at the same height closes the lap, even over a hill.
+  const closedLap = firstWalk.some(tile => tile[1] === origin[1] && beside(tile, origin));
+  if (!retraced && !repeatedWalk && !closedLap
       && recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
     // A longer loop can still revisit the same small patch while each short walk looks different.
     const loop = trail.slice(-16);
