@@ -429,6 +429,52 @@ test('a blocked mining pickup takes the surveyed step to the drop column (7i2yXt
   assert.deepEqual(cuts, [landing, overhang]);
 });
 
+test('vPtoh9: step down beside a diagonal coal drop without cutting the way home', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [1, 64, 20], step = [1, 64, 21], roof = [1, 66, 21];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131, damage: 3 };
+  const drop = { id: 2036, pos: [1.62, 64.53, 20.4], item: { id: 'minecraft:coal', count: 1 } };
+  const cuts = [];
+  const start = { x: 0.55, y: 65, z: 21.7 };
+  let position = start, aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+        crosshair: { pos: aim, block: String(aim) === String(ore) ? 'minecraft:coal_ore' : 'minecraft:dirt' } };
+      case 'get_blocks': return { cells: [
+        cell(0, 64, 21, 'stone'), cell(0, 65, 20, 'stone'), cell(0, 64, 20, 'stone'),
+        cell(1, 63, 20, 'coal_ore'), cell(1, 63, 21, 'stone'), cell(1, 66, 20, 'dirt'),
+        ...(cuts.length ? [] : [cell(...ore, 'coal_ore')]), cell(...roof, 'dirt'),
+      ] };
+      case 'get_inventory': return { mainHand: pick, slots: position.y === 64 ? [pick, drop.item] : [pick] };
+      case 'look': aim = args.at; return {};
+      case 'select_slot': return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to':
+        if (args.entityId === drop.id) {
+          assert.equal(position, start, 'stay on the step during the pickup delay');
+          position = { x: 0.7, y: 66, z: 20.3 };
+          return { arrived: false, reason: 'blocked by minecraft:dirt at 1,66,20 (feet); break it or go around' };
+        }
+        assert.deepEqual(args.pos, step);
+        assert.deepEqual(cuts, [ore, roof]);
+        position = { x: 1.5, y: 64, z: 21.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const route = new Set(['0,64,21', '0,65,20']);
+  const mine = () => mineVisible(action, [11, 67, 7], new Set(), new Set(['minecraft:coal_ore']),
+    new Set(['minecraft:coal']), route);
+  assert.equal(await mine(), true, 'coal reached inventory');
+  position = start;
+  cuts.length = 0;
+  route.add(String(roof));
+  assert.equal(await mine(), false, 'leave a protected overhang intact');
+  assert.deepEqual(cuts, [ore]);
+});
+
 test('a blocked pickup steps back off the rim before judging the drop (BUhTDK)', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const stone = [106, 65, -109];
