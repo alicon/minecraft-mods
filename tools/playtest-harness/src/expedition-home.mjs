@@ -4758,9 +4758,13 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
           if (view?.stats?.unloadedChunks || !view?.cells?.some(c =>
             c.x === x && c.y === y - 1 && c.z === z && hasDrySupport(c.b))) break;
           const yaw = Math.atan2(pose.position.x - x - 0.5, z + 0.5 - pose.position.z) * 180 / Math.PI;
-          await action('move', { forward: true, sneak: true, yaw, ticks: 5 });
-          continue;
+          await action('move', { forward: true, sneak: true, yaw, ticks: 3 });
+          await setTimeout(150);
+          const settled = await action('observe');
+          if (!safeCompanionWait(settled) || String(feet(settled)) !== String(here)
+              || isBelowFootprint(settled.position, ...target.pos)) break;
         }
+        // NTY7Ji: aim at the exposed board itself, not through the rim at the buried log.
         if ((await breakVisible(action, target.pos, undefined, { expectedBlock: target.block }))?.broken) continue;
         break;
       }

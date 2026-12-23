@@ -16799,8 +16799,11 @@ test('cw1YPw: stand clear and lift the plank covering a log before heading out f
       if (name === 'get_blocks') return { cells: left ? [] : cells };
       if (name === 'get_entities') return { entities: [] };
       if (name === 'look') {
+        // NTY7Ji: after stepping back, aiming into the buried log hits the near rim.
+        const rim = !cuts.length && x < 180.7 && String(args.at) === String(tree);
         const pos = cuts.length || String(args.at) !== String(tree) ? args.at : cap;
-        aim = { type: 'block', pos, block: String(pos) === String(tree) ? log : plank };
+        aim = rim ? { type: 'block', pos: [180, 87, -107], block: 'minecraft:terracotta' }
+          : { type: 'block', pos, block: String(pos) === String(tree) ? log : plank };
         return {};
       }
       if (name === 'move') {
