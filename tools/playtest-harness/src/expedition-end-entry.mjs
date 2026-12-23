@@ -355,6 +355,7 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
   const rejectedWalls = new Set();
   const barrierExits = new Set();
   const retriedTiles = new Set();
+  let passageStep;
   const dugFrom = new Map();
   const droppedFrom = new Set();
   const opened = new Map();
@@ -547,7 +548,10 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
       }
       return stalled && await recoverWalkRoute(action, movementGoals, visited, rejected, 'stronghold');
     };
-    if (vanilla && !needsRecovery && !room.stats?.unloadedChunks && player.onGround) {
+    // dSeDrU: finish approaching a surveyed passage before a partial path or old stair turns us back.
+    const followingPassage = passageStep && String(passageStep) === String(here);
+    passageStep = undefined;
+    if (vanilla && !followingPassage && !needsRecovery && !room.stats?.unloadedChunks && player.onGround) {
       const step = await vanilla(action, here, movementGoals, pos => rejected.has(dryStepKey(here, pos)));
       if (step?.open && await useShelterDoor(action, step.open)) continue;
       if (step?.pos) {
@@ -567,7 +571,8 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
     }
     // Keep building from a safe new landing before taking the open path back
     // to the bank. Recovery checks each next step for hazards, support and stock.
-    const continuingRoute = goals && (walkNeedsStair(rejected, here) || onPlacedFooting(rejected, here));
+    const continuingRoute = goals && !followingPassage
+      && (walkNeedsStair(rejected, here) || onPlacedFooting(rejected, here));
     if (continuingRoute && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     // FrNCuq: a newly opened wall doesn't make a failed walk back to it useful again.
     const fresh = goals && opened.size
@@ -595,7 +600,10 @@ async function followPortalRoomRoute(action, uuid, report, rejected, surfaceFix)
         && await recoverWalkRoute(action, goals, visited, rejected, 'stronghold')) continue;
     const passage = goals && strongholdPassage(room.cells, here, goals, rejected, rejectedWalls, undefined, visited, descent);
     if (passage?.segment) {
-      if (await advance(passage.segment)) continue;
+      if (await advance(passage.segment)) {
+        passageStep = passage.segment;
+        continue;
+      }
     } else if (passage) {
       rejectedWalls.add(String(passage.wall));
       if (passage.open) {
