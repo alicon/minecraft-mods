@@ -153,7 +153,10 @@ def retry_legacy_build(db, issue, previous_base, base, lane, cap):
         raise ValueError('The issue does not match an eligible blocked build on the expected base and lane')
     blocked_at, reason = row[2:]
     command, _, elapsed = (reason or '').rpartition("' timed out after ")
-    if (not re.match(r"Command '\['[^']*/node', '--test'(?:,|\])", command)
+    # command(repo, *args) passes a tuple to subprocess.run. A list produces
+    # square brackets in TimeoutExpired instead. Recognize either complete suite.
+    suite = r"'/[^'\r\n]+/node', '--test'(?:, '/[^'\r\n]+\.test\.m?js')+"
+    if (not re.fullmatch(rf"Command '(?:\({suite}\)|\[{suite}\])", command)
             or not re.fullmatch(r'(?:299\.99[0-9]+|300(?:\.0+)?) seconds', elapsed)):
         raise ValueError('The issue has no legacy five-minute Node suite timeout')
     active = db.execute("SELECT lane FROM candidate_bet WHERE state IN ('building','gating','passed')").fetchall()
