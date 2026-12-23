@@ -28723,7 +28723,11 @@ test('uaX77u, c0LR71: swim past bends in the searched coast to new land', async 
   assert.equal(Math.floor(x), bank);
 });
 
-test('Ym8tIJ: when creepers guard the quarry stair, climb through the dry roof from cover', async () => {
+test('Ym8tIJ: when creepers guard the quarry stair, climb through the dry roof from cover', () => guardedRoofExit(false));
+
+test('Ym8tIJ: use a valid walking stop for a dry step under the neighboring shaft', () => guardedRoofExit(true));
+
+async function guardedRoofExit(sideStep) {
   const { leaveQuarry } = await import('./expedition-home.mjs');
   const stair = [228, 63, 73], entrance = [225, 70, 74];
   const player = { inWorld: true, onGround: true, health: 20, position: { x: 229.5, y: 62, z: 73.5 } };
@@ -28733,15 +28737,23 @@ test('Ym8tIJ: when creepers guard the quarry stair, climb through the dry roof f
   let held = slots[0], walks = 0, released = 0;
   const blocks = new Map();
   const put = (x, y, z, b) => blocks.set(String([x, y, z]), cell(x, y, z, b));
+  if (sideStep) put(231, 58, 73, 'stone');
   put(231, 58, 74, 'stone');
   for (let y = 62; y <= 69; y++) put(231, y, 74, y < 66 ? 'stone' : y < 69 ? 'dirt' : 'grass_block');
   const action = async (name, args) => {
     switch (name) {
-      case 'observe': return { ...player, threats: walks && player.position.y < 65 ? [creep] : [] };
+      case 'observe': return { ...player, threats: walks && !sideStep && player.position.y < 65 ? [creep] : [] };
       case 'go_to':
+        if (sideStep && walks === 1) {
+          assert.deepEqual(args.pos, [231, 59, 74]);
+          assert.ok(args.stopDistance >= 0.3, 'native go_to rejects tighter stops');
+          walks++;
+          player.position = { x: 231.5, y: 59, z: 74.5 };
+          return { arrived: true };
+        }
         assert.equal(++walks, 1, 'do not march back to the guarded step');
         assert.deepEqual(args.pos, stair);
-        player.position = { x: 231.68, y: 59, z: 74.5 };
+        player.position = { x: 231.68, y: 59, z: sideStep ? 73.5 : 74.5 };
         return { arrived: false, reason: 'backed away from a creeper' };
       case 'get_blocks': return { cells: [...blocks.values()], stats: { unloadedChunks: 0 } };
       case 'get_inventory': return { slots, selectedSlot: held.slot, mainHand: held };
@@ -28763,9 +28775,9 @@ test('Ym8tIJ: when creepers guard the quarry stair, climb through the dry roof f
   };
   await leaveQuarry(action, [entrance, stair], { releaseQuarryCompanion: async () => { released++; } });
   assert.equal(player.position.y, 70);
-  assert.equal(walks, 1);
+  assert.equal(walks, sideStep ? 2 : 1);
   assert.equal(released, 1);
-});
+}
 
 test('Ym8tIJ: keep the whole ascent clear of creepers, the seated dog, cave-ins and flooded walls', async () => {
   const { quarryRoofExit } = await import('./expedition-home.mjs');
