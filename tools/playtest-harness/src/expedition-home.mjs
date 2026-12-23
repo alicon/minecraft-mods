@@ -4513,8 +4513,8 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   const inspect = async () => {
     view = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
     if (table || item === FURNACE) doors = view.cells.filter(({ b }) => b.endsWith('_door'));
-    // WtGZcT: a torch can go on the adjacent step when it clears the player.
-    let spots = spotsAt(view.cells, player.position, item === 'minecraft:torch');
+    // WtGZcT, kIVtl8: the next block can take a torch or the foot of the bed if it clears the player.
+    let spots = spotsAt(view.cells, player.position, bed || item === 'minecraft:torch');
     if (table) {
       // QfFAIt, 7USm8o: put the table where we can stand to pick it back up.
       const blocks = new Map(view.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));

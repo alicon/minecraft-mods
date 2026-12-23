@@ -548,6 +548,45 @@ test('WzSNzE: clear the leaves blocking the carried bed and retry on the same su
   assert.equal(clicks, 2);
 });
 
+test('kIVtl8: a bed fits in the wall beside the player only when both halves clear the player', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const bed = { id: 'minecraft:yellow_bed', slot: 4, count: 1 };
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 3, count: 1, maxDamage: 131 };
+  const cell = (y, z, b = 'stone') => ({ x: -393, y, z, b: 'minecraft:' + b });
+  const wall = [-46, -47].flatMap(z => [cell(90, z, 'dirt'), cell(91, z)]);
+  for (const [z, fits] of [[-44.63, true], [-44.75, false]]) {
+    let mainHand = bed, crosshair, placed = false;
+    const cuts = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, crosshair,
+          position: { x: -392.297, y: 90, z } };
+        case 'get_inventory': return { mainHand, slots: [bed, pick] };
+        case 'select_slot':
+          mainHand = args.slot === pick.slot ? pick : bed;
+          return { mainHand };
+        case 'get_blocks': return { cells: placed ? [cell(91, -46, 'yellow_bed'), cell(91, -47, 'yellow_bed')] : wall };
+        case 'look':
+          crosshair = { pos: args.at, block: 'minecraft:stone' };
+          return {};
+        case 'break_block':
+          assert.equal(mainHand.id, pick.id);
+          cuts.push(args.pos);
+          return { broken: true };
+        case 'interact_block':
+          assert.deepEqual(args.pos, [-393, 90, -46]);
+          assert.equal(mainHand.id, bed.id);
+          placed = true;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    const spot = await placeBeside(action, bed.id, { required: false });
+    assert.deepEqual(spot, fits ? [-393, 91, -46] : undefined);
+    assert.deepEqual(cuts, fits ? [[-393, 91, -46], [-393, 91, -47]] : []);
+  }
+});
+
 test('j3mi6r: click the supported bed footprint instead of the adjacent trunk', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const item = 'minecraft:black_bed';
