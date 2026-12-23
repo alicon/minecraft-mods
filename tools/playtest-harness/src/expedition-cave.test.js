@@ -662,10 +662,10 @@ test('FAnVCM: fight off the interruption and recheck a surveyed stair once befor
   }
 });
 
-test('X7zYuN: call a seated dog back off leaves before descending the cave', async () => {
+test('X7zYuN, 8SxwxR: call a seated dog back off leaves before descending the cave', async () => {
   const { runCaveExpedition } = await import('./expedition-cave.mjs');
   const dog = { id: 223, uuid: 'original', health: 12, sleeping: false,
-    sitting: true, pos: [-0.54, 77, -3.16], distance: 3.94 };
+    sitting: true, pos: [-0.54, 77, -3.34], distance: 4.1 };
   const cells = Array.from({ length: 8 }, (_, x) => ({ x, y: 75 - Math.max(0, x - 5), z: 0, b: 'minecraft:stone' }));
   cells.push({ x: -1, y: 76, z: -4, b: 'minecraft:birch_leaves' }, { x: 0, y: 75, z: -1, b: 'minecraft:grass_block' });
   const beef = { slot: 1, id: 'minecraft:cooked_beef', count: 32 };
@@ -675,7 +675,7 @@ test('X7zYuN: call a seated dog back off leaves before descending the cave', asy
   const action = async (name, args) => {
     switch (name) {
       case 'get_blocks': return { cells };
-      case 'get_entities': return { entities: [{ ...dog }] };
+      case 'get_entities': return { entities: dog.distance <= args.radius ? [{ ...dog }] : [] };
       case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
         position: { x: 0.5, y: 76, z: 0.5 }, crosshair: { type: 'entity', id: dog.id } };
       case 'look': return {};

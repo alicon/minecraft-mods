@@ -249,7 +249,8 @@ export async function craftLootedIron(action, craft, { packWorkbench } = {}) {
 }
 
 export async function recallNearbySeatedCompanion(action, uuid, { coveredStep = false, approach = false } = {}) {
-  const findOriginal = async () => (await action('get_entities', { type: DOG, radius: 4 }))?.entities
+  const radius = approach ? 8 : 4;
+  const findOriginal = async () => (await action('get_entities', { type: DOG, radius }))?.entities
     .find(dog => dog.uuid === uuid && dog.health > 0);
   if (!awakeAndSeated(await findOriginal())) return false;
   if (await releaseSeatedCompanion(action, uuid, findOriginal, { inPlace: !approach })) return true;

@@ -417,6 +417,40 @@ test('a wounded gear scout eats a spare ration before looking for spiders again'
     error => error === recovered);
 });
 
+test('8SxwxR: follow the original dog a step past cue range before releasing Stay', async () => {
+  const { recallNearbySeatedCompanion } = await import('./expedition-gear.mjs');
+  const dog = { id: 303, uuid: 'original', health: 12, pos: [-147.9, 70, -239.5],
+    distance: 4.4, sitting: true, sleeping: false };
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities':
+        return { entities: [{ ...dog, id: 42, uuid: 'other', distance: 1 },
+          ...(dog.distance <= args.radius ? [{ ...dog }] : [])] };
+      case 'observe': return { inWorld: true, health: 20, onGround: true,
+        position: { x: dog.pos[0] + dog.distance, y: 70, z: -239.5 }, crosshair: { id: dog.id } };
+      case 'go_to':
+        assert.equal(args.entityId, dog.id);
+        moves.push(name);
+        dog.distance = args.stopDistance;
+        return { arrived: true };
+      case 'get_inventory': return stock();
+      case 'select_slot': return { selectedSlot: args.slot };
+      case 'look': return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        moves.push(name);
+        dog.sitting = false;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recallNearbySeatedCompanion(action, dog.uuid), false);
+  assert.deepEqual(moves, []);
+  assert.equal(await recallNearbySeatedCompanion(action, dog.uuid, { approach: true }), true);
+  assert.deepEqual(moves, ['go_to', 'interact_entity']);
+});
+
 test('a loaded seated dog can be recalled in place before the player walks out of the shelter', async () => {
   const { recallNearbySeatedCompanion } = await import('./expedition-gear.mjs');
   const original = { uuid: 'original', id: 41, health: 12, distance: 1.14,
