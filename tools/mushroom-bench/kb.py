@@ -177,7 +177,8 @@ def insert_run(db, run):
     if run.report and run.finished_at and run.outcome != 'fail-harness':
         report = Path(run.report)
         if (report / 'postmortem.json').is_file():
-            host = 'linux' if run.source == 'bench-linux' else 'windows' if '.win-' in report.name else 'mac'
+            linux = run.source == 'bench-linux' or run.id.startswith('linux:')
+            host = 'linux' if linux else 'windows' if '.win-' in report.name else 'mac'
             try:
                 metric = inspect_trial({'report': str(report)})
                 if metric:
@@ -214,9 +215,11 @@ def public_creative_report(path):
     return public_creative_path(path) and path.is_dir() and not any(item.is_symlink() for item in path.iterdir())
 
 
-def record_creative(database, scenario, paths, *, baritone_sha256=None):
+def record_creative(database, scenario, paths, *, host='mac', baritone_sha256=None):
     from worker import clean_source_build
 
+    if host not in ('mac', 'linux'):
+        raise ValueError('Creative evidence requires a supported Java host')
     if baritone_sha256 is not None and (not isinstance(baritone_sha256, str)
                                         or not re.fullmatch(r'[a-f0-9]{64}', baritone_sha256)):
         raise ValueError('Creative evidence requires an exact Baritone digest')
@@ -238,6 +241,9 @@ def record_creative(database, scenario, paths, *, baritone_sha256=None):
             raise ValueError(f'The native report does not prove a completed exact {stage} run: {path}')
         logs = ('source-build.txt', 'campaign-launch', 'playtest.log', 'game.log')
         digest = hashlib.sha256(''.join(sha256(report / name) for name in logs).encode()).hexdigest()
+        # The two Java hosts share the Creative catalog and native log format.
+        if host == 'linux':
+            run = replace(run, id=f'linux:{report.name}')
         reports.append((run, digest))
 
     added, runs_added = 0, 0

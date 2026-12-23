@@ -401,13 +401,17 @@ class Backlog:
                         or row.get('environment', {}).get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1'
                         for row in (receipt, result)) or not public_creative_report(report)):
                     raise ValueError('Creative intake requires public native evidence')
+                host = result.get('host', 'mac')
+                if (host not in ('mac', 'linux') or receipt.get('hosts', [host]) != [host]
+                        or receipt.get('platform', host) != host):
+                    raise ValueError('Creative evidence has inconsistent native host labels')
                 native = mac_report(report)
                 if native is not None and native.finished_at:
                     if native.revision != receipt.get('native_revision', receipt['revision']):
                         raise ValueError('The creative report has a different source revision')
                     if native.outcome == 'pass' and result['outcome'] != 'pass':
                         raise ValueError('The launcher passed without the creative case native witness')
-                    recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report],
+                    recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report], host=host,
                                                baritone_sha256=result.get('baritone_sha256'))
                     write_json(path.with_name('knowledge-import.json'), recorded)
                 else:

@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 from random import Random
 from pathlib import Path
@@ -564,6 +565,13 @@ class StandingBacklogTests(unittest.TestCase):
             self.assertEqual(sync()['status'], 'rejected')
             result['baritone_sha256'] = overlay
             self.assertEqual(sync(), {'reports': 1, 'creative_evidence_added': 1, 'native_runs_added': 1})
+            self.assertEqual(sync()['creative_evidence_added'], 0)
+            with sqlite3.connect(root / KNOWLEDGE_DATABASE) as db:
+                self.assertEqual(db.execute('SELECT run_id FROM creative_evidence').fetchall(),
+                                 [('linux:expedition-survival.portal',)])
+            payload['hosts'] = ['mac']
+            self.assertEqual(sync()['status'], 'rejected')
+            payload.update(hosts=['linux'], platform='linux')
             self.assertEqual(sync()['creative_evidence_added'], 0)
             findings = creative_findings(root / KNOWLEDGE_DATABASE)
             self.assertEqual([(row['failure_kind'], row['outcome'], row['runs']) for row in findings],
