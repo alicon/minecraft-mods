@@ -82,6 +82,18 @@ test('a bridge without can_reach still lets the archer aim and shoot (QhUtzo)', 
   assert.equal(bridgeActionObservation('can_reach', { isError: true }, { error: 'rate limit exceeded' }), null);
 });
 
+test('ATeZlC: a closed world ends play before a missing inventory reaches the quarry', async () => {
+  const { bridgeActionObservation } = await import('./expedition-target-reach.mjs');
+  const error = { error: 'not in a world' };
+  for (const name of ['get_inventory', 'break_block', 'go_to']) {
+    assert.throws(() => bridgeActionObservation(name, { isError: true }, error),
+      { message: 'Native bridge world unavailable: not in a world' });
+  }
+  const lobby = { inWorld: false };
+  assert.equal(bridgeActionObservation('observe', { isError: false }, lobby), lobby);
+  assert.equal(bridgeActionObservation('get_inventory', { isError: true }, { error: 'slot locked' }), null);
+});
+
 test('a walk without a terminal native reply retains the bridge timeout', async () => {
   const { bridgeActionObservation } = await import('./expedition-target-reach.mjs');
   const error = 'action still running after 11250 ms (is the game paused or frozen?)';

@@ -431,6 +431,15 @@ class ClassifierTests(unittest.TestCase):
                                     f'Caused by: java.lang.AssertionError: {reason}{suffix}\n')
                 self.assertEqual(classify(self.report, PASS, 1), ('timeout', reason))
 
+    def test_closed_bridge_world_does_not_hide_a_native_deadline(self):
+        reason = 'The Survival controller did not finish the selected stage within its window'
+        error = 'Error: Native bridge world unavailable: not in a world'
+        self.write(status='failed', controller_log=error + '\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', error))
+        self.write(status='failed', controller_log=error + '\n',
+                   game_log=f'Caused by: java.lang.AssertionError: {reason}\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('timeout', reason))
+
     def test_native_stage_deadline_takes_precedence_over_a_closed_world_observation(self):
         reason = 'The Survival controller did not finish the selected stage within its window'
         for message in ('The world closed during the wool search', 'The world closed while waiting in the dugout',

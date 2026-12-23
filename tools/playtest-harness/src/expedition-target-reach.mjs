@@ -39,6 +39,10 @@ export function checkStepArrival(perchedOn, args, observation) {
 }
 
 export function bridgeActionObservation(name, result, observation) {
+  // ATeZlC: a closed client cannot supply inventory. Preserve the bridge failure for the native verdict.
+  if (result.isError && observation?.error === 'not in a world') {
+    throw new Error(`Native bridge world unavailable: ${observation.error}`);
+  }
   if (name === 'go_to' && result.isError && /^action still running after \d+ ms\b/.test(observation?.error ?? '')) {
     return { arrived: false, bridgeTimeout: true, reason: `Native bridge movement unavailable: ${observation.error}` };
   }
