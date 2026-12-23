@@ -38,8 +38,9 @@ OBSERVED_WORLDS = {'Headless teammate session', 'Headless teammate lumber sessio
 OBSERVED_TASKS = {'idle', 'follow', 'gather', 'deliver', 'awaiting_pickup', 'go_to'}
 TEST_OWNER = 'PoppyGuest'
 TEST_OWNER_ID = '47a9ed12-565a-47d7-8750-11d7c8283936'
-GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'bystander', 'watcher-owner', 'watcher-return',
-               'watcher-staging-owner', 'watcher-lumber-owner')
+BYSTANDER_ROLES = ('bystander', 'watcher-visitor')
+GUEST_ROLES = ('walk', 'owner-first', 'owner-return', 'watcher-owner', 'watcher-return',
+               'watcher-staging-owner', 'watcher-lumber-owner', 'watcher-supervised-owner') + BYSTANDER_ROLES
 WATCHER_CHAT_MESSAGES = ("I'm ready to help.", 'Say Pickles, stop whenever you want me to wait.',
                          'Ask me to gather a log from the marked oak.')
 STAGING_SPOT = {'x': 64.5, 'y': 101, 'z': 51.5}
@@ -227,6 +228,33 @@ def make_bundle(path, helper, addon, helper_sha=None, addon_sha=None):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def stop_supervised_watch(process):
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=2)
+    except ProcessLookupError:
+        process.wait()
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+
+
+def start_supervised_watch(stack, args, run, evidence):
+    output = stack.enter_context((evidence / 'watcher.jsonl').open('w'))
+    errors = stack.enter_context((evidence / 'watcher.stderr').open('w'))
+    script = REPO / 'tools/mushroom-watcher/bedrock_session.py'
+    command = [sys.executable, '-B', str(script), '--qa-home', str(args.qa_home), '--session-dir', str(evidence.parent),
+               '--run', run, '--seconds', str(args.seconds)]
+    process = subprocess.Popen(command, stdout=output, stderr=errors, start_new_session=True)
+    stack.callback(stop_supervised_watch, process)
+    return process
+
+
 def run_remote(worker, base, args, evidence, locks, publish, cancelled):
     scratch, unit = session_paths(base['run'])
     bundle = evidence / 'input.zip'
@@ -240,13 +268,17 @@ def run_remote(worker, base, args, evidence, locks, publish, cancelled):
         remote.append('--observe')
     if args.watcher_actions:
         remote.append('--watcher-actions')
+    if args.supervise:
+        remote.append('--supervised')
     receipt = evidence / 'native-status.json'
     with bundle.open('rb') as payload, receipt.open('wb') as output, (evidence / 'server.log').open('wb') as log:
         if cancelled() or paused(args.qa_home):
             raise CancelledError('The operator stopped or paused the session before launch')
         with subprocess.Popen([*worker.ssh, shlex.join(map(str, remote))], stdin=payload, stdout=output, stderr=log,
-                              pass_fds=tuple(lock.fileno() for lock in locks)) as process:
+                              pass_fds=tuple(lock.fileno() for lock in locks)) as process, ExitStack() as children:
             signalled = False
+            watcher = None
+            watcher_start_failed = False
             while process.poll() is None:
                 try:
                     native = remote_state(worker, base['run'])
@@ -256,11 +288,25 @@ def run_remote(worker, base, args, evidence, locks, publish, cancelled):
                             signalled = stop_remote(worker, base['run'])
                     if (not cancelled() and native.get('status') in ACTIVE and native.get('owner_uuid') == base['owner_uuid']
                             and native.get('owner') == base['owner']):
-                        publish(native['status'], native['reason'], port=native.get('port'))
+                        details = {'port': native.get('port')}
+                        if args.supervise:
+                            if watcher_start_failed or (watcher is not None and watcher.poll() not in (None, 0)):
+                                details['watcher'] = 'failed'
+                            elif watcher is not None:
+                                details['watcher'] = 'running' if watcher.poll() is None else 'finished'
+                            else:
+                                details['watcher'] = 'starting'
+                        publish(native['status'], native['reason'], **details)
                         if args.observe and native['status'] == 'ready':
                             observation = remote_state(worker, base['run'], 'observation.json')
                             if observation.get('world') == native.get('world'):
                                 write_json(evidence / 'observation.json', observation)
+                                if args.supervise and native.get('supervised') is True and watcher is None and not watcher_start_failed:
+                                    try:
+                                        watcher = start_supervised_watch(children, args, base['run'], evidence)
+                                    except OSError as error:
+                                        watcher_start_failed = True
+                                        (evidence / 'watcher.stderr').write_text(f'{error}\n')
                 except (ValueError, OSError, subprocess.SubprocessError):
                     # SSH can briefly fail while the bounded worker unit still owns its network.
                     pass
@@ -286,7 +332,7 @@ def start(args, directory):
         evidence = directory / run
         evidence.mkdir(mode=0o700)
         base = {'run': run, 'owner': args.owner, 'owner_uuid': str(args.owner_id), 'lumber': args.lumber, 'observe': args.observe,
-                'watcher_actions': args.watcher_actions,
+                'watcher_actions': args.watcher_actions, 'supervised': args.supervise,
                 'pid': os.getpid(), 'evidence': str(evidence), 'started_at': now()}
         interrupted = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -367,6 +413,12 @@ def observe(home, directory, checked_at=None):
             action_tools['staging_spot'] = STAGING_SPOT
         if 'chat' in capabilities and active.get('lumber') is True and native['lumber'] and native.get('gather_log') is True:
             capabilities.append('gather_log')
+        if active.get('supervised') is True:
+            action_tools['supervised'] = True
+            request = native.get('wood_request')
+            if (owner['present'] and isinstance(request, dict) and type(request.get('id')) is int and 0 < request['id'] <= 2**31 - 1
+                    and request.get('phase') in {'requested', 'gathering', 'ready_for_owner', 'delivered', 'failed'}):
+                action_tools['wood_request'] = {'id': request['id'], 'phase': request['phase']}
         return {'available': True, 'capabilities': capabilities, 'schema': 1, 'run': run,
                 'observed_at': native['observed_at'], 'world': native['world'], 'task': native['task'], 'lumber': native['lumber'],
                 'avatar': {'position': watcher_position(native['avatar']), 'source': 'client prediction corrected by BDS'},
@@ -398,6 +450,7 @@ def watcher_action(home, directory, run, request):
     worker = worker_for(home)
     native = remote_state(worker, run)
     if (native.get('status') != 'ready' or native.get('watcher_actions') is not True
+            or (native.get('supervised') is True) != (active.get('supervised') is True)
             or native.get('owner_uuid') != active.get('owner_uuid') or native.get('port') != active.get('port')):
         raise RuntimeError('The worker receipt does not match the approved watcher session')
     payload = json.dumps(request).encode()
@@ -444,7 +497,7 @@ def guest(home, directory, run, role):
                       '-session-seconds', 110, '-session-probe', role]
         if active.get('lumber'):
             arguments.append('-session-lumber')
-    identity = 'bystander' if role == 'bystander' else 'owner'
+    identity = 'bystander' if role in BYSTANDER_ROLES else 'owner'
     result = worker.command('bash', '-c', REMOTE_GUEST, 'private-bedrock-guest', scratch, unit, pid, identity,
                             *arguments, stdin=subprocess.DEVNULL, timeout=128)
     return {'run': run, 'role': role, 'client': json.loads(result)}
@@ -490,6 +543,7 @@ def main(argv=None):
     launch.add_argument('--lumber', action='store_true')
     launch.add_argument('--observe', action='store_true', help='publish read-only watcher observations for this private session')
     launch.add_argument('--watcher-actions', action='store_true', help='allow owner-authorized watcher chat in this private session')
+    launch.add_argument('--supervise', action='store_true', help='start the offline watcher for owner-directed wood gathering')
     launch.add_argument('--seconds', type=int, default=900)
     launch.add_argument('--admission-seconds', type=int, default=180, help='ordinary Linux seat wait, 30 to 900 seconds')
     actions.add_parser('status')
@@ -501,7 +555,9 @@ def main(argv=None):
     move.add_argument('--run', required=True)
     for axis in 'xyz':
         move.add_argument(f'--{axis}', required=True, type=float)
-    actions.add_parser('gather-log', help='ask the idle teammate to gather the marked QA oak').add_argument('--run', required=True)
+    gather = actions.add_parser('gather-log', help='ask the idle teammate to gather the marked QA oak')
+    gather.add_argument('--run', required=True)
+    gather.add_argument('--intent', type=int, default=0, help='Bind the action to this current native owner request')
     join = actions.add_parser('guest', help='join the current private run with a scripted QA client')
     join.add_argument('--run', required=True)
     join.add_argument('--role', choices=GUEST_ROLES, default='walk')
@@ -511,6 +567,8 @@ def main(argv=None):
     directory = args.session_dir.resolve() if args.session_dir else args.qa_home / 'bedrock-teammate'
     try:
         if args.action == 'start':
+            if args.supervise:
+                args.lumber = args.observe = args.watcher_actions = True
             if (not OWNER.fullmatch(args.owner) or args.owner.casefold() == 'picklesbot' or not args.owner_id.int
                     or not 30 <= args.seconds <= 1200 or not args.helper.is_file() or not args.addon.is_file()):
                 parser.error('Supply a distinct QA owner and UUID, the Linux client and add-on files, and 30–1200 seconds')
@@ -519,6 +577,8 @@ def main(argv=None):
             if args.watcher_actions and (not args.observe or args.owner != TEST_OWNER or str(args.owner_id) != TEST_OWNER_ID):
                 parser.error('Watcher actions require --observe and the dedicated PoppyGuest test profile')
             digests = (args.helper_sha256, args.addon_sha256)
+            if args.supervise and any(digest is None for digest in digests):
+                parser.error('Supervised watching requires both approved asset SHA-256 digests')
             if any(digest is not None for digest in digests) and any(
                 not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest) for digest in digests
             ):
@@ -535,7 +595,9 @@ def main(argv=None):
         elif args.action == 'go-to':
             result = watcher_move(args.qa_home, directory, args.run, {axis: getattr(args, axis) for axis in 'xyz'})
         elif args.action == 'gather-log':
-            result = watcher_action(args.qa_home, directory, args.run, {'gather_log': True})
+            if not 0 <= args.intent <= 2**31 - 1:
+                parser.error('Supply a valid native owner request identity')
+            result = watcher_action(args.qa_home, directory, args.run, {'gather_log': True, 'intent': args.intent})
         else:
             result = status(directory)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

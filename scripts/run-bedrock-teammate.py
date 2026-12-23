@@ -231,6 +231,7 @@ def run(args):
              "transport": "NetherNet", "ice_address": ICE_ADDRESS,
              "pid": os.getpid(), "mode": "disposable Bedrock teammate",
              "watcher_actions": args.watcher_actions,
+             "supervised": args.supervised,
              "input": "independent protocol clients" if args.prove_rejoin else "PicklesBot protocol client at launch"}
     write_status(status, basis, "starting", reason="Preparing a fresh Bedrock world")
     try:
@@ -261,6 +262,8 @@ def run(args):
                 helper_argv = argv + ["-session-observation", str(args.artifacts_dir / "observation.json")] if args.observe else argv
                 if args.watcher_actions:
                     helper_argv += ["-session-actions", str(args.artifacts_dir / "watcher.sock")]
+                if args.supervised:
+                    helper_argv.append("-session-supervised")
                 helper = start_client(stack, helper_argv, log)
                 deadline = time.monotonic() + 25
                 while "PICKLES_SESSION_READY" not in log_path.read_text():
@@ -306,6 +309,7 @@ if __name__ == "__main__":
     parser.add_argument("--lumber", action="store_true", help="prepare one marked oak log for opt-in Survival gathering and handoff")
     parser.add_argument("--observe", action="store_true", help="record read-only player and teammate state in this private job")
     parser.add_argument("--watcher-actions", action="store_true", help="accept owner-authorized watcher chat in the private job")
+    parser.add_argument("--supervised", action="store_true", help="require an explicit native request for watcher gathering")
     parser.add_argument("--prove-rejoin", action="store_true", help="drive the two independent disposable QA profiles")
     options = parser.parse_args()
     if (not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?", options.owner)
@@ -314,5 +318,7 @@ if __name__ == "__main__":
         parser.error("supply a distinct owner and valid login UUID, with 30–1200 seconds")
     if options.watcher_actions and (not options.observe or options.owner != QA_OWNER or options.owner_id != QA_OWNER_ID):
         parser.error("watcher actions require observation and the dedicated QA owner profile")
+    if options.supervised and (not options.watcher_actions or not options.lumber or options.prove_rejoin):
+        parser.error("supervised watching requires a private interactive lumber session")
     signal.signal(signal.SIGTERM, request_stop)
     run(options)

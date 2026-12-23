@@ -21,6 +21,7 @@ const (
 	interactiveReady       = "Mushroom QA interactive teammate ready"
 	dismissRequest         = "Pickles, dismiss"
 	dismissReply           = "I'll head out."
+	woodHelpRequest        = "Pickles, help with wood"
 )
 
 var ownerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_](?:[A-Za-z0-9_ ]{0,18}[A-Za-z0-9_])?$`)
@@ -31,12 +32,16 @@ func validSessionOwner(name string) bool {
 
 func validSessionProbe(role, ownerName string, ownerUUID uuid.UUID) bool {
 	return role == "" || (ownerName == teammateOwner && ownerUUID == teammateOwnerUUID &&
-		(interactiveOwnerProbe(role) || role == "bystander"))
+		(interactiveOwnerProbe(role) || interactiveBystanderProbe(role)))
+}
+
+func interactiveBystanderProbe(role string) bool {
+	return role == "bystander" || role == "watcher-visitor"
 }
 
 func interactiveOwnerProbe(role string) bool {
 	switch role {
-	case "owner-first", "owner-return", "watcher-owner", "watcher-return", "watcher-staging-owner", "watcher-lumber-owner":
+	case "owner-first", "owner-return", "watcher-owner", "watcher-return", "watcher-staging-owner", "watcher-lumber-owner", "watcher-supervised-owner":
 		return true
 	}
 	return false
@@ -81,14 +86,21 @@ func (s *teammateSession) interactiveCommand(sender, message string, tick uint64
 		return "", false
 	}
 	request := teammateRequest(message)
+	if request == "help with wood" {
+		return s.requestWatcherWood(), false
+	}
 	if s.watcher != nil {
 		switch request {
 		case "follow me":
 			s.cancelWatcherMove()
+			s.clearWatcherIntent()
 			s.watcher.granted = true
 		case "stop", "dismiss":
 			s.cancelWatcherMove()
+			s.clearWatcherIntent()
 			s.watcher.granted = false
+		case "gather a log":
+			s.clearWatcherIntent()
 		}
 	}
 	if request == "dismiss" {
@@ -156,11 +168,19 @@ func interactiveProbeInput(role string, tick uint64) (walk bool, message string,
 			return false, dismissRequest, false
 		}
 		return false, "", tick >= 420
+	case "watcher-visitor":
+		switch tick {
+		case 10, 45:
+			return false, woodHelpRequest, false
+		case 80:
+			return false, stopRequest, false
+		}
+		return false, "", tick >= 128
 	}
 	return false, "", false
 }
 
-func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.Conn, probe, observationPath, actionPath string, evidence map[string]any) error {
+func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.Conn, probe, observationPath, actionPath string, supervised bool, evidence map[string]any) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	requests, err := openWatcherActions(ctx, actionPath)
@@ -168,7 +188,7 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 		return fmt.Errorf("open private watcher actions: %w", err)
 	}
 	if requests != nil {
-		s.watcher = &watcherActions{}
+		s.watcher = &watcherActions{supervised: supervised}
 	}
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return err
@@ -225,7 +245,7 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 					}
 				} else {
 					walk, message, done := interactiveProbeInput(probe, elapsed)
-					if s.gather != nil && (!strings.HasPrefix(probe, "watcher-") || probe == "watcher-lumber-owner") {
+					if s.gather != nil && (!strings.HasPrefix(probe, "watcher-") || probe == "watcher-lumber-owner" || probe == "watcher-supervised-owner") {
 						walk, message, done = s.lumberProbeInput(probe, elapsed, input)
 					}
 					if walk {

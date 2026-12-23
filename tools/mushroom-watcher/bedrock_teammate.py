@@ -52,8 +52,11 @@ class BedrockTeammateBridge:
                               'inputSchema': {'type': 'object', 'required': list(coordinates), 'additionalProperties': False,
                                               'properties': coordinates}})
             if 'gather_log' in view.get('capabilities', []):
+                schema = {'type': 'object', 'additionalProperties': False}
+                if view.get('supervised') and (intent := view.get('wood_request')):
+                    schema.update(required=['intent'], properties={'intent': {'type': 'integer', 'enum': [intent['id']]}})
                 tools.append({'name': 'gather_log', 'description': 'Gather one log from the marked oak in the private test world.',
-                              'inputSchema': {'type': 'object', 'additionalProperties': False}})
+                              'inputSchema': schema})
             return {'tools': tools}
         if method == 'tools/call':
             name = params.get('name')
@@ -72,5 +75,9 @@ class BedrockTeammateBridge:
                 return tool_result(receipt, not receipt.get('started'))
             if name == 'gather_log' and arguments == {}:
                 receipt = self.invoke('gather-log', '--run', self.run, timeout=timeout)
+                return tool_result(receipt, not receipt.get('started'))
+            if (name == 'gather_log' and isinstance(arguments, dict) and set(arguments) == {'intent'}
+                    and type(arguments['intent']) is int and 0 < arguments['intent'] <= 2**31 - 1):
+                receipt = self.invoke('gather-log', '--run', self.run, '--intent', str(arguments['intent']), timeout=timeout)
                 return tool_result(receipt, not receipt.get('started'))
         return tool_result({'reason': 'This tool or argument is unavailable in the private Bedrock session.'}, True)

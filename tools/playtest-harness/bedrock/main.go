@@ -37,11 +37,12 @@ func run() error {
 	sessionLumber := flag.Bool("session-lumber", false, "allow harvesting the marked oak in the disposable lumber session")
 	sessionObservation := flag.String("session-observation", "", "write read-only teammate observation inside the private job")
 	sessionActions := flag.String("session-actions", "", "accept approved watcher chat over a private Unix socket")
+	sessionSupervised := flag.Bool("session-supervised", false, "require a native owner request for supervised watcher gathering")
 	walk := flag.Bool("walk-forward", false, "send a short forward input sequence on disposable BDS")
 	forwardTicks := flag.Uint64("forward-ticks", 20, "number of forward-input ticks (1 to 20)")
 	hold := flag.Duration("hold-open", 0, "hold the disposable BDS connection open for up to 30 seconds after spawn")
 	flag.Parse()
-	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber || *sessionObservation != "" || *sessionActions != ""
+	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber || *sessionObservation != "" || *sessionActions != "" || *sessionSupervised
 	var ownerUUID uuid.UUID
 	if interactive {
 		var err error
@@ -50,7 +51,8 @@ func run() error {
 			*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 ||
 			*sessionSeconds < 30 || *sessionSeconds > 1200 || !validSessionProbe(*sessionProbe, *sessionOwner, ownerUUID) ||
 			(*sessionObservation != "" && *sessionProbe != "") ||
-			(*sessionActions != "" && (*sessionObservation == "" || *sessionOwner != teammateOwner || ownerUUID != teammateOwnerUUID)) {
+			(*sessionActions != "" && (*sessionObservation == "" || *sessionOwner != teammateOwner || ownerUUID != teammateOwnerUUID)) ||
+			(*sessionSupervised && (!*sessionLumber || *sessionActions == "")) {
 			return errors.New("the interactive teammate requires a named owner and UUID, a loopback BDS port, and an exclusive session mode")
 		}
 	}
@@ -115,7 +117,7 @@ func run() error {
 			d.IdentityData = login.IdentityData{DisplayName: "PoppyGuest", Identity: "47a9ed12-565a-47d7-8750-11d7c8283936"}
 			d.ClientData.SelfSignedID = "637f4ae6-80bd-462f-808b-a0e28ec26043"
 		}
-		if *teammate == "bystander" || *sessionProbe == "bystander" {
+		if *teammate == "bystander" || interactiveBystanderProbe(*sessionProbe) {
 			d.IdentityData = login.IdentityData{DisplayName: "CloverVisitor", Identity: "c56a237c-159c-4a2c-a6b2-054db9ec1155"}
 			d.ClientData.SelfSignedID = "f8c4fafc-b7d1-41ed-b3fb-c0222eaa4019"
 		}
@@ -157,7 +159,7 @@ func run() error {
 			role := "helper"
 			if interactiveOwnerProbe(*sessionProbe) {
 				role = "owner"
-			} else if *sessionProbe == "bystander" {
+			} else if interactiveBystanderProbe(*sessionProbe) {
 				role = "bystander"
 			}
 			session.delivery = newDeliveryTask("interactive", role, session.gather.oakLogID)
@@ -183,7 +185,7 @@ func run() error {
 	}
 	observation, err := observe(ctx, conn, route, observePacket)
 	if err == nil && interactive {
-		err = session.interactiveVisit(ctx, conn, *sessionProbe, *sessionObservation, *sessionActions, observation)
+		err = session.interactiveVisit(ctx, conn, *sessionProbe, *sessionObservation, *sessionActions, *sessionSupervised, observation)
 	}
 	if err == nil && *teammate != "" {
 		err = session.visit(ctx, conn, *teammate, observation)
