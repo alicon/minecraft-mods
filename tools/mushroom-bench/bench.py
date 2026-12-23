@@ -1193,17 +1193,38 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
 
     parkour_proof = getattr(args, 'parkour_evidence', None)
     dojo_proof = getattr(args, 'dojo_evidence', None)
+    skill_reports = getattr(args, 'skill_reports', None)
+    from learned_skill_gate import REGISTRY
+    registration_gate = REGISTRY in changed
     movement_bet = AGILITY_PATHS.intersection(changed) and AGILITY_PATHS.issubset(
         git('ls-tree', '-r', '--name-only', base, '--', *sorted(AGILITY_PATHS)).splitlines())
-    if parkour_proof or dojo_proof or movement_bet:
+    if parkour_proof or dojo_proof or movement_bet or registration_gate or skill_reports:
         try:
             if (not (parkour_proof or dojo_proof) or (not ladder and not NATURAL_SUITE.issubset(selected))
                     or not args.claims or args.change_kind != 'fix'):
                 raise ValueError('Dojo transfer needs paired skill evidence and a declared claim across the full suite')
+            if registration_gate or skill_reports:
+                from learned_skill_gate import checked_registry_arms, earned_starts, registry_delta, verify_registration
+
+                if not registration_gate or not dojo_proof or not skill_reports:
+                    raise ValueError('Learned-skill registration needs a changed registry, public reports and paired Dojo proof')
+
+                def registry(revision):
+                    if not git('ls-tree', '-r', '--name-only', revision, '--', REGISTRY).strip():
+                        return {}
+                    return json.loads(git('show', f'{revision}:{REGISTRY}'))
+
+                registrations = registry_delta(registry(base), registry(candidate))
+                if not registrations:
+                    raise ValueError('The candidate does not declare a new or changed learned skill')
+                checked = checked_registry_arms(dojo_proof, qa_home, base, candidate, args.host)
+                starts = earned_starts(skill_reports, qa_home / 'bench/runs')
             if dojo_proof:
                 metadata['dojo_transfer'] = compare_dojo(dojo_proof, base, candidate, args.host)
                 if movement_bet and 'parkour' not in metadata['dojo_transfer'] and not parkour_proof:
                     raise ValueError('A shared agility change needs a matched parkour guard')
+            if registration_gate:
+                metadata['skill_registration'] = verify_registration(registrations, starts, checked, metadata['dojo_transfer'])
             if parkour_proof:
                 def profile(revision):
                     return json.loads(git('show', f'{revision}:{AGILITY_PROFILE}'))
@@ -1613,6 +1634,8 @@ def parse_args():
     gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
     gate.add_argument('--dojo-evidence', action='append', nargs=2, type=Path, metavar=('BASE_JSONL', 'CANDIDATE_JSONL'),
                       help='repeat for affected drills before the full S0–S8 transfer gate')
+    gate.add_argument('--skill-report', dest='skill_reports', action='append', type=Path,
+                      help='public native report establishing a candidate learned-skill registration (repeatable)')
     gate.add_argument('--parkour-evidence', nargs=2, type=Path, metavar=('BASE_JSONL', 'CANDIDATE_JSONL'),
                       help='require parkour improvement on the exact SHAs before natural guard runs')
     gate.add_argument('--world-focus', choices=tuple(FOCUS_GROUPS),

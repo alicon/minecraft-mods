@@ -202,6 +202,20 @@ Begin a new transfer drill with a saved public trace that reproduces the
 production failure. Use separate starts for candidate selection and the paired
 promotion gate.
 
+For a learned-skill registration, commit the proposed entry in
+`tools/playtest-harness/src/learned-skills.json`, keyed by skill name. Each entry
+records `drill`, `evidence_revision`, `stage`, `situation`, `objective`, `sequence`,
+and the exact winning fixed `params`. On the Linux agent-found gate, pass the
+original public Survival reports using repeated `--skill-report` arguments and
+the paired fixed arms using `--dojo-evidence`. Use `--full-suite` for the
+original S0–S8 suite. The guard requires two distinct
+starts on one evidence build and rung. It checks the complete native Dojo
+batches against the claimed score rows and requires the registered drill itself
+to win with the declared candidate profile. The gate receipt records the proof
+before the existing natural comparison. This manifest supplies provenance for a
+registration. It does not load a handler into the runtime or authorize promotion
+by itself.
+
 ### Assisted survival drills
 
 Use separate practice state directories with the Dojo launcher. For example,
