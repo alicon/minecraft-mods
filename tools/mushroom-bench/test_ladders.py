@@ -2,6 +2,7 @@ from argparse import Namespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from kb import KNOWLEDGE_DATABASE, writer
 from ladders import (CORE, SPEC, LadderRoster, baseline_scores, expedition_transitions, from_scratch_ready,
                      gate_scoreboard, load_roster, publish_prepared_roster, require_prepared_route, rung_progress,
                      rung_specs, rung_weights, validate_route_rungs)
-from memo import owner_memo
+from memo import ladder_facts, ladder_line, owner_memo, prior_ladder_revisions
 
 
 REVISION = 'a' * 40
@@ -365,6 +366,55 @@ class LadderScoreboardTests(unittest.TestCase):
         self.assertIn('S8.1 Quarter health unmeasured', text)
         self.assertIn('Headline product unavailable', text)
         self.assertLessEqual(len(text.splitlines()), 40)
+
+    def test_memo_labels_a_verified_previous_main_rung_after_the_production_pin_moves(self):
+        pin = 'b' * 40
+        self.receipt('complete')
+        core_score = {'cohort': (1, 2, 3, 'bridge')}
+        with patch('memo.prior_ladder_revisions', return_value=[REVISION], create=True):
+            rows = ladder_facts(self.home, 'mac', pin, AT, core_score)
+            different = ladder_facts(self.home, 'mac', pin, AT, {'cohort': (1, 2, 3, 'other')})
+            current = ladder_facts(self.home, 'mac', REVISION, AT, core_score)
+        self.assertIn('Cast from lava bank 4/10 (earlier build `aaaaaaaa`)', ladder_line('Mac', rows))
+        self.assertIn('Quarter health unmeasured', ladder_line('Mac', rows))
+        self.assertIn('Cast from lava bank unmeasured', ladder_line('Mac', different))
+        self.assertNotIn('earlier build', ladder_line('Mac', current))
+        self.assertFalse(baseline_scores(self.ladder, pin, AT))
+
+    def test_ladder_history_walks_main_in_order_and_excludes_a_side_branch(self):
+        root = self.home / 'history'
+        root.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(['git', '-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid',
+                                            *args], cwd=root, text=True).strip()
+
+        def commit(name):
+            git('commit', '--no-gpg-sign', '--allow-empty', '-q', '-m', name)
+            revision = git('rev-parse', 'HEAD')
+            (self.root / 'results' / revision).mkdir(parents=True)
+            return revision
+
+        git('init', '-q', '-b', 'main')
+        first = commit('oldest')
+        git('checkout', '-q', '-b', 'candidate')
+        commit('experiment')
+        git('checkout', '-q', 'main')
+        second = commit('newer')
+        pin = commit('production')
+        with patch('memo.ROOT', root):
+            self.assertEqual(prior_ladder_revisions(self.ladder, pin), [second, first])
+            self.assertEqual(prior_ladder_revisions(self.ladder, 'c' * 40), [])
+
+    def test_memo_rechecks_old_rungs_and_ignores_unmerged_candidates(self):
+        path = self.receipt('candidate')
+        pin = 'b' * 40
+        with patch('memo.prior_ladder_revisions', return_value=[], create=True):
+            self.assertNotIn('4/10', ladder_line('Mac', ladder_facts(self.home, 'mac', pin, AT, {'cohort': None})))
+        source = Path(read_json(path)['segments'][RUNG]['runs'][0]['report']) / 'source-build.txt'
+        source.unlink()
+        with patch('memo.prior_ladder_revisions', return_value=[REVISION], create=True):
+            self.assertNotIn('4/10', ladder_line('Mac', ladder_facts(self.home, 'mac', pin, AT, {'cohort': None})))
 
     def test_memo_labels_calibration_from_a_separate_exact_revision(self):
         write_json(self.root / 'roster.json', {**self.roster, 'calibration_revision': REVISION})
