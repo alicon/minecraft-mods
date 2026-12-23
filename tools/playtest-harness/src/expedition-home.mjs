@@ -7864,7 +7864,7 @@ async function climbThroughQuarryRoof(action, player, surfaceY) {
   if (!buildingMaterial(stock) || !usableQuarryPickaxe(stock)) return false;
   if (exit.step) {
     if (creeperInTheWay('go_to', player) || !await cutTunnel(action, exit.cuts, new Set(), true)) return false;
-    await action('go_to', { pos: exit.step, stopDistance: 0.25, maxTicks: 35 });
+    await action('go_to', { pos: exit.step, stopDistance: 0.3, maxTicks: 35 });
     return await settleOnDryStep(action, exit.step);
   }
   const raised = await pillarUp(action, player, exit.top, async p => {

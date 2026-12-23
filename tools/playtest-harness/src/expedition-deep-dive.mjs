@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { breakVisible, hold, isCloseCreeper, swimToDryGround } from './expedition-home.mjs';
+import { dryWaypoint } from './expedition-navigation.mjs';
 import { showCompanionRecallFood } from './expedition-gear.mjs';
 import { cameAlong, findMushroom } from './expedition-noelle-play.mjs';
 
@@ -82,26 +83,61 @@ export function swimToPier(action, player, deck) {
 
 export async function regroupOnPier(action, dry, uuid, deck, wait = setTimeout) {
   if (!dry.onGround || dry.inWater || !uuid) return false;
+  const pierRadius = 4.5;
   const onPier = player => {
     if (!player?.onGround || player.inWater || player.dead) return false;
     const { dx, dy, dz } = towards(deck, player);
-    return Math.hypot(dx, dy, dz) <= 4.5;
+    return Math.hypot(dx, dy, dz) <= pierRadius;
   };
   // ZU1le6: a creeper can drive the player off the pier while they watch Mushroom.
+  const canReturn = player => player?.inWorld && !player.dead && !player.threats?.some(isCloseCreeper);
   const returnToPier = async player => {
     if (onPier(player)) return true;
-    if (!player?.inWorld || player.dead || player.threats?.some(isCloseCreeper)) return false;
-    if (player.inWater) await swimToPier(action, player, deck);
-    else await action('go_to', { pos: deck, stopDistance: 1, maxTicks: 80 });
-    return onPier(await action('observe'));
+    if (!canReturn(player)) return false;
+    if (!player.inWater) {
+      await action('go_to', { pos: deck, stopDistance: 1, maxTicks: 80 });
+      player = await action('observe');
+    }
+    // wkuw7n: an interrupted walk across the pool can leave a short swim to finish.
+    if (player?.inWater && canReturn(player)) {
+      await swimToPier(action, player, deck);
+      player = await action('observe');
+    }
+    return onPier(player);
   };
   if (!await returnToPier(dry)) return false;
-  const onStall = async () => returnToPier(await action('observe'));
+  const near = 4;
+  // cIKLSG: if Mushroom stops just out of reach, meet him partway without leaving the pier.
+  const onStall = async pos => {
+    let player = await action('observe');
+    if (!onPier(player)) return returnToPier(player);
+    if (!pos) return true;
+    const [dogX, dogY, dogZ] = pos;
+    const stopDistance = 0.3;
+    const gap = ([x, y, z]) => Math.hypot(dogX - x, dogY - y, dogZ - z);
+    for (let turn = 0; turn < 3; turn++) {
+      const { x, y, z } = player.position;
+      if (gap([x, y, z]) <= near || player.onFire || player.threats?.some(isCloseCreeper)) break;
+      const survey = await action('get_blocks', { center: deck, size: [11, 7, 11], format: 'json' });
+      if (!survey?.cells || survey.stats?.unloadedChunks) break;
+      const step = dryWaypoint(survey.cells, [x, y, z].map(Math.floor), [], pos,
+        undefined, undefined, undefined, undefined, {
+          survey, maxDrop: 0, searchSteps: 6,
+          // Lu9kF2: a diagonal bank can be inside both radii even with room to stop.
+          acceptEndpoint: ([a, b, c], path) => gap([a + 0.5, b, c + 0.5]) + stopDistance <= near
+            && path.every(([u, v, w]) => v === deck[1] && Math.hypot(u - deck[0], w - deck[2]) <= pierRadius),
+        });
+      if (!step) break;
+      const moved = await action('go_to', { pos: step, stopDistance, maxTicks: 35 });
+      player = await action('observe');
+      if (!onPier(player) || !moved?.arrived) break;
+    }
+    return onPier(player);
+  };
   // 1xA4Ed: the player bridge can omit the owner flag. Follow the dog that started the dive.
   const dog = await findMushroom(action, uuid);
   if (!(dog?.health > 0) || dog.tameable?.ownedByPlayer === false) return false;
   // 3BU0js: finish a swim together, even when the player reaches the pier first.
-  const near = 4;
   if (dog.distance > near) await showCompanionRecallFood(action);
   // sw2aAK: a single stroke past the pier can put a swimmer briefly within reach.
   return await cameAlong(action, dog.uuid, { near, confirmations: 2, wait, onStall })
