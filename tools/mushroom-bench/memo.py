@@ -286,16 +286,15 @@ def public_bedrock_path(home, path, *, directory=False):
         return False
 
 
-def weekly_bedrock(qa_home, since, until):
-    """Count ordinary native reports whose shared receipt still matches the source."""
+def verified_bedrock_results(qa_home, since, until):
+    """Read ordinary native reports whose shared receipt still matches the source."""
     root = qa_home / 'bench/results'
-    counts = {platform: {} for platform in BEDROCK_LANES}
     if not public_bedrock_path(qa_home, root, directory=True):
-        return counts
-    for revision in root.iterdir():
+        return
+    for revision in sorted(root.iterdir()):
         if not REVISION.fullmatch(revision.name) or not public_bedrock_path(qa_home, revision, directory=True):
             continue
-        for receipt_path in revision.iterdir():
+        for receipt_path in sorted(revision.iterdir()):
             match = BEDROCK_RESULT.fullmatch(receipt_path.name)
             if not match or not public_bedrock_path(qa_home, receipt_path):
                 continue
@@ -323,12 +322,19 @@ def weekly_bedrock(qa_home, since, until):
                              if packet['platform'] == platform), None)
                 if lane is None or any(receipt.get(key) != value for key, value in lane.items()):
                     continue
-                section, = lane['segments'].values()
-                trial, = section['runs']
-                outcome = trial['outcome']
-                counts[platform][outcome] = counts[platform].get(outcome, 0) + 1
+                yield lane, source
             except (AttributeError, KeyError, OSError, TypeError, ValueError):
                 continue
+
+
+def weekly_bedrock(qa_home, since, until):
+    counts = {platform: {} for platform in BEDROCK_LANES}
+    for receipt, _ in verified_bedrock_results(qa_home, since, until):
+        section, = receipt['segments'].values()
+        trial, = section['runs']
+        outcome = trial['outcome']
+        platform = counts[receipt['platform']]
+        platform[outcome] = platform.get(outcome, 0) + 1
     return counts
 
 
