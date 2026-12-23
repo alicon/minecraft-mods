@@ -4,6 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   companionWaterAtFeet, hold, placeBeside, swimToDryGround, waitForForagingCompanion,
 } from './expedition-home.mjs';
+import { planksFromWood } from './expedition-crafting.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 
@@ -75,7 +76,9 @@ function boatMaterial(stock) {
     const table = count(TABLE) > 0;
     const need = (table ? 5 : 9) - amount;
     const logs = Math.max(0, Math.ceil(need / 4));
-    if (count(`minecraft:${wood}_log`) + count(`minecraft:${wood}_wood`) >= logs) {
+    const timber = stock.slots.filter(stack => planksFromWood(stack.id) === planks)
+      .reduce((n, stack) => n + stack.count, 0);
+    if (timber >= logs) {
       return { boat: `minecraft:${wood}_boat`, planks, logs, table };
     }
   }

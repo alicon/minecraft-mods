@@ -64,3 +64,21 @@ test('never punch a boat still carrying Mushroom, even when it is close', async 
     assert.equal(await recoverBoat(action, boat, 'minecraft:oak_boat', async () => state), false);
   }
 });
+
+test('a stripped log and one matching plank are enough wood to plan a boat at a table', async () => {
+  const { traverseWater } = await water;
+  const crafts = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: channel(16) };
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:crafting_table', count: 1 }, { id: 'minecraft:oak_planks', count: 1 },
+      { id: 'minecraft:stripped_oak_log', count: 1 },
+    ] };
+    assert.equal(name, 'craft');
+    crafts.push(args);
+    return { success: false }; // Stop before placing the table.
+  };
+  const player = { position: { x: 0.5, y: 63, z: 0.5 }, inWorld: true, health: 20, onGround: true, air: 300 };
+  await traverseWater(action, player, [28, 63, 0.5], undefined, [], { close() {} }, () => {});
+  assert.deepEqual(crafts, [{ item: 'minecraft:oak_planks', count: 4 }]);
+});

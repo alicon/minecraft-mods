@@ -1,12 +1,12 @@
 import { setTimeout } from 'node:timers/promises';
+import { planksFromWood } from './expedition-crafting.mjs';
 
 export async function craftTorchPlanks(action, logId) {
-  return craftGridBatch(action, logId.replace(/_log$/, '_planks'), [slot => slot.id === logId]);
+  return craftGridBatch(action, planksFromWood(logId), [slot => slot.id === logId]);
 }
 
 export async function craftTorchBatch(action) {
   const fuel = /^minecraft:(?:coal|charcoal)$/;
-  const log = /^minecraft:([a-z_]+)_log$/;
   const planks = /_planks$/;
   const torch = 'minecraft:torch';
   const stick = 'minecraft:stick';
@@ -16,7 +16,7 @@ export async function craftTorchBatch(action) {
     const plankCount = stock.slots.filter(slot => planks.test(slot.id))
       .reduce((total, slot) => total + (slot.count ?? 0), 0);
     if (plankCount < 2) {
-      const carriedLog = stock.slots.find(slot => log.test(slot.id) && (slot.count ?? 1) > 0);
+      const carriedLog = stock.slots.find(slot => planksFromWood(slot.id) && (slot.count ?? 1) > 0);
       if (!carriedLog) return false;
       if (!await craftTorchPlanks(action, carriedLog.id)) return false;
       stock = await action('get_inventory');

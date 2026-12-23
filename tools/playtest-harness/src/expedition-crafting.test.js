@@ -159,3 +159,20 @@ test('aafRM8: find the reachable table four blocks across the camp bed', async (
   };
   assert.deepEqual(await openNearbyExpeditionTable(action), pos);
 });
+
+test('2gHMao: three oak planks plus stripped oak logs can supply the starter table', async () => {
+  const { ensurePlanks } = await import('./expedition-home.mjs');
+  const slots = [{ id: 'minecraft:oak_planks', count: 3 }, { id: 'minecraft:stripped_oak_log', count: 3 }];
+  const action = async name => {
+    assert.equal(name, 'get_inventory');
+    return { slots };
+  };
+  const craft = async (item, count) => {
+    assert.equal(item, 'minecraft:oak_planks');
+    assert.equal(count, 4);
+    slots[1].count--;
+    slots[0].count += count;
+  };
+  assert.ok(await ensurePlanks(action, craft, 4));
+  assert.equal(slots[1].count, 2);
+});
