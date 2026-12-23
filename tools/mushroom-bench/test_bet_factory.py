@@ -1,10 +1,14 @@
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import bet_queue
-from bet_factory import assign, claims, focused_tests
+from bet_factory import assign, build_directory, claims, focused_tests, main, request_build_retry
 from bet_selection import confirmed_pass, private_roster
 from fixtures import sha256, write_json
 from gate_transfer import publish_transfer
@@ -13,6 +17,7 @@ from kb import KNOWLEDGE_DATABASE, record_gate_result, writer
 
 BASE = 'a' * 40
 CANDIDATE = 'b' * 40
+OLD_TIMEOUT = "Command '['/tmp/runtime/bin/node', '--test', '/tmp/candidate/suite.test.mjs']' timed out after 299.9999 seconds"
 
 
 class BetFactoryTests(unittest.TestCase):
@@ -25,6 +30,14 @@ class BetFactoryTests(unittest.TestCase):
     def register(self, db, issue, **changes):
         bet_queue.register(db, {'target': 'wood', 'hypothesis': f'Proposal {issue}', 'segment': 'S0-adopt',
                                 'success': 'Reach stone', 'refuted': 'Still stuck', **changes}, issue)
+
+    def block_build(self, db, issue, *, reason=OLD_TIMEOUT):
+        self.register(db, issue)
+        db.execute("UPDATE candidate_bet SET state='blocked', base=?, lane='linux' WHERE issue=?", (BASE, issue))
+        db.execute('UPDATE candidate_job SET reason=? WHERE issue=?', (reason, issue))
+        directory = self.home / 'knowledge/candidate-jobs' / str(issue)
+        directory.mkdir(parents=True)
+        return directory
 
     def test_admission_respects_existing_gates_and_paused_windows(self):
         with writer(self.database) as db:
@@ -54,6 +67,104 @@ class BetFactoryTests(unittest.TestCase):
         with patch('bet_factory.git', side_effect=['', path]):
             with self.assertRaisesRegex(ValueError, 'measurement path'):
                 focused_tests(Path('.'), Path('.'))
+
+    def test_focused_tests_allow_the_full_public_harness_to_finish(self):
+        worktree = self.home / 'source'
+        harness = worktree / 'tools/playtest-harness'
+        src = harness / 'src'
+        src.mkdir(parents=True)
+        implementation = src / 'gameplay.mjs'
+        tests = [src / 'gameplay.test.mjs', src / 'other.test.js']
+        for path in (implementation, *tests):
+            path.touch()
+        changed = 'tools/playtest-harness/src/gameplay.mjs'
+        syntax = []
+
+        def run(cwd, *args, timeout=120):
+            if '--check' in args:
+                syntax.append(args[2])
+            if '--test' in args:
+                self.assertEqual(cwd, harness)
+                self.assertEqual(args[2:], tuple(map(str, tests)))
+                if timeout < 462:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                self.assertLessEqual(timeout, 900)
+
+        with patch('bet_factory.git', side_effect=['', changed, '']), patch('bet_factory.command', side_effect=run):
+            self.assertEqual(focused_tests(worktree, self.home), [changed])
+        self.assertEqual(syntax, list(map(str, sorted([implementation, *tests]))))
+
+    def test_explicit_retry_cli_rebuilds_only_one_legacy_timeout(self):
+        with writer(self.database) as db:
+            directory = self.block_build(db, 1)
+            self.block_build(db, 2)
+        log = directory / 'worker.log'
+        log.write_text('previous build evidence\n')
+        source = directory / 'source'
+        source.mkdir()
+        (source / 'old-edit.txt').write_text('previous candidate\n')
+        argv = [str(self.home), str(self.home), '1', '--retry-build', '--expected-base', BASE, '--expected-pin', CANDIDATE]
+        with (patch('bet_factory.production_pin', return_value=CANDIDATE),
+              patch('bet_factory.git') as git, patch('bet_factory.worker') as worker,
+              patch('bet_factory.start_workers') as dispatch, redirect_stdout(io.StringIO()) as out):
+            main(argv)
+            self.assertEqual(json.loads(out.getvalue()),
+                             {'issue': 1, 'state': 'building', 'lane': 'linux', 'base': CANDIDATE})
+            git.assert_called_once_with(self.home, 'cat-file', '-e', f'{CANDIDATE}^{{commit}}')
+            worker.assert_not_called()
+            dispatch.assert_not_called()
+        with writer(self.database) as db:
+            retry, untouched = bet_queue.inventory(db)
+            self.assertIsNone(retry['candidate'])
+            self.assertIsNone(retry['generation'])
+            self.assertEqual((untouched['state'], untouched['worker_reason']), ('blocked', OLD_TIMEOUT))
+            self.assertEqual(build_directory(directory, retry), directory / 'retry')
+            self.assertEqual(db.execute('SELECT previous_base, worker_reason, retry_base FROM candidate_build_retry')
+                             .fetchall(), [(BASE, OLD_TIMEOUT, CANDIDATE)])
+        self.assertEqual(log.read_text(), 'previous build evidence\n')
+        self.assertEqual((source / 'old-edit.txt').read_text(), 'previous candidate\n')
+        (directory / 'retry').symlink_to(source, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'retry directory is protected or linked'):
+            build_directory(directory, retry)
+
+    def test_retry_rejects_ineligible_or_changed_attempts(self):
+        with writer(self.database) as db:
+            directory = self.block_build(db, 1)
+            self.block_build(db, 2, reason='node --test timed out after 900 seconds (123 test files)')
+        with patch('bet_factory.production_pin', return_value=CANDIDATE), patch('bet_factory.git'):
+            with self.assertRaisesRegex(ValueError, 'production pin has changed'):
+                request_build_retry(self.home, self.home, 1, BASE, BASE)
+            with self.assertRaisesRegex(ValueError, 'expected base and lane'):
+                request_build_retry(self.home, self.home, 1, CANDIDATE, CANDIDATE)
+            with self.assertRaisesRegex(ValueError, 'no legacy five-minute'):
+                request_build_retry(self.home, self.home, 2, BASE, CANDIDATE)
+            with writer(self.database) as db:
+                db.execute("UPDATE candidate_bet SET candidate=? WHERE issue=2", (CANDIDATE,))
+                db.execute('UPDATE candidate_job SET reason=? WHERE issue=2', (OLD_TIMEOUT,))
+            with self.assertRaisesRegex(ValueError, 'eligible blocked build'):
+                request_build_retry(self.home, self.home, 2, BASE, CANDIDATE)
+            with writer(self.database) as db:
+                db.execute("UPDATE candidate_bet SET candidate=NULL WHERE issue=2")
+            for marker in ('.mushroom-private-benchmark', '.mushroom-text-only'):
+                with self.subTest(marker=marker):
+                    flag = directory / marker
+                    flag.touch()
+                    with patch('bet_factory.writer') as store:
+                        with self.assertRaisesRegex(ValueError, 'existing public job'):
+                            request_build_retry(self.home, self.home, 1, BASE, CANDIDATE)
+                        store.assert_not_called()
+                    flag.unlink()
+            with writer(self.database) as db:
+                db.execute("UPDATE candidate_bet SET state='building' WHERE issue=2")
+            with self.assertRaisesRegex(ValueError, 'lane or factory is busy'):
+                request_build_retry(self.home, self.home, 1, BASE, CANDIDATE)
+            with writer(self.database) as db:
+                db.execute("UPDATE candidate_bet SET state='blocked' WHERE issue=2")
+            request_build_retry(self.home, self.home, 1, BASE, CANDIDATE)
+            with self.assertRaisesRegex(ValueError, 'eligible blocked build'):
+                request_build_retry(self.home, self.home, 1, CANDIDATE, CANDIDATE)
+        with writer(self.database) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM candidate_build_retry').fetchone(), (1,))
 
     def test_dojo_offer_uses_one_paired_improvement_claim(self):
         row = {'offer_scope': '["reach-portal-room"]', 'offer_claim': 'reach-portal-room'}

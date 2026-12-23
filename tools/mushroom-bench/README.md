@@ -557,6 +557,22 @@ Review artifacts stay under `knowledge/convergence/<request-id>/`. Add
 uses the saved selection and checks GitHub receipts before repeating writes.
 Published experiments appear before failure categories in `kb.py brief`.
 
+To request one rebuild after an old five-minute Node test timeout, verify the
+public issue and its original build base, then use the current production pin
+for that lane. Run the command from the active convergence checkout so the
+unattended dispatcher can resolve the recorded retry directory.
+
+```sh
+python3 tools/mushroom-bench/bet_factory.py QA_HOME REPO ISSUE --retry-build \
+  --expected-base BLOCKED_BUILD_SHA --expected-pin CURRENT_LANE_SHA
+```
+
+This reserves one eligible structural build for the ordinary dispatcher. The
+original timeout, log and worktree remain available. The retry builds in its
+own directory, runs the full focused test suite and proceeds through the
+existing measured gate. Use the normal release-autopilot source advance to
+activate factory changes in the unattended convergence dispatcher.
+
 ### Noelle practice
 
 For an opt-in public CreativeRotation plan, include both `"noelle_persona": "chaotic-kid"` and

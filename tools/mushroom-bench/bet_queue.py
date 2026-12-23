@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS candidate_job (
     lineage INTEGER REFERENCES candidate_bet(issue),
     reason TEXT
 );
+CREATE TABLE IF NOT EXISTS candidate_build_retry (
+    issue INTEGER PRIMARY KEY REFERENCES candidate_bet(issue),
+    previous_base TEXT NOT NULL,
+    blocked_at TEXT NOT NULL,
+    worker_reason TEXT NOT NULL,
+    retry_base TEXT NOT NULL,
+    requested_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS candidate_transfer (
     issue INTEGER PRIMARY KEY REFERENCES candidate_bet(issue),
     receipt_issue INTEGER NOT NULL,
@@ -133,6 +141,32 @@ def begin_gate(db, issue, candidate, base, lane):
     return True
 
 
+def retry_legacy_build(db, issue, previous_base, base, lane, cap):
+    row = db.execute("""SELECT b.base, b.lane, b.updated_at, j.reason
+        FROM candidate_bet b JOIN candidate_job j USING (issue)
+        WHERE b.issue=? AND b.state='blocked' AND b.novelty='structural'
+          AND b.candidate IS NULL AND b.generation IS NULL
+          AND NOT EXISTS (SELECT 1 FROM candidate_build_retry r WHERE r.issue=b.issue)
+          AND NOT EXISTS (SELECT 1 FROM dojo_offer o WHERE o.issue=b.issue)
+          AND NOT EXISTS (SELECT 1 FROM candidate_transfer t WHERE t.issue=b.issue)""", (issue,)).fetchone()
+    if row is None or row[:2] != (previous_base, lane):
+        raise ValueError('The issue does not match an eligible blocked build on the expected base and lane')
+    blocked_at, reason = row[2:]
+    command, _, elapsed = (reason or '').rpartition("' timed out after ")
+    if (not re.match(r"Command '\['[^']*/node', '--test'(?:,|\])", command)
+            or not re.fullmatch(r'(?:299\.99[0-9]+|300(?:\.0+)?) seconds', elapsed)):
+        raise ValueError('The issue has no legacy five-minute Node suite timeout')
+    active = db.execute("SELECT lane FROM candidate_bet WHERE state IN ('building','gating','passed')").fetchall()
+    if len(active) >= cap or (lane,) in active:
+        raise ValueError('The candidate lane or factory is busy')
+    requested_at = now()
+    db.execute('INSERT INTO candidate_build_retry VALUES (?, ?, ?, ?, ?, ?)',
+               (issue, previous_base, blocked_at, reason, base, requested_at))
+    db.execute("UPDATE candidate_bet SET state='building', base=?, updated_at=? WHERE issue=?",
+               (base, requested_at, issue))
+    db.execute('UPDATE candidate_job SET reason=NULL WHERE issue=?', (issue,))
+
+
 def apply_gate(db, digest, receipt):
     if receipt.get('override') or not receipt.get('measured_scope'):
         return
@@ -161,10 +195,14 @@ def apply_gate(db, digest, receipt):
 def inventory(db):
     with closing(db.cursor()) as cursor:
         cursor.row_factory = sqlite3.Row
-        cursor.execute("""SELECT b.*, g.reason AS gate_reason, g.receipt AS gate_receipt,\n                   j.segment, j.category, j.lineage, j.reason AS worker_reason,
+        cursor.execute("""SELECT b.*, g.reason AS gate_reason, g.receipt AS gate_receipt,
+                   j.segment, j.category, j.lineage, j.reason AS worker_reason, r.issue AS build_retry_issue,
                    coalesce(t.receipt_issue, CASE WHEN o.issue IS NOT NULL THEN 301 END) AS receipt_issue,
                    t.profile_path, t.profile_sha256, o.lane AS offer_lane, o.base AS offer_base,
                    o.drill AS offer_drill, o.level AS offer_level, o.effect AS offer_effect,
                    o.scope AS offer_scope, o.version AS offer_version, o.claim AS offer_claim
-            FROM candidate_bet b LEFT JOIN gate_generation g USING (generation)\n                LEFT JOIN candidate_job j USING (issue) LEFT JOIN candidate_transfer t USING (issue) LEFT JOIN dojo_offer o USING (issue) ORDER BY b.issue""")
+            FROM candidate_bet b LEFT JOIN gate_generation g USING (generation)
+                LEFT JOIN candidate_job j USING (issue) LEFT JOIN candidate_build_retry r USING (issue)
+                LEFT JOIN candidate_transfer t USING (issue) LEFT JOIN dojo_offer o USING (issue)
+            ORDER BY b.issue""")
         return [dict(row) for row in cursor.fetchall()]
