@@ -1787,6 +1787,51 @@ test('hHr1jk: with enough wood and coal and minutes left before bed, fell the ne
   assert.equal(job.logs, trunk.length);
 });
 
+test('odVvWP: travel farther for timber when camp or a planned house needs it', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const { starterHousePlanks } = await import('./expedition-house.mjs');
+  const anchor = [0.5, 64, 0.5];
+  const cells = [];
+  for (let x = -1; x <= 10; x++) for (let z = -2; z <= 2; z++) {
+    cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+  }
+  const trunk = [64, 65, 66, 67].map(y => [8, y, 0]);
+  cells.push(...trunk.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:birch_log' })),
+    { x: 8, y: 67, z: 1, b: 'minecraft:birch_leaves' });
+  const tried = new Set(['look', 'sapling', 'coal', 'stone']);
+  const gather = async (logs, housePlanks = 0, site = tried) => {
+    let player = pose(9676, { timeOfDay: 9676, position: { x: anchor[0], y: anchor[1], z: anchor[2] } });
+    let aimed;
+    const walks = [];
+    const broken = [];
+    const axe = { id: 'minecraft:stone_axe', count: 1, slot: 0, maxDamage: 131 };
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: cells.filter(cell => !broken.includes(String([cell.x, cell.y, cell.z]))) };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_inventory') return { slots: [axe, { id: 'minecraft:oak_log', count: logs }], mainHand: axe };
+      if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:birch_log' } };
+      if (name === 'look') return void (aimed = args.at);
+      if (name === 'go_to') {
+        walks.push(args.pos);
+        const [x, y, z] = args.pos;
+        player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+        return { arrived: true };
+      }
+      assert.equal(name, 'break_block');
+      broken.push(String(args.pos));
+      return { broken: true };
+    };
+    await doIdleWork(action, player, { activity: 'before-bed', anchor, due: 12542, tried: site, leash: 5, housePlanks });
+    return { walks, broken };
+  };
+  assert.deepEqual(await gather(17), { walks: [], broken: [] });
+  assert.ok((await gather(2)).broken.length, 'a new shortage can still reach the tree');
+  const fresh = () => new Set(['look', 'sapling', 'coal', 'stone']);
+  const plan = starterHousePlanks();
+  assert.ok((await gather(12, plan, fresh())).broken.length, 'a declared build can still fund a longer trip');
+  assert.deepEqual(await gather(Math.ceil(plan / 4), plan, fresh()), { walks: [], broken: [] }, 'a funded build needs no longer trip');
+});
+
 test('4wlzKy: camp work carries on past 17:30 until the bed opens', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   // 17:32 in game. The player stood at the field bed for another minute.

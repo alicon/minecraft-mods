@@ -7022,7 +7022,7 @@ export async function adoptAtNight(action, camp, craft,
       // iTfLsi: use daylight for safe field errands even when adoption skips the stone kit.
       // EXrQLd, caHpSL: allow dry daylight errands up to two blocks beyond bed reach, then walk back to sleep.
       leash: door ? 0 : BED_REACH + 2, lookOnly: Boolean(door),
-      due: player.gameTime + Math.max(0, EARLIEST_NATIVE_BEDTIME - player.timeOfDay), tried: idleJobs,
+      due: player.gameTime + Math.max(0, EARLIEST_NATIVE_BEDTIME - player.timeOfDay), tried: idleJobs, housePlanks,
     });
     // TfWiGt, EMp7fp, tJRaKZ: retry camp work after gaining supplies or clearing a blocked sightline.
     if (job?.broken || job?.gathered > 0 || job?.mined > 0) {
