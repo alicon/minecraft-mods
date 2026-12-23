@@ -593,13 +593,29 @@ class Session:
         if not ((self.fixture_row(self.frame("selected-world")) or {}).get("selected")):
             raise Blocked("The disposable world lost keyboard focus before the test could open it.")
         self.ui("key", "enter")
-        self.waits_for(self.in_fixture, "The exact disposable save did not open.", seconds=24)
+        self.open_focused_world()
         self.progress = "fixture-entered"
         if not expect_position:
             return None
         self.publish("starting", "The disposable world is open. Waiting for the rendered coordinate HUD.")
         return self.wait_for_position("No confirmed coordinate HUD in the disposable world.",
                                       seconds=110, proof=proof, allow_loading=True)
+
+    def open_focused_world(self, presses=3, patience=8):
+        """Like a player: if Enter did nothing and the tile is still focused, press it again."""
+        for press in range(presses):
+            try:
+                return self.waits_for(self.in_fixture, "The exact disposable save did not open.", seconds=patience)
+            except Blocked:
+                if press == presses - 1:
+                    raise
+            row = None
+            with suppress(UnreadableFrame):
+                row = self.fixture_row(self.frame())
+            if not (row and row.get("selected")):
+                # The world list is gone: the save is loading, so keep waiting.
+                continue
+            self.ui("key", "enter")
 
     def record_save_stall(self, name, packet):
         """Read only the pinned test client while its only world is the disposable fixture."""
