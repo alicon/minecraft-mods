@@ -753,6 +753,39 @@ test('a vanished crystal needs two observations of its nearby loaded spike', asy
     { seen: [crystal], broken: [crystal.uuid], started: 100 });
 });
 
+test('jqHmeP: stop walking to the bow line when a fireball reaches the pillar landing', async () => {
+  const { descendCrystalPillar } = await import('./expedition-end-cage.mjs');
+  const { dragonBreathThreat } = await import('./expedition-end-crystals.mjs');
+  const plan = { base: [-42, 60, -7], dx: 0, dz: -1 };
+  const top = { inWorld: true, position: { x: -41.5, y: 67, z: -6.5 } };
+  const landing = { inWorld: true, inWater: true, onGround: false, position: { x: -41.5, y: 60.4, z: -7.7 } };
+  const impact = { ...landing, position: { x: -41.67, y: 60.3, z: -10.36 } };
+  const fireball = { type: 'minecraft:dragon_fireball', pos: [-40.69, 63.64, -8.27], distance: 4.05 };
+  let walks = 0, checked = false;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { selectedSlot: 0, slots: [{ id: 'minecraft:water_bucket', count: 1, slot: 0 }] };
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:water_bucket' } };
+    if (name === 'look' || name === 'move') return {};
+    if (name === 'use_item') return { success: true };
+    if (name === 'observe') return walks ? impact : landing;
+    if (name === 'get_blocks') {
+      if (args.size[0] === 1) return { cells: Array.from({ length: 8 }, (_, i) =>
+        ({ x: -42, y: 60 + i, z: -8, b: 'minecraft:water' })) };
+      return { cells: [-8, -9, -10, -11, -12].map(z => ({ x: -42, y: 59, z, b: 'minecraft:end_stone' })) };
+    }
+    if (name === 'get_entities') {
+      checked = walks > 0 && args.type === fireball.type;
+      return { entities: checked ? [fireball] : [] };
+    }
+    assert.equal(name, 'go_to');
+    assert.equal(walks++, 0, 'give control back to the fighter before another walk through the impact');
+    return { arrived: true };
+  };
+  assert.ok(await descendCrystalPillar(action, top, plan, [-42, 60, -12], () => dragonBreathThreat(action)));
+  assert.equal(walks, 1);
+  assert.ok(checked);
+});
+
 test('a crystal pillar descent checks the full water column and steers against surface drift', async () => {
   const { descendCrystalPillar } = await import('./expedition-end-cage.mjs');
   const plan = { base: [39, 61, -25], dx: 1, dz: 0 };
