@@ -31,6 +31,7 @@ func run() error {
 	patrol := flag.String("patrol-role", "", "play driver or passenger in the dedicated loopback Cops patrol fixture")
 	regroupCraft := flag.Bool("regroup-craft", false, "craft the Regroup Charm on the dedicated disposable crafting layout")
 	regroupRide := flag.Bool("regroup-ride", false, "regroup from a Cops cruiser on the dedicated disposable layout")
+	regroupCycle := flag.Bool("regroup-cycle", false, "exercise the private three-member Regroup cycle")
 	regroup := flag.String("regroup-role", "", "play host or guest in the disposable Bedrock Regroup fixture")
 	carry := flag.Int("carry-visit", 0, "carry and disconnect (1) or rejoin and set down (2) on disposable loopback BDS")
 	teammate := flag.String("teammate-role", "", "play owner, helper, or bystander in the disposable loopback BDS teammate fixture")
@@ -57,8 +58,11 @@ func run() error {
 	if *regroupRide && (*regroup == "" || *regroupCraft) {
 		return errors.New("-regroup-ride requires its own disposable Regroup role")
 	}
+	if *regroupCycle && (*regroup == "" || *regroupRide || *regroupCraft) {
+		return errors.New("-regroup-cycle requires its own disposable Regroup role")
+	}
 	interactive := *sessionOwner != "" || *sessionOwnerID != "" || *sessionProbe != "" || *sessionLumber || *sessionObservation != "" || *sessionActions != "" || *sessionSupervised
-	if *regroup != "" && ((*regroup != "host" && *regroup != "guest") || *port <= 0 || *realm != 0 || *setup ||
+	if *regroup != "" && ((*regroup != "host" && *regroup != "guest" && !(*regroupCycle && *regroup == "peer")) || *port <= 0 || *realm != 0 || *setup ||
 		*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 || interactive) {
 		return errors.New("-regroup-role requires host or guest and an exclusive disposable loopback BDS port")
 	}
@@ -157,6 +161,9 @@ func run() error {
 		} else if *regroup == "guest" {
 			d.IdentityData = login.IdentityData{DisplayName: "NarwhalGuest", Identity: "0dd4a253-0aee-4549-9b0c-84e450f9849e"}
 			d.ClientData.SelfSignedID = "1b7d18f3-c3ff-4f7d-bca8-beee177ad299"
+		} else if *regroup == "peer" {
+			d.IdentityData = login.IdentityData{DisplayName: "NarwhalPeer", Identity: "287608f6-4ec7-475e-b3a0-e5698257d831"}
+			d.ClientData.SelfSignedID = "699fabbc-0b82-4e7f-ac65-86c77e8a6452"
 		}
 		if *patrol == "driver" {
 			d.IdentityData = login.IdentityData{DisplayName: "PatrolDriver", Identity: "ef21e5ac-1e5b-4fd6-84fe-cede42e20ab5"}
@@ -190,6 +197,7 @@ func run() error {
 	var observePacket func(packet.Packet)
 	var session teammateSession
 	var regroupClient regroupVisit
+	var cycleClient regroupCycleVisit
 	var patrolClient patrolVisit
 	var ownershipClient ownershipVisit
 	if *petOwnership != "" {
@@ -220,12 +228,24 @@ func run() error {
 		if *regroupRide {
 			world = regroupRideWorld
 		}
-		regroupClient, err = newRegroupVisit(conn.GameData(), *regroup, world)
+		data := conn.GameData()
+		if *regroupCycle {
+			world = regroupCycleWorld
+			cycleClient = newRegroupCycleVisit(&regroupClient, conn)
+			if data.Dimension == packet.DimensionNether {
+				// The returning peer may load at its saved Nether location.
+				data.Dimension = packet.DimensionOverworld
+			}
+		}
+		regroupClient, err = newRegroupVisit(data, *regroup, world)
 		if err != nil {
 			conn.Close()
 			return err
 		}
 		observePacket = regroupClient.observe
+		if *regroupCycle {
+			observePacket = cycleClient.observe
+		}
 	}
 	if interactive {
 		world := interactiveWorld
@@ -282,7 +302,9 @@ func run() error {
 	if err == nil && *patrol != "" {
 		err = patrolClient.play(ctx, conn, observation)
 	}
-	if err == nil && *regroup != "" {
+	if err == nil && *regroupCycle {
+		err = cycleClient.play(ctx, conn, observation)
+	} else if err == nil && *regroup != "" {
 		err = regroupClient.useAndObserve(ctx, conn, observation)
 	}
 	if err == nil && *teammate != "" {
