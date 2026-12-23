@@ -2918,17 +2918,19 @@ export async function descendScoutingLedge(action, player, toward, rejected) {
     && await reachQuarryLanding(action, landing, step[1] - landing[1]);
 }
 
-// eKkBje, EdWRa2: the center ray can pass over a snow layer and hit the hillside beyond.
-async function clearSnowLayer(action, pos) {
-  const stance = (await action('observe'))?.position;
-  if (!stance) return false;
-  const [x, y, z] = pos;
+// eKkBje, y3wJav: the centre ray passes over thin snow and young crops. Aim one pixel above the soil.
+function lowBlockAim(stance, [x, y, z]) {
   const dx = x + 0.5 - stance.x;
   const dz = z + 0.5 - stance.z;
   const dy = y + 0.0625 - (stance.y + 1.62);
-  const aim = { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+  return { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
     pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI };
-  return (await breakVisible(action, pos, aim, { expectedBlock: 'minecraft:snow' }))?.broken;
+}
+
+async function clearSnowLayer(action, pos) {
+  const stance = (await action('observe'))?.position;
+  if (!stance) return false;
+  return (await breakVisible(action, pos, lowBlockAim(stance, pos), { expectedBlock: 'minecraft:snow' }))?.broken;
 }
 
 async function walkScoutingRoute(action, expected, route, searched) {
@@ -5303,6 +5305,8 @@ function atShelterEntrance(player, [x, y, z]) {
   return feetAt[0] === x && feetAt[2] === z && Math.abs(player.position.y - y) <= 0.125;
 }
 
+const ROOT_CROPS = new Set(['minecraft:carrots', 'minecraft:potatoes']);
+
 async function forageBlocks(action, player, visited, rejectedSteps, attempted,
   { stayNearby, keepCompanion, shelterEntrance, hayForFood, safeChest, safeToHarvest = safeCompanionWait, withinReach }) {
   if (player.dimension !== 'minecraft:overworld' || !safeToHarvest(player)) return false;
@@ -5312,7 +5316,7 @@ async function forageBlocks(action, player, visited, rejectedSteps, attempted,
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const targets = volume.cells.filter(({ b, x, y, z }) => b === 'minecraft:sweet_berry_bush'
     // Even a young carrot or potato plant drops an edible root. Young beets drop only seeds.
-    || b === 'minecraft:carrots' || b === 'minecraft:potatoes'
+    || ROOT_CROPS.has(b)
     || b === 'minecraft:chest' && shelterEntrance && safeChest?.([x, y, z])
     || (b === 'minecraft:melon' || hayForFood && b === HAY_BALE) && (x !== here[0] || z !== here[2] || y !== here[1] - 1))
     .map(({ x, y, z, b }) => ({
@@ -5342,7 +5346,7 @@ async function forageBlocks(action, player, visited, rejectedSteps, attempted,
     const canContinue = stayNearby ?? keepCompanion;
     if (canContinue && !await canContinue()) return false;
     if (site) return checkShelterChest(action, site, [target.cell]);
-    await action('look', { at: target.pos });
+    await action('look', ROOT_CROPS.has(target.cell.b) ? lowBlockAim(player.position, target.pos) : { at: target.pos });
     const aimed = await action('observe');
     if (!safeToHarvest(aimed) || String(aimed.crosshair?.pos) !== String(target.pos)
         || aimed.crosshair.block !== target.cell.b) return false;
