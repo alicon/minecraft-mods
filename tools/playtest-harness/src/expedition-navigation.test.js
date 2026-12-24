@@ -22285,3 +22285,21 @@ test('Bn04e1: with no block to build with, mine one from the pit wall beside the
   const none = await digBuildingBlock(async (name) => name === 'get_blocks' ? { cells: wet, stats: {} } : { broken: true }, here);
   assert.equal(typeof none, 'boolean');
 });
+
+test('ISq4ox: a scout buried in powder snow digs out instead of jumping in place while freezing', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const snow = [60, 61, 62].map(y => cell(-126, y, 356, 'powder_snow'));
+  let player = { inWorld: true, onGround: false, inWater: true, health: 19, air: 300, position: { x: -125.3, y: 60.69, z: 356.33 } };
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'get_blocks') return { cells: args.size[0] === 1
+      ? snow.filter(({ x, y, z }) => x === args.center[0] && z === args.center[2]) : snow };
+    if (name === 'break_block') { snow.length = 0; return { broken: true }; }
+    if (name === 'observe') return { ...player, inWater: false, onGround: true };
+    assert.fail(name);
+  };
+  assert.equal(await swimToDryGround(action, player), true);
+  assert.ok(calls.includes('break_block'));
+  assert.ok(!calls.includes('move'));
+});

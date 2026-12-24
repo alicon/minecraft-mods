@@ -3645,6 +3645,12 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         player = advanced;
         continue;
       } else {
+        // ISq4ox: buried in powder snow with no swim route, the scout jumped in place for 40s while freezing
+        // (20 -> 0 HP). A player digs out of the snow filling their own column instead of bobbing.
+        if (cells?.some(({ b }) => b === 'minecraft:powder_snow') && await clearPowderSnow(action, player)) {
+          player = await action('observe');
+          continue;
+        }
         await action('move', { jump: true, ticks: 18 });
       }
     } else {
