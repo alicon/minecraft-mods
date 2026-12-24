@@ -1,4 +1,5 @@
 import { installCarry } from "./carry.js";
+import { installDoggyDaycare, startDoggyDaycare } from "./doggy-daycare.js";
 import { world } from "@minecraft/server";
 import { startBoatFollow } from "./boat-follow.js";
 import { startDomesticCare } from "./domestic-care.js";
@@ -25,6 +26,7 @@ installToyEvents();
 installFoodHealing();
 installMinecartExit();
 installCarry();
+installDoggyDaycare();
 world.afterEvents.worldLoad.subscribe(startCreativeFlight);
 world.afterEvents.worldLoad.subscribe(startBoatFollow);
 world.afterEvents.worldLoad.subscribe(startExpeditionTrail);
@@ -33,3 +35,4 @@ world.afterEvents.worldLoad.subscribe(watchNightRest);
 world.afterEvents.worldLoad.subscribe(startFetch);
 world.afterEvents.worldLoad.subscribe(startWoodlandPlay);
 world.afterEvents.worldLoad.subscribe(startSquirrelTrees);
+world.afterEvents.worldLoad.subscribe(startDoggyDaycare);

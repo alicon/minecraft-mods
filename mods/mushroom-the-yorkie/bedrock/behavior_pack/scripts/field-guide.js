@@ -1,6 +1,7 @@
 import { InvalidEntityError, ItemStack, Player, system, world } from "@minecraft/server";
 import { ActionFormData } from "@minecraft/server-ui";
 import { cueClosestDog, nearbyOwnedDog } from "./woodland-play.js";
+import { openDaycareCard } from "./doggy-daycare.js";
 import { comeToOwner } from "./ownership.js";
 import { pawsFor } from "./woodland-training.js";
 import { YORKIE, storage } from "./yorkie.js";
@@ -42,9 +43,16 @@ async function readGuide(player) {
     const form = new ActionFormData().title(title)
       .body(`Paws earned: ${paws.length} / 3\n\n${text}`)
       .button(page < lastPage ? "Next page" : "Done", image);
-    if (page > 0) form.button("Previous page");
+    const hasPrev = page > 0;
+    if (hasPrev) form.button("Previous page");
+    form.button("Doggy Daycare Job Card", ICONS + "treat");
     const response = await form.show(player);
     if (response.canceled || (page === lastPage && response.selection === 0)) return;
+    const daycareIndex = hasPrev ? 2 : 1;
+    if (response.selection === daycareIndex) {
+      await openDaycareCard(player, pup);
+      return;
+    }
     page += response.selection === 0 ? 1 : -1;
   }
 }
