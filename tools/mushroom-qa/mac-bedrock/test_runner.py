@@ -551,6 +551,10 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(fixture_coordinates(frame), "position: 7, 221, 0")
         frame.pixels.update(cells(402, "01110 10001 10001 01110 10001 10001 01110 00000"))
         self.assertEqual(runner.position([{"text": fixture_coordinates(frame)}]), (7, 221, 8))
+        # A six is read from its pixels; Tesseract mistakes the slashed zero for one.
+        frame.pixels.update(cells(229, "00110 01000 10000 11110 10001 10001 01110 00000"))
+        frame.pixels.update(cells(402, "01110 10001 10011 10101 11001 10001 01110 00000"))
+        self.assertEqual(fixture_coordinates(frame), "position: 6, 221, 0")
         frame.pixels[(431, 302)] = 240
         self.assertIsNone(fixture_coordinates(frame))
 
