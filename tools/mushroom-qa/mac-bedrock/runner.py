@@ -54,7 +54,7 @@ class UnreadableFrame(Blocked):
 
 
 class SilentHelper(Blocked):
-    # A helper exited nonzero without a message. A bounded wait asks again like a player would.
+    # A helper exited nonzero without a message, even after asking again. A bounded wait keeps asking.
     pass
 
 
@@ -73,13 +73,17 @@ def read_json(path):
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def executable(*args, timeout=8):
-    process = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-    if process.returncode:
-        if not process.stderr.strip():
-            raise SilentHelper("The game window did not respond.")
-        raise Blocked(process.stderr.strip()[:240])
-    return process.stdout.strip()
+def executable(*args, timeout=8, attempts=3):
+    # A probe that fails without a word is asked again wherever it is made.
+    for attempt in range(attempts):
+        process = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        if not process.returncode:
+            return process.stdout.strip()
+        if process.stderr.strip():
+            raise Blocked(process.stderr.strip()[:240])
+        if attempt < attempts - 1:
+            time.sleep(1)
+    raise SilentHelper("The game window did not respond.")
 
 
 def console_locked():
@@ -469,7 +473,8 @@ class Session:
             self.progress = CLIENT_LAUNCH
             for attempt in range(2):
                 try:
-                    executable(self.bin, "launch", self.config["profile_name"], self.config["build_label"], timeout=15)
+                    executable(self.bin, "launch", self.config["profile_name"], self.config["build_label"],
+                               timeout=15, attempts=1)
                     break
                 except Blocked as error:
                     # The launcher can still be cleaning up after the game PID exits.
