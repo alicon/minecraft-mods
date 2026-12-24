@@ -3466,7 +3466,8 @@ async function surveyOpenWater(action, [x, y, z]) {
   return [...cells.values()];
 }
 
-export async function swimToDryGround(playerAction, player, leaveShelf = false, toward, { openWaterYaw, acceptBank, tryOtherShore } = {}) {
+export async function swimToDryGround(playerAction, player, leaveShelf = false, toward, { openWaterYaw, acceptBank, tryOtherShore, maxOpenWater = Infinity } = {}) {
+  const swimOrigin = player?.position;
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   const stalledStrokes = new Map();
@@ -3618,6 +3619,9 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         // Don't fall back to a blind crossing when every escape stroke was blocked.
         if (hazards.some(([x, , z]) => Math.hypot(center[0] + 0.5 - x, center[2] + 0.5 - z) <= SWIM_WARNING_DISTANCE)) return false;
         // Hold a bearing through breathing water until a surveyed bank becomes reachable.
+        // zrN6zZ: a scout swam 650 blocks of empty ocean. A player turns back once no shore has shown up within a
+        // reasonable crossing; the caller then swims to the nearest known bank.
+        if (swimOrigin && Math.hypot(player.position.x - swimOrigin.x, player.position.z - swimOrigin.z) > maxOpenWater) return false;
         await action('move', { yaw: openWaterYaw, forward: true, jump: true, ticks: SWIM_STROKE_TICKS });
         const advanced = await action('observe');
         if (!advanced?.position) return false;
@@ -3712,7 +3716,7 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
         await action('move', { yaw, forward: true, ticks: SWIM_STROKE_TICKS });
         return swimToDryGround(action, await action('observe'), false, undefined, {
-          openWaterYaw: yaw,
+          openWaterYaw: yaw, maxOpenWater: 128,
           // Znjyqd, c0LR71: a bank ahead can still be on the shore the scout already searched.
           acceptBank: bank => (bank[0] - x) * dx + (bank[2] - z) * dz > radius
             && (!acceptBank || acceptBank(bank)),
