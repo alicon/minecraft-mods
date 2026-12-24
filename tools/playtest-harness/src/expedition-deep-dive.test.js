@@ -403,3 +403,11 @@ test('vKpCnb: after an emergency exit, return to the pier before calling the dog
   };
   assert.equal(await regroupOnPier(action, dry, 'dog', deck, async () => {}), true);
 });
+
+test('qzPTPt: skip optional kelp planting when hurt with skeletons and zombies close', async () => {
+  const { safeForOptionalDive } = await import('./expedition-deep-dive.mjs');
+  assert.equal(safeForOptionalDive({ health: 4.69, threats: [{ distance: 4.8 }] }), false);
+  assert.equal(safeForOptionalDive({ health: 20, threats: [{ distance: 7.3 }] }), false);
+  assert.equal(safeForOptionalDive({ health: 4.69, threats: [] }), false);
+  assert.equal(safeForOptionalDive({ health: 20, threats: [{ distance: 14.9 }] }), true);
+});
