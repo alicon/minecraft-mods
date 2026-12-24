@@ -3750,3 +3750,42 @@ test('e7fCPg: cut the exposed birch above the base while cooking', async () => {
   assert.equal(job?.broken, true);
   assert.equal(tried.has('-65,64,-24'), false);
 });
+
+test('M3AqLl: short of wood, fell a birch a few steps away while dinner cooks', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  // 25 s beside the furnace with two planks and three mutton cooking; the birch was five blocks west.
+  const cells = [{ x: 107, y: 71, z: 610, b: 'minecraft:furnace' }];
+  for (let x = 101; x <= 110; x++) {
+    for (let z = 609; z <= 614; z++) cells.push({ x, y: 70, z, b: 'minecraft:grass_block' });
+  }
+  for (const y of [71, 72, 73]) cells.push({ x: 102, y, z: 612, b: 'minecraft:birch_log' });
+  cells.push({ x: 102, y: 74, z: 612, b: 'minecraft:birch_leaves' });
+  const run = async due => {
+    let position = { x: 108.08, y: 71, z: 611.63 };
+    let aimed;
+    const broken = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return pose(3618, { timeOfDay: 3618, food: 20, position,
+          crosshair: aimed && { type: 'block', pos: aimed, block: 'minecraft:birch_log' } });
+        case 'get_blocks': return { cells: cells.filter(c => !broken.includes(String([c.x, c.y, c.z]))) };
+        case 'get_inventory': return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:birch_planks', count: 2 }] };
+        case 'get_entities': return { entities: [] };
+        case 'look': aimed = args.at; return;
+        case 'go_to':
+          position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+          return { arrived: true, position: [position.x, position.y, position.z] };
+        case 'break_block': broken.push(String(args.pos)); return { broken: true };
+        default: return {};
+      }
+    };
+    const job = await doIdleWork(action, await action('observe'), { activity: 'cooking',
+      anchor: [107.5, 71, 610.5], due, tried: new Set(['look', 'sapling', 'cooking-craft']) });
+    return { job, position };
+  };
+  const { job, position } = await run(4040);
+  assert.equal(job?.job, 'gather-wood');
+  assert.equal(job.logs, 3);
+  assert.ok(Math.hypot(position.x - 107.5, position.z - 610.5) <= 4, 'back beside the furnace');
+  assert.notEqual((await run(3700)).job?.job, 'gather-wood', 'no trip when dinner is nearly ready');
+});

@@ -760,6 +760,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
         tried.add('cooking-craft');
       }
     }
+    // M3AqLl: 25 s beside the furnace with two planks and a birch five blocks away. Short of wood, take
+    // a tree while dinner cooks if the walk out, a log and the walk back fit before it is ready.
+    if (activity === 'cooking' && gatherSupplies) {
+      const visit = await findTree();
+      if (visit?.short && pose.gameTime + walkTicks(origin, visit.stance) + walkTicks(visit.stance, home)
+          + logTicks + pickupTicks < due) return fellTree(visit);
+    }
   }
   if (!gatherSupplies) tried.add('area-clear');
   // WSjEbF: During a wait, walk only for a specific errand. Survey from here otherwise.
