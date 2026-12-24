@@ -2074,3 +2074,15 @@ test('a dropped furnace on a shelf is collected by taking the dry route around a
   };
   assert.equal(await collectCampFurnace(action, [2, 65, 0], 0), true);
 });
+
+test('T5eHju: a null survey makes mineVisible give up instead of crashing the run', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: -623.5, y: 98, z: 60.5 } };
+  const action = async name => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') return null;
+    return {};
+  };
+  assert.equal(await mineVisible(action, [-623, 98, 60], new Set(),
+    new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), false);
+});

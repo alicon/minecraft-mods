@@ -7630,7 +7630,10 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
   const volume = await action('get_blocks', { center: [px, py, pz], size: [11, 9, 11], format: 'json' });
-  if (guardExposures && (!volume?.cells || volume.stats?.unloadedChunks)) return false;
+  // T5eHju: a null survey (bridge hiccup) crashed the whole run at quarryStoneKit. A missing survey means
+  // "nothing to mine from here right now": return false so the caller moves on, like any other failed pass.
+  if (!volume?.cells) return false;
+  if (guardExposures && volume.stats?.unloadedChunks) return false;
   const fire = volume.cells.filter(({ b }) => /:(?:lava|fire|soul_fire)$/.test(b));
   // BkjUbo: Leave blocks holding back water intact so the current can't sweep through the pickup route.
   const exposure = volume.cells.filter(({ b }) => isWaterColumnBlock(b)
