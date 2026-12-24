@@ -1326,3 +1326,26 @@ test('CEbwvX: a table with no footing on a felled trunk walks down to open groun
   await assert.rejects(placeBeside(action, stack.id), /No nearby supported position/);
   assert.ok(moves.length > 0, 'walked toward open ground instead of failing at once');
 });
+
+test('9ZB1qx: leaving a bed room with two doors in a row opens the inner door that blocks the walk', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [15, 91, 225];
+  const inner = [17, 91, 225];
+  const entrance = [14, 91, 225];
+  const open = new Set();
+  const player = { onGround: true, position: { x: 18.3, y: 91, z: 224.93 } };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, crosshair: { pos: player.aim } };
+      case 'look': player.aim = args.at; return {};
+      case 'move': return {};
+      case 'interact_block': open.has(String(args.pos)) ? open.delete(String(args.pos)) : open.add(String(args.pos)); return { success: true };
+      case 'go_to':
+        if (!open.has(String(inner))) return { arrived: false, reason: 'blocked by minecraft:spruce_door at 17,91,225 (feet); break it or go around' };
+        if (!open.has(String(door))) return { arrived: false, reason: 'blocked by minecraft:spruce_door at 15,91,225 (feet); break it or go around' };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+});
