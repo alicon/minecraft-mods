@@ -522,7 +522,8 @@ class Session:
     def recover_capture_stream(self, guard, previous):
         """Perform one bounded restart of an idle background client whose ScreenCaptureKit stream wedged."""
         reason = str((previous.get("result") or {}).get("reason", "")).casefold()
-        if guard.get("witness") not in STARTUP_WITNESSES or CAPTURE_STREAM_ERROR not in reason:
+        # A wedged stream at any checkpoint is cured the same way; attached() still protects an open world.
+        if CAPTURE_STREAM_ERROR not in reason:
             return False
         pid = client_pid()
         if not pid or previous.get("capture_recovery_pid") == pid:
