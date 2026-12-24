@@ -4568,23 +4568,25 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   // ad7868: climb out of the dip to a dry stance with room for both halves.
   // 0SlJb3: after every surveyed spot fails (a notch in a mountain face the player cannot reach), walk to
   // the nearest flat ground that fits the bed, as a player would, instead of ending the run.
-  const relocate = async (radius, searchSteps, flatOnly) => {
+  // y4vezF: a table perched on a branch stub four blocks above the forest floor climbs down
+  // (one heart of fall damage) instead of ending the run; ground cover below the old survey was never seen.
+  const relocate = async (radius, searchSteps, flatOnly, tallDrop = table && !flatOnly) => {
     const start = feet(player);
-    const terrain = await action('get_blocks', { center: start, size: [radius * 2 + 1, 9, radius * 2 + 1], format: 'json' });
+    const terrain = await action('get_blocks', { center: start, size: [radius * 2 + 1, tallDrop ? 15 : 9, radius * 2 + 1], format: 'json' });
     if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
     const fitsAt = (x, y, z) => flatOnly
       ? nearbyBuildingSpots(terrain.cells, { x: x + 0.5, y, z: z + 0.5 }, true).some(([sx, , sz]) =>
         !avoidColumns.some(([ax, , az]) => ax === sx && az === sz))
       : spotsAt(terrain.cells, { x: x + 0.5, y, z: z + 0.5 }).length;
     const targets = terrain.cells.filter(({ x, y, z, b }) => hasDrySupport(b)
-      && Math.max(Math.abs(x - start[0]), Math.abs(z - start[2])) <= radius && Math.abs(y + 1 - start[1]) <= (flatOnly ? 6 : 3))
+      && Math.max(Math.abs(x - start[0]), Math.abs(z - start[2])) <= radius && Math.abs(y + 1 - start[1]) <= (flatOnly || tallDrop ? 6 : 3))
       .map(({ x, y, z }) => [x, y + 1, z])
       // Skip the stretch where the surveyed spots just failed: the target must be somewhere new.
       .filter(([x, y, z]) => (!flatOnly || Math.hypot(x - start[0], z - start[2]) > 4) && fitsAt(x, y, z))
       .sort((a, b) => Math.hypot(a[0] - start[0], a[2] - start[2]) - Math.hypot(b[0] - start[0], b[2] - start[2]));
     let route;
     if (!targets.length || !dryWaypoint(terrain.cells, start, [], undefined, 'surface', undefined, undefined,
-      flatOnly ? targets.slice(0, 40) : targets, { survey: terrain, searchSteps, maxDrop: 3, plannedRoute: path => { route = path; } })) return false;
+      flatOnly ? targets.slice(0, 40) : targets, { survey: terrain, searchSteps, maxDrop: tallDrop ? 4 : 3, plannedRoute: path => { route = path; } })) return false;
     for (const step of route) {
       const moved = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 40 });
       if (terrainBlocked(moved) || !await settleOnDryStep(action, step, setTimeout, true, 14)) break;
