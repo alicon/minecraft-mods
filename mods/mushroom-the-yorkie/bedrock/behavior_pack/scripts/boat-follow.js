@@ -2,7 +2,7 @@ import { GameMode, InvalidEntityError, system, world } from "@minecraft/server";
 import { dryCampFooting } from "./expedition-footing.js";
 import { blockAt, distanceSquared } from "./home-blocks.js";
 import { keepOffExitedCart } from "./minecart-exit.js";
-import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
+import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, activeHandlerOf, storage } from "./yorkie.js";
 
 const BOAT = "minecraft:boat";
 const DOCK_RANGE = 3;
@@ -77,7 +77,7 @@ function leaveAtBank(pup, boat, owner) {
 }
 
 function followByBoat(pup) {
-  const owner = pup.getComponent("minecraft:is_tamed")?.tamedToPlayer;
+  const owner = activeHandlerOf(pup);
   // Waiting at a dangerous edge stops walking. A clear seat in the
   // owner's boat is still safe, and the trail guard releases once riding.
   const goal = pup.getProperty(storage("home_goal"));

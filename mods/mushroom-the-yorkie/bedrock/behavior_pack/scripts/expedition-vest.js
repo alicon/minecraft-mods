@@ -1,5 +1,5 @@
 import { EntityDamageCause, GameMode, ItemStack, system, world } from "@minecraft/server";
-import { FLIGHT_MODE, YORKIE, storage } from "./yorkie.js";
+import { FLIGHT_MODE, YORKIE, activeHandlerOf, canHandlePup, storage } from "./yorkie.js";
 
 const STATE = storage("expedition_vest");
 const MODEL = storage("vest_kind");
@@ -59,9 +59,9 @@ function tell(player, key) {
   player?.onScreenDisplay.setActionBar({ translate: "mushroom.vest." + key });
 }
 
-function useOnVest(dog, player, type, slot) {
+export function useVestItem(dog, player, type, slot) {
   if (!player.isValid || !dog.isValid || player.dimension.id !== dog.dimension.id
-    || dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== player.id
+    || !canHandlePup(dog, player)
     || player.selectedSlotIndex !== slot || player.getGameMode() === GameMode.Spectator) return;
   const inventory = player.getComponent("minecraft:inventory")?.container;
   const item = inventory?.getItem(slot);
@@ -115,7 +115,7 @@ function settleWear(dog, pending) {
   if (!current) return;
   const updated = { ...current, wear: Math.min(VESTS[current.kind].maxWear, current.wear + pending.wear) };
   writeVest(dog, updated);
-  const owner = dog.getComponent("minecraft:is_tamed")?.tamedToPlayer;
+  const owner = activeHandlerOf(dog);
   if (updated.wear === VESTS[updated.kind].maxWear && updated.wear !== current.wear) tell(owner, "worn_out");
   else if (!isCracked(current) && isCracked(updated)) tell(owner, "cracked");
 }
@@ -146,7 +146,7 @@ export function installExpeditionVest() {
     if (!player?.isValid) return;
     const slot = player.selectedSlotIndex;
     const type = player.getComponent("minecraft:inventory")?.container?.getItem(slot)?.typeId;
-    if (useEvents[eventId].includes(type)) useOnVest(dog, player, type, slot);
+    if (useEvents[eventId].includes(type)) useVestItem(dog, player, type, slot);
   }, { entityTypes: [YORKIE], eventTypes: Object.keys(useEvents) });
   world.beforeEvents.entityHurt.subscribe(protect, {
     entityFilter: { type: YORKIE }, allowedDamageCauses: impactCauses,

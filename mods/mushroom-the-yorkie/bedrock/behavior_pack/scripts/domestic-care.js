@@ -2,7 +2,7 @@ import { InvalidEntityError, system, world } from "@minecraft/server";
 import { blockAt, centerOf, distanceSquared, nearbyBlocks, restSpot } from "./home-blocks.js";
 import {
   BED, EMPTY_BOWL, FLIGHT_MODE, FOOD_BOWL, HOUSE, NAMESPACE, WALKING_AFTER_STAY, WATER_BOWL, YORKIE,
-  storage, waitingForExpeditionSafety,
+  activeHandlerOf, isCaredPup, storage, waitingForExpeditionSafety,
 } from "./yorkie.js";
 
 const LOOK_RADIUS = 8;
@@ -109,13 +109,13 @@ function update(pup, state, day, time, now) {
     state.name = undefined;
     return;
   }
-  const tamed = pup.getComponent("minecraft:is_tamed");
-  const owner = tamed?.tamedToPlayer;
+  const cared = isCaredPup(pup);
+  const owner = activeHandlerOf(pup);
   const leashable = pup.getComponent("minecraft:leashable");
   const sleeping = pup.getProperty(storage("home_goal")) === "sleep";
   const ownerAway = owner && (owner.dimension.id !== pup.dimension.id
     || distanceSquared(pup.location, owner.location) > OWNER_RADIUS_SQUARED);
-  if (!tamed || pup.getProperty(storage("ordered_sit")) || pup.isInWater || leashable?.isLeashed
+  if (!cared || pup.getProperty(storage("ordered_sit")) || pup.isInWater || leashable?.isLeashed
     || (!sleeping && ownerAway)) {
     requestGoal(pup, "idle");
     state.name = undefined;
