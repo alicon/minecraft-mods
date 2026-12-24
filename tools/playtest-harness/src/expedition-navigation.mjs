@@ -553,8 +553,9 @@ export function nearbyBuildingSpots(cells, player, bed, allowAdjacent = false) {
 }
 
 // PdQqNC: when ordinary table spots fail, cut a notch in a neighboring trunk above solid support.
+// 4v2j8Z: a player standing in a one-wide dug shaft cuts the same notch in the stone or terracotta wall.
 export function workbenchNotches(cells, player) {
-  return buildingSpots(cells, player, false, id => /_log$/.test(id), true)
+  return buildingSpots(cells, player, false, id => /_log$/.test(id) || quarryBlock(id), true)
     .filter(({ pos: [x, y, z] }) => y >= Math.floor(player.y)
       && Math.abs(x - Math.floor(player.x)) + Math.abs(z - Math.floor(player.z)) === 1)
     .map(({ pos }) => ({ pos, clear: [pos], maxTicks: 100 }));
