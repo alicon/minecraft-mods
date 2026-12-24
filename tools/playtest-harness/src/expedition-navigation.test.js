@@ -22188,3 +22188,39 @@ test('QsUGvA: a walk home stops at a stone face that is no farther from the work
     { beforeNight: true }), error => error === walked);
   assert.ok(at[2] < 50, String(at));
 });
+
+test('EORNip: a wool scout turns back once the grass is well behind it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // The trial's own walk west: grass at x=-262, then none from x=-294 across the frozen ocean.
+  const run = async grass => {
+    const walk = [[-262, -101, grass], [-294, -105, 0], [-327, -116, 0], [-349, -138, 0], [-361, -140, 0]];
+    let round = -1;
+    const done = new Error('walked enough');
+    const reports = [];
+    const at = () => walk[Math.max(0, round)];
+    const action = async name => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 18, timeOfDay: 3000,
+        position: { x: at()[0] + 0.5, y: 63, z: at()[1] + 0.5 } };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'get_blocks') {
+        const [x, z, count] = at();
+        const cells = [];
+        for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+          cells.push(cell(x + dx, 62, z + dz, count ? 'grass_block' : 'packed_ice'));
+        }
+        return { cells, countsByBlock: { 'minecraft:grass_block': count } };
+      }
+      if (name === 'go_to') return { arrived: true };
+      return {};
+    };
+    await assert.rejects(gatherWool(action, async () => false, undefined, undefined, message => {
+      reports.push([at()[0], message]);
+      if (++round >= walk.length - 1) throw done;
+    }));
+    return reports.filter(([, message]) => message.includes('last grassland')).map(([x]) => x);
+  };
+  // x=-294 is 32 blocks past the grass and x=-327 is 67 past it.
+  assert.equal((await run(146))[0], -327);
+  assert.deepEqual(await run(0), [], 'no grass seen, so nowhere to return to');
+});
