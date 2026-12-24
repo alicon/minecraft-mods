@@ -102,10 +102,15 @@ def client_pid():
 def open_files(pid):
     # Darwin reports paths from the process. Skip mount metadata lookups that can block past our deadline.
     command = ("/usr/sbin/lsof", "-b", "-nP", "-p", str(pid), "-Fn")
-    try:
-        output = executable(*command)
-    except subprocess.TimeoutExpired:
-        output = executable(*command)
+    # A client busy loading a world can time out or exit nonzero for one read; ask again like a player would.
+    for attempt in range(3):
+        try:
+            output = executable(*command)
+            break
+        except (subprocess.TimeoutExpired, Blocked):
+            if attempt == 2:
+                raise
+            time.sleep(1)
     return [Path(line[1:]) for line in output.splitlines() if line.startswith("n/")]
 
 
