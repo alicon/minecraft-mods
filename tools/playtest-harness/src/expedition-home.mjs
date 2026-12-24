@@ -10563,7 +10563,10 @@ async function quarryStoneKit(playerAction, craft, camp,
     // TfCtiE: a mesa has no trees. When a fresh pickaxe cannot be made, spend the last uses of the worn one.
     if (!miningPick && !forIron) {
       const worn = inventory.slots.find(stack => stack.id === PICKAXE && durability(stack) > 0);
-      if (worn && (wornPickaxeRetired || !await ensurePlanks(action, craft, 7).catch(() => false))) {
+      // aMZrxL: ask for the same boards the fresh-pickaxe path will need (sticks included); 7 in hand
+      // passed the old check, then the real path wanted 9 and killed the run with a usable worn pick.
+      const boards = count(inventory, 'minecraft:stick') < 2 ? 9 : 7;
+      if (worn && (wornPickaxeRetired || !await ensurePlanks(action, craft, boards).catch(() => false))) {
         wornPickaxeRetired = true;
         miningPick = worn;
       }
