@@ -705,8 +705,13 @@ class Session:
                 if position(current) or exact_label(current, "Crafting") or exact_label(current, "Save & Quit"):
                     return current
 
-            frame = self.waits_for(ready_to_save, "Minecraft remained on the Loading dialog before Save & Quit.",
-                                   seconds=25)
+            try:
+                frame = self.waits_for(ready_to_save, "Minecraft remained on the Loading dialog before Save & Quit.",
+                                       seconds=25)
+            except Blocked:
+                # Same rule as a stall after Save & Quit: a client stuck on Loading gets force-quit.
+                self.restart_wedged_client({"loading": True})
+                raise
         if exact_label(frame, "Crafting"):
             self.ui("key", self.config.get("inventory_key", "c"))
             self.wait_for_position("The inventory did not close.", seconds=25)
