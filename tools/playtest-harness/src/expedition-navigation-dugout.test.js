@@ -537,6 +537,17 @@ test('a mob pacing back and forth at dawn cannot keep extending the shelter wait
     tick => [24_396, 24_750].includes(tick) ? 4.7 : 3), /exit stayed unsafe/);
 });
 
+test('D2TYzn: a healthy player with a sword leaves once waiting out one shaded skeleton has failed', async () => {
+  const ticks = [23_956, 24_005, 24_327, 24_428];
+  const skeleton = () => [{ id: 4763, type: 'minecraft:skeleton', distance: 5.2, lineOfSight: false }];
+  await verifyDugoutOpening(ticks, skeleton, undefined, { sword: true });
+  await assert.rejects(verifyDugoutOpening(ticks, skeleton), /exit stayed unsafe/);
+  await assert.rejects(verifyDugoutOpening(ticks,
+    () => [{ ...skeleton()[0], type: 'minecraft:creeper' }], undefined, { sword: true }), /exit stayed unsafe/);
+  await assert.rejects(verifyDugoutOpening(ticks,
+    () => [...skeleton(), { ...skeleton()[0], id: 4764 }], undefined, { sword: true }), /exit stayed unsafe/);
+});
+
 test('a visible hazard moving away does not buy another dawn wait', async () => {
   await assert.rejects(waitForSafeDugoutExit([23_956, 24_005, 24_396, 24_443, 24_510],
     tick => tick >= 24_396 ? 4.7 : 3, true), /exit stayed unsafe/);
@@ -884,7 +895,8 @@ test('the covered exit needs a continuous roof, floor and dry walls, and clear s
 });
 
 async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
-    collectDirt = false, torches = 0, fuel, sticks = 0, planks = 5, reflexes = {}, tunnel, quarry, ...finalObservation
+    collectDirt = false, torches = 0, fuel, sticks = 0, planks = 5, sword = false, reflexes = {}, tunnel, quarry,
+    ...finalObservation
   } = {}) {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
@@ -921,6 +933,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
   if (fuel) slots.push({ id: 'minecraft:' + fuel, count: 1, slot: 1 });
   if (sticks) slots.push({ id: 'minecraft:stick', count: sticks, slot: 2 });
   if (torches) slots.push({ id: 'minecraft:torch', count: torches, slot: 4 });
+  if (sword) slots.push({ id: 'minecraft:wooden_sword', count: 1, slot: 7 });
   const lights = [];
   let mainHand = plank;
   const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
