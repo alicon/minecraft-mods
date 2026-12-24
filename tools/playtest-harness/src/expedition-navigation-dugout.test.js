@@ -1598,3 +1598,11 @@ test('QJN84z: a shot on the exit stair sends the player back under cover even wh
     ? { inWorld: true, onGround: true, health: 20, position: { x: 0, y: 72, z: 0 }, threats: [{ type: 'minecraft:skeleton', distance: 15.8, lineOfSight: false }] } : {}, plan, 13.17, async () => {});
   assert.equal(await unhurt(), false);
 });
+
+test('zv5hoF: a creeper 7 blocks off holds the dugout climb, a distant one does not', async () => {
+  const { creeperTooCloseToClimb } = await import('./expedition-home.mjs');
+  const seen = threats => async () => ({ inWorld: true, dead: false, threats });
+  assert.equal(await creeperTooCloseToClimb(seen([{ type: 'minecraft:creeper', distance: 7.1, lineOfSight: false }])), true);
+  assert.equal(await creeperTooCloseToClimb(seen([{ type: 'minecraft:creeper', distance: 10 }])), false);
+  assert.equal(await creeperTooCloseToClimb(seen([{ type: 'minecraft:spider', distance: 5 }])), false);
+});

@@ -9299,6 +9299,10 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
   if (!reopened) assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
+      // zv5hoF: a creeper 7 blocks off lined up while the stair was being cut; the player kept digging toward it,
+      // had to flee mid-hop and the climb failed. A person waits under the lid until a creeper is not this close.
+      if (canRetreat && await creeperTooCloseToClimb(action)
+          && await retreatToDugoutFloor(action, plan, 8, wait)) return 'retreated';
       let removed = await cutDugoutStair(action, block);
       if (!removed || (!removed.broken && DUGOUT_INTERRUPTION.test(removed.reason))) {
         // FymM0x: a hop can lift the crosshair past the next stair. Re-aim once from verified footing.
@@ -9359,6 +9363,12 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
     footing = landing;
   }
   return true;
+}
+
+export async function creeperTooCloseToClimb(action) {
+  const player = await action('observe');
+  return !!player?.inWorld && !player.dead
+    && !!player.threats?.some(t => /creeper$/.test(t.type ?? '') && t.distance <= 8);
 }
 
 export async function retreatToDugoutFloor(action, plan, minimum, wait) {
