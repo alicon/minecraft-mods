@@ -4112,6 +4112,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       if (otherFlock && !apart({ pos: otherFlock })) otherFlock = undefined;
       otherFlock = nearby.entities.find(entity => apart(entity) && canPursue(entity, 8))?.pos ?? otherFlock;
     }
+    // DT0ZSO: a skeleton and a zombie broke off the walk to the only sheep seen. The stalled
+    // sighting was dropped and the scout walked the other way. Keep a sheep a mob kept us from.
+    const mobNearby = player.threats?.some(isImmediateShelterThreat);
+    if (mobNearby && sighting && !sighting.village && !sighting.bed && !sighting.grass && !sighting.remembered) {
+      otherFlock ??= sighting.pos;
+    }
     let target = sheep;
     const lookForFood = !meal && player.food <= 15;
     const scoutRadius = 24;
@@ -4334,7 +4340,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // A flock can leave the next scan while the player crosses a ridge. Its
     // last position can guide dry walking, but only a fresh entity can be hunted.
     // jh5wzC: with no sheep in view or left to follow, go back to the other flock once.
-    if (otherFlock && !target && !lastRetreat && !(sighting?.expires >= round
+    if (otherFlock && !target && !lastRetreat && !mobNearby && !(sighting?.expires >= round
         && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE)) {
       sighting = { remembered: true, pos: otherFlock, expires: round + SCOUT_SIGHTING_ROUNDS,
         best: Math.hypot(...tile.map((axis, index) => axis - otherFlock[index])) };
