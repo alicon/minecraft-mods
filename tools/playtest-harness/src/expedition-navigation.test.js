@@ -22096,3 +22096,20 @@ test('a hurt player still mines camp stone in daylight instead of idling at the 
     error => error === sentinel);
   assert.ok(seen.length > 2);
 });
+
+test('a player in a one-wide terracotta shaft cuts a wall notch for the table (4v2j8Z)', async () => {
+  const { workbenchNotches } = await import('./expedition-navigation.mjs');
+  const player = { x: -1052.59, y: 114, z: -1114.3 };
+  const cells = [];
+  for (let x = -1056; x <= -1050; x++) for (let z = -1118; z <= -1112; z++) {
+    cells.push(cell(x, 113, z, 'brown_terracotta'));
+    for (const y of [114, 115, 116]) if (!(x === -1053 && z === -1115)) cells.push(cell(x, y, z, 'orange_terracotta'));
+  }
+  const notches = workbenchNotches(cells, player);
+  assert.ok(notches.length > 0);
+  for (const { pos, clear } of notches) {
+    assert.deepEqual(clear, [pos]);
+    assert.equal(Math.abs(pos[0] - -1053) + Math.abs(pos[2] - -1115), 1);
+    assert.ok(pos[1] >= 114);
+  }
+});
