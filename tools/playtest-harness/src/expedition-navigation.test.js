@@ -19729,6 +19729,31 @@ test('jh5wzC: go back to the other flock once the sheep in view are gone', async
     error => error === remembered);
 });
 
+test('DT0ZSO: go back to the sheep a mob kept us from once it is gone', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const sheep = { id: 692, type: 'minecraft:sheep', pos: [-1229, 78, 337], distance: 57 };
+  const zombie = { id: 1189, type: 'minecraft:zombie', distance: 11, lineOfSight: true };
+  const remembered = new Error('Heading back to the sheep');
+  let scans = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19,
+        position: { x: -1218, y: 77, z: 280 }, threats: scans < 2 ? [zombie] : [] };
+      case 'get_entities':
+        if (args.type !== 'sheep') return { entities: [] };
+        return { entities: scans++ === 0 ? [sheep] : [] };
+      case 'get_blocks': return { cells: [] };
+      default: return {};
+    }
+  };
+  const report = message => {
+    if (message === 'Heading back toward the other sheep I saw.') throw remembered;
+  };
+  await assert.rejects(gatherWool(action, async () => false, undefined, undefined, report),
+    error => error === remembered);
+});
+
 test('gAfiOk: back off from a creeper in view before cutting the next block', async () => {
   const { creeperInTheWay, retreatFromCloseCreeper } = await import('./expedition-home.mjs');
   const threat = { id: 4783, type: 'minecraft:creeper', distance: 2.7, lineOfSight: true, hissing: true };
