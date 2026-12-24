@@ -380,9 +380,10 @@ class RunnerTest(unittest.TestCase):
             with patch.object(session, "attached", return_value={session.world}), \
                     patch.object(session, "frame", side_effect=frame), patch.object(session, "ui") as keyboard, \
                     patch.object(session, "waits_for", side_effect=timeout), patch("runner.client_pid", return_value=123), \
-                    patch("runner.subprocess.run", side_effect=sample) as run:
+                    patch("runner.os.kill") as kill, patch("runner.subprocess.run", side_effect=sample) as run:
                 with self.assertRaisesRegex(runner.Blocked, "disposable save did not close"):
                     session.save()
+            kill.assert_called_once_with(123, runner.signal.SIGTERM)
             keyboard.assert_called_once_with("key", "enter")
             run.assert_called_once()
             packet = json.loads((session.out / "save-1.json").read_text())
@@ -395,6 +396,23 @@ class RunnerTest(unittest.TestCase):
             self.assertIn("thread 0 waiting", sample_file.read_text())
             self.assertNotIn("/other", sample_file.read_text())
             self.assertEqual(sample_file.stat().st_mode & 0o077, 0)
+
+    def test_client_wedged_on_loading_after_quit_is_force_quit_once_for_a_fresh_start(self):
+        for loading, pid, worlds, killed in ((True, 123, "own", True), (False, 123, "own", False),
+                                             (True, 456, "own", False), (True, 123, "other", False)):
+            with self.subTest(loading=loading, pid=pid, worlds=worlds), TemporaryDirectory() as root:
+                session = runner.Session(Path(root), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
+                session.pid = 123
+                attached = {session.world} if worlds == "own" else {Path("/some/unrelated/world")}
+                packet = {"loading": loading}
+                with patch("runner.client_pid", return_value=pid), patch.object(session, "attached", return_value=attached), \
+                        patch("runner.os.kill") as kill:
+                    session.restart_wedged_client(packet)
+                if killed:
+                    kill.assert_called_once_with(123, runner.signal.SIGTERM)
+                    self.assertTrue(packet["restarted"])
+                else:
+                    kill.assert_not_called()
 
     def test_save_diagnostics_stop_at_the_world_and_process_boundary(self):
         for pid, worlds in ((456, "own"), (123, "other"), (123, "none"), (123, "changes")):

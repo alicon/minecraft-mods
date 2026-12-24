@@ -659,6 +659,15 @@ class Session:
                     os.replace(trace.name, self.out / (name + "-threads.txt"))
                     packet["threads"] = "captured"
 
+    def restart_wedged_client(self, packet):
+        """Like a player: a client stuck on Loading for 50 seconds gets force-quit so the next run starts fresh."""
+        if not packet.get("loading"):
+            return
+        with suppress(Blocked, OSError, ValueError, subprocess.SubprocessError, ProcessLookupError):
+            if self.pid and client_pid() == self.pid and self.attached() == {self.world}:
+                os.kill(self.pid, signal.SIGTERM)
+                packet["restarted"] = True
+
     def wait_for_save_close(self):
         self.save_count += 1
         name = f"save-{self.save_count}"
@@ -679,6 +688,7 @@ class Session:
         except Blocked as error:
             if str(error) == timeout:
                 self.record_save_stall(name, packet)
+                self.restart_wedged_client(packet)
             raise
         finally:
             if self.out:
