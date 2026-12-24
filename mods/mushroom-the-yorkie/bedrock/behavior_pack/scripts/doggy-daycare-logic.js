@@ -187,7 +187,7 @@ export function isTeamShift(lastCare, playerId, nowTick) {
   return nowTick - lastCare.tick <= TEAM_SHIFT_WINDOW_TICKS;
 }
 
-export function applyCareTask(stats, task, { teamShift = false, vipBonus = false, currentDay } = {}) {
+export function applyCareTask(stats, task, { teamShift = false, vipBonus = false, currentDay = /** @type {number | undefined} */ (undefined) } = {}) {
   const beforeRank = rankFor(stats.stars).title;
   const beforePerks = new Set(unlockedPerks(stats).map((p) => p.id));
   const earned = (teamShift ? 2 : 1) + (vipBonus ? 1 : 0);
