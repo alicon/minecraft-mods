@@ -476,6 +476,22 @@
               "cooldown": 0.1,
               "interact_text": "action.interact.mushroom_daycare_care",
               "on_interact": {
+                "filters": {
+                  "all_of": [
+                    {
+                      "test": "has_equipment",
+                      "subject": "other",
+                      "domain": "main_hand",
+                      "operator": "!=",
+                      "value": "minecraft:lead"
+                    },
+                    {
+                      "test": "is_leashed",
+                      "subject": "self",
+                      "value": false
+                    }
+                  ]
+                },
                 "event": "mushroom_yorkie:client_care",
                 "target": "self"
               }
