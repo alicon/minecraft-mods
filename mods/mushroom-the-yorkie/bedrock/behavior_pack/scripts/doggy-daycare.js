@@ -17,7 +17,9 @@ const DAYCARE_SITE_KEY = storage("daycare_site");
 const PUP_DAILY_KEY = storage("daycare_daily");
 const PUP_CARETAKER_KEY = storage("daycare_caretaker");
 const TREAT_ID = storage("yorkie_treat");
+const EQUIP_HARNESS_EVENT = storage("equip_harness");
 const LOOP_INTERVAL = 10;
+const FOLLOW_INTERVAL = 3;
 const VIP_VISIT_TICKS = 3600; // 3 minutes
 const GRAND_PAWTY_COOLDOWN_TICKS = 1200; // 1 minute
 
@@ -303,6 +305,9 @@ function spawnNpcDropOff(site, babysitter) {
   try {
     const pup = dim.spawnEntity(YORKIE, spawnLoc);
     pup.nameTag = `${vip.name} (${babysitter.name}'s Client)`;
+    try {
+      pup.triggerEvent(EQUIP_HARNESS_EVENT);
+    } catch {}
     let npc;
     try {
       npc = dim.spawnEntity("minecraft:villager_v2", { x: spawnLoc.x + 1, y: spawnLoc.y, z: spawnLoc.z });
@@ -354,17 +359,37 @@ function guidePupTowardCaretaker(pup, caretakerPlayer) {
   const dy = caretakerPlayer.location.y - pup.location.y;
   const dz = caretakerPlayer.location.z - pup.location.z;
   const horiz = Math.hypot(dx, dz);
-  if (horiz < 2.8 || horiz > 24 || Math.abs(dy) > 5) return;
+  if (horiz < 2.2 || horiz > 26 || Math.abs(dy) > 5) return;
   const yaw = (Math.atan2(-dx, dz) * 180) / Math.PI;
-  const speed = Math.min(0.24, 0.12 + horiz * 0.01);
+  const speed = Math.min(0.32, 0.18 + horiz * 0.015);
   try {
     pup.setRotation({ x: 0, y: yaw });
     pup.applyImpulse({
       x: (dx / horiz) * speed,
-      y: dy > 0.5 ? 0.28 : 0.05,
+      y: dy > 0.4 ? 0.30 : 0.04,
       z: (dz / horiz) * speed,
     });
   } catch {}
+}
+
+function tickCaretakerFollow() {
+  const players = world.getAllPlayers().filter((p) => p.isValid);
+  if (!players.length) return;
+  const playerById = new Map(players.map((p) => [p.id, p]));
+  let pups = [];
+  try {
+    pups = world.getDimension("overworld").getEntities({ type: YORKIE });
+  } catch {
+    return;
+  }
+  for (const pup of pups) {
+    if (!pup.isValid || waitingForExpeditionSafety(pup) || activeZoomies.has(pup.id)) continue;
+    const vip = activeVips.get(pup.id);
+    const caretaker = vip ? { caretakerId: vip.caretakerId } : readPupCaretaker(pup);
+    if (caretaker) {
+      guidePupTowardCaretaker(pup, playerById.get(caretaker.caretakerId));
+    }
+  }
 }
 
 function tickDaycare() {
@@ -427,13 +452,7 @@ function tickDaycare() {
     const tamed = pup.getComponent("minecraft:is_tamed");
     if (!tamed && !vip) continue;
 
-    // 3. Follow temporary caretaker (owner-assigned 1-day sitter OR NPC-assigned babysitter)
-    const caretaker = vip ? { caretakerId: vip.caretakerId } : readPupCaretaker(pup);
-    if (caretaker && !activeZoomies.has(pup.id)) {
-      guidePupTowardCaretaker(pup, playerById.get(caretaker.caretakerId));
-    }
-
-    // 4. Track Walkies while on a lead
+    // 3. Track Walkies while on a lead
     const leash = pup.getComponent("minecraft:leashable");
     const holder = leash?.isLeashed ? leash.leashHolder : undefined;
     if (holder instanceof Player && holder.isValid) {
@@ -594,16 +613,28 @@ export async function openDaycareCard(player, nearbyPup) {
 }
 
 export function installDoggyDaycare() {
+  // Visiting client pups are untamed; intercept yorkie_treat before native tame so players can feed/train them standing or crouching.
+  world.beforeEvents.playerInteractWithEntity.subscribe((event) => {
+    const { player, target, itemStack } = event;
+    if (!player?.isValid || !target?.isValid || target.typeId !== YORKIE) return;
+    if (!activeVips.has(target.id) || itemStack?.typeId !== TREAT_ID) return;
+    event.cancel = true;
+    system.run(() => {
+      if (player.isValid && target.isValid) handleTreatTraining(player, target);
+    });
+  });
+
   world.afterEvents.playerInteractWithEntity.subscribe(({ player, target, itemStack }) => {
     if (!player?.isValid || !target?.isValid || target.typeId !== YORKIE) return;
     if (waitingForExpeditionSafety(target)) return;
-    if (!target.getComponent("minecraft:is_tamed") && !activeVips.has(target.id)) return;
+    const isVip = activeVips.has(target.id);
+    if (!target.getComponent("minecraft:is_tamed") && !isVip) return;
     const itemId = itemStack?.typeId;
     if (!itemId) return;
 
     if (BATH_ITEMS.has(itemId)) {
       handleBubbleBath(player, target);
-    } else if (itemId === TREAT_ID && player.isSneaking) {
+    } else if (itemId === TREAT_ID && !isVip && player.isSneaking) {
       handleTreatTraining(player, target);
     }
   });
@@ -617,4 +648,11 @@ export function startDoggyDaycare() {
       if (!(error instanceof InvalidEntityError)) console.warn(`Doggy Daycare: ${error}`);
     }
   }, LOOP_INTERVAL);
+  system.runInterval(() => {
+    try {
+      tickCaretakerFollow();
+    } catch (error) {
+      if (!(error instanceof InvalidEntityError)) console.warn(`Doggy Daycare follow: ${error}`);
+    }
+  }, FOLLOW_INTERVAL);
 }
