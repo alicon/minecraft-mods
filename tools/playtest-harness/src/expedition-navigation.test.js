@@ -3362,6 +3362,18 @@ test('a wool scout can leave a lily pad for a bank with a dry route onward (yM1T
   assert.deepEqual(waterExitWaypoint(terrain.slice(0, 3), origin, 69), { surface: 62, waypoint: null });
 });
 
+test('5ka7JK: a swimmer in a one-block pocket under mud strokes west into open water for air', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  // The pocket at -225 61 284: mud overhead, water two blocks deep to the west, mud to the east.
+  const pocket = [cell(-225, 60, 284, 'water'), cell(-225, 61, 284, 'water'), cell(-225, 62, 284, 'mud'),
+    cell(-224, 61, 284, 'mud'), cell(-224, 62, 284, 'mud'),
+    ...[60, 61, 62].map(y => cell(-226, y, 284, 'water'))];
+  const plan = (cells, options) => waterExitWaypoint(cells, [-225, 61, 284], 67, options);
+  assert.deepEqual(plan(pocket, { seekAir: true }), { surface: 61, waypoint: [-226, 284], seekAir: true });
+  assert.equal(plan([...pocket, cell(-226, 63, 284, 'mud')], { seekAir: true }), null);
+  assert.equal(plan(pocket), null);
+});
+
 test('JZIjom: swim out from under the ledge to breathe before aiming for the bank', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const terrain = [cell(-1209, 63, -506, 'dirt'), ...[-1209, -1210].flatMap(x =>
