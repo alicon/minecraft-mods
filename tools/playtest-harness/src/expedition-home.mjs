@@ -84,6 +84,9 @@ const LIVESTOCK_HUNT_RANGE = 6;
 const HUNT_STOP_DISTANCE = 1.65;
 const NEARBY_FLOCK_RANGE = 20;
 const SCOUT_SIGHTING_ROUNDS = 6;
+// EORNip: at least this many grass blocks in a scout survey count as grassland, and this far past it is too far.
+const PASTURE_GRASS_BLOCKS = 16;
+const PASTURE_LEASH = 64;
 const LIVESTOCK_REAPPROACH_GAIN = 12;
 const LIVESTOCK_REAPPROACH_MOVEMENT = 8;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
@@ -3777,10 +3780,20 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let lastClimb;
   let lastStonePickup;
   let checkingFreshGround = false;
-  const action = Object.assign((...args) => pursuit?.advancing || checkingFreshGround
-    ? withControllerWheel(checkingFreshGround ? 'checking fresh scouting ground' : 'closing on a live target for the wool search',
-      () => playerAction(...args))
-    : playerAction(...args), playerAction);
+  let grassInView = false;
+  const action = Object.assign((...args) => {
+    const run = () => playerAction(...args);
+    const result = pursuit?.advancing || checkingFreshGround
+      ? withControllerWheel(checkingFreshGround ? 'checking fresh scouting ground' : 'closing on a live target for the wool search', run)
+      : run();
+    if (args[0] !== 'get_blocks' || !(args[1]?.size?.[0] >= 17)) return result;
+    return Promise.resolve(result).then(view => {
+      if (view?.countsByBlock?.['minecraft:grass_block'] >= PASTURE_GRASS_BLOCKS) grassInView = true;
+      return view;
+    });
+  }, playerAction);
+  let pasture;
+  let turnedBack = false;
   const visited = [];
   const nearScoutedGround = ([x, , z], range) => visited.some(([tx, , tz]) => Math.hypot(x - tx, z - tz) < range);
   const rejectedSteps = new Set();
@@ -4360,6 +4373,20 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           : { village: true, pos: village.pos, best: village.distance, expires: round + SCOUT_SIGHTING_ROUNDS };
       }
     }
+    // EORNip: sheep graze on grass. The scout crossed 360 blocks of frozen ocean for nine minutes with
+    // no grass in any survey. A player turns back once the grass is well behind them.
+    if (grassInView) {
+      grassInView = false;
+      pasture = tile;
+      turnedBack = false;
+    } else if (pasture && !turnedBack && !target && !lastRetreat && !(sighting?.expires >= round)) {
+      const behind = Math.hypot(tile[0] - pasture[0], tile[2] - pasture[2]);
+      if (behind > PASTURE_LEASH) {
+        turnedBack = true;
+        sighting = { grass: true, pos: pasture, best: Math.hypot(...tile.map((axis, index) => axis - pasture[index])),
+          expires: round + SCOUT_SIGHTING_ROUNDS };
+      }
+    }
     const lastSeen = !target && sighting?.expires >= round
       && Math.hypot(...tile.map((axis, index) => axis - sighting.pos[index])) > LIVESTOCK_HUNT_RANGE
       ? sighting.pos : undefined;
@@ -4378,6 +4405,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     const next = lastSeen && sighting.bed ? 'I can see a bed. Making a way up to the house.'
       : lastSeen && sighting.village ? 'Spotted a villager. Looking for a bed near the houses.'
+      : lastSeen && sighting.grass ? 'No grass out this way. Heading back toward the last grassland.'
       : lastSeen && sighting.remembered ? 'Heading back toward the other sheep I saw.'
       : lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
       : !target && visibleSheep ? 'The sheep are still in sight. Looking for another way to reach them.'
