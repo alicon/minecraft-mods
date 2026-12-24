@@ -187,12 +187,15 @@ export function shelterExitBeside(cells, [x, y, z], table) {
 async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   const [x, y, z] = door;
   let blockedByThisDoor = false;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt && !await useShelterDoor(action, door)) {
+  let openedOther = false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    // 9ZB1qx: a second door in the passage was opened last turn; keep the first one as it is.
+    if (attempt && !openedOther && !await useShelterDoor(action, door)) {
       // The frame can mask the same threshold while a villager uses its door.
       if (!blockedByThisDoor) break;
       continue;
     }
+    openedOther = false;
     // fU8ogt: let the door handler open the way before path recovery can mine the frame.
     const result = await action('go_to', { pos, stopDistance, maxTicks }, { nativeWalkOnly: true });
     if (result?.arrived) return true;
@@ -203,6 +206,14 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
       return settleOnDryStep(action, pos, setTimeout, true, 8, undefined, { allowNudge: false });
     }
     const reason = result?.reason ?? '';
+    // 9ZB1qx: a room with two doors in a row (the bed room's own door, then the porch door)
+    // reports the one that blocks the walk. A player opens whichever closed door is in the way.
+    const other = /_door at (-?\d+),(-?\d+),(-?\d+) \(feet\)/.exec(reason)?.slice(1).map(Number);
+    if (other && String(other) !== String(door) && other[1] === y && Math.hypot(other[0] - x, other[2] - z) <= 4
+      && await useShelterDoor(action, other)) {
+      openedOther = true;
+      continue;
+    }
     // SpUjt9: from a path just below floor level the walker reports the sill instead of the door.
     const frame = reason.includes(` at ${x},${y - 1},${z} (feet)`)
       || reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`)
