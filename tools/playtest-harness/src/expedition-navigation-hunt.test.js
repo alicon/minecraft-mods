@@ -1594,7 +1594,7 @@ test('iqFMSF: keep closing on breakfast with Mushroom while each short walk gain
         case 'get_entities': {
           if (args.type) return { entities: [{ ...dog, pos: [x - 0.5, 64, 0.5] }] };
           const distance = mode === 'stalled' ? 30 : 42 - x;
-          const food = x >= 34
+          const food = x >= 34 && mode !== 'stalled'
             ? { id: 72, item: { id: 'minecraft:rabbit' }, distance: 2, pos: [x + 2.5, 64, 0.5] }
             : { id: 71, type: 'minecraft:rabbit', distance, pos: [x + distance + 0.5, 64, 0.5] };
           return { entities: distance <= args.radius ? [food] : [] };
@@ -1614,7 +1614,7 @@ test('iqFMSF: keep closing on breakfast with Mushroom while each short walk gain
       companionUuid: dog.uuid, maxAttempts: mode === 'capped' ? 30 : Infinity,
     });
     assert.equal(found, mode === 'closing', mode);
-    assert.equal(x, mode === 'closing' ? 34 : mode === 'stalled' ? 28 : 30, mode);
+    assert.equal(x, mode === 'closing' ? 34 : mode === 'stalled' ? 48 : 30, mode); // YgEXHA: a dog in tow gets the 48-step budget
   }
 });
 
