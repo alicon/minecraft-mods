@@ -10436,7 +10436,9 @@ async function quarryStoneKit(playerAction, craft, camp,
     const needed = cobblestoneNeeded(inventory);
     if (count(inventory, COBBLESTONE) >= needed) break;
     const player = await action('observe');
-    if (beforeNight && (player.timeOfDay >= 11_000 || player.health < 14)) break;
+    // 4OqFr2: 9/20 HP at 17 food doesn't regenerate, and the old health<14 stop left the player standing at camp for
+    // 4.5 minutes beside the stone. Camp-range quarrying is as safe as standing there, so only dusk or near-death ends it.
+    if (beforeNight && (player.timeOfDay >= 11_000 || player.health < 6)) break;
     if (shelterRange && shelterWorkThreatened(player)) break;
     if (!beforeNight && !stairs.length && isBedtime(player) && player.gameTime >= nextSleepCheck) {
       progressing = false;
