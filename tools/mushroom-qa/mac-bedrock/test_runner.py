@@ -355,6 +355,18 @@ class RunnerTest(unittest.TestCase):
                 session.save()
         keyboard.assert_not_called()
 
+    def test_save_force_quits_a_client_stuck_on_loading_before_save_and_quit(self):
+        session = runner.Session(Path("/qa"), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
+        session.pid = 123
+        loading = [{"text": "Loading", "x": .50, "y": .41}]
+        with patch.object(session, "attached", return_value={session.world}), \
+                patch.object(session, "frame", return_value=loading), patch.object(session, "ui"), \
+                patch.object(session, "waits_for", side_effect=runner.Blocked("Loading dialog")), \
+                patch("runner.client_pid", return_value=123), patch("runner.os.kill") as kill:
+            with self.assertRaisesRegex(runner.Blocked, "Loading dialog"):
+                session.save()
+        kill.assert_called_once_with(123, runner.signal.SIGTERM)
+
     def test_stalled_quit_preserves_disposable_timeline_and_scoped_thread_sample(self):
         with TemporaryDirectory() as root:
             session = runner.Session(Path(root), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
