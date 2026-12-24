@@ -4806,6 +4806,11 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
 }
 
 // Dojo (#301) drill 2 anneals these; the defaults are the production values.
+// DTyOmK: a player walks back to trees they remember, even a hundred blocks off.
+const REMEMBERED_TIMBER_RANGE = 96;
+export const rememberedTimber = (timberSite, { x, y, z }) => timberSite
+  && Math.hypot(timberSite[0] - x, timberSite[2] - z) <= REMEMBERED_TIMBER_RANGE
+  && Math.abs(timberSite[1] - y) <= 10 ? timberSite : undefined;
 export const LOG_HARVEST_DEFAULTS = Object.freeze({
   scanRadius: 12, wideRadius: 32, eyeWindow: 4, maxScouting: 32, searchLimit: 8,
   approachStop: 2.1, approachTicks: 65, detours: 6, attempts: 8, logApproach: 'direct',
@@ -4859,8 +4864,7 @@ export async function harvestReachableLog(action, camp, timberSite, options = {}
   const start = await action('observe');
   if (camp && start.threats?.some(isImmediateShelterThreat)) return;
   const initial = start.position;
-  const remembered = timberSite && Math.hypot(timberSite[0] - initial.x, timberSite[2] - initial.z) <= 48
-    && Math.abs(timberSite[1] - initial.y) <= 10 ? timberSite : undefined;
+  const remembered = rememberedTimber(timberSite, initial);
   const maxScouting = knobs.maxScouting;
   const searchLimit = timberSite ? maxScouting : knobs.searchLimit;
   let candidates = await scanCandidates(initial);
@@ -10587,7 +10591,8 @@ async function quarryStoneKit(playerAction, craft, camp,
       // 4q9rhO: the stick recipe always takes two planks and yields four; one plank cannot make any,
       // so a carried stick doesn't lower the plank need.
       const { planks, yields } = stickRecipe();
-      await ensurePlanks(action, craft, planks);
+      // DTyOmK: one plank short on a stone ridge with no logs in sight, walk back to the trees seen earlier.
+      await ensurePlanks(action, craft, planks, timberSite);
       await craft('minecraft:stick', yields);
     }
     let fieldTable;

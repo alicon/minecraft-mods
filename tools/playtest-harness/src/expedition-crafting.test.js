@@ -184,3 +184,10 @@ test('4q9rhO one carried stick plus one plank cannot craft sticks; the recipe ne
   assert.deepEqual(stickRecipe(), { planks: 2, yields: 4 });
   assert.equal(quarryCraftingSupplies(stock, true).planksNeeded, 2);
 });
+
+test('DTyOmK: trees remembered 60 blocks off still draw the bot back when no log is in view', async () => {
+  const { rememberedTimber } = await import('./expedition-home.mjs');
+  const site = [190, 78, 110];
+  assert.deepEqual(rememberedTimber(site, { x: 218.5, y: 88, z: 68.5 }), site);
+  assert.equal(rememberedTimber(site, { x: 400, y: 88, z: 68.5 }), undefined);
+});
