@@ -286,6 +286,25 @@ class RunnerTest(unittest.TestCase):
         with patch.object(runner.time, "sleep"):
             self.assertEqual(session.waits_for(condition, "never", seconds=10), "Save & Quit")
 
+    def test_silent_helper_probe_is_asked_again_outside_bounded_waits(self):
+        # The focus check before a key press is not inside waits_for.
+        def done(code, stdout=""):
+            return subprocess.CompletedProcess([], code, stdout, "")
+
+        session = runner.Session(Path("/qa"), {"worlds": "/w", "profile_directory": "/p"})
+        session.pid = 7
+        replies = [done(1), done(0, "ASN:0x0-0x1:"), done(0, "pid = 8")]
+        with patch.object(runner.subprocess, "run", side_effect=replies), patch.object(runner.time, "sleep"):
+            self.assertFalse(session.client_in_foreground())
+
+    def test_silent_launch_press_is_not_repeated(self):
+        failed = subprocess.CompletedProcess([], 1, "", "")
+        with patch.object(runner.subprocess, "run", return_value=failed) as run, \
+                patch.object(runner.time, "sleep"):
+            with self.assertRaises(runner.SilentHelper):
+                runner.executable("/qa/helper", "launch", attempts=1)
+        self.assertEqual(run.call_count, 1)
+
     def test_world_inspection_retries_one_read_timeout(self):
         with patch.object(runner, "executable", side_effect=[
             subprocess.TimeoutExpired("lsof", 8), "n/qa/minecraftWorlds/test/db/LOCK\n"

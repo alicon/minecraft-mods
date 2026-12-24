@@ -25,7 +25,7 @@ async function night(type) {
     typeId: "mushroom_yorkie:" + type, permutation: { getState: () => "north" } };
   const goals = [];
   const dog = {
-    id: "dog", dimension, location: { x: 1.11, y: 65, z: 1.11 }, isOnGround: false,
+    id: "dog", isValid: true, dimension, location: { x: 1.11, y: 65, z: 1.11 }, isOnGround: false,
     getComponent: name => name === "minecraft:is_tamed" ? {} : undefined,
     getProperty: name => ({ "mushroom_yorkie:flight_mode": "ground",
       "mushroom_yorkie:home_goal": goals.at(-1) ?? "idle" })[name],
