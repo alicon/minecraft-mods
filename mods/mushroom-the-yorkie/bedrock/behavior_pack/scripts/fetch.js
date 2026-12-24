@@ -3,7 +3,7 @@ import { availableToy, fetchStack, PRACTICE, THROWER, TOY_TAG } from "./fetch-it
 import { clearFetchAirPath } from "./fetch-flight.js";
 import { dryDropSpot, nudgeToward, reachableToy } from "./fetch-ground.js";
 import { blockAt, distanceSquared } from "./home-blocks.js";
-import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage, waitingForExpeditionSafety } from "./yorkie.js";
+import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, activeHandlerOf, storage, waitingForExpeditionSafety } from "./yorkie.js";
 
 const SEEKING = storage("fetch_seeking");
 const BUSY = storage("fetch_busy");
@@ -200,7 +200,7 @@ function seekToy(pup, owner, cargo, state, tick, airborne) {
 }
 
 function updateFetch(pup, state, tick) {
-  const owner = pup.getComponent("minecraft:is_tamed")?.tamedToPlayer;
+  const owner = activeHandlerOf(pup);
   const cargo = pup.getComponent("minecraft:inventory")?.container;
   const carried = cargo?.getItem(CARRY_SLOT);
   const practice = pup.getDynamicProperty(PRACTICE_CARRY) === true;

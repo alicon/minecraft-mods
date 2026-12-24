@@ -50,7 +50,8 @@
         },
         "mushroom_yorkie:ordered_sit": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "client_sync": true
         },
         "mushroom_yorkie:fetch_seeking": {
           "type": "bool",
@@ -681,6 +682,11 @@
                   "test": "bool_property",
                   "domain": "mushroom_yorkie:walking_after_stay",
                   "value": false
+                },
+                {
+                  "test": "bool_property",
+                  "domain": "mushroom_yorkie:ordered_sit",
+                  "value": false
                 }
               ]
             },
@@ -689,6 +695,10 @@
           {
             "filters": {
               "all_of": [
+                {
+                  "test": "has_component",
+                  "value": "minecraft:is_tamed"
+                },
                 {
                   "test": "is_sitting",
                   "value": true
@@ -705,6 +715,10 @@
           {
             "filters": {
               "all_of": [
+                {
+                  "test": "has_component",
+                  "value": "minecraft:is_tamed"
+                },
                 {
                   "test": "is_sitting",
                   "value": false
@@ -757,6 +771,41 @@
           "component_groups": [
             "mushroom_yorkie:tamed"
           ]
+        }
+      },
+      "mushroom_yorkie:enter_daycare_client": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:untamed"
+          ]
+        },
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:harnessed"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:wearing_harness": true
+        }
+      },
+      "mushroom_yorkie:client_sit": {
+        "remove": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:ordered_sit": true
+        }
+      },
+      "mushroom_yorkie:client_stand": {
+        "add": {
+          "component_groups": [
+            "mushroom_yorkie:awake"
+          ]
+        },
+        "set_property": {
+          "mushroom_yorkie:ordered_sit": false
         }
       },
       "mushroom_yorkie:equip_harness": {

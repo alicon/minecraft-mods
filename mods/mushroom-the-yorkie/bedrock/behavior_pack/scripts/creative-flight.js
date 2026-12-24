@@ -2,7 +2,7 @@ import { GameMode, InvalidEntityError, system, world } from "@minecraft/server";
 import { steerFetchFlight } from "./fetch-flight.js";
 import { fetchFlightTarget } from "./fetch.js";
 import { blockAt, distanceSquared } from "./home-blocks.js";
-import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage, waitingForExpeditionSafety } from "./yorkie.js";
+import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, activeHandlerOf, storage, waitingForExpeditionSafety } from "./yorkie.js";
 
 const FOLLOW_RANGE_SQUARED = 48 ** 2;
 const TRAIL_DISTANCE = 1.4;
@@ -85,7 +85,7 @@ function followByAir(pup, owner) {
 
 function update(pup, tricks, now) {
   const mode = pup.getProperty(FLIGHT_MODE);
-  const owner = pup.getComponent("minecraft:is_tamed")?.tamedToPlayer;
+  const owner = activeHandlerOf(pup);
   const target = fetchFlightTarget(pup);
   const eligible = canSteerFlight(pup, owner);
   if (eligible && target && owner.getGameMode() !== GameMode.Spectator) {

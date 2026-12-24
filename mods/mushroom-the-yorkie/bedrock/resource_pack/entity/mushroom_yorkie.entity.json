@@ -31,13 +31,13 @@
             "look": "!(query.property('mushroom_yorkie:home_goal') == 'sleep')"
           },
           {
-            "idle": "!(query.property('mushroom_yorkie:home_goal') == 'sleep') && !query.is_sitting && query.property('mushroom_yorkie:flight_mode') == 'ground'"
+            "idle": "!(query.property('mushroom_yorkie:home_goal') == 'sleep') && !query.is_sitting && !query.property('mushroom_yorkie:ordered_sit') && query.property('mushroom_yorkie:flight_mode') == 'ground'"
           },
           {
-            "walk": "!(query.property('mushroom_yorkie:home_goal') == 'sleep') && !query.is_sitting && query.property('mushroom_yorkie:flight_mode') == 'ground' && (query.modified_move_speed > 0.01 || ((query.property('mushroom_yorkie:walking_after_stay') || query.property('mushroom_yorkie:woodland_chase') || query.property('mushroom_yorkie:woodland_cue') != 'none') && query.ground_speed > 0.10))"
+            "walk": "!(query.property('mushroom_yorkie:home_goal') == 'sleep') && !query.is_sitting && !query.property('mushroom_yorkie:ordered_sit') && query.property('mushroom_yorkie:flight_mode') == 'ground' && (query.modified_move_speed > 0.01 || query.ground_speed > 0.10)"
           },
           {
-            "sit": "!(query.property('mushroom_yorkie:home_goal') == 'sleep') && query.is_sitting && query.property('mushroom_yorkie:flight_mode') == 'ground'"
+            "sit": "!(query.property('mushroom_yorkie:home_goal') == 'sleep') && (query.is_sitting || query.property('mushroom_yorkie:ordered_sit')) && query.property('mushroom_yorkie:flight_mode') == 'ground'"
           },
           {
             "sleep": "query.property('mushroom_yorkie:home_goal') == 'sleep'"
