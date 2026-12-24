@@ -18313,6 +18313,27 @@ test('a field recovery holds a breathing surface bearing beyond the ordinary swi
   assert.ok(largeViews > 4);
 });
 
+test('an open-sea crossing turns back when no shore shows up within 128 blocks (zrN6zZ)', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  let z = 0.5;
+  const observe = () => ({ inWorld: true, health: 20, onGround: false, inWater: true, air: 300,
+    position: { x: 84.5, y: 62.45, z } });
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_blocks') {
+      const [cx, cy, cz] = args.center;
+      const cells = [];
+      for (let dx = -8; dx <= 8; dx++) for (let dz = -20; dz <= 20; dz++) cells.push(cell(cx + dx, 62, cz + dz, 'water'));
+      return { cells };
+    }
+    assert.equal(name, 'move');
+    z += 3;
+    return {};
+  };
+  assert.equal(await swimToDryGround(action, observe(), false, undefined, { openWaterYaw: 0, maxOpenWater: 128 }), false);
+  assert.ok(z < 140, `swam ${z} blocks`);
+});
+
 test('eating restores the prior walking view', async () => {
   const { eatExpeditionMeal } = await import('./expedition-home.mjs');
   const viewChanges = [];
