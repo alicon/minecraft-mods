@@ -22113,3 +22113,34 @@ test('a player in a one-wide terracotta shaft cuts a wall notch for the table (4
     assert.ok(pos[1] >= 114);
   }
 });
+
+test('sGx2Rp: keep tunnelling toward the bed past a spider walled off in the rock', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const goal = [-86, 83, -61];
+  for (const [name, threat, cuts] of [
+    ['walled off', { distance: 8.5, lineOfSight: false }, 1],
+    ['in sight', { distance: 8.5, lineOfSight: true }, 0],
+    ['close', { distance: 6, lineOfSight: false }, 0],
+  ]) {
+    // The next tile toward the bed is dirt with a gap beneath it, as in the pit at -91,83,-54.
+    const cells = [cell(-91, 83, -55, 'dirt')];
+    const cuts_ = [];
+    const action = async (step, args) => {
+      switch (step) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [threat],
+          position: { x: -90.5, y: 83, z: -53.5 } };
+        case 'get_blocks': return { cells };
+        case 'get_inventory': return { slots: [{ slot: 0, id: 'minecraft:stone_pickaxe', count: 1 },
+          { slot: 1, id: 'minecraft:cobblestone', count: 8 }] };
+        case 'select_slot': return { mainHand: { id: 'minecraft:cobblestone' } };
+        case 'break_block': cuts_.push(args.pos); cells.length = 0; return { broken: true };
+        case 'place_block': return { placed: true, blockAtPos: 'minecraft:cobblestone' };
+        case 'go_to': return { arrived: true };
+        default: return {};
+      }
+    };
+    await tunnelTowardCompanion(action, async () => ({ pos: [goal[0] + 0.5, goal[1], goal[2] + 0.5], distance: 8 }), 1)
+      .catch(() => null);
+    assert.equal(cuts_.length > 0, cuts > 0, name);
+  }
+});

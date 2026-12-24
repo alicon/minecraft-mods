@@ -10184,7 +10184,9 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
           const [x, y, z] = pos;
           const block = volume.cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
           const solid = hasStrongholdSupport(block);
-          if (solid && climb === 0 && !safeCompanionWait(player)) return null;
+          // sGx2Rp: a spider eight blocks off behind solid rock stopped every cut for four minutes in a pit beside the
+          // bed. Only a mob that is close or can see us is a reason not to dig; a walled-off one is not.
+          if (solid && climb === 0 && !safeCompanionWait(player, { inPlace: true })) return null;
           if (solid || DOORWAY_OBSTRUCTION.test(block)) obstructions.push(pos);
         }
         if (replaceBarrier) obstructions.push(floorAt);
