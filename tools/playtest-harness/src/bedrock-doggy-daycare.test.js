@@ -75,7 +75,7 @@ test('Doggy Daycare parses malformed stats safely and formats the Job Card with 
   const { BATH_ITEMS, emptyStats, formatJobCard, parseStats } = await loadLogic();
   assert.deepEqual(parseStats('not-json'), emptyStats());
   assert.deepEqual(parseStats(JSON.stringify({ stars: 5, baths: 3, walks: -2 })), {
-    stars: 5, baths: 3, walks: 0, trains: 0, teamShifts: 0,
+    stars: 5, baths: 3, walks: 0, trains: 0, teamShifts: 0, lastCareDay: -1,
   });
   assert.ok(BATH_ITEMS.has('minecraft:sponge'));
   assert.ok(BATH_ITEMS.has('minecraft:water_bucket'));
