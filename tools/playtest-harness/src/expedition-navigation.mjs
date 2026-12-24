@@ -1621,7 +1621,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   let bestScore = -Infinity;
   let bestTrailGap = 0;
   let firstTargetLength = Infinity;
-  const drops = [-1, -2, -3].slice(0, maxDrop);
+  const drops = [-1, -2, -3, -4].slice(0, maxDrop);
   const dropExits = new Map();
   const hasDropExit = step => {
     const key = String(step);
