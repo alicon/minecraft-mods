@@ -7,7 +7,12 @@
         "default": "entity_alphatest"
       },
       "textures": {
-        "default": "textures/alicon/mushroom_yorkie/entity/mushroom_yorkie"
+        "default": "textures/alicon/mushroom_yorkie/entity/mushroom_yorkie",
+        "cream": "textures/alicon/mushroom_yorkie/entity/mushroom_yorkie_cream",
+        "caramel": "textures/alicon/mushroom_yorkie/entity/mushroom_yorkie_caramel",
+        "apricot": "textures/alicon/mushroom_yorkie/entity/mushroom_yorkie_apricot",
+        "silver": "textures/alicon/mushroom_yorkie/entity/mushroom_yorkie_silver",
+        "cocoa": "textures/alicon/mushroom_yorkie/entity/mushroom_yorkie_cocoa"
       },
       "geometry": {
         "default": "geometry.mushroom_yorkie.yorkie"

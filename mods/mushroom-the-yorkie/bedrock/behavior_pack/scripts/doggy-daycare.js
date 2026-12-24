@@ -5,7 +5,7 @@ import { useVestItem } from "./expedition-vest.js";
 import { nearbyBlocks } from "./home-blocks.js";
 import {
   BATH_ITEMS, CARE_COOLDOWN_TICKS, MAX_ACTIVE_DROPOFFS, NPC_DROPOFF_INTERVAL_TICKS,
-  PAWTY_DURATION_TICKS, WALK_GOAL_BLOCKS, ZOOMIES_DURATION_TICKS,
+  PAWTY_DURATION_TICKS, VIP_CLIENTS, WALK_GOAL_BLOCKS, ZOOMIES_DURATION_TICKS,
   applyCareTask, applyPartnerTeamBonus, applyRankDecay, assignCaretaker, consumeDailyCare,
   daycareRatingFor, evaluateDaycareStructure, formatJobCard, isInsideDaycare, isTeamShift,
   nextVipClient, parseCaretaker, parseDaycareSite, parseStats, pickDropOffCaretaker,
@@ -27,6 +27,8 @@ const EQUIP_HARNESS_EVENT = storage("equip_harness");
 const ENTER_CLIENT_EVENT = storage("enter_daycare_client");
 const CLIENT_SIT_EVENT = storage("client_sit");
 const CLIENT_STAND_EVENT = storage("client_stand");
+const COAT_PROP = storage("coat");
+const CLIENT_COAT_BY_NAME = new Map(VIP_CLIENTS.map((c) => [c.name, c.coat]));
 const VEST_ITEMS = new Set([
   storage("padded_vest"),
   storage("plated_vest"),
@@ -347,6 +349,7 @@ function spawnNpcDropOff(site, babysitter) {
     }));
     try {
       pup.triggerEvent(ENTER_CLIENT_EVENT);
+      pup.setProperty(COAT_PROP, vip.coat || "cream");
     } catch {}
     let npc;
     try {
@@ -490,10 +493,12 @@ function tickDaycare() {
     if (!pup.isValid || waitingForExpeditionSafety(pup)) continue;
     const vip = activeVips.get(pup.id);
     const client = isDaycareClient(pup);
-    if (client && !pup.getProperty(storage("wearing_harness"))) {
+    if (client && (!pup.getProperty(storage("wearing_harness")) || pup.getProperty(COAT_PROP) === "mushroom")) {
       try {
         pup.setDynamicProperty(DAYCARE_CLIENT_PROP, true);
         pup.triggerEvent(ENTER_CLIENT_EVENT);
+        const clientName = (pup.nameTag || "").split(" (")[0];
+        pup.setProperty(COAT_PROP, CLIENT_COAT_BY_NAME.get(clientName) ?? "cream");
       } catch {}
     }
     const tamed = pup.getComponent("minecraft:is_tamed");
@@ -690,10 +695,19 @@ export function installDoggyDaycare() {
     const isTempCaretaker = !clientPup
       && activeCaretakerId(target) === player.id
       && target.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== player.id;
-    if (!clientPup && !isTempCaretaker) return;
-
     const itemId = itemStack?.typeId;
     const slot = player.selectedSlotIndex;
+
+    // Bubble bath works identically on both your own Mushroom and visiting client pups (and cancels water bucket spill!)
+    if (itemId && BATH_ITEMS.has(itemId) && (target.getComponent("minecraft:is_tamed") || clientPup)) {
+      event.cancel = true;
+      system.run(() => {
+        if (player.isValid && target.isValid) handleBubbleBath(player, target);
+      });
+      return;
+    }
+
+    if (!clientPup && !isTempCaretaker) return;
 
     if (!itemId) {
       event.cancel = true;
@@ -758,9 +772,7 @@ export function installDoggyDaycare() {
     const itemId = itemStack?.typeId;
     if (!itemId) return;
 
-    if (BATH_ITEMS.has(itemId)) {
-      handleBubbleBath(player, target);
-    } else if (itemId === TREAT_ID && !isClient && player.isSneaking) {
+    if (itemId === TREAT_ID && !isClient && player.isSneaking) {
       handleTreatTraining(player, target);
     }
   });

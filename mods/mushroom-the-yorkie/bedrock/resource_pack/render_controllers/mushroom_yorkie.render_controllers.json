@@ -9,7 +9,7 @@
         }
       ],
       "textures": [
-        "Texture.default"
+        "query.property('mushroom_yorkie:coat') == 'cream' ? Texture.cream : (query.property('mushroom_yorkie:coat') == 'caramel' ? Texture.caramel : (query.property('mushroom_yorkie:coat') == 'apricot' ? Texture.apricot : (query.property('mushroom_yorkie:coat') == 'silver' ? Texture.silver : (query.property('mushroom_yorkie:coat') == 'cocoa' ? Texture.cocoa : Texture.default))))"
       ],
       "part_visibility": [
         {

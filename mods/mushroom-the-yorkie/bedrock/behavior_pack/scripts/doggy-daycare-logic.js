@@ -31,14 +31,14 @@ export const DAYCARE_RATINGS = [
 export const NPC_OWNERS = ["Clara", "Mateo", "Hannah", "Devon", "Priya", "Leo", "Sofia", "Owen"];
 
 export const VIP_CLIENTS = [
-  { name: "Mochi", review: "5/5 Stars! Mochi had the fluffiest bubble bath ever!" },
-  { name: "Waffles", review: "5/5 Stars! Waffles did zoomies all the way home!" },
-  { name: "Biscuit", review: "5/5 Stars! Biscuit learned new tricks and wants to come back!" },
-  { name: "Pickles", review: "5/5 Stars! Pickles says this is the coziest daycare in Minecraft!" },
-  { name: "Cupcake", review: "5/5 Stars! Cupcake loved the snacks and nap spots!" },
-  { name: "Peanut", review: "5/5 Stars! Peanut gave two tiny paws way up!" },
-  { name: "Nugget", review: "5/5 Stars! Nugget did not even want to leave!" },
-  { name: "Marshmallow", review: "5/5 Stars! Marshmallow is already excited for tomorrow!" },
+  { name: "Mochi", coat: "cream", review: "5/5 Stars! Mochi had the fluffiest bubble bath ever!" },
+  { name: "Waffles", coat: "caramel", review: "5/5 Stars! Waffles did zoomies all the way home!" },
+  { name: "Biscuit", coat: "apricot", review: "5/5 Stars! Biscuit learned new tricks and wants to come back!" },
+  { name: "Pickles", coat: "silver", review: "5/5 Stars! Pickles says this is the coziest daycare in Minecraft!" },
+  { name: "Cupcake", coat: "cream", review: "5/5 Stars! Cupcake loved the snacks and nap spots!" },
+  { name: "Peanut", coat: "cocoa", review: "5/5 Stars! Peanut gave two tiny paws way up!" },
+  { name: "Nugget", coat: "apricot", review: "5/5 Stars! Nugget did not even want to leave!" },
+  { name: "Marshmallow", coat: "cream", review: "5/5 Stars! Marshmallow is already excited for tomorrow!" },
 ];
 
 // 15-rank Dress-to-Impress-style progression (harder, long-term social flex!)
