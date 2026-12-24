@@ -3789,3 +3789,41 @@ test('M3AqLl: short of wood, fell a birch a few steps away while dinner cooks', 
   assert.ok(Math.hypot(position.x - 107.5, position.z - 610.5) <= 4, 'back beside the furnace');
   assert.notEqual((await run(3700)).job?.job, 'gather-wood', 'no trip when dinner is nearly ready');
 });
+
+test('J2Zdqf: cut the two dirt blocks off the stone walked to instead of standing by the bed', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const player = pose(4548, { timeOfDay: 4548, position: { x: 88.5, y: 65, z: 41.47 } });
+  const cells = [{ x: 88, y: 64, z: 41, b: 'minecraft:grass_block' }, { x: 88, y: 64, z: 40, b: 'minecraft:stone' },
+    { x: 88, y: 65, z: 40, b: 'minecraft:dirt' }, { x: 88, y: 66, z: 40, b: 'minecraft:dirt' }];
+  const broken = [];
+  let cobblestone = 0;
+  let aimed;
+  const has = pos => cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos));
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [...cells] };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 },
+        { id: 'minecraft:cobblestone', slot: 1, count: cobblestone }];
+      return { slots, mainHand: slots[0], selectedSlot: 8 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') {
+      // From the stance, the dirt above the stone is what the crosshair hits until it is cut.
+      const hit = aimed && (String(aimed) === '88,64,40' && has([88, 65, 40]) ? has([88, 65, 40]) : has(aimed));
+      return { ...player, crosshair: hit ? { type: 'block', pos: [hit.x, hit.y, hit.z], block: hit.b } : { type: 'miss' } };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') return { arrived: true };
+    assert.equal(name, 'break_block');
+    const [cell] = cells.splice(cells.indexOf(has(args.pos)), 1);
+    broken.push(`${cell.b} ${args.pos}`);
+    if (cell.b === 'minecraft:stone') cobblestone++;
+    return { broken: true };
+  };
+
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [86.5, 67, 36.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 8 });
+  assert.deepEqual(broken, ['minecraft:dirt 88,66,40', 'minecraft:dirt 88,65,40', 'minecraft:stone 88,64,40']);
+  assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
+});

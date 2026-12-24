@@ -530,9 +530,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
           return { job, mined: mined.size };
         }
         const before = mined.size;
-        await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
-          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']), protectedGround, { triedDrops: tried, lightChecked: true });
-        if (mined.size === before) break;
+        // J2Zdqf: the stone at [88,64,40] sat under two dirt blocks. The player looked at it, left, and stood by
+        // the bed for six minutes. Cut the soil off the stone you walked to.
+        const uncovered = await mineVisible(action, anchor.map(Math.floor), mined, new Set([wanted]),
+          new Set([wanted === coalErrand.ore ? 'minecraft:coal' : 'minecraft:cobblestone']), protectedGround,
+          { triedDrops: tried, lightChecked: true, uncoverShallowStone: wanted === stoneErrand.ore });
+        if (mined.size === before && !uncovered) break;
       }
       // Stone is plentiful: keep coming back while the pickaxe is still getting some.
       if (wanted === stoneErrand.ore && mined.size) tried.delete(tag);
