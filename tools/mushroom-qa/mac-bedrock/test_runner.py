@@ -280,6 +280,15 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(runner.open_files(123), [Path("/qa/minecraftWorlds/test/db/LOCK")])
         self.assertEqual(run.call_count, 2)
 
+    def test_world_inspection_retries_a_silent_failed_read_while_the_world_loads(self):
+        with patch.object(runner, "executable", side_effect=[
+            runner.Blocked("The game window did not respond."),
+            runner.Blocked("The game window did not respond."),
+            "n/qa/minecraftWorlds/test/db/LOCK\n",
+        ]) as run, patch.object(runner.time, "sleep"):
+            self.assertEqual(runner.open_files(123), [Path("/qa/minecraftWorlds/test/db/LOCK")])
+        self.assertEqual(run.call_count, 3)
+
     def test_world_inspection_uses_process_paths_without_blocking_mount_lookups(self):
         session = runner.Session(Path("/qa"), {
             "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile", "game_directory": "/game",
