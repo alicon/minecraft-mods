@@ -53,6 +53,11 @@ class UnreadableFrame(Blocked):
     pass
 
 
+class SilentHelper(Blocked):
+    # A helper exited nonzero without a message. A bounded wait asks again like a player would.
+    pass
+
+
 def utc():
     return datetime.now(timezone.utc).isoformat()
 
@@ -71,7 +76,9 @@ def read_json(path):
 def executable(*args, timeout=8):
     process = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     if process.returncode:
-        raise Blocked((process.stderr.strip() or "The game window did not respond.")[:240])
+        if not process.stderr.strip():
+            raise SilentHelper("The game window did not respond.")
+        raise Blocked(process.stderr.strip()[:240])
     return process.stdout.strip()
 
 
@@ -409,7 +416,7 @@ class Session:
         while time.monotonic() < stop:
             try:
                 value = condition()
-            except UnreadableFrame:
+            except (UnreadableFrame, SilentHelper):
                 value = None
             if value:
                 return value

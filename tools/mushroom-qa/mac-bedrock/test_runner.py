@@ -273,6 +273,19 @@ class RunnerTest(unittest.TestCase):
             result = runner.read_json(path)
             self.assertEqual((result["status"], result["mushroom_invariant"]), ("failed", "M6-care"))
 
+    def test_bounded_wait_keeps_polling_after_a_silent_helper_failure(self):
+        reads = iter([runner.SilentHelper("The game window did not respond."), "Save & Quit"])
+
+        def condition():
+            value = next(reads)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        session = runner.Session(Path("/qa"), {"worlds": "/w", "profile_directory": "/p"})
+        with patch.object(runner.time, "sleep"):
+            self.assertEqual(session.waits_for(condition, "never", seconds=10), "Save & Quit")
+
     def test_world_inspection_retries_one_read_timeout(self):
         with patch.object(runner, "executable", side_effect=[
             subprocess.TimeoutExpired("lsof", 8), "n/qa/minecraftWorlds/test/db/LOCK\n"
