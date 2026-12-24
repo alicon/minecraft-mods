@@ -8348,6 +8348,8 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
   }
 }
 
+// 2H1zdN: a dark oak trunk stood between the player and a placed bed for 487 seconds. A player chops a log
+// or pushes through leaves in the line, like dirt or snow, then clicks again.
 async function clearBlockSightline(action, target) {
   let cleared = false;
   for (let cut = 0; cut < 3; cut++) {
@@ -8360,7 +8362,7 @@ async function clearBlockSightline(action, target) {
         || blocker[1] < Math.floor(player.position.y) || isBelowFootprint(player.position, ...blocker)) break;
     const view = await action('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
     const block = view?.cells?.[0]?.b;
-    if (!block || view.stats?.unloadedChunks || !/^minecraft:(stone|cobblestone|dirt|grass_block|coarse_dirt|podzol|snow_block|snow|gravel|sand|andesite|diorite|granite|deepslate)$/.test(block)) break;
+    if (!block || view.stats?.unloadedChunks || !/^minecraft:(stone|cobblestone|dirt|grass_block|coarse_dirt|podzol|snow_block|snow|gravel|sand|andesite|diorite|granite|deepslate|[a-z_]+_log|[a-z_]+_leaves)$/.test(block)) break;
     const mined = await action('break_block', { pos: blocker, maxTicks: 100 });
     if (mined?.status === 'blocked' || mined?.ok === false) break;
     cleared = true;

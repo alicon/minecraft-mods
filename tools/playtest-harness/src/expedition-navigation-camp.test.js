@@ -740,7 +740,7 @@ test('route sleep tries the other reachable half when the first Use leaves the p
   assert.deepEqual(clicks, [bed, foot]);
 });
 
-async function sleepBehindSnow(bed, foot, roof, position, expected) {
+async function sleepBehindSnow(bed, foot, roof, position, expected, roofBlock = 'snow_block') {
   const { sleepNearby } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
     timeOfDay: 12568, position };
@@ -749,7 +749,7 @@ async function sleepBehindSnow(bed, foot, roof, position, expected) {
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return slept ? { ...player, timeOfDay: 20 } : player;
-      case 'get_blocks': return { cells: args.size[0] === 1 ? [cell(...roof, 'snow_block')]
+      case 'get_blocks': return { cells: args.size[0] === 1 ? [cell(...roof, roofBlock)]
         : [cell(...bed, 'red_bed'), cell(...foot, 'red_bed')] };
       case 'interact_block':
         clicks.push(args.pos);
@@ -780,6 +780,12 @@ test('p0xE54: clear the snow in front of the only bed half within reach', async 
   const bed = [149, 63, 68];
   await sleepBehindSnow(bed, [149, 63, 69], [150, 64, 67],
     { x: 150.5002, y: 64, z: 66.6366 }, [bed, bed]);
+});
+
+test('2H1zdN: chop the dark oak log standing in the line to the bed', async () => {
+  const bed = [-79, 90, 48];
+  await sleepBehindSnow(bed, [-78, 90, 48], [-79, 91, 47],
+    { x: -78.3, y: 90, z: 46.47 }, [bed, [-78, 90, 48], [-78, 90, 48]], 'dark_oak_log');
 });
 
 test('18BaSe: use the exposed side of the camp bed from the lower ground', async () => {
