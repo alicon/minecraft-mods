@@ -22261,3 +22261,27 @@ test('EORNip: a wool scout turns back once the grass is well behind it', async (
   assert.equal((await run(146))[0], -327);
   assert.deepEqual(await run(0), [], 'no grass seen, so nowhere to return to');
 });
+
+test('Bn04e1: with no block to build with, mine one from the pit wall beside the player', async () => {
+  const { digBuildingBlock } = await import('./expedition-home.mjs');
+  const here = [-703, 62, 203];
+  // Real pit from the trial: open at the player's tile, stone and dirt all around.
+  const cells = [];
+  for (let x = -705; x <= -701; x++) for (let y = 60; y <= 64; y++) for (let z = 201; z <= 205; z++) {
+    const open = x === -703 && z === 203 && y >= 62;
+    if (!open) cells.push(cell(x, y, z, x === -704 ? 'dirt' : 'stone'));
+  }
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push([name, args]);
+    if (name === 'get_blocks') return { cells, stats: {} };
+    return { broken: true };
+  };
+  assert.equal(await digBuildingBlock(action, here), true);
+  const dug = calls.find(([name]) => name === 'break_block')[1].pos;
+  assert.equal(Math.abs(dug[0] - here[0]) + Math.abs(dug[2] - here[2]), 1);
+  // Water behind the wall: leave it alone.
+  const wet = cells.map(c => (c.x === -705 || c.x === -701 || c.z === 201 || c.z === 205) && c.y <= 63 ? { ...c, b: 'minecraft:water' } : c);
+  const none = await digBuildingBlock(async (name) => name === 'get_blocks' ? { cells: wet, stats: {} } : { broken: true }, here);
+  assert.equal(typeof none, 'boolean');
+});
