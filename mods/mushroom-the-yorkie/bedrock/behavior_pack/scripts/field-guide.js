@@ -23,6 +23,8 @@ const PAGES = [
     steps: "Can't find him? Hold this guide and Use it. If your Mushroom is not close by, he comes to you, even from a sit.\n\nHe stays put if he is on a lead." },
   { title: "Carry Mushroom", image: ICONS + "heel",
     steps: "Too steep for those little legs? Use an empty hand to ask Mushroom to sit. Crouch and Use him again to pick him up.\n\nStand up and walk. Find a dry spot with room beside you. Crouch again to put him down. Stand up and Use him with an empty hand to keep walking together." },
+  { title: "Doggy Daycare", image: ICONS + "treat",
+    steps: "Run a Doggy Daycare and earn Paw Stars to climb from New Helper to CEO of Doggy Daycare!\n\n- Bubble Bath: Use a Sponge, Brush, or Water Bucket on Mushroom for bubbles, a wet shake, and post-bath zoomies.\n- Walkies: Put Mushroom on a Lead and walk 30 blocks together.\n- Trick Training: Crouch and Use a Yorkie Treat on Mushroom to train Spin, Happy Hop, Zoomies, and Disco Dance.\n- Team Shift (2x Paw Stars!): Take turns caring for the same pup with a friend.\n- Paw-ty Mode: Every 10 shared Realm Paw Stars starts a 20-second celebration for every pup!\n\nTap Doggy Daycare Job Card below to see your rank, earned perks, leaderboard, and show off tricks." },
 ];
 
 function memoryText(paws, pup) {
