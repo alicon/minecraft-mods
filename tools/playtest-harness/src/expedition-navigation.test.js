@@ -22144,3 +22144,14 @@ test('sGx2Rp: keep tunnelling toward the bed past a spider walled off in the roc
     assert.equal(cuts_.length > 0, cuts > 0, name);
   }
 });
+
+test('ahoOxf: a trunk descent is tried once per footing so a reachable oak gets chopped', async () => {
+  const { claimTrunkDescent } = await import('./expedition-home.mjs');
+  const tried = new Set();
+  const up = { x: -14.65, y: 77, z: -47.49 };
+  const down = { x: -15.57, y: 76, z: -47.44 };
+  assert.equal(claimTrunkDescent(tried, up), true);
+  assert.equal(claimTrunkDescent(tried, down), true);
+  assert.equal(claimTrunkDescent(tried, { x: -14.42, y: 77, z: -47.51 }), false);
+  assert.equal(claimTrunkDescent(tried, { x: -15.56, y: 76, z: -47.42 }), false);
+});
