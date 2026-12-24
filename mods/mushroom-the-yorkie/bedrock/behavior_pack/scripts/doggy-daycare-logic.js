@@ -4,6 +4,11 @@ export const PAWTY_STAR_STEP = 10;
 export const PAWTY_DURATION_TICKS = 400; // 20 seconds
 export const ZOOMIES_DURATION_TICKS = 100; // 5 seconds
 export const CARE_COOLDOWN_TICKS = 100; // 5 seconds per task type per pup
+export const DAILY_CARE_LIMITS = {
+  bath: 1,
+  walk: 3,
+  train: 3,
+};
 
 export const RANKS = [
   { minStars: 0, title: "New Helper" },
@@ -37,6 +42,34 @@ export const TRICKS = [
 
 export function emptyStats() {
   return { stars: 0, baths: 0, walks: 0, trains: 0, teamShifts: 0 };
+}
+
+export function parseDailyLog(raw, currentDay) {
+  const empty = { day: currentDay, bath: 0, walk: 0, train: 0 };
+  if (typeof raw !== "string" || !raw) return empty;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed.day !== currentDay) return empty;
+    return {
+      day: currentDay,
+      bath: Number.isFinite(parsed.bath) ? Math.max(0, Math.floor(parsed.bath)) : 0,
+      walk: Number.isFinite(parsed.walk) ? Math.max(0, Math.floor(parsed.walk)) : 0,
+      train: Number.isFinite(parsed.train) ? Math.max(0, Math.floor(parsed.train)) : 0,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function consumeDailyCare(raw, task, currentDay) {
+  const log = parseDailyLog(raw, currentDay);
+  const limit = DAILY_CARE_LIMITS[task] ?? 1;
+  const used = log[task] ?? 0;
+  if (used >= limit) {
+    return { allowed: false, used, limit, remaining: 0, log };
+  }
+  const next = { ...log, [task]: used + 1 };
+  return { allowed: true, used: used + 1, limit, remaining: limit - (used + 1), log: next };
 }
 
 export function parseStats(raw) {
@@ -146,7 +179,7 @@ export function formatJobCard(playerName, stats, realmStars, leaderboard = []) {
     "",
     `Shifts Completed: ${stats.baths} Baths · ${stats.walks} Walks · ${stats.trains} Trainings · ${stats.teamShifts} Team Shifts`,
     "",
-    "Earned Perks (cannot be spawned in Creative!):",
+    "Earned Perks (unlocked by caring for Mushroom!):",
   ];
   for (const perk of PERKS) {
     const done = perk.check(stats);
@@ -161,10 +194,10 @@ export function formatJobCard(playerName, stats, realmStars, leaderboard = []) {
   }
   lines.push(
     "",
-    "How to work a shift:",
-    "- Bubble Bath: Use a Sponge, Brush, or Water Bucket on Mushroom",
-    "- Walkies: Lead Mushroom on a 30-block walk",
-    "- Treat Training: Crouch + Use a Yorkie Treat on Mushroom",
+    "How to work a shift (per pup each Minecraft day):",
+    "- Bubble Bath (1/day): Use a Sponge, Brush, or Water Bucket on Mushroom",
+    "- Walkies (3/day): Lead Mushroom on a 30-block walk",
+    "- Treat Training (3/day): Crouch + Use a Yorkie Treat on Mushroom",
     "- Team Shift (2x Stars!): Take turns caring for a pup with a friend!",
   );
   return lines.join("\n");
