@@ -720,9 +720,24 @@ class Session:
         if exact_label(frame, "Crafting"):
             self.ui("key", self.config.get("inventory_key", "c"))
             self.wait_for_position("The inventory did not close.", seconds=25)
-        if not exact_label(frame, "Save & Quit"):
+        # A background Escape can be dropped (for example while the companion fills the
+        # view). Press again only while the frame still shows gameplay: a second Escape
+        # on the pause menu would close it.
+        for attempt in range(3):
+            if exact_label(frame, "Save & Quit"):
+                break
             self.ui("key", "escape")
-        self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "Save & Quit was not visible.", seconds=25)
+            try:
+                self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "", seconds=10)
+                break
+            except Blocked as error:
+                if str(error):
+                    raise
+                frame = self.read_fixture()
+                if attempt == 2 or not position(frame):
+                    raise Blocked("Save & Quit was not visible.")
+        else:
+            raise Blocked("Save & Quit was not visible.")
         def focused(proof=None):
             return selected(self.read_fixture(proof), "Save & Quit")
 
