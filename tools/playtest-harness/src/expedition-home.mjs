@@ -10567,6 +10567,12 @@ async function quarryStoneKit(playerAction, craft, camp,
     const distance = Math.hypot(position[0] - table[0], position[2] - table[2]);
     visited.push(position);
     const returnToCamp = distance > campRange;
+    // QsUGvA: two minutes pacing past a stone face, because past nine blocks from the workbench the
+    // scout only headed home. On the way home, stop at stone that is no farther out than we are.
+    if (returnToCamp && !shelterRange && !stairs.length
+        && await stepOut(action, scout, visited, undefined, 'stone', rejectedSteps, undefined, undefined, 90,
+          { stayNear: { pos: table, distance: Math.hypot(...position.map((axis, i) => axis - table[i])) + 2 },
+            requireStoneFace: true })) continue;
     const moved = await stepOut(action, scout, visited, returnToCamp ? table : undefined, 'stone', rejectedSteps,
       undefined, undefined, 90, { stayNear: shelterRange });
     if (shelterRange && !moved) break;

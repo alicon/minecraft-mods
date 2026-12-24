@@ -22155,3 +22155,36 @@ test('ahoOxf: a trunk descent is tried once per footing so a reachable oak gets 
   assert.equal(claimTrunkDescent(tried, { x: -14.42, y: 77, z: -47.51 }), false);
   assert.equal(claimTrunkDescent(tried, { x: -15.56, y: 76, z: -47.42 }), false);
 });
+
+test('QsUGvA: a walk home stops at a stone face that is no farther from the workbench', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const table = [26, 78, 51];
+  // The recorded way down from (43,79,52) to stone 13 blocks from the table, and level ground home.
+  const toStone = [[43, 79, 52], [42, 79, 52], [41, 80, 52], [41, 79, 51], [41, 79, 50], [41, 78, 49],
+    [41, 77, 48], [40, 78, 48], [39, 77, 48], [39, 76, 49]];
+  const home = Array.from({ length: 11 }, (_, i) => [42 - i, 79, 53]);
+  const terrain = [...toStone, ...home].map(([x, y, z]) => cell(x, y - 1, z, 'dirt'))
+    .concat(cell(38, 76, 49, 'stone'));
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const walked = new Error('walked');
+  let at = [43.36, 79, 52.5];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 2600,
+        position: { x: at[0], y: at[1], z: at[2] } };
+      case 'get_inventory': return { slots: [pickaxe], mainHand: pickaxe };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: terrain };
+      case 'go_to':
+        at = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        // Down beside the stone, or most of the way home: either settles where the player headed.
+        if (args.pos[2] <= 49 || args.pos[0] <= 34) throw walked;
+        return { arrived: true, position: at };
+      case 'look': case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnStoneKit(action, () => assert.fail('No stone yet'), { table, bed: [22, 78, 53] },
+    { beforeNight: true }), error => error === walked);
+  assert.ok(at[2] < 50, String(at));
+});
