@@ -521,6 +521,29 @@ class RunnerTest(unittest.TestCase):
         keyboard.assert_called_once_with("key", "enter")
         self.assertEqual(session.progress, "save-closed")
 
+    def test_save_presses_escape_again_when_the_first_one_was_dropped(self):
+        session = runner.Session(Path("/qa"), {
+            "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
+        })
+        gameplay = [{"text": "Position: 141, 221, 242", "x": .1, "y": .2}]
+        pause = [{"text": "Save & Quit", "selected": True}]
+        title = [{"text": "Play", "selected": True}]
+        keys = []
+
+        def ui(kind, key):
+            keys.append(key)
+
+        def frame(proof=None):
+            if "enter" in keys:
+                return title
+            return pause if keys.count("escape") >= 2 else gameplay
+
+        with patch.object(session, "ui", side_effect=ui), patch("runner.time.sleep"), \
+                patch.object(session, "attached", side_effect=lambda: set() if "enter" in keys else {session.world}), \
+                patch.object(session, "frame", side_effect=frame), patch("runner.write_json"):
+            session.save()
+        self.assertEqual(keys, ["escape", "escape", "enter"])
+
     def test_save_waits_for_the_focus_highlight_before_pressing_down_again(self):
         session = runner.Session(Path("/qa"), {
             "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
