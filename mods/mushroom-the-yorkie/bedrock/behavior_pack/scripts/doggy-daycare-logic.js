@@ -6,6 +6,8 @@ export const ZOOMIES_DURATION_TICKS = 100; // 5 seconds
 export const CARE_COOLDOWN_TICKS = 100; // 5 seconds per task type per pup
 export const DECAY_GRACE_DAYS = 2; // Lose 1 star per Minecraft day after 2 days without caring
 export const DAYCARE_RADIUS = 14;
+export const NPC_DROPOFF_INTERVAL_TICKS = 1800; // Every ~90 seconds while players are inside Daycare
+export const MAX_ACTIVE_DROPOFFS = 2;
 export const DAILY_CARE_LIMITS = {
   bath: 1,
   walk: 3,
@@ -19,12 +21,14 @@ export const DAYCARE_REQUIREMENTS = {
 };
 
 export const DAYCARE_RATINGS = [
-  { stars: 1, minShifts: 0, perk: "Certified Daycare Sparkles" },
-  { stars: 2, minShifts: 5, perk: "Happy Pup Chorus" },
-  { stars: 3, minShifts: 12, perk: "VIP Client Pup Visits" },
-  { stars: 4, minShifts: 20, perk: "Golden Paw Aura" },
-  { stars: 5, minShifts: 30, perk: "Grand Paw-ty on Command" },
+  { stars: 1, minShifts: 0, perk: "Certified Daycare + NPC Drop-Offs" },
+  { stars: 2, minShifts: 8, perk: "Happy Pup Chorus" },
+  { stars: 3, minShifts: 20, perk: "VIP Client Invites" },
+  { stars: 4, minShifts: 40, perk: "Golden Paw Aura" },
+  { stars: 5, minShifts: 75, perk: "Grand Paw-ty on Command" },
 ];
+
+export const NPC_OWNERS = ["Clara", "Mateo", "Hannah", "Devon", "Priya", "Leo", "Sofia", "Owen"];
 
 export const VIP_CLIENTS = [
   { name: "Mochi", review: "5/5 Stars! Mochi had the fluffiest bubble bath ever!" },
@@ -33,15 +37,27 @@ export const VIP_CLIENTS = [
   { name: "Pickles", review: "5/5 Stars! Pickles says this is the coziest daycare in Minecraft!" },
   { name: "Cupcake", review: "5/5 Stars! Cupcake loved the snacks and nap spots!" },
   { name: "Peanut", review: "5/5 Stars! Peanut gave two tiny paws way up!" },
+  { name: "Nugget", review: "5/5 Stars! Nugget did not even want to leave!" },
+  { name: "Marshmallow", review: "5/5 Stars! Marshmallow is already excited for tomorrow!" },
 ];
 
+// 15-rank Dress-to-Impress-style progression (harder, long-term social flex!)
 export const RANKS = [
   { minStars: 0, title: "New Helper" },
-  { minStars: 3, title: "Junior Pup Sitter" },
-  { minStars: 7, title: "Bubble Bath Pro" },
-  { minStars: 12, title: "Lead Dog Walker" },
-  { minStars: 20, title: "Master Yorkie Trainer" },
-  { minStars: 30, title: "CEO of Doggy Daycare" },
+  { minStars: 5, title: "Pup Greeter" },
+  { minStars: 12, title: "Junior Pup Sitter" },
+  { minStars: 22, title: "Treat Taster" },
+  { minStars: 35, title: "Bubble Bath Pro" },
+  { minStars: 52, title: "Fluff Stylist" },
+  { minStars: 75, title: "Lead Dog Walker" },
+  { minStars: 105, title: "Park Explorer" },
+  { minStars: 140, title: "Master Yorkie Trainer" },
+  { minStars: 185, title: "Daycare Star" },
+  { minStars: 240, title: "VIP Pup Host" },
+  { minStars: 305, title: "Top Model Trainer" },
+  { minStars: 380, title: "Paw-ty Legend" },
+  { minStars: 440, title: "Daycare Icon" },
+  { minStars: 500, title: "CEO of Doggy Daycare" },
 ];
 
 export const PERKS = [
@@ -61,7 +77,7 @@ export const BATH_ITEMS = new Set([
 export const TRICKS = [
   { id: "spin", label: "Spin", minStars: 0 },
   { id: "hop", label: "Happy Hop", minStars: 0 },
-  { id: "zoomies", label: "Zoomies", minStars: 3 },
+  { id: "zoomies", label: "Zoomies", minStars: 5 },
   { id: "disco", label: "Disco Dance", perk: "disco_dance" },
 ];
 
@@ -137,13 +153,17 @@ export function applyRankDecay(stats, currentDay) {
 export function rankFor(stars) {
   let current = RANKS[0];
   let next = RANKS[1];
+  let level = 1;
   for (let i = 0; i < RANKS.length; i++) {
     if (stars >= RANKS[i].minStars) {
       current = RANKS[i];
       next = RANKS[i + 1];
+      level = i + 1;
     }
   }
   return {
+    level,
+    maxLevel: RANKS.length,
     title: current.title,
     nextTitle: next?.title,
     starsToNext: next ? Math.max(0, next.minStars - stars) : 0,
@@ -213,6 +233,51 @@ export function shouldTriggerPawty(previousRealmStars, nextRealmStars) {
   return Math.floor(nextRealmStars / PAWTY_STAR_STEP) > Math.floor(previousRealmStars / PAWTY_STAR_STEP);
 }
 
+// Owner-only 1-day temporary caretaker handoff
+export function parseCaretaker(raw, currentDay) {
+  if (typeof raw !== "string" || !raw) return undefined;
+  try {
+    const c = JSON.parse(raw);
+    if (!c.ownerId || !c.caretakerId || !Number.isFinite(c.expiresDay)) return undefined;
+    if (Number.isFinite(currentDay) && currentDay > c.expiresDay) return undefined;
+    return {
+      ownerId: c.ownerId,
+      ownerName: typeof c.ownerName === "string" ? c.ownerName : "Owner",
+      caretakerId: c.caretakerId,
+      caretakerName: typeof c.caretakerName === "string" ? c.caretakerName : "Caretaker",
+      expiresDay: Math.floor(c.expiresDay),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function assignCaretaker({ actorId, ownerId, ownerName, caretakerId, caretakerName, currentDay }) {
+  if (!ownerId || actorId !== ownerId) {
+    return { ok: false, reason: "Only Mushroom's owner can assign a temporary caretaker." };
+  }
+  if (!caretakerId || caretakerId === ownerId) {
+    return { ok: false, reason: "Pick another player to babysit Mushroom." };
+  }
+  return {
+    ok: true,
+    record: {
+      ownerId,
+      ownerName: ownerName ?? "Owner",
+      caretakerId,
+      caretakerName: caretakerName ?? "Friend",
+      expiresDay: Math.floor(currentDay) + 1,
+    },
+  };
+}
+
+export function revokeCaretaker({ actorId, ownerId }) {
+  if (!ownerId || actorId !== ownerId) {
+    return { ok: false, reason: "Only Mushroom's owner can end a caretaker shift." };
+  }
+  return { ok: true };
+}
+
 export function evaluateDaycareStructure({ bedsAndHouses = 0, bowls = 0, pups = 0 }) {
   const missing = [];
   if (bedsAndHouses < DAYCARE_REQUIREMENTS.bedsAndHouses) {
@@ -275,10 +340,19 @@ export function daycareRatingFor(shifts) {
 }
 
 export function nextVipClient(vipCount) {
-  return VIP_CLIENTS[Math.abs(Math.floor(vipCount)) % VIP_CLIENTS.length];
+  const idx = Math.abs(Math.floor(vipCount));
+  const pup = VIP_CLIENTS[idx % VIP_CLIENTS.length];
+  const npcName = NPC_OWNERS[idx % NPC_OWNERS.length];
+  return { ...pup, npcName };
 }
 
-export function formatJobCard(playerName, stats, realmStars, leaderboard = [], site = undefined) {
+export function pickDropOffCaretaker(playersInside, randomValue = 0) {
+  if (!Array.isArray(playersInside) || playersInside.length === 0) return undefined;
+  const clamped = Math.max(0, Math.min(0.999999, Number.isFinite(randomValue) ? randomValue : 0));
+  return playersInside[Math.floor(clamped * playersInside.length)];
+}
+
+export function formatJobCard(playerName, stats, realmStars, leaderboard = [], site = undefined, caretaker = undefined) {
   const rank = rankFor(stats.stars);
   const progress = rank.nextTitle
     ? `${rank.starsToNext} more Paw Star${rank.starsToNext === 1 ? "" : "s"} to ${rank.nextTitle}`
@@ -286,12 +360,15 @@ export function formatJobCard(playerName, stats, realmStars, leaderboard = [], s
   const nextPawty = PAWTY_STAR_STEP - (realmStars % PAWTY_STAR_STEP);
   const lines = [
     `Worker: ${playerName}`,
-    `Rank: ${rank.title}`,
+    `Rank (${rank.level}/${rank.maxLevel}): ${rank.title}`,
     `Paw Stars: ${stats.stars} (${progress})`,
     `Realm Paw-ty Progress: ${realmStars % PAWTY_STAR_STEP}/${PAWTY_STAR_STEP} (${nextPawty} to next Paw-ty!)`,
     "",
     `Shifts Completed: ${stats.baths} Baths · ${stats.walks} Walks · ${stats.trains} Trainings · ${stats.teamShifts} Team Shifts`,
   ];
+  if (caretaker) {
+    lines.push("", `Temporary Caretaker Active: ${caretaker.caretakerName} is babysitting ${caretaker.ownerName}'s Mushroom (until Day ${caretaker.expiresDay}).`);
+  }
   if (site) {
     const rating = daycareRatingFor(site.shifts);
     const nextLine = rating.nextStars
@@ -317,7 +394,8 @@ export function formatJobCard(playerName, stats, realmStars, leaderboard = [], s
     lines.push("", "Daycare Leaderboard:");
     for (let i = 0; i < Math.min(5, leaderboard.length); i++) {
       const entry = leaderboard[i];
-      lines.push(`${i + 1}. ${entry.name} — ${entry.stars} Stars (${rankFor(entry.stars).title})`);
+      const r = rankFor(entry.stars);
+      lines.push(`${i + 1}. ${entry.name} — ${entry.stars} Stars (${r.title} · Lv.${r.level})`);
     }
   }
   lines.push(
@@ -327,6 +405,7 @@ export function formatJobCard(playerName, stats, realmStars, leaderboard = [], s
     "- Walkies (3/day): Lead Mushroom on a 30-block walk",
     "- Treat Training (3/day): Crouch + Use a Yorkie Treat on Mushroom",
     "- Team Shift (2x Stars!): Take turns caring for a pup with a friend!",
+    "- NPC Drop-Offs: Hang out inside your Certified Daycare and NPCs will drop off their own Mushrooms for you to babysit!",
     "- Keep caring every 2 days so your Paw Stars don't slip!",
   );
   return lines.join("\n");
