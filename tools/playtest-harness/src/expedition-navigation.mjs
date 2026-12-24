@@ -174,13 +174,14 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   if (surface + 2 > ceiling) return null;
   if (!gap(departure) && !floatingPerch) {
     // JZIjom: a swimmer pressed against a ceiling can take a single stroke into daylight.
-    if (seekAir && !fromShore && surface >= y + 1) {
+    // 5ka7JK: a one-block pocket is a ceiling too, and the open column beside it can stand higher than the roof.
+    if (seekAir && !fromShore) {
       for (const [dx, dz] of CARDINAL) {
         const tx = x + dx;
         const tz = z + dz;
         if (skipEdge?.(x, z, tx, tz)) continue;
         let top = y;
-        while (top <= surface && isWaterColumnBlock(at(tx, top, tz))) top++;
+        while (top <= ceiling && isWaterColumnBlock(at(tx, top, tz))) top++;
         if (top > surface && gap(at(tx, top, tz)) && gap(at(tx, top + 1, tz))) {
           return { surface, waypoint: [tx, tz], seekAir: true };
         }
