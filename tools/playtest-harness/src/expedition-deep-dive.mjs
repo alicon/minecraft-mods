@@ -42,6 +42,11 @@ export async function mineUnderwater(action, observe, pos, expectedBlock) {
   return (await swing())?.broken === true;
 }
 
+// qzPTPt: a hurt diver with hostiles close does not go back down for optional work.
+export function safeForOptionalDive(player) {
+  return !(player?.health < 12 || player?.threats?.some(threat => threat.distance <= 10));
+}
+
 export async function swimPulse(action, target, player, horizontalOnly = false) {
   const { dx, dy, dz, yaw } = towards(target, player);
   const horizontal = Math.hypot(dx, dz);
@@ -277,7 +282,7 @@ export async function runDeepDive(action, report, narrate, mark) {
       earned = (await action('get_inventory'))?.slots.some(stack => stack.id === 'minecraft:prismarine');
     } else {
       earned = await lootWreck();
-      if (earned && kelpProbe) {
+      if (earned && kelpProbe && safeForOptionalDive(await observe())) {
         const approach = [kelpProbe[0], kelpProbe[1] + 2, kelpProbe[2]];
         if (await reach(approach, { pulses: 14 }) && await tryProbe({ item: 'minecraft:kelp', target: kelpProbe,
           support: [kelpProbe[0], kelpProbe[1] - 1, kelpProbe[2]], face: 'up' })) {
