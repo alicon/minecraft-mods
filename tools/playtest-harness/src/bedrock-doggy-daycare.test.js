@@ -85,9 +85,45 @@ test('Doggy Daycare parses malformed stats safely and formats the Job Card with 
     { name: 'Bestie', stars: 5 },
   ]);
   assert.match(card, /Rank: Bubble Bath Pro/);
+  assert.match(card, /Earned Perks \(unlocked by caring for Mushroom!\)/);
   assert.match(card, /\[UNLOCKED\] Bubble Aura/);
   assert.match(card, /\[UNLOCKED\] Bestie Heart Trail/);
   assert.match(card, /\[LOCKED\] Explorer Zoomies/);
   assert.match(card, /1\. Noelle — 7 Stars/);
   assert.match(card, /2\. Bestie — 5 Stars/);
+});
+
+test('Doggy Daycare caps baths at 1/day and walks & trainings at 3/day per pup, resetting next Minecraft day', async () => {
+  const { consumeDailyCare } = await loadLogic();
+  let raw = '';
+  const firstBath = consumeDailyCare(raw, 'bath', 5);
+  assert.equal(firstBath.allowed, true);
+  assert.equal(firstBath.remaining, 0);
+  raw = JSON.stringify(firstBath.log);
+
+  // Second bath on day 5 is blocked so players cannot spam baths to CEO.
+  const secondBath = consumeDailyCare(raw, 'bath', 5);
+  assert.equal(secondBath.allowed, false);
+
+  // Walks allow 3 per day, 4th blocked.
+  for (let i = 0; i < 3; i++) {
+    const walk = consumeDailyCare(raw, 'walk', 5);
+    assert.equal(walk.allowed, true);
+    raw = JSON.stringify(walk.log);
+  }
+  assert.equal(consumeDailyCare(raw, 'walk', 5).allowed, false);
+
+  // Trainings allow 3 per day, 4th blocked.
+  for (let i = 0; i < 3; i++) {
+    const train = consumeDailyCare(raw, 'train', 5);
+    assert.equal(train.allowed, true);
+    raw = JSON.stringify(train.log);
+  }
+  assert.equal(consumeDailyCare(raw, 'train', 5).allowed, false);
+
+  // Next Minecraft day resets all daily counters cleanly.
+  const nextDayBath = consumeDailyCare(raw, 'bath', 6);
+  assert.equal(nextDayBath.allowed, true);
+  assert.equal(nextDayBath.log.day, 6);
+  assert.equal(nextDayBath.log.walk, 0);
 });

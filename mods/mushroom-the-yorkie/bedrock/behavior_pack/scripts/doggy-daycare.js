@@ -2,15 +2,22 @@ import { InvalidEntityError, Player, system, world } from "@minecraft/server";
 import { ActionFormData } from "@minecraft/server-ui";
 import {
   BATH_ITEMS, CARE_COOLDOWN_TICKS, PAWTY_DURATION_TICKS, WALK_GOAL_BLOCKS, ZOOMIES_DURATION_TICKS,
-  applyCareTask, applyPartnerTeamBonus, formatJobCard, isTeamShift, parseStats,
+  applyCareTask, applyPartnerTeamBonus, consumeDailyCare, formatJobCard, isTeamShift, parseStats,
   shouldTriggerPawty, unlockedPerks, unlockedTricks,
 } from "./doggy-daycare-logic.js";
 import { YORKIE, storage, waitingForExpeditionSafety } from "./yorkie.js";
 
 const PLAYER_STATS_KEY = storage("daycare_stats");
 const REALM_STARS_KEY = storage("daycare_realm_stars");
+const PUP_DAILY_KEY = storage("daycare_daily");
 const TREAT_ID = storage("yorkie_treat");
 const LOOP_INTERVAL = 10;
+
+const DAILY_LIMIT_MESSAGES = {
+  bath: "Mushroom is already squeaky clean today! Try again tomorrow or care for another pup.",
+  walk: "Mushroom's little legs already had 3 walks today! Try again tomorrow.",
+  train: "Mushroom already trained 3 tricks today! Practice more tomorrow.",
+};
 
 const lastCareByPup = new Map();
 const cooldowns = new Map();
@@ -75,6 +82,15 @@ function recordCare(player, pup, task, label) {
   const now = system.currentTick;
   const cdKey = `${pup.id}:${task}`;
   if (now < (cooldowns.get(cdKey) ?? 0)) return false;
+
+  const today = world.getDay();
+  const daily = consumeDailyCare(pup.getDynamicProperty(PUP_DAILY_KEY), task, today);
+  if (!daily.allowed) {
+    cooldowns.set(cdKey, now + CARE_COOLDOWN_TICKS);
+    player.onScreenDisplay.setActionBar(DAILY_LIMIT_MESSAGES[task] ?? "Mushroom already did that today!");
+    return false;
+  }
+  pup.setDynamicProperty(PUP_DAILY_KEY, JSON.stringify(daily.log));
   cooldowns.set(cdKey, now + CARE_COOLDOWN_TICKS);
 
   const previous = lastCareByPup.get(pup.id);
@@ -146,11 +162,14 @@ export function performTrick(player, pup, forcedTrick) {
 }
 
 function handleBubbleBath(player, pup) {
+  const stats = recordCare(player, pup, "bath", "Bubble Bath! Mushroom did a wet shake & zoomies!");
+  if (!stats) {
+    pup.dimension.playSound("mob.wolf.bark", pup.location, { volume: 0.5, pitch: 1.4 });
+    return;
+  }
   pup.dimension.playSound("random.splash", pup.location, { volume: 0.8, pitch: 1.2 });
   burstParticles(pup, "minecraft:water_splash_particle", 10, 0.5);
   burstParticles(pup, "minecraft:heart_particle", 5, 0.9);
-  const stats = recordCare(player, pup, "bath", "Bubble Bath! Mushroom did a wet shake & zoomies!");
-  if (!stats) return;
   const perks = new Set(unlockedPerks(stats).map((p) => p.id));
   system.runTimeout(() => {
     if (!pup.isValid) return;
