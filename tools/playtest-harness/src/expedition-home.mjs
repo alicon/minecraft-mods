@@ -2723,6 +2723,15 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
   return true;
 }
 
+// ahoOxf: stepping down toward a trunk top and back up to the canopy repeated for two minutes beside
+// a reachable oak. Try each footing once; after that a player just chops what is in reach.
+export function claimTrunkDescent(tried, position) {
+  const tile = String([position.x, position.y, position.z].map(Math.floor));
+  if (tried.has(tile)) return false;
+  tried.add(tile);
+  return true;
+}
+
 export async function descendStarterTrunk(action, player, matches, visited, rejected) {
   if (player.threats?.some(threat => threat.distance <= 12)) return false;
   const { x, y, z } = player.position;

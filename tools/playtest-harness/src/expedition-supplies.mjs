@@ -26,7 +26,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
+  claimTrunkDescent, descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   canStartSurveyedSwim, packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -3604,6 +3604,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
   const retreat = () => retreatFromNearbyMob(action, positionAtStart, visited, rejected,
     undefined, undefined, undefined, rememberEscape);
+  const trunkDescents = new Set();
   const rejectedAscents = new Set();
   const rejectedClimbs = new Set();
   // s9TOKJ: a stalled climb and a stalled approach can face the same wall before we have a pick.
@@ -3749,6 +3750,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       if (watchingArchers) lastRetreat = [...(lastRetreat ?? []), ...archers];
     }
     if (!ascent && !lastRetreat && !trunk?.logs.some(([, h]) => h > Math.floor(y))
+        && claimTrunkDescent(trunkDescents, positionAtStart.position)
         && await descendStarterTrunk(action, positionAtStart, trees, visited, rejected)) {
       positionAtStart = await action('observe');
       continue;
