@@ -5950,9 +5950,11 @@ export async function forageExpeditionMeal(action, {
       { keepCompanion, explorationSector });
     // Short walks keep Mushroom close. Finish a promising approach while fresh
     // sightings get closer, within the same bound as a directed food search.
-    if (keepCompanion && sighting?.distance < closestMeal - 0.5) {
+    // KgzVA8: one-block steps spent all 48 attempts in 35 s with a chicken in view; a closing
+    // approach (with or without a dog) earns more steps, up to twice the base budget.
+    if (sighting?.distance < closestMeal - 0.5) {
       closestMeal = sighting.distance;
-      attemptsAllowed = Math.max(attemptsAllowed, Math.min(maxAttempts, 48, attempt + 1 + sighting.stepsLeft));
+      attemptsAllowed = Math.max(attemptsAllowed, Math.min(maxAttempts, 96, attempt + 1 + sighting.stepsLeft));
     }
   }
   return dogMealCount(await action('get_inventory')) >= minimum;

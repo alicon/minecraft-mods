@@ -1164,6 +1164,44 @@ test('a recovery forage keeps the chicken collected through ordinary play', asyn
   assert.ok(hunted && collected);
 });
 
+test('KgzVA8: a closing approach to a meal outlasts the 48-step base budget', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const chicken = { id: 11, type: 'minecraft:chicken', pos: [420, 64, 0] };
+  const drop = { id: 12, item: { id: chicken.type }, pos: chicken.pos };
+  let hunted = false;
+  let collected = false;
+  let x = 0.5;
+  let steps = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position: { x, y: 64, z: 0.5 },
+          crosshair: { id: chicken.id } };
+      case 'get_inventory': return { slots: collected ? [{ id: chicken.type, count: 1 }] : [] };
+      case 'get_entities': {
+        const distance = Math.abs(chicken.pos[0] - x);
+        return { entities: args.type === 'item' ? (collected ? [] : [{ ...drop, distance }])
+          : hunted ? [] : [{ ...chicken, distance }] };
+      }
+      case 'get_blocks':
+        return { cells: Array.from({ length: 12 }, (_, index) => cell(Math.floor(x) - 3 + index, 63, 0)) };
+      case 'go_to':
+        if (args.entityId === chicken.id) return { arrived: true };
+        steps++;
+        x = args.pos[0] + 0.5;
+        collected = x === 420.5;
+        return { arrived: true, position: [x, 64, 0.5] };
+      case 'look': return {};
+      case 'attack_entity':
+        hunted = true;
+        return {};
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await forageExpeditionMeal(action, { toward: [500, 64, 0] }), true);
+  assert.ok(steps > 48, `walked ${steps} steps`);
+});
+
 test('JTheb6: follow a shallow salmon across the ice before scouting the empty bank', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 527,
