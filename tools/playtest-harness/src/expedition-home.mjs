@@ -5936,7 +5936,10 @@ export async function forageExpeditionMeal(action, {
   });
   // FhSsKa: allow a harvest and a separate pickup for each nearby meal we need to pack.
   const nearbyAttempts = Math.max(3, minimum * 2);
-  let attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? nearbyAttempts : camp || toward ? 48 : 28);
+  // YgEXHA: with Mushroom in tow the walks are short, and 28 of them spent 45 s on a snowy ridge with no
+  // animals in view before the first meal was found. A search with a dog beside us gets the directed-search budget.
+  let attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? nearbyAttempts
+    : camp || toward || companionUuid ? 48 : 28);
   let closestMeal = Infinity;
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
     const inventory = await action('get_inventory');
