@@ -10082,6 +10082,29 @@ function buildingMaterial(inventory, beneath) {
     ?? (hasDrySupport(beneath) ? inventory?.slots?.find(stack => /:(?:gravel|sand|red_sand)$/.test(stack.id))?.id : undefined);
 }
 
+// Bn04e1: the stone kit spent every cobblestone, then the bot paced a dug pit for four minutes below its bed because
+// every pillar step found no block to stand on. A player with nothing to build with mines one from the wall beside
+// them. Dig a diggable neighbour at feet height, unless liquid or a falling block sits behind it.
+export async function digBuildingBlock(action, here) {
+  const view = await action('get_blocks', { center: here, size: [5, 5, 5], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks) return false;
+  const at = (x, y, z) => view.cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b ?? '';
+  const [x, y, z] = here;
+  // Feet level only: the cells overhead are the stair the tunnel is about to cut.
+  for (const dy of [0]) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const pos = [x + dx, y + dy, z + dz];
+      if (!DUG_BLOCK.test(at(...pos)) || /:(?:infested_.*|gravel|sand|red_sand)$/.test(at(...pos))) continue;
+      const around = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+      if (around.some(([ax, ay, az]) => TUNNEL_WATER_HAZARD.test(at(pos[0] + ax, pos[1] + ay, pos[2] + az))
+          || (ay === 1 && /:(?:gravel|sand|red_sand)$/.test(at(pos[0], pos[1] + 1, pos[2]))))) continue;
+      const result = await action('break_block', { pos, maxTicks: 80 }).catch(() => null);
+      if (result?.broken) return true;
+    }
+  }
+  return false;
+}
+
 async function holdBuildingBlock(action, beneath, needed = 1) {
   const stock = await action('get_inventory');
   const enough = needed > 1 ? stock.slots.filter(stack => stack.count >= needed) : stock.slots;
@@ -10226,6 +10249,12 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
       cell.x === next[0] && cell.z === next[2] && cell.y === next[1] - 2)?.b;
     if (bridge) {
       const floorAt = [next[0], next[1] - 1, next[2]];
+      // Bn04e1: no block to stand on? Mine one from the wall before giving the climb up.
+      if (!buildingMaterial(await action('get_inventory'), beneath) && player.onGround) {
+        const pick = (await action('get_inventory'))?.slots?.find(stack => stack.slot < 9 && /_pickaxe$/.test(stack.id ?? ''));
+        if (pick) await action('select_slot', { slot: pick.slot });
+        await digBuildingBlock(action, here);
+      }
       // xnVD5m: a pillar jump needs room above the player before the block can go underfoot.
       if (pillar) {
         if (await dogOnFooting(action, here[0] + 0.5, here[1], here[2] + 0.5)) return null;
