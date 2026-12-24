@@ -59,3 +59,4 @@ mushroom.camp.marked=Mushroom will remember this camp.
 mushroom.camp.retreat=Mushroom is looking for safe ground.
 mushroom.camp.trail_unsafe=Mushroom won't cross here. Make the trail safer or take another route.
 action.interact.mushroom_carry=Pick up
+action.interact.mushroom_daycare_care=Care for Pup

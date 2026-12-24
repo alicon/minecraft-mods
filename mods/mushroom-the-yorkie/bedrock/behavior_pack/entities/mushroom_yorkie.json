@@ -6,6 +6,12 @@
       "is_spawnable": true,
       "is_summonable": true,
       "properties": {
+        "mushroom_yorkie:coat": {
+          "type": "enum",
+          "values": ["mushroom", "cream", "caramel", "apricot", "silver", "cocoa"],
+          "default": "mushroom",
+          "client_sync": true
+        },
         "mushroom_yorkie:woodland_cue": {
           "type": "enum",
           "values": ["none", "recall", "reward", "heel"],
@@ -463,6 +469,20 @@
           ]
         }
       },
+      "mushroom_yorkie:daycare_client": {
+        "minecraft:interact": {
+          "interactions": [
+            {
+              "cooldown": 0.1,
+              "interact_text": "action.interact.mushroom_daycare_care",
+              "on_interact": {
+                "event": "mushroom_yorkie:client_care",
+                "target": "self"
+              }
+            }
+          ]
+        }
+      },
       "mushroom_yorkie:harnessed": {
         "minecraft:leashable": {
           "can_be_cut": false,
@@ -773,6 +793,7 @@
           ]
         }
       },
+      "mushroom_yorkie:client_care": {},
       "mushroom_yorkie:enter_daycare_client": {
         "remove": {
           "component_groups": [
@@ -781,7 +802,8 @@
         },
         "add": {
           "component_groups": [
-            "mushroom_yorkie:harnessed"
+            "mushroom_yorkie:harnessed",
+            "mushroom_yorkie:daycare_client"
           ]
         },
         "set_property": {
