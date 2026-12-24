@@ -6,13 +6,13 @@ import { nearbyBlocks } from "./home-blocks.js";
 import {
   BATH_ITEMS, CARE_COOLDOWN_TICKS, MAX_ACTIVE_DROPOFFS, NPC_DROPOFF_INTERVAL_TICKS,
   PAWTY_DURATION_TICKS, VIP_CLIENTS, WALK_GOAL_BLOCKS, ZOOMIES_DURATION_TICKS,
-  applyCareTask, applyPartnerTeamBonus, applyRankDecay, assignCaretaker, consumeDailyCare,
-  daycareRatingFor, evaluateDaycareStructure, formatJobCard, isInsideDaycare, isTeamShift,
-  nextVipClient, parseCaretaker, parseDaycareSite, parseStats, pickDropOffCaretaker,
-  revokeCaretaker, shouldTriggerPawty, unlockedPerks, unlockedTricks,
+  applyCareTask, applyPartnerTeamBonus, applyRankDecay, assignCaretaker, canAcceptDropOff,
+  consumeDailyCare, daycareRatingFor, evaluateDaycareStructure, formatJobCard, isInsideDaycare,
+  isTeamShift, nextVipClient, parseCaretaker, parseDaycareSite, parseStats, pickDropOffCaretaker,
+  revokeCaretaker, shouldPickupClientPup, shouldTriggerPawty, unlockedPerks, unlockedTricks,
 } from "./doggy-daycare-logic.js";
 import {
-  BED, DAYCARE_CLIENT_PROP, EMPTY_BOWL, FOOD_BOWL, HOUSE, WATER_BOWL, YORKIE,
+  BED, DAYCARE_CLIENT_PROP, EMPTY_BOWL, FLIGHT_MODE, FOOD_BOWL, HOUSE, WATER_BOWL, YORKIE,
   activeCaretakerId, isDaycareClient, storage, waitingForExpeditionSafety,
 } from "./yorkie.js";
 
@@ -71,6 +71,7 @@ const activeVips = new Map(); // entityId -> { name, npcName, review, caretakerI
 let pawtyUntilTick = 0;
 let nextGrandPawtyTick = 0;
 let nextNpcDropOffTick = 600;
+let lastFullTurnAwayTick = -10000;
 
 function readPlayerStats(player, { applyDecay = true } = {}) {
   const raw = parseStats(player.getDynamicProperty(PLAYER_STATS_KEY));
@@ -325,8 +326,23 @@ function certifyDaycareAt(player) {
   safeParticle(dim, "minecraft:totem_particle", { x: loc.x, y: loc.y + 1.2, z: loc.z });
 }
 
+function liveClientPups() {
+  try {
+    return world.getDimension("overworld").getEntities({ type: YORKIE })
+      .filter((p) => p.isValid && isDaycareClient(p));
+  } catch {
+    return [];
+  }
+}
+
 function spawnNpcDropOff(site, babysitter) {
-  if (activeVips.size >= MAX_ACTIVE_DROPOFFS || !babysitter?.isValid) return false;
+  if (!babysitter?.isValid) return { ok: false, reason: "invalid" };
+  const gate = canAcceptDropOff({
+    activeClientCount: liveClientPups().length,
+    maxClients: MAX_ACTIVE_DROPOFFS,
+    timeOfDay: world.getTimeOfDay(),
+  });
+  if (!gate.allowed) return { ok: false, reason: gate.reason };
   const vip = nextVipClient(site.vipCount);
   writeDaycareSite({ ...site, vipCount: site.vipCount + 1 });
   const dim = babysitter.dimension;
@@ -389,9 +405,9 @@ function spawnNpcDropOff(site, babysitter) {
         } catch {}
       }, 80);
     }
-    return true;
+    return { ok: true };
   } catch {
-    return false;
+    return { ok: false, reason: "error" };
   }
 }
 
@@ -427,6 +443,9 @@ function tickCaretakerFollow() {
   }
   for (const pup of pups) {
     if (!pup.isValid || waitingForExpeditionSafety(pup) || activeZoomies.has(pup.id)) continue;
+    if (pup.getProperty(storage("fetch_busy")) || pup.getProperty(storage("fetch_seeking"))) continue;
+    if (pup.getProperty(storage("home_goal")) !== "idle" || pup.getProperty(FLIGHT_MODE) !== "ground") continue;
+    if (pup.getComponent("minecraft:riding")) continue;
     const vip = activeVips.get(pup.id);
     const caretaker = vip ? { caretakerId: vip.caretakerId } : readPupCaretaker(pup);
     if (caretaker) {
@@ -435,15 +454,76 @@ function tickCaretakerFollow() {
   }
 }
 
+function readRawCaretakerRecord(pup) {
+  try {
+    const raw = pup.getDynamicProperty(PUP_CARETAKER_KEY);
+    if (typeof raw === "string" && raw) return JSON.parse(raw);
+  } catch {}
+  return undefined;
+}
+
+function pickupClientPup(pup, reason) {
+  const vip = activeVips.get(pup.id);
+  activeVips.delete(pup.id);
+  const record = readRawCaretakerRecord(pup);
+  const pupName = vip?.name ?? (pup.nameTag || "Client pup").split(" (")[0];
+  const npcName = vip?.npcName ?? record?.ownerName ?? "A pet owner";
+  const caretakerName = vip?.caretakerName ?? record?.caretakerName;
+  const suffix = reason === "sunset" ? " before nightfall" : "";
+  const thanks = caretakerName ? ` Thanks for babysitting, ${caretakerName}!` : " Thanks for babysitting!";
+  try {
+    pup.getComponent("minecraft:leashable")?.unleash();
+    burstParticles(pup, "minecraft:heart_particle", 6, 0.7);
+    pup.dimension.playSound("mob.wolf.bark", pup.location, { volume: 0.7, pitch: 1.5 });
+    world.sendMessage(`[Doggy Daycare] ${npcName} came back to pick up ${pupName}${suffix}!${thanks}`);
+    pup.remove();
+  } catch {}
+}
+
 function tickDaycare() {
   const now = system.currentTick;
+  const timeOfDay = world.getTimeOfDay();
+  const currentDay = world.getDay();
   const pawtyActive = now < pawtyUntilTick;
   const site = readDaycareSite();
   const siteRating = site ? daycareRatingFor(site.shifts).stars : 0;
   const players = world.getAllPlayers().filter((p) => p.isValid);
-  const playerById = new Map(players.map((p) => [p.id, p]));
 
-  // 1. Certified Daycare ambiance + automatic random NPC drop-offs (ONLY when players are inside!)
+  const overworld = world.getDimension("overworld");
+  let pups = [];
+  try {
+    pups = overworld.getEntities({ type: YORKIE });
+  } catch {
+    return;
+  }
+
+  // 1. Pick up visiting client pups when their visit ends, at sunset before night, or on a new day
+  // (Checks ALL live client pups so leftovers from Realm restarts/reloads always get picked up!)
+  let activeClientCount = 0;
+  for (const pup of pups) {
+    if (!pup.isValid || !isDaycareClient(pup)) continue;
+    const vip = activeVips.get(pup.id);
+    const record = readRawCaretakerRecord(pup);
+    const check = shouldPickupClientPup({
+      timeOfDay,
+      assignedDay: record?.assignedDay,
+      currentDay,
+      nowTick: now,
+      expiresAt: vip?.expiresAt,
+    });
+    if (check.pickup) {
+      pickupClientPup(pup, check.reason);
+      continue;
+    }
+    activeClientCount++;
+  }
+  // Clean up any stale in-memory entries whose entity unloaded or died
+  for (const id of activeVips.keys()) {
+    const entity = world.getEntity(id);
+    if (!entity?.isValid) activeVips.delete(id);
+  }
+
+  // 2. Certified Daycare ambiance + daytime-only NPC drop-offs (max 2 clients; turn away when full!)
   if (site) {
     if (now % 30 === 0) {
       try {
@@ -452,41 +532,30 @@ function tickDaycare() {
         safeParticle(dim, particle, { x: site.x + 0.5, y: site.y + 1.4, z: site.z + 0.5 });
       } catch {}
     }
-    if (now >= nextNpcDropOffTick && activeVips.size < MAX_ACTIVE_DROPOFFS) {
+    if (now >= nextNpcDropOffTick) {
       const inside = players.filter((p) => isInsideDaycare(site, p.dimension.id, p.location));
       if (inside.length > 0) {
-        const chosen = pickDropOffCaretaker(inside, Math.random());
-        if (chosen && spawnNpcDropOff(site, chosen)) {
-          nextNpcDropOffTick = now + NPC_DROPOFF_INTERVAL_TICKS;
+        const gate = canAcceptDropOff({ activeClientCount, maxClients: MAX_ACTIVE_DROPOFFS, timeOfDay });
+        if (gate.allowed) {
+          const chosen = pickDropOffCaretaker(inside, Math.random());
+          if (chosen && spawnNpcDropOff(site, chosen).ok) {
+            nextNpcDropOffTick = now + NPC_DROPOFF_INTERVAL_TICKS;
+          }
+        } else if (gate.reason === "full") {
+          if (now - lastFullTurnAwayTick >= NPC_DROPOFF_INTERVAL_TICKS) {
+            lastFullTurnAwayTick = now;
+            world.sendMessage(`[Doggy Daycare] Daycare is full (${activeClientCount}/${MAX_ACTIVE_DROPOFFS} client pups)! Turning new drop-offs away until pickup.`);
+          }
+          nextNpcDropOffTick = now + 600;
+        } else {
+          // Daycare is closed for the evening/night — check again in 30s
+          nextNpcDropOffTick = now + 600;
         }
       } else {
         // Nobody inside right now — check again in 15 seconds without spawning anything.
         nextNpcDropOffTick = now + 300;
       }
     }
-  }
-
-  // 2. Expire finished NPC drop-off visits cleanly
-  for (const [id, vip] of activeVips.entries()) {
-    if (now >= vip.expiresAt) {
-      activeVips.delete(id);
-      try {
-        const entity = world.getEntity(id);
-        if (entity?.isValid) {
-          world.sendMessage(`[Doggy Daycare] ${vip.npcName} came back to pick up ${vip.name}! Thanks for babysitting, ${vip.caretakerName}!`);
-          burstParticles(entity, "minecraft:heart_particle", 6, 0.7);
-          entity.remove();
-        }
-      } catch {}
-    }
-  }
-
-  const overworld = world.getDimension("overworld");
-  let pups = [];
-  try {
-    pups = overworld.getEntities({ type: YORKIE });
-  } catch {
-    return;
   }
 
   for (const pup of pups) {
@@ -651,8 +720,13 @@ export async function openDaycareCard(player, nearbyPup) {
   } else if (chosen === "certify") {
     certifyDaycareAt(player);
   } else if (chosen === "vip" && site) {
-    if (!spawnNpcDropOff(site, player)) {
-      player.onScreenDisplay.setActionBar("VIP client pups are already visiting! Care for them first!");
+    const res = spawnNpcDropOff(site, player);
+    if (!res.ok) {
+      player.onScreenDisplay.setActionBar(
+        res.reason === "closed"
+          ? "Daycare is closed for the evening/night! New clients arrive at sunrise."
+          : `Daycare is full (${MAX_ACTIVE_DROPOFFS}/${MAX_ACTIVE_DROPOFFS} client pups)! Care for them until pickup.`,
+      );
     }
   } else if (chosen === "pawty") {
     if (system.currentTick < nextGrandPawtyTick) {

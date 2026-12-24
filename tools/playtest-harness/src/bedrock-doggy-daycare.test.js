@@ -191,3 +191,31 @@ test('Doggy Daycare certifies player-built structures and picks NPC drop-off car
   assert.equal(nextVipClient(0).name, 'Mochi');
   assert.equal(nextVipClient(0).npcName, 'Clara');
 });
+
+test('Doggy Daycare enforces daytime hours, 2-client capacity cap, and same-day sunset pickup', async () => {
+  const {
+    canAcceptDropOff, isDaycareClosedForNight, isDaycareOpenForDropOff, shouldPickupClientPup,
+  } = await loadLogic();
+
+  // Morning & midday open; late afternoon cutoff & night closed
+  assert.equal(isDaycareOpenForDropOff(500), true);
+  assert.equal(isDaycareOpenForDropOff(10499), true);
+  assert.equal(isDaycareOpenForDropOff(10500), false);
+  assert.equal(isDaycareOpenForDropOff(15000), false);
+  assert.equal(isDaycareClosedForNight(6000), false);
+  assert.equal(isDaycareClosedForNight(12000), true);
+  assert.equal(isDaycareClosedForNight(20000), true);
+  assert.equal(isDaycareClosedForNight(23600), false);
+
+  // Capacity cap: allow up to 2 client pups during daytime, turn away at 2+
+  assert.deepEqual(canAcceptDropOff({ activeClientCount: 0, maxClients: 2, timeOfDay: 2000 }), { allowed: true });
+  assert.deepEqual(canAcceptDropOff({ activeClientCount: 1, maxClients: 2, timeOfDay: 2000 }), { allowed: true });
+  assert.deepEqual(canAcceptDropOff({ activeClientCount: 2, maxClients: 2, timeOfDay: 2000 }), { allowed: false, reason: 'full' });
+  assert.deepEqual(canAcceptDropOff({ activeClientCount: 0, maxClients: 2, timeOfDay: 14000 }), { allowed: false, reason: 'closed' });
+
+  // Same-day sunset pickup & next-day leftover cleanup
+  assert.equal(shouldPickupClientPup({ timeOfDay: 5000, assignedDay: 3, currentDay: 3, nowTick: 100, expiresAt: 500 }).pickup, false);
+  assert.deepEqual(shouldPickupClientPup({ timeOfDay: 12000, assignedDay: 3, currentDay: 3, nowTick: 100, expiresAt: 500 }), { pickup: true, reason: 'sunset' });
+  assert.deepEqual(shouldPickupClientPup({ timeOfDay: 1000, assignedDay: 3, currentDay: 4, nowTick: 100, expiresAt: 500 }), { pickup: true, reason: 'next_day' });
+  assert.deepEqual(shouldPickupClientPup({ timeOfDay: 4000, assignedDay: 3, currentDay: 3, nowTick: 500, expiresAt: 500 }), { pickup: true, reason: 'visit_done' });
+});
