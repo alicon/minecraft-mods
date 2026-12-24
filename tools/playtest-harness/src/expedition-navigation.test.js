@@ -22056,3 +22056,22 @@ test('yRyNDI: a swimmer in a cave pool steps down onto a dry nook two blocks und
   const route = waterExitWaypoint(cells, [0, 50, 3], 57, {});
   assert.deepEqual(route?.waypoint, [-1, 3]);
 });
+
+test('a hurt player still mines camp stone in daylight instead of idling at the bed (4OqFr2)', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const bed = [346, 69, 260];
+  const sentinel = new Error('scanned for stone');
+  const seen = [];
+  const action = async name => {
+    seen.push(name);
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: 'minecraft:wooden_pickaxe', count: 1, maxDamage: 59, damage: 3, slot: 6 }] };
+      case 'observe': return { inWorld: true, onGround: true, health: 9, food: 17, timeOfDay: 4000,
+        position: { x: 347.5, y: 69, z: 259.7 } };
+      default: throw sentinel;
+    }
+  };
+  await assert.rejects(earnStoneKit(action, () => assert.fail('craft'), { table: [348, 69, 260], bed }, { beforeNight: true }),
+    error => error === sentinel);
+  assert.ok(seen.length > 2);
+});
