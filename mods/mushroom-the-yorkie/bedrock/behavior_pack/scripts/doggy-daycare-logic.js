@@ -4,11 +4,36 @@ export const PAWTY_STAR_STEP = 10;
 export const PAWTY_DURATION_TICKS = 400; // 20 seconds
 export const ZOOMIES_DURATION_TICKS = 100; // 5 seconds
 export const CARE_COOLDOWN_TICKS = 100; // 5 seconds per task type per pup
+export const DECAY_GRACE_DAYS = 2; // Lose 1 star per Minecraft day after 2 days without caring
+export const DAYCARE_RADIUS = 14;
 export const DAILY_CARE_LIMITS = {
   bath: 1,
   walk: 3,
   train: 3,
 };
+
+export const DAYCARE_REQUIREMENTS = {
+  bedsAndHouses: 2,
+  bowls: 2,
+  pups: 1,
+};
+
+export const DAYCARE_RATINGS = [
+  { stars: 1, minShifts: 0, perk: "Certified Daycare Sparkles" },
+  { stars: 2, minShifts: 5, perk: "Happy Pup Chorus" },
+  { stars: 3, minShifts: 12, perk: "VIP Client Pup Visits" },
+  { stars: 4, minShifts: 20, perk: "Golden Paw Aura" },
+  { stars: 5, minShifts: 30, perk: "Grand Paw-ty on Command" },
+];
+
+export const VIP_CLIENTS = [
+  { name: "Mochi", review: "5/5 Stars! Mochi had the fluffiest bubble bath ever!" },
+  { name: "Waffles", review: "5/5 Stars! Waffles did zoomies all the way home!" },
+  { name: "Biscuit", review: "5/5 Stars! Biscuit learned new tricks and wants to come back!" },
+  { name: "Pickles", review: "5/5 Stars! Pickles says this is the coziest daycare in Minecraft!" },
+  { name: "Cupcake", review: "5/5 Stars! Cupcake loved the snacks and nap spots!" },
+  { name: "Peanut", review: "5/5 Stars! Peanut gave two tiny paws way up!" },
+];
 
 export const RANKS = [
   { minStars: 0, title: "New Helper" },
@@ -41,7 +66,7 @@ export const TRICKS = [
 ];
 
 export function emptyStats() {
-  return { stars: 0, baths: 0, walks: 0, trains: 0, teamShifts: 0 };
+  return { stars: 0, baths: 0, walks: 0, trains: 0, teamShifts: 0, lastCareDay: -1 };
 }
 
 export function parseDailyLog(raw, currentDay) {
@@ -82,10 +107,31 @@ export function parseStats(raw) {
       walks: Number.isFinite(parsed.walks) ? Math.max(0, Math.floor(parsed.walks)) : 0,
       trains: Number.isFinite(parsed.trains) ? Math.max(0, Math.floor(parsed.trains)) : 0,
       teamShifts: Number.isFinite(parsed.teamShifts) ? Math.max(0, Math.floor(parsed.teamShifts)) : 0,
+      lastCareDay: Number.isFinite(parsed.lastCareDay) ? Math.floor(parsed.lastCareDay) : -1,
     };
   } catch {
     return emptyStats();
   }
+}
+
+export function applyRankDecay(stats, currentDay) {
+  if (!Number.isFinite(currentDay) || stats.lastCareDay < 0 || stats.stars <= 0) {
+    return { stats, lostStars: 0, demotedTo: undefined };
+  }
+  const inactiveDays = currentDay - stats.lastCareDay;
+  if (inactiveDays <= DECAY_GRACE_DAYS) {
+    return { stats, lostStars: 0, demotedTo: undefined };
+  }
+  const beforeRank = rankFor(stats.stars).title;
+  const decay = inactiveDays - DECAY_GRACE_DAYS;
+  const lostStars = Math.min(stats.stars, decay);
+  const nextStars = stats.stars - lostStars;
+  const afterRank = rankFor(nextStars).title;
+  return {
+    stats: { ...stats, stars: nextStars, lastCareDay: currentDay - DECAY_GRACE_DAYS },
+    lostStars,
+    demotedTo: afterRank !== beforeRank ? afterRank : undefined,
+  };
 }
 
 export function rankFor(stars) {
@@ -121,10 +167,10 @@ export function isTeamShift(lastCare, playerId, nowTick) {
   return nowTick - lastCare.tick <= TEAM_SHIFT_WINDOW_TICKS;
 }
 
-export function applyCareTask(stats, task, { teamShift = false } = {}) {
+export function applyCareTask(stats, task, { teamShift = false, vipBonus = false, currentDay } = {}) {
   const beforeRank = rankFor(stats.stars).title;
   const beforePerks = new Set(unlockedPerks(stats).map((p) => p.id));
-  const earned = teamShift ? 2 : 1;
+  const earned = (teamShift ? 2 : 1) + (vipBonus ? 1 : 0);
   const next = {
     ...stats,
     stars: stats.stars + earned,
@@ -132,6 +178,7 @@ export function applyCareTask(stats, task, { teamShift = false } = {}) {
     walks: stats.walks + (task === "walk" ? 1 : 0),
     trains: stats.trains + (task === "train" ? 1 : 0),
     teamShifts: stats.teamShifts + (teamShift ? 1 : 0),
+    lastCareDay: Number.isFinite(currentDay) ? currentDay : stats.lastCareDay,
   };
   const afterRank = rankFor(next.stars).title;
   const newPerks = unlockedPerks(next).filter((p) => !beforePerks.has(p.id));
@@ -143,13 +190,14 @@ export function applyCareTask(stats, task, { teamShift = false } = {}) {
   };
 }
 
-export function applyPartnerTeamBonus(stats) {
+export function applyPartnerTeamBonus(stats, currentDay) {
   const beforeRank = rankFor(stats.stars).title;
   const beforePerks = new Set(unlockedPerks(stats).map((p) => p.id));
   const next = {
     ...stats,
     stars: stats.stars + 2,
     teamShifts: stats.teamShifts + 1,
+    lastCareDay: Number.isFinite(currentDay) ? currentDay : stats.lastCareDay,
   };
   const afterRank = rankFor(next.stars).title;
   const newPerks = unlockedPerks(next).filter((p) => !beforePerks.has(p.id));
@@ -165,11 +213,76 @@ export function shouldTriggerPawty(previousRealmStars, nextRealmStars) {
   return Math.floor(nextRealmStars / PAWTY_STAR_STEP) > Math.floor(previousRealmStars / PAWTY_STAR_STEP);
 }
 
-export function formatJobCard(playerName, stats, realmStars, leaderboard = []) {
+export function evaluateDaycareStructure({ bedsAndHouses = 0, bowls = 0, pups = 0 }) {
+  const missing = [];
+  if (bedsAndHouses < DAYCARE_REQUIREMENTS.bedsAndHouses) {
+    const need = DAYCARE_REQUIREMENTS.bedsAndHouses - bedsAndHouses;
+    missing.push(`${need} more Doghouse or Dog Bed`);
+  }
+  if (bowls < DAYCARE_REQUIREMENTS.bowls) {
+    const need = DAYCARE_REQUIREMENTS.bowls - bowls;
+    missing.push(`${need} more Dog Bowl`);
+  }
+  if (pups < DAYCARE_REQUIREMENTS.pups) {
+    missing.push("at least 1 tamed Mushroom inside");
+  }
+  return { qualified: missing.length === 0, missing };
+}
+
+export function parseDaycareSite(raw) {
+  if (typeof raw !== "string" || !raw) return undefined;
+  try {
+    const s = JSON.parse(raw);
+    if (!Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(s.z) || typeof s.dimension !== "string") {
+      return undefined;
+    }
+    return {
+      x: Math.floor(s.x),
+      y: Math.floor(s.y),
+      z: Math.floor(s.z),
+      dimension: s.dimension,
+      ownerName: typeof s.ownerName === "string" ? s.ownerName : "Daycare Team",
+      shifts: Number.isFinite(s.shifts) ? Math.max(0, Math.floor(s.shifts)) : 0,
+      vipCount: Number.isFinite(s.vipCount) ? Math.max(0, Math.floor(s.vipCount)) : 0,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function isInsideDaycare(site, dimensionId, location) {
+  if (!site || !location || site.dimension !== dimensionId) return false;
+  const dist = Math.hypot(location.x - site.x, location.z - site.z);
+  return dist <= DAYCARE_RADIUS && Math.abs(location.y - site.y) <= 8;
+}
+
+export function daycareRatingFor(shifts) {
+  let current = DAYCARE_RATINGS[0];
+  let next = DAYCARE_RATINGS[1];
+  for (let i = 0; i < DAYCARE_RATINGS.length; i++) {
+    if (shifts >= DAYCARE_RATINGS[i].minShifts) {
+      current = DAYCARE_RATINGS[i];
+      next = DAYCARE_RATINGS[i + 1];
+    }
+  }
+  return {
+    stars: current.stars,
+    perk: current.perk,
+    nextStars: next?.stars,
+    nextPerk: next?.perk,
+    shiftsToNext: next ? Math.max(0, next.minShifts - shifts) : 0,
+  };
+}
+
+export function nextVipClient(vipCount) {
+  return VIP_CLIENTS[Math.abs(Math.floor(vipCount)) % VIP_CLIENTS.length];
+}
+
+export function formatJobCard(playerName, stats, realmStars, leaderboard = [], site = undefined) {
   const rank = rankFor(stats.stars);
   const progress = rank.nextTitle
     ? `${rank.starsToNext} more Paw Star${rank.starsToNext === 1 ? "" : "s"} to ${rank.nextTitle}`
-    : "Top Daycare Rank reached!";
+    : "Top Daycare Rank reached! Keep caring daily to hold it!";
   const nextPawty = PAWTY_STAR_STEP - (realmStars % PAWTY_STAR_STEP);
   const lines = [
     `Worker: ${playerName}`,
@@ -178,9 +291,24 @@ export function formatJobCard(playerName, stats, realmStars, leaderboard = []) {
     `Realm Paw-ty Progress: ${realmStars % PAWTY_STAR_STEP}/${PAWTY_STAR_STEP} (${nextPawty} to next Paw-ty!)`,
     "",
     `Shifts Completed: ${stats.baths} Baths · ${stats.walks} Walks · ${stats.trains} Trainings · ${stats.teamShifts} Team Shifts`,
-    "",
-    "Earned Perks (unlocked by caring for Mushroom!):",
   ];
+  if (site) {
+    const rating = daycareRatingFor(site.shifts);
+    const nextLine = rating.nextStars
+      ? ` (${rating.shiftsToNext} more Daycare shifts to ${rating.nextStars}-Star: ${rating.nextPerk})`
+      : " (Max 5-Star Daycare!)";
+    lines.push(
+      "",
+      `Certified Doggy Daycare (${site.x}, ${site.y}, ${site.z}) — ${rating.stars}-Star Rating!`,
+      `Daycare Shifts: ${site.shifts}${nextLine}`,
+    );
+  } else {
+    lines.push(
+      "",
+      "No Certified Doggy Daycare yet! Build a room with 2+ Doghouses/Dog Beds, 2+ Dog Bowls, and Mushroom inside, then tap Certify below.",
+    );
+  }
+  lines.push("", "Earned Perks (unlocked by caring for Mushroom!):");
   for (const perk of PERKS) {
     const done = perk.check(stats);
     lines.push(`${done ? "[UNLOCKED]" : "[LOCKED]"} ${perk.label} — ${perk.requirement}`);
@@ -199,6 +327,7 @@ export function formatJobCard(playerName, stats, realmStars, leaderboard = []) {
     "- Walkies (3/day): Lead Mushroom on a 30-block walk",
     "- Treat Training (3/day): Crouch + Use a Yorkie Treat on Mushroom",
     "- Team Shift (2x Stars!): Take turns caring for a pup with a friend!",
+    "- Keep caring every 2 days so your Paw Stars don't slip!",
   );
   return lines.join("\n");
 }

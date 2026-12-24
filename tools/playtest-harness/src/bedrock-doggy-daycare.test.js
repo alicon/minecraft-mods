@@ -127,3 +127,48 @@ test('Doggy Daycare caps baths at 1/day and walks & trainings at 3/day per pup, 
   assert.equal(nextDayBath.log.day, 6);
   assert.equal(nextDayBath.log.walk, 0);
 });
+
+test('Doggy Daycare gently decays Paw Stars after 2 inactive Minecraft days', async () => {
+  const { applyRankDecay } = await loadLogic();
+  const ceo = { stars: 30, baths: 10, walks: 10, trains: 10, teamShifts: 2, lastCareDay: 10 };
+
+  // Days 11 and 12 are within the 2-day grace window.
+  assert.equal(applyRankDecay(ceo, 12).lostStars, 0);
+
+  // Day 14 = 4 days inactive -> loses 2 stars (30 -> 28), demotes from CEO to Master Yorkie Trainer.
+  const slipped = applyRankDecay(ceo, 14);
+  assert.equal(slipped.lostStars, 2);
+  assert.equal(slipped.stats.stars, 28);
+  assert.equal(slipped.demotedTo, 'Master Yorkie Trainer');
+
+  // Never decays below zero.
+  const floor = applyRankDecay({ ...ceo, stars: 2, lastCareDay: 1 }, 20);
+  assert.equal(floor.stats.stars, 0);
+  assert.equal(floor.lostStars, 2);
+});
+
+test('Doggy Daycare certifies player-built structures and levels 1 to 5 Stars with VIP clients', async () => {
+  const { daycareRatingFor, evaluateDaycareStructure, isInsideDaycare, nextVipClient } = await loadLogic();
+
+  const incomplete = evaluateDaycareStructure({ bedsAndHouses: 1, bowls: 1, pups: 0 });
+  assert.equal(incomplete.qualified, false);
+  assert.equal(incomplete.missing.length, 3);
+
+  const ready = evaluateDaycareStructure({ bedsAndHouses: 2, bowls: 2, pups: 1 });
+  assert.equal(ready.qualified, true);
+  assert.equal(ready.missing.length, 0);
+
+  assert.equal(daycareRatingFor(0).stars, 1);
+  assert.equal(daycareRatingFor(5).stars, 2);
+  assert.equal(daycareRatingFor(12).stars, 3);
+  assert.match(daycareRatingFor(12).perk, /VIP Client/);
+  assert.equal(daycareRatingFor(20).stars, 4);
+  assert.equal(daycareRatingFor(30).stars, 5);
+  assert.match(daycareRatingFor(30).perk, /Grand Paw-ty/);
+
+  const site = { x: 100, y: 64, z: -50, dimension: 'minecraft:overworld', shifts: 12, vipCount: 0 };
+  assert.equal(isInsideDaycare(site, 'minecraft:overworld', { x: 105, y: 64, z: -45 }), true);
+  assert.equal(isInsideDaycare(site, 'minecraft:overworld', { x: 140, y: 64, z: -50 }), false);
+  assert.equal(nextVipClient(0).name, 'Mochi');
+  assert.equal(nextVipClient(1).name, 'Waffles');
+});
