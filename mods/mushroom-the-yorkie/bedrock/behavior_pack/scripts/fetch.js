@@ -247,7 +247,7 @@ function updateFetch(pup, state, tick) {
       }
     } else if (airborne) {
       state.flightTarget = owner.location;
-    } else if (pup.isInWater || ownerDistance < 5 ** 2) {
+    } else if (pup.isInWater || ownerDistance < 5 ** 2 || !pup.getComponent("minecraft:is_tamed")) {
       nudgeToward(pup, owner.location);
     }
     return;

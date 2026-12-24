@@ -8,6 +8,10 @@ export const DECAY_GRACE_DAYS = 2; // Lose 1 star per Minecraft day after 2 days
 export const DAYCARE_RADIUS = 14;
 export const NPC_DROPOFF_INTERVAL_TICKS = 1800; // Every ~90 seconds while players are inside Daycare
 export const MAX_ACTIVE_DROPOFFS = 2;
+export const DAYCARE_OPEN_START_TICK = 0;
+export const DAYCARE_DROPOFF_CUTOFF_TICK = 10500;
+export const DAYCARE_PICKUP_TICK = 12000;
+export const DAYCARE_SUNRISE_RESET_TICK = 23500;
 export const DAILY_CARE_LIMITS = {
   bath: 1,
   walk: 3,
@@ -350,6 +354,37 @@ export function pickDropOffCaretaker(playersInside, randomValue = 0) {
   if (!Array.isArray(playersInside) || playersInside.length === 0) return undefined;
   const clamped = Math.max(0, Math.min(0.999999, Number.isFinite(randomValue) ? randomValue : 0));
   return playersInside[Math.floor(clamped * playersInside.length)];
+}
+
+export function isDaycareOpenForDropOff(timeOfDay) {
+  const t = ((Number(timeOfDay) % 24000) + 24000) % 24000;
+  return t >= DAYCARE_OPEN_START_TICK && t < DAYCARE_DROPOFF_CUTOFF_TICK;
+}
+
+export function isDaycareClosedForNight(timeOfDay) {
+  const t = ((Number(timeOfDay) % 24000) + 24000) % 24000;
+  return t >= DAYCARE_PICKUP_TICK && t < DAYCARE_SUNRISE_RESET_TICK;
+}
+
+export function canAcceptDropOff({ activeClientCount, maxClients = MAX_ACTIVE_DROPOFFS, timeOfDay }) {
+  if (!isDaycareOpenForDropOff(timeOfDay)) {
+    return { allowed: false, reason: "closed" };
+  }
+  if (activeClientCount >= maxClients) {
+    return { allowed: false, reason: "full" };
+  }
+  return { allowed: true };
+}
+
+export function shouldPickupClientPup({ timeOfDay, assignedDay, currentDay, nowTick, expiresAt }) {
+  if (isDaycareClosedForNight(timeOfDay)) return { pickup: true, reason: "sunset" };
+  if (typeof assignedDay === "number" && typeof currentDay === "number" && currentDay > assignedDay) {
+    return { pickup: true, reason: "next_day" };
+  }
+  if (typeof expiresAt === "number" && typeof nowTick === "number" && nowTick >= expiresAt) {
+    return { pickup: true, reason: "visit_done" };
+  }
+  return { pickup: false };
 }
 
 export function formatJobCard(playerName, stats, realmStars, leaderboard = [], site = undefined, caretaker = undefined) {
