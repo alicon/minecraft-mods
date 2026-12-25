@@ -9206,6 +9206,10 @@ async function moveUnderCover(action, player, plan, threats, wait) {
   return next;
 }
 
+export function furnaceAffordable(stock) {
+  return !count(stock, FURNACE) && count(stock, COBBLESTONE) >= 8;
+}
+
 function stoneForKit(stock, needPick) {
   return (needPick ? 3 : 0) + (count(stock, FURNACE) ? 0 : 8);
 }
@@ -10784,7 +10788,9 @@ async function quarryStoneKit(playerAction, craft, camp,
       await openCampTable(action, replacement, visited);
     }
     if (makePickaxe) await craft(STONE_PICKAXE, 1);
-    if (!count(materials, FURNACE)) await craft(FURNACE, 1);
+    // uwvbIe: one cobblestone went into a pillar to reach the table, leaving 7 after the pickaxe; the furnace waits for
+    // camp (prepareCamp mines the rest) instead of ending the run on a recipe the pack can't pay for.
+    if (furnaceAffordable(await action('get_inventory'))) await craft(FURNACE, 1);
     // CfEoES: spend only the daylight kit's surplus on camp tools.
     const spare = beforeNight && await action('get_inventory');
     // n22eZk: when short on meals, bake carried hay while the daylight kit workbench is still open.
