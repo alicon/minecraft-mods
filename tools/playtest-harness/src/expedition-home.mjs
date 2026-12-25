@@ -2316,6 +2316,15 @@ function crossfireExit(player, visible, creepers, creeperWarning) {
   return { acceptEndpoint, archers: archers.map(({ pos }, index) => ({ pos, eye: eyes[index] })), hiddenEyes };
 }
 
+// zaMkLo: true once the last MAX_STALLED_RETREATS retreats all began within 2 blocks of here.
+const MAX_STALLED_RETREATS = 3;
+export function tridentRetreatStalled(history, position) {
+  history.push([position.x, position.z]);
+  if (history.length > MAX_STALLED_RETREATS) history.shift();
+  return history.length === MAX_STALLED_RETREATS
+    && history.every(([x, z]) => Math.hypot(x - position.x, z - position.z) <= 2);
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning, { onEscape, destination } = {}) {
   const retreatReach = Math.hypot(8, 8);
@@ -3836,6 +3845,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let otherFlock;
   let shelterSteps = 0;
   let stalls = 0;
+  const tridentRetreats = [];
   let threatWaits = 0; // SGeRfu: bounded waits for mobs outside the hole
   let previousThreats = [];
   let walksWithoutTarget = 0;
@@ -4143,8 +4153,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     // KX2B5y: tridents landing beside us put their thrower in range even outside the short threat list.
     if (entities.some(entity => entity.type === 'minecraft:trident' && entity.distance <= EXTENDED_RETREAT_DISTANCE)) {
       const threats = entities.filter(entity => entity.type === 'minecraft:drowned' && entity.hostile);
-      if (threats.length && await retreatFromNearbyMob(action, { ...player, threats }, visited, rejectedSteps,
-        scoutRadius, undefined, undefined, rememberEscape)) {
+      // zaMkLo: three minutes of "moving away" paced one block at 6 HP. After repeated retreats that
+      // never leave the spot, stop retreating and let the normal scout pick a different way.
+      if (threats.length && !tridentRetreatStalled(tridentRetreats, player.position)
+          && await retreatFromNearbyMob(action, { ...player, threats }, visited, rejectedSteps,
+            scoutRadius, undefined, undefined, rememberEscape)) {
         pursuit = undefined;
         await reportScouting?.('Moving away from the tridents before looking for sheep.');
         continue;
