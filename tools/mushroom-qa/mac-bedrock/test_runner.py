@@ -551,6 +551,27 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(packet, {"loading": False})
             run.assert_not_called()
 
+    def test_client_that_exits_after_save_and_quit_is_relaunched_before_the_menu_check(self):
+        session = runner.Session(Path("/qa"), {"worlds": "/profile/minecraftWorlds", "profile_directory": "/profile"})
+        session.pid = 123
+        pause = [{"text": "Save & Quit", "selected": True}]
+        menu = [{"text": "Play", "x": .5, "y": .5, "selected": True}]
+
+        def reconnect():
+            session.pid = 456
+
+        with patch.object(session, "in_fixture", return_value=True), \
+                patch.object(session, "read_fixture", return_value=pause), \
+                patch.object(session, "frame", side_effect=[pause, menu]), \
+                patch.object(session, "ui"), patch.object(session, "wait_for_save_close"), patch.object(session, "publish"), \
+                patch.object(session, "connect", side_effect=reconnect) as connect, \
+                patch("runner.client_pid", return_value=456), \
+                patch("runner.title_play_button", return_value=True), \
+                patch("runner.fixture_pack_lists", return_value={}), patch("runner.time.sleep"):
+            session.save()
+        connect.assert_called_once()
+        self.assertEqual(session.pid, 456)
+
     def test_save_uses_verified_focus_after_loading_clears(self):
         session = runner.Session(Path("/qa"), {
             "worlds": "/profile/minecraftWorlds", "profile_directory": "/profile",
