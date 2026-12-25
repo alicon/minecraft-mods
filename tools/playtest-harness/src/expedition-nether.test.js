@@ -234,7 +234,8 @@ test('a portal scout picks up gravel and recycles the same block until it earns 
   const flint = 'minecraft:flint';
   const iron = 'minecraft:iron_ingot';
   const lighter = 'minecraft:flint_and_steel';
-  const area = portalCells('x');
+  // xkjtuK: pickup walks now require dry footing under the whole path to the drop.
+  const area = [...portalCells('x'), ...[1, 2].map(x => ({ x, y: -1, z: 3, b: 'minecraft:cobblestone' }))];
   const player = { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 500, timeOfDay: 500,
     dimension: OVERWORLD, position: { x: 0.5, y: 0, z: 3.5 } };
   const stock = new Set([iron]);

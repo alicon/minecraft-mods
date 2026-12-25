@@ -22303,3 +22303,29 @@ test('ISq4ox: a scout buried in powder snow digs out instead of jumping in place
   assert.ok(calls.includes('break_block'));
   assert.ok(!calls.includes('move'));
 });
+
+test('xkjtuK: do not walk to a same-level drop across a missing floor over lava', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const drop = { id: 2119, pos: [-35.52, 68.32, -183.71], item: { id: 'minecraft:cobblestone', count: 1 } };
+  for (const bridge of [false, true]) {
+    const walks = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, health: 20, onGround: true,
+          position: { x: -37.3, y: 67, z: -183.38 }, crosshair: { pos: [-36, 68, -184], block: 'minecraft:stone' } };
+        case 'get_blocks': return { cells: [cell(-38, 66, -184, 'stone'), cell(-36, 68, -184, 'stone'), cell(-36, 67, -184, 'dirt'),
+          ...(bridge ? [cell(-37, 66, -184, 'stone')] : [cell(-37, 64, -184, 'lava')])] };
+        case 'get_inventory': return { slots: walks.length ? [pick, drop.item] : [pick] };
+        case 'get_entities': return { entities: [drop] };
+        case 'look': case 'stop': return {};
+        case 'select_slot': return { mainHand: pick };
+        case 'break_block': return { broken: true };
+        case 'go_to': walks.push(args.entityId); return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await mineVisible(action, [0, 76, 0], new Set(), new Set(['minecraft:stone']), new Set([drop.item.id]));
+    assert.deepEqual(walks, bridge ? [2119] : []);
+  }
+});
