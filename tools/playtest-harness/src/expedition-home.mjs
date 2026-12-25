@@ -200,6 +200,9 @@ export function expeditionPlayerMeal(inventory) {
   return [...COOKED_FOOD, GOLDEN_CARROT, ...PLAYER_FOOD].find(item => count(inventory, item));
 }
 
+// B0FzLw: below seven food the player is a few minutes from starving; eating comes before any reserve.
+export const starvingMeal = player => Number.isFinite(player?.food) && player.food <= 6;
+
 export function expeditionPlayerFoodCount({ slots }) {
   return slots.reduce((total, stack) => total + (PLAYER_FOOD.includes(stack.id) ? stack.count : 0), 0);
 }
@@ -6982,6 +6985,7 @@ export async function adoptAtNight(action, camp, craft,
   if (!sleepStarted) await prepareForCampSleep(action, camp, craft, fallen, prepareStoneKit, housePlanks);
 
   const idleJobs = new Set();
+  let starvingMeals = 0;
   let shelterWorkInterrupted = false;
   let mealTrips = 0;
   // ZZpzuB: a new bearing can still lead to the same hillside. Remember the first search.
@@ -7144,6 +7148,15 @@ export async function adoptAtNight(action, camp, craft,
               const current = await action('observe');
               if (safeCompanionWait(current) && !isBedtime(current)) await replaceFieldCamp(camp);
             }
+            continue;
+          }
+        }
+        // B0FzLw: the player waited 25 minutes at the bed while food fell from 7 to 0, holding one raw rabbit
+        // kept for a dog not yet adopted. A starving player eats the last food; Mushroom's portion can be hunted later.
+        if (starvingMeal(player) && starvingMeals++ < 3) {
+          const meal = expeditionPlayerMeal(await action('get_inventory'));
+          if (meal && await eatExpeditionMeal(action, player, meal)) {
+            idleJobs.add('meal');
             continue;
           }
         }
