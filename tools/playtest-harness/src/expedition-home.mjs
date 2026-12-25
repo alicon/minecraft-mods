@@ -9114,6 +9114,9 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
       if (await settleOnDryStep(action, footing, wait, true, 0, dugoutFeet, { allowNudge: false })
           && await quietDugoutFooting(action, footing, wait, 0)) removed = await breakVisible(action, block);
     }
+    // pD5AeF: a husk followed the scout into the shaft and kept interrupting the cut. A player
+    // fights the mob that is on them instead of ending the run; hand control back to combat.
+    if (!removed?.broken && DUGOUT_INTERRUPTION.test(removed?.reason)) return false;
     assert.ok(removed?.broken && await settleOnDryStep(action, block, wait, false, 0, dugoutFeet, { stepOffRim: footing === here }),
       'Could not reach verified footing in the emergency dugout');
     footing = block;
