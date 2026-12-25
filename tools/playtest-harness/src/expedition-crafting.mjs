@@ -15,7 +15,10 @@ export function planksFromWood(id) {
 
 export async function openWorkbench(action, pos) {
   return withControllerWheel('opening the crafting table', async () => {
-    const clicked = await action('interact_block', { pos });
+    let clicked = await action('interact_block', { pos });
+    // ARrAVr: the aim can time out while the view is still turning (a zombie was nearby).
+    // A player just looks at the table again, so retry the click once.
+    if (clicked?.error === 'target moved before the view settled') clicked = await action('interact_block', { pos });
     if (clicked?.screenOpened) return clicked.screenOpened === 'CraftingScreen';
     if (!clicked?.success || clicked.blockAtPos !== 'minecraft:crafting_table') return false;
 

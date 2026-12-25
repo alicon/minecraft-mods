@@ -34,6 +34,21 @@ test('a different open menu cannot confirm the crafting table', async () => {
   assert.equal(await openWorkbench(action, [66, 65, 128]), false);
 });
 
+test('ARrAVr looks at the crafting table again when the first aim times out', async () => {
+  const { openWorkbench } = await import('./expedition-crafting.mjs');
+  let clicks = 0;
+  const action = async name => {
+    if (name === 'interact_block') {
+      return ++clicks === 1
+        ? { error: 'target moved before the view settled' }
+        : { success: true, screenOpened: 'CraftingScreen', blockAtPos: 'minecraft:crafting_table' };
+    }
+    assert.fail(`Unexpected action ${name}`);
+  };
+  assert.equal(await openWorkbench(action, [3, 69, -11]), true);
+  assert.equal(clicks, 2);
+});
+
 test('fOjE0w completes the bed after the workbench menu changes', async () => {
   const { recoverBlockedCraft } = await import('./expedition-crafting.mjs');
   const recipe = { item: 'minecraft:white_bed', count: 1 };
