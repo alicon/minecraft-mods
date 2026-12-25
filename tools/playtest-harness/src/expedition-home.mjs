@@ -8757,6 +8757,12 @@ export function hasShelterLightingSupplies(stock) {
   return count(stock, FURNACE) > 0 && logs >= (needsTorchPlanks(stock) ? 2 : 1);
 }
 
+// QDrk3e: 18 logs and a furnace counted as light, but a route never stops to smelt: 17 dark stone swings
+// at block light 0 with no torch. Only a torch lights the face.
+export function stillUnlit(sample, stock) {
+  if (Math.max(sample.block_light, sample.sky_light) <= 7 && !count(stock, 'minecraft:torch')) return 'unlit';
+}
+
 export function isScreenedThreat(mob) {
   return mob.lineOfSight === false && !mob.hissing && mob.type !== 'minecraft:warden';
 }
