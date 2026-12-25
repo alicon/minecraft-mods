@@ -6472,7 +6472,8 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
   const canWait = owner => safeCompanionWait(owner, { inPlace: true });
   if (!dog || dog.health < 9 || dog.distance > 18 || !canWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
-  const { x, y, z } = player.position;
+  let { x, z } = player.position;
+  const { y } = player.position;
   // A ten-block swim can take nine seconds even with a clear path.
   let lastCheck = waitForBank ? 18 : 6;
   let arrivalSamples = 0;
@@ -6480,8 +6481,11 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
     // bWb2oA: a small nudge can cross a block boundary. Stop after a player width or a change of level.
+    // 42RVRp: a walk that just ended coasts on (0.54, then 0.31 blocks on snow). Measure from the last
+    // glance: the sum read as walking away and gave up Mushroom's first meal five seconds into the search.
     if (!canWait(owner) || owner.dimension !== player.dimension || owner.position.y !== y
         || Math.hypot(owner.position.x - x, owner.position.z - z) >= 0.6) return false;
+    ({ x, z } = owner.position);
     const nearby = await action('get_entities', { type: DOG, radius: 24 });
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
     if (!original || original.health < 9 || original.distance > 18) return false;

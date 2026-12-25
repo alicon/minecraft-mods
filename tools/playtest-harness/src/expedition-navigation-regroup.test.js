@@ -595,3 +595,19 @@ test('regrouping extends a two-wide dry causeway when Mushroom remains stranded 
   assert.ok(placed.size >= 6, `Expected two-wide causeway blocks placed into water, got ${[...placed]}`);
   assert.ok(owner.z <= 96, `Expected owner to advance across causeway to within 6 blocks, got z=${owner.z}`);
 });
+
+test('42RVRp: coasting to a stop after a walk does not abandon the wait for Mushroom', async () => {
+  const { waitForForagingCompanion } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, threats: [], dimension: 'minecraft:overworld',
+    position: { x: 279.51, y: 63, z: -362.57 } };
+  const dog = { uuid: 'original', health: 12, distance: 13.88, pos: [276.13, 64.33, -349.56] };
+  const glances = [-363.11, -363.42, -363.42];
+  const dogs = [[276.71, 64.47, -349.38, 14.23], [278.21, 63, -350.6, 12.89], [279.5, 63, -357, 6.4]];
+  let glance = -1;
+  const action = async name => {
+    if (name === 'observe') return { ...player, position: { ...player.position, z: glances[++glance] } };
+    const [x, y, z, distance] = dogs[glance];
+    return { entities: [{ ...dog, distance, pos: [x, y, z] }] };
+  };
+  assert.equal(await waitForForagingCompanion(action, player, dog), true);
+});
