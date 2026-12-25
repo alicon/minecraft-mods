@@ -5319,7 +5319,9 @@ async function cookAtCamp(action, craft, { morningBed, readyFuelOnly = false } =
     await action('stop', { closeScreen: true });
     if (await canContinue()) {
       await hold(action, STONE_PICKAXE);
-      assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the camp furnace after cooking');
+      // 9kz1xy: a furnace walled into a pit (blocked sightline) costs 8 cobblestone. Leave it
+      // behind and carry on with camp instead of ending the run; the stone kit can craft another.
+      await recoverPlacedFurnace(action, furnace);
     }
   }
   return true;
