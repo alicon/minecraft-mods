@@ -2723,6 +2723,12 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps, col
       }
       return false;
     }
+    // 5dC5Ja: a bee nest hid the base of an oak three blocks away, so we left the whole tree and
+    // walked into the sea. A log we cannot see does not condemn the rest of its trunk.
+    if (mined?.status === 'blocked' && safeCompanionWait(await harvest('observe'))) {
+      partialHarvest = true;
+      continue;
+    }
     if (!progressing || !safeCompanionWait(await action('observe'))) return false;
     partialHarvest = true;
     break;
