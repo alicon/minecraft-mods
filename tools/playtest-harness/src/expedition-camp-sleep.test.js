@@ -32,6 +32,7 @@ test('4FPWlV, nh6HbW: use the usual escape before waiting at an exposed field be
       if (name === 'get_entities') return { entities: !args.type || args.type === threat.type
         ? [{ ...threat, hostile: true, pos: [-4.52, 118, -38.78 - distance] }] : [] };
       if (name === 'set_reflexes') return {};
+      if (name === 'get_inventory') return { slots: [] };
       if (name === 'get_blocks') throw new Error('surveying escape');
       assert.fail(name);
     };

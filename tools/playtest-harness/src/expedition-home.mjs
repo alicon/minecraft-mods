@@ -2222,6 +2222,7 @@ async function engageCloseThreat(action, player, target, { archer = false } = {}
 }
 
 const CLOSE_CREEPER_RANGE = 6;
+const CLOSE_ZOMBIE_RANGE = 6;
 
 // gltCDw: a zombie walked up while the player quarried before bed. Every pass re-held the pickaxe and stepped away,
 // so the sword never came out and 20 HP became 6.5 in six seconds. A player turns and fights a zombie in reach.
@@ -2417,6 +2418,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   if (!wounded && player.onGround && !player.inWater && hazards.length === 1 && threats.length === 1
       && ARCHER.test(danger.type) && threats[0].lineOfSight && danger.distance <= CLOSE_ARCHER_RANGE
       && await engageCloseThreat(action, player, danger, { archer: true })) return true;
+  // Wx5quK: a wounded wool scout walked on 20 -> 4 HP with an iron sword in the pack while a zombie followed it at
+  // five blocks and landed every hit from behind. A zombie keeps pace with a walker, so a player who has a sword
+  // turns and fights it once it is close, even hurt. engageCloseThreat still stops below 7 HP.
+  if (ZOMBIE.test(danger.type) && danger.distance <= CLOSE_ZOMBIE_RANGE && player.onGround && !player.inWater
+      && !creeperInRange && await engageCloseThreat(action, player, danger)) return true;
   // xmmjU1: running from the nearest zombie also counts as fleeing every archer with a clear shot.
   if (exposedToRangedThreat && ARCHER.test(danger.type) && fled.has(danger.id)
       && threats.every(threat => threat.distance > 5) && await wallOffArcher(action, player, danger)) return true;
