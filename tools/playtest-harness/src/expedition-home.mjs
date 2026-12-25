@@ -2223,6 +2223,12 @@ async function engageCloseThreat(action, player, target, { archer = false } = {}
 
 const CLOSE_CREEPER_RANGE = 6;
 
+// gltCDw: a zombie walked up while the player quarried before bed. Every pass re-held the pickaxe and stepped away,
+// so the sword never came out and 20 HP became 6.5 in six seconds. A player turns and fights a zombie in reach.
+export function closeZombieInReach(player) {
+  return player?.threats?.find(threat => ZOMBIE.test(threat.type ?? '') && threat.distance <= 4.5);
+}
+
 export function isCloseCreeper(threat) {
   return threat.type === 'minecraft:creeper' && threat.distance <= CLOSE_CREEPER_RANGE;
 }
@@ -10611,6 +10617,8 @@ async function quarryStoneKit(playerAction, craft, camp,
       await hold(action, PICKAXE);
       continue;
     }
+    const zombie = closeZombieInReach(player);
+    if (zombie && await engageCloseThreat(action, player, zombie)) continue;
     if (inventory.mainHand?.id !== miningPick.id || durability(inventory.mainHand) <= (miningPick.id === PICKAXE ? 5 : 8)) {
       await hold(action, miningPick.id);
     }
