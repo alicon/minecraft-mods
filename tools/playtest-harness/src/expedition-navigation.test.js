@@ -22329,3 +22329,11 @@ test('xkjtuK: do not walk to a same-level drop across a missing floor over lava'
     assert.deepEqual(walks, bridge ? [2119] : []);
   }
 });
+
+test('gltCDw: a zombie in reach during the pre-bed quarry calls for the sword, not the pickaxe', async () => {
+  const { closeZombieInReach } = await import('./expedition-home.mjs');
+  const near = { id: 690, type: 'minecraft:zombie', distance: 2.4 };
+  assert.equal(closeZombieInReach({ threats: [{ id: 1, type: 'minecraft:creeper', distance: 2 }, near] }), near);
+  assert.equal(closeZombieInReach({ threats: [{ ...near, distance: 13 }] }), undefined);
+  assert.equal(closeZombieInReach({ threats: [] }), undefined);
+});
