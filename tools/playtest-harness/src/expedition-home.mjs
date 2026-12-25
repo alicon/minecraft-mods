@@ -6022,6 +6022,12 @@ export async function forageExpeditionMeal(action, {
       sighting = undefined;
       continue;
     }
+    // sKDx8I: a meal search walked among two polar bears three blocks away (neutral, so never in the threat list)
+    // and lost 20 -> 2 HP in four seconds. Give bears space while foraging, as the wool and wood scouts do.
+    if (await giveBearsSpace(action, player, visited, rejectedSteps)) {
+      forageStart = undefined;
+      continue;
+    }
     if (returning) {
       const here = feet(player);
       returning = Math.hypot(...here.map((coordinate, axis) => coordinate - camp[axis])) > 6;
