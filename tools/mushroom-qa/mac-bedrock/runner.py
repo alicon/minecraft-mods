@@ -21,7 +21,7 @@ import time
 from uuid import UUID, uuid5
 import zipfile
 
-from retail_scenarios import (Blocked, GameplayFailure, TRAIL, exercise_adoption, generated_trail,
+from retail_scenarios import (Blocked, GameplayFailure, SilentHelper, TRAIL, UnreadableFrame, exercise_adoption, generated_trail,
                               pending_assignment, trail_history)
 
 try:
@@ -46,15 +46,6 @@ POSITION = re.compile(r"Position\s*:\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)", re.
 
 
 class OtherWorldOpen(Blocked):
-    pass
-
-
-class UnreadableFrame(Blocked):
-    pass
-
-
-class SilentHelper(Blocked):
-    # A helper exited nonzero without a message, even after asking again. A bounded wait keeps asking.
     pass
 
 
