@@ -415,6 +415,20 @@ test('a follow cue blocked by a sheep is called again after a beat (l1DCNn)', as
   assert.ok(calls >= 3);
 });
 
+test('every single cue gets the same patience: clear spot, a beat, and asking again', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  const { pet } = helpers;
+  let blocked = 0;
+  // The sheep stays in the way for the in-place pat and the first clear-spot try, then wanders off.
+  helpers.pet = async options => {
+    if (!state.sitting && state.feeds === 1 && blocked < 2) { blocked++; return false; }
+    return pet(options);
+  };
+  assert.equal(await playLikeNoelle(action, UUID, [0, 64, 0], 'feed-spam', helpers), true);
+  assert.equal(blocked, 2);
+});
+
 test('a Mushroom who does not follow fails the run', async () => {
   const { playLikeNoelle } = await load();
   const { action, helpers } = world({ follows: false });
