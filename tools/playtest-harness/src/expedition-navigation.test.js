@@ -12437,8 +12437,9 @@ test('starter harvest clears supported wooden cover and leaves the stone under i
       return { broken: true };
     };
     const result = await chopStarterTrunk(action, logs, [], new Set());
-    assert.deepEqual(broken, safe ? [stair, logs[2], logs[1]] : []);
-    assert.equal(result, safe ? 'partial' : false);
+    // 5dC5Ja: unsafe cover stays put, but the logs above the base are still ours to take.
+    assert.deepEqual(broken, safe ? [stair, logs[2], logs[1]] : [logs[2], logs[1]]);
+    assert.equal(result, 'partial');
   }
 });
 
@@ -22336,4 +22337,24 @@ test('gltCDw: a zombie in reach during the pre-bed quarry calls for the sword, n
   assert.equal(closeZombieInReach({ threats: [{ id: 1, type: 'minecraft:creeper', distance: 2 }, near] }), near);
   assert.equal(closeZombieInReach({ threats: [{ ...near, distance: 13 }] }), undefined);
   assert.equal(closeZombieInReach({ threats: [] }), undefined);
+});
+
+test('5dC5Ja: a bee nest over the base log leaves the logs above it to chop', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const logs = [[39, 75, -88], [39, 76, -88], [39, 77, -88]];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 42.3, y: 76, z: -88.5 }, threats: [] };
+  const swings = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') {
+      return { cells: [{ x: 40, y: 75, z: -88, b: 'minecraft:grass_block' }, { x: 40, y: 76, z: -88, b: 'minecraft:bee_nest' }] };
+    }
+    if (name === 'break_block') {
+      swings.push(String(args.pos));
+      return args.pos[1] === 75 ? { broken: false, status: 'blocked', blockedAt: [40, 76, -88] } : { broken: true };
+    }
+    return {};
+  };
+  assert.equal(await chopStarterTrunk(action, logs, [], new Set()), 'partial');
+  assert.deepEqual(swings, ['39,75,-88', '39,76,-88', '39,77,-88']);
 });
