@@ -339,6 +339,47 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   assert.deepEqual(ascents, [62, 63, 64]);
 });
 
+test('pD5AeF: a husk that follows the scout into the shaft hands control to combat instead of ending the run', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const terrain = new Map();
+  for (let x = -3; x <= 3; x++) {
+    for (let z = -3; z <= 3; z++) {
+      for (let y = 56; y < 64; y++) terrain.set(String([x, y, z]), cell(x, y, z, y < 61 ? 'stone' : 'sand'));
+    }
+  }
+  let position = { x: 0.5, y: 64, z: 0.5 };
+  const player = { inWorld: true, health: 9, onGround: true, position };
+  const slots = [{ slot: 0, id: 'minecraft:iron_shovel', count: 1, maxDamage: 250 },
+    { slot: 1, id: 'minecraft:cobblestone', count: 3 }];
+  let aim;
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
+      case 'get_blocks': return { cells: [...terrain.values()] };
+      case 'get_inventory': return { slots, mainHand: slots[0] };
+      case 'select_slot': return { mainHand: slots[0] };
+      case 'look': aim = args.at; return {};
+      case 'observe': return { ...player, position, threats: [{ type: 'minecraft:husk', distance: 1.5, lineOfSight: true }],
+        crosshair: { pos: aim, block: terrain.get(String(aim))?.b } };
+      case 'break_block':
+        cuts.push(args.pos);
+        if (cuts.length > 2) return { broken: false, reason: 'interrupted: defending against minecraft:husk' };
+        terrain.delete(String(args.pos));
+        position = { ...position, y: args.pos[1] };
+        return { broken: true };
+      case 'go_to': position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 }; return { arrived: true };
+      case 'get_entities': return { entities: [] };
+      default: return {};
+    }
+  };
+  const result = await shelterUnderRangedFire(action, player, { waitThroughNight: true, wait: async () => {} })
+    .catch(error => error);
+  assert.ok(!(result instanceof Error), String(result));
+  assert.equal(result, false);
+  assert.equal(cuts.length, 3);
+});
+
 for (const [cover, position, timeOfDay] of [
   ['short_grass', { x: -373.494, y: 64, z: 243.5 }, 10_532],
   ['wildflowers', { x: 12.511, y: 97, z: 7.431 }, 14_954], // ErbVZ7
