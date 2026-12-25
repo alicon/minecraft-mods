@@ -3830,3 +3830,14 @@ test('J2Zdqf: cut the two dirt blocks off the stone walked to instead of standin
   assert.deepEqual(broken, ['minecraft:dirt 88,66,40', 'minecraft:dirt 88,65,40', 'minecraft:stone 88,64,40']);
   assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
 });
+
+test('QDrk3e: logs and a furnace do not light the quarry face', async () => {
+  const { hasShelterLightingSupplies, stillUnlit } = await import('./expedition-home.mjs');
+  const stock = { slots: [{ id: 'minecraft:oak_log', count: 18 }, { id: 'minecraft:furnace', count: 1 },
+    { id: 'minecraft:stick', count: 6 }] };
+  const face = { block_light: 0, sky_light: 7 };
+  assert.equal(hasShelterLightingSupplies(stock), true);
+  assert.equal(stillUnlit(face, stock), 'unlit');
+  assert.equal(stillUnlit({ block_light: 0, sky_light: 15 }, stock), undefined);
+  assert.equal(stillUnlit(face, { slots: [{ id: 'minecraft:torch', count: 1 }] }), undefined);
+});

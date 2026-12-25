@@ -32,7 +32,7 @@ import {
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromCloseCreeper, retreatFromNearbyMob,
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, starterWoodCounter, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
-  canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, lightPassage, observeAfterLanding, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
+  canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, stillUnlit, lightPassage, observeAfterLanding, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, isFreshTimberBank, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
 import {
@@ -446,12 +446,10 @@ async function lightAtWaypoint() {
     recordPath('passage_light', { block_light: sample.block_light, sky_light: sample.sky_light,
       light_items: lights.length, position: player.position });
   }
-  if (!hasShelterLightingSupplies(stock)) {
-    if (Math.max(sample.block_light, sample.sky_light) <= 7) return 'unlit';
-    return;
-  }
+  if (!hasShelterLightingSupplies(stock)) return stillUnlit(sample, stock);
+  let spot;
   try {
-    const spot = quick ? await lightCoveredStep(playerAction, player, stock)
+    spot = quick ? await lightCoveredStep(playerAction, player, stock)
       : await lightPassage(playerAction, { anyDimension: true, reserve: 16, smelt: false });
     if (spot) {
       const [x, y, z] = spot;
@@ -473,6 +471,7 @@ async function lightAtWaypoint() {
       await playerAction('look', { yaw: player.yaw, pitch: player.pitch });
     }
   }
+  if (!spot) return stillUnlit(sample, await playerAction('get_inventory'));
 }
 
 async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnly = false, allowPillar,
