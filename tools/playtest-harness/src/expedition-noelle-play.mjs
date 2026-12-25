@@ -516,7 +516,14 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       throw new Error('Mushroom left his stay spot while Noelle was away');
     }
     log('Wandered 40 blocks away and back while Mushroom stayed');
-    if (back.sitting && !await pet({ inPlace: false, confirmSitChange: true })) {
+    // l1DCNn: Cupcake stood in the line between Noelle and Mushroom, and one sidestep left her still in the way.
+    // A kid waits a beat for the sheep to wander off and calls again, so retry the cue a few times.
+    let followed = !back.sitting;
+    for (let attempt = 0; !followed && attempt < 4; attempt++) {
+      if (attempt) await wait(700);
+      followed = await pet({ inPlace: false, confirmSitChange: true });
+    }
+    if (!followed) {
       throw new Error('Mushroom did not take the follow cue');
     }
   } else if (profile === 'feed-spam') {
