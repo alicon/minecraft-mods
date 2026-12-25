@@ -80,7 +80,7 @@ import { SideQuestTiming } from './side-quest-timing.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { castFixturePortal, castPreparedBank, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite, portalSiteBlock } from './expedition-portal-site.mjs';
-import { NETHER, OVERWORLD, collectPortalLoot, findPortalFrame, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
+import { NETHER, OVERWORLD, afterPortalCooldown, collectPortalLoot, findPortalFrame, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
   '../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json',
@@ -3442,7 +3442,9 @@ async function replayLatePortalLava(prepare, stageFlow, mode) {
     }
     return result;
   };
-  const trip = netherRoundTrip(surveyedAction, companion, hold, prepare, OVERWORLD, stageFlow);
+  // The server stages its flow "after cooldown" and waits only 240 ticks for the refusal.
+  const trip = netherRoundTrip(surveyedAction, companion, hold, prepare, OVERWORLD,
+    afterPortalCooldown(action, stageFlow));
   if (mode === 'force-crossing') {
     await trip;
     assert.fail('The forced crossing did not reach the native detector');
