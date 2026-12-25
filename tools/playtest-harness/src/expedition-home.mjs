@@ -2559,6 +2559,15 @@ export async function chooseDistantStarterLog(action, positions, player, surveye
   return openPost;
 }
 
+// PfysJ0: a capped wood scan listed a jungle tree from one tile and dropped it from the next. The "nearest" tree
+// flipped on every step, so the scout walked one stair up and down for two minutes and no approach ever stalled.
+// Keep heading for a far tree until a clearly closer one turns up. Up close, trust the fresh survey.
+export function keepPickedTimber(picked, found, player, nearby = 16) {
+  if (!picked || !found) return found;
+  const range = blockReachDistance(player, picked);
+  return range > nearby && blockReachDistance(player, found) > range - 8 ? picked : found;
+}
+
 function blockReachDistance(position, [x, y, z]) {
   return Math.hypot(x + 0.5 - position.x, y + 0.5 - (position.y + 1.62), z + 0.5 - position.z);
 }

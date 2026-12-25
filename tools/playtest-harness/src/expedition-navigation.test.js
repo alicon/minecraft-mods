@@ -22437,3 +22437,16 @@ test('n0d6vV: a stone scout back on a searched spot stops pacing and digs', asyn
   // The sixth miss landed one block lower than the fourth: the same spot to a player.
   assert.equal(backAtSearchedSpot([...searched, [9, 125, -239]], [9, 126, -237]), true);
 });
+
+test('a far tree stays picked when a capped scan drops it from the next tile (PfysJ0)', async () => {
+  const { keepPickedTimber } = await import('./expedition-home.mjs');
+  const low = { x: 11.5, y: 41, z: 2.6 };
+  const high = { x: 11.51, y: 42, z: 1.67 };
+  const east = [8, 65, -4];
+  const west = [-3, 66, -5];
+  assert.deepEqual(keepPickedTimber(undefined, east, low), east);
+  assert.deepEqual(keepPickedTimber(east, west, high), east);
+  assert.deepEqual(keepPickedTimber(west, east, low), west);
+  assert.deepEqual(keepPickedTimber(east, [14, 46, 4], high), [14, 46, 4]);
+  assert.deepEqual(keepPickedTimber([11, 43, 6], west, high), west);
+});

@@ -25,7 +25,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, keepPickedTimber, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   claimTrunkDescent, descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   canStartSurveyedSwim, packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -3802,7 +3802,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const wider = await action('scan_blocks', { ...scanArgs, radius: widerRadius, max: 192 });
         const matches = wider?.matches ?? [];
         // W41DpT: choose distant trees by proximity. Check chopping height on the local approach.
-        target = await closestLog(matches, positionAtStart.position);
+        const picked = horizonTimber && !rejectedTrunks.has(trunkColumn(horizonTimber)) ? horizonTimber : undefined;
+        target = keepPickedTimber(picked, await closestLog(matches, positionAtStart.position),
+          positionAtStart.position, scanArgs.radius);
         // laUBMP: descending a valley can put the closer tree just above the next survey.
         if (target) horizonTimber = target;
         // YFID0r: after leaving the ground we already searched, look to the sides again too.
