@@ -422,6 +422,7 @@ test('t5kchV: leave the shore inland between closing husks', async () => {
     if (name === 'get_entities') return { entities: args.type ? [] : threats };
     if (name === 'get_blocks') return { cells };
     if (name === 'set_reflexes') return {};
+    if (name === 'get_inventory') return { slots: [] };
     if (name === 'observe') return player;
     assert.equal(name, 'go_to');
     goal = args.pos;
@@ -13192,6 +13193,7 @@ test('a close hostile retreat gets its escape step before the companion tether',
   const moved = [];
   const direct = async (name, args) => {
     switch (name) {
+      case 'get_inventory': return { slots: [] };
       case 'get_entities': return { entities: args.type === 'mushroom_yorkie:mushroom_yorkie' ? [dog] : [zombie] };
       case 'get_blocks': return { cells: floor, stats: { unloadedChunks: 0 } };
       case 'observe': return player;
@@ -22391,4 +22393,26 @@ test('6xLGDs: a sheep scout keeps leaving searched ground across a desert with n
   assert.ok(scout(cells)[0] < start[0], 'walk on, away from the searched ground');
   assert.equal(scout([...cells, { x: 110, y: 62, z: 0, b: 'minecraft:grass_block' }])[0], start[0],
     'with grass in view, a longer stretch of sand earns nothing');
+});
+
+test('Wx5quK: a wounded scout with a sword turns on the zombie that follows it', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const zombie = { id: 236, type: 'minecraft:zombie', distance: 5.2, lineOfSight: true };
+  const player = { inWorld: true, onGround: true, health: 8, food: 17, position: { x: 64.5, y: 67, z: -19.7 },
+    timeOfDay: 3000, threats: [zombie] };
+  const entities = [{ ...zombie, hostile: true, health: 20, pos: [64.5, 67, -14.5] }];
+  const closeIn = () => { if (entities[0]) entities[0].distance = 3; };
+  const inventory = { selectedSlot: 5, slots: [{ id: 'minecraft:iron_sword', count: 1, slot: 1 }] };
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'go_to') closeIn();
+    if (name === 'get_entities') return { entities };
+    if (name === 'get_inventory') return inventory;
+    if (name === 'observe') return { ...player, attackStrength: 1 };
+    if (name === 'attack_entity') { entities.length = 0; return { attackStrength: 0 }; }
+    return {};
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.ok(calls.includes('attack_entity'), `expected a sword swing, got ${calls}`);
 });
