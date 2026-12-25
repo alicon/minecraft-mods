@@ -402,6 +402,19 @@ test('a pat blocked by another animal is retried from a clear spot (ycdLRx)', as
   assert.ok(tried.includes(false));
 });
 
+test('a follow cue blocked by a sheep is called again after a beat (l1DCNn)', async () => {
+  const { playLikeNoelle } = await load();
+  const { action, helpers } = world();
+  const { pet } = helpers;
+  let calls = 0;
+  helpers.pet = async options => {
+    if (options.confirmSitChange && !options.inPlace && ++calls < 3) return false;
+    return pet(options);
+  };
+  assert.equal(await playLikeNoelle(action, UUID, [0, 64, 0], 'stay-wander', helpers), true);
+  assert.ok(calls >= 3);
+});
+
 test('a Mushroom who does not follow fails the run', async () => {
   const { playLikeNoelle } = await load();
   const { action, helpers } = world({ follows: false });
