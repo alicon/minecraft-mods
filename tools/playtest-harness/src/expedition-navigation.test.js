@@ -22358,3 +22358,20 @@ test('5dC5Ja: a bee nest over the base log leaves the logs above it to chop', as
   assert.equal(await chopStarterTrunk(action, logs, [], new Set()), 'partial');
   assert.deepEqual(swings, ['39,75,-88', '39,76,-88', '39,77,-88']);
 });
+
+test('2O9XDk: forage for a nearby meal while Mushroom wanders a little past eight blocks', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original-dog', health: 12, distance: 9.5, pos: [9.5, 64, 0] };
+  const porkchop = { id: 12, item: { id: 'minecraft:porkchop' }, distance: 3.9, pos: [3.9, 64, 0] };
+  let collected = false;
+  const action = async name => {
+    switch (name) {
+      case 'observe': return { inWorld: true, health: 20, onGround: true, timeOfDay: 1_000, position: { x: 0, y: 64, z: 0 } };
+      case 'get_inventory': return { slots: collected ? [{ id: porkchop.item.id, count: 1 }] : [] };
+      case 'get_entities': return { entities: collected ? [dog] : [porkchop, dog] };
+      case 'go_to': collected = true; return { arrived: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await forageExpeditionMeal(action, { nearbyCompanion: dog.uuid }), true);
+});

@@ -5933,9 +5933,11 @@ export async function forageExpeditionMeal(action, {
     const here = feet(player);
     nearbyOrigin ??= here;
     if (Math.hypot(...here.map((axis, index) => axis - nearbyOrigin[index])) > 8) return false;
-    const dogs = await action('get_entities', { type: DOG, radius: 8 });
+    // 2O9XDk: a wandering Mushroom 7.7 blocks away drifted past 8 a tick later and the player skipped a porkchop
+    // four blocks off. A following dog within 12 (the keepCompanion range) is still with us.
+    const dogs = await action('get_entities', { type: DOG, radius: 12 });
     return Boolean(dogs?.entities.some(dog => dog.uuid === nearbyCompanion && dog.health >= minimumCompanionHealth
-      && dog.distance <= 8 && Math.abs(dog.pos[1] - player.position.y) <= 3));
+      && dog.distance <= 12 && Math.abs(dog.pos[1] - player.position.y) <= 3));
   };
   let stalledDog;
   let walkedBack = false;
