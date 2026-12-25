@@ -366,6 +366,23 @@ class FilmEvidenceTests(unittest.TestCase):
             self.assertEqual(tags['dark-no-light']['at'], at(10))
             self.assertEqual(tags['death:lava']['line'], 2)
 
+    def test_darkness_the_player_lights_at_once_is_not_tagged(self):
+        from postmortem import read_rows, verified_tags
+        # OIHTNy: coal and a stick in hand, torches crafted 0.5 s after the first dark sample.
+        dark = dict(at=at(0), action='passage_light', block_light=0, sky_light=7, light_items=0)
+        craft = dict(at=at(0.534), action='craft', args=dict(item='minecraft:torch', count=4), ok=True,
+                     observation=dict(item='minecraft:torch', crafted=4, success=True))
+        with TemporaryDirectory() as directory:
+            trace = Path(directory) / 'actions.jsonl'
+            def tagged(*rows):
+                trace.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+                return 'dark-no-light' in verified_tags(trace.parent, read_rows(trace))
+            self.assertFalse(tagged(dark, craft))
+            self.assertTrue(tagged(dark))
+            self.assertTrue(tagged(dark, {**craft, 'at': at(36)}))
+            self.assertTrue(tagged(dark, {**craft, 'observation': dict(success=False)}))
+            self.assertTrue(tagged(dark, craft, {**dark, 'at': at(60)}))
+
     def test_refresh_preserves_only_the_same_completed_film(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

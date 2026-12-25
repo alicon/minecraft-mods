@@ -10,7 +10,7 @@ With --write each run directory gets a postmortem.json beside its actions.jsonl.
 """
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import groupby
 import json
 import math
@@ -550,6 +550,20 @@ def trace_card(rows):
     return card
 
 
+def makes_light_at_once(rows, index):
+    # OIHTNy: coal in hand is light in hand. A player who crafts torches as the dark
+    # closes in was never stuck without light.
+    deadline = instant(rows[index]['at']) + timedelta(seconds=5)
+    for row in rows[index + 1:]:
+        if instant(row['at']) > deadline:
+            return False
+        observed = row.get('observation') or {}
+        if (row['action'] == 'craft' and observed.get('item') == 'minecraft:torch'
+                and observed.get('success') is True):
+            return True
+    return False
+
+
 def verified_tags(directory, rows):
     tags = {}
     log = directory / 'game.log'
@@ -563,12 +577,13 @@ def verified_tags(directory, rows):
         except OSError:
             pass
     sampled = False
-    for row in rows:
+    for index, row in enumerate(rows):
         if row['action'] != 'passage_light':
             continue
         sampled = True
         if (type(row.get('light_items')) is int and row['light_items'] == 0 and
-                all(type(row.get(key)) is int and 0 <= row[key] <= 7 for key in ('block_light', 'sky_light'))):
+                all(type(row.get(key)) is int and 0 <= row[key] <= 7 for key in ('block_light', 'sky_light'))
+                and not makes_light_at_once(rows, index)):
             tags['dark-no-light'] = {k: row[k] for k in ('at', 'block_light', 'sky_light', 'light_items')}
             break
     if not sampled and 'death:lava' in tags:
