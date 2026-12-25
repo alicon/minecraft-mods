@@ -1597,3 +1597,17 @@ test('yUu4vB: cross through the other half when lava has cut off the original en
     }
   }
 });
+
+test('a late-lava replay stages its flow only after the portal cooldown has cleared', async () => {
+  const { afterPortalCooldown } = await import('./expedition-nether.mjs');
+  // 7ytjB0 (#891): landed at tick 7567, so the cooldown ran to 7887. The flow was staged at 7577
+  // and the server stopped waiting 240 ticks after 7597, before the player checked the bank.
+  let gameTime = 7567;
+  let stagedAt;
+  const action = async name => {
+    assert.equal(name, 'observe');
+    return { inWorld: true, gameTime: gameTime += 160 };
+  };
+  await afterPortalCooldown(action, async () => { stagedAt = gameTime; })({}, 7887);
+  assert.equal(stagedAt, 7887);
+});
