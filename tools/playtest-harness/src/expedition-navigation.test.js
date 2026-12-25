@@ -14284,6 +14284,7 @@ test('companion forage checks again after regrouping before looking for food', a
       case 'get_inventory': return { slots: collected ? [{ id: 'minecraft:mutton', count: 1 }] : [] };
       case 'get_entities':
         assert.equal(checked, 2, 'Searching for food before regrouping would leave Mushroom below the quarry');
+        if (args.type === 'minecraft:polar_bear') return { entities: [] };
         searched++;
         return { entities: [{ id: 12, item: { id: 'minecraft:mutton' }, pos: [914, 72, 205], distance: 2 }] };
       case 'go_to':

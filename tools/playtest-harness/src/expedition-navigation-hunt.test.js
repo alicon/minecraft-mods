@@ -1889,3 +1889,27 @@ test('regrouping surveys a connected route around a lower ledge after nearby ste
   assert.ok(together.distance <= 6);
   assert.ok(connectedSteps[0][0] > 0, 'The way down starts by walking away from Mushroom');
 });
+
+test('sKDx8I: a meal search gives polar bears space even when the threat list is empty', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const bear = { id: 4150, type: 'minecraft:polar_bear', pos: [14.35, 63, 115.94], distance: 3.07 };
+  let retreated = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 12, position: { x: 16.4, y: 63, z: 113.8 }, threats: [] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: retreated ? [] : [bear] };
+      case 'get_blocks': return { cells: Array.from({ length: 12 }, (_, i) => cell(10 + i, 62, 113)) };
+      case 'set_reflexes': return {};
+      case 'go_to':
+        retreated = true;
+        assert.ok(Math.hypot(args.pos[0] - bear.pos[0], args.pos[2] - bear.pos[2]) > bear.distance,
+          `walked toward the bears: ${args.pos}`);
+        return { arrived: true, position: args.pos };
+      default: return {};
+    }
+  };
+  await forageExpeditionMeal(action, { dogWaiting: true, maxAttempts: 2 });
+  assert.ok(retreated, 'never moved away from the bears');
+});
