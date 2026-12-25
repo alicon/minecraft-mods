@@ -1597,3 +1597,36 @@ test('yUu4vB: cross through the other half when lava has cut off the original en
     }
   }
 });
+
+test('a late-lava replay stages its flow only after the portal cooldown has cleared', async () => {
+  const { afterPortalCooldown } = await import('./expedition-nether.mjs');
+  // 7ytjB0 (#891): landed at tick 7567, so the cooldown ran to 7887. The flow was staged at 7577
+  // and the server stopped waiting 240 ticks after 7597, before the player checked the bank.
+  let gameTime = 7567;
+  let stagedAt;
+  const action = async name => {
+    assert.equal(name, 'observe');
+    return { inWorld: true, gameTime: gameTime += 160 };
+  };
+  await afterPortalCooldown(action, async () => { stagedAt = gameTime; })({}, 7887);
+  assert.equal(stagedAt, 7887);
+});
+
+test('the portal cooldown wait holds the bank against a scent lead (DdYuTU)', async () => {
+  const { afterPortalCooldown } = await import('./expedition-nether.mjs');
+  const { createScentFollower } = await import('./expedition-scent-follow.mjs');
+  // DdYuTU (#891): a nether fossil scent walked the player from [15,38,-6] to [12,39,-11] during the wait.
+  const bank = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:the_nether',
+    position: { x: 15.5, y: 38, z: -5.5 }, gameTime: 7887 };
+  let followed = 0;
+  const follow = createScentFollower({
+    readNotice: async () => ({ at: Date.now(), target: 'structure.mushroom_yorkie.nether_fossil' }),
+    action: async () => ({ entities: [{ uuid: 'original', health: 12, sitting: false, sleeping: false,
+      pos: [13.72, 40, -11.82] }] }),
+    followMoving: async () => { followed++; return { player: bank, fallback: false, reason: 'caught up' }; },
+    report: () => {},
+  });
+  const action = async () => follow(bank, 'original');
+  await afterPortalCooldown(action, async () => {})({}, 7887);
+  assert.equal(followed, 0);
+});

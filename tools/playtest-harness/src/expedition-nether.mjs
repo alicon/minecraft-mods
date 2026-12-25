@@ -1148,6 +1148,13 @@ async function besideFloodedEntrance(action, exit, bank) {
       && String(confirmed.landing) === String(alternate.landing)) return confirmed.opening;
 }
 
+// 7ytjB0 (#891): scouting happens during the cooldown, so work that must happen after it has to wait.
+// DdYuTU (#891): the wait holds its place too. Following a scent here left the staging bank for [12,39,-11].
+export const afterPortalCooldown = (action, work) => (exit, returnAt) => withScentTargets([], async () => {
+  await waitFor(action, player => player.gameTime >= returnAt, 'The Nether portal cooldown did not clear');
+  await work(exit);
+});
+
 export async function netherRoundTrip(action, uuid, hold, prepare, startDimension = OVERWORLD, workInNether) {
   let entrance;
   if (startDimension === OVERWORLD) {
@@ -1168,7 +1175,7 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
     // GL6RKj: the cooldown limits re-entry. Start scouting instead of waiting in the open.
     return { exit: frame, returnAt: gameTime + 320 };
   });
-  if (workInNether) await workInNether(exit);
+  if (workInNether) await workInNether(exit, returnAt);
   await withScentTargets([], async () => {
     if (workInNether) await walkToPortalLanding(action, exit.landing);
     await waitFor(action, player => player.dimension === NETHER && player.gameTime >= returnAt,
