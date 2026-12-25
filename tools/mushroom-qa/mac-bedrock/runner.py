@@ -767,6 +767,12 @@ class Session:
         self.ui("key", "enter")
         self.wait_for_save_close()
         def at_menu():
+            if client_pid() != self.pid:
+                # Like a player: if the game closed itself after the save, open it again.
+                # The world already saved, and the old input pipe died with the old Wine session.
+                self.close_keys()
+                self.close_ocr()
+                self.connect()
             frame = self.frame()
             return title_play_button(frame) or worlds_menu(frame)
 
