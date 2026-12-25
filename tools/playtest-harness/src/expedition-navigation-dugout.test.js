@@ -544,8 +544,11 @@ test('D2TYzn: a healthy player with a sword leaves once waiting out one shaded s
   await assert.rejects(verifyDugoutOpening(ticks, skeleton), /exit stayed unsafe/);
   await assert.rejects(verifyDugoutOpening(ticks,
     () => [{ ...skeleton()[0], type: 'minecraft:creeper' }], undefined, { sword: true }), /exit stayed unsafe/);
+  // 6NtYlr: two skeletons are still a fight a healthy armed player takes; a crowd of three is not.
+  await verifyDugoutOpening(ticks, () => [...skeleton(), { ...skeleton()[0], id: 4764 }], undefined, { sword: true });
   await assert.rejects(verifyDugoutOpening(ticks,
-    () => [...skeleton(), { ...skeleton()[0], id: 4764 }], undefined, { sword: true }), /exit stayed unsafe/);
+    () => [...skeleton(), { ...skeleton()[0], id: 4764 }, { ...skeleton()[0], id: 4765 }], undefined, { sword: true }),
+  /exit stayed unsafe/);
 });
 
 test('a visible hazard moving away does not buy another dawn wait', async () => {

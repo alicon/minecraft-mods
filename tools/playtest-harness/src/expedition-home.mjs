@@ -9373,10 +9373,12 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     // D2TYzn: a skeleton idled in jungle shade over the lid until the run ended, with the player at
     // full health holding a sword. Once waiting has not worked, a healthy, armed player goes out to
     // meet one mob. A creeper is still waited out.
-    if (hidden.gameTime >= exitDeadline && daylight && hidden.health >= 16 && threats.length === 1
-        && !/creeper/.test(threats[0].type ?? '')
+    // 6NtYlr: two skeletons sat in shade over the dugout until the dawn deadline killed the run, so
+    // a healthy armed player now faces up to two non-creeper mobs.
+    if (hidden.gameTime >= exitDeadline && daylight && hidden.health >= 16 && threats.length <= 2
+        && !threats.some(threat => /creeper/.test(threat.type ?? ''))
         && (await action('get_inventory'))?.slots?.some(item => item.id.endsWith('_sword'))) {
-      await report?.(`Done waiting. Heading out with a sword to face the ${threats[0].type.replace('minecraft:', '')}.`);
+      await report?.(`Done waiting. Heading out with a sword to face the ${threats.map(threat => threat.type.replace('minecraft:', '')).join(' and ')}.`);
       return { health: coveredHealth, plan };
     }
     assert.ok(hidden.gameTime < exitDeadline, 'The emergency dugout exit stayed unsafe through daylight');
