@@ -22416,3 +22416,13 @@ test('Wx5quK: a wounded scout with a sword turns on the zombie that follows it',
   assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
   assert.ok(calls.includes('attack_entity'), `expected a sword swing, got ${calls}`);
 });
+
+test('B0FzLw: a starving player at the bed eats the lone raw rabbit meant for the dog', async () => {
+  const { starvingMeal, expeditionPlayerMeal, dogMealCount } = await import('./expedition-home.mjs');
+  const pack = { slots: [{ id: 'minecraft:rabbit', count: 1 }, { id: 'minecraft:stick', count: 5 }] };
+  assert.equal(dogMealCount(pack), 1);
+  assert.equal(expeditionPlayerMeal(pack), 'minecraft:rabbit');
+  assert.equal(starvingMeal({ food: 7 }), false);
+  assert.equal(starvingMeal({ food: 6 }), true);
+  assert.equal(starvingMeal({ food: 0 }), true);
+});

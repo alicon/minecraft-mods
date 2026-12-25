@@ -734,7 +734,9 @@ test('3K7scS, 9Sy2NK, ZWYyz8: eat below the regeneration threshold at camp and k
     { startFood: 17, portions: 24, raw: 0, tick: 8043, eat: true, id: 'minecraft:cooked_beef', gain: 8,
       threats: [526, 453].map(id => ({ id, type: 'minecraft:spider', distance: 14.7, lineOfSight: false })) },
     { startFood: 5, portions: 3, raw: 0, tick: 3192, eat: true, id: 'minecraft:apple', gain: 4 },
-    { startFood: 5, portions: 1, raw: 0, tick: 3192, eat: false, id: 'minecraft:apple' },
+    // B0FzLw: at six food or less the player eats even Mushroom's last portion instead of starving at the bed.
+    { startFood: 5, portions: 1, raw: 0, tick: 3192, eat: true, id: 'minecraft:apple', gain: 4 },
+    { startFood: 7, portions: 1, raw: 0, tick: 3192, eat: false, id: 'minecraft:apple' },
     { startFood: 14, portions: 3, raw: 1, tick: 5353, eat: true, id: 'minecraft:bread', gain: 5 },
     { startFood: 14, portions: 1, raw: 0, tick: 5353, eat: false, id: 'minecraft:bread' },
     { startFood: 14, portions: 2, raw: 0, tick: 5353, eat: false, id: 'minecraft:chicken' },
@@ -753,6 +755,7 @@ test('3K7scS, 9Sy2NK, ZWYyz8: eat below the regeneration threshold at camp and k
         position: { x: 71.482, y: 78, z: 177.580 } });
       if (name === 'get_inventory') return { slots };
       if (name === 'scan_blocks') return { matches: [] };
+      if (name === 'get_blocks') return { cells: [], stats: {} };
       if (name === 'get_entities') return { entities: time === 0 ? [{ name: 'Mushroom', uuid: 'pup' }] : [] };
       if (name === 'look') return {};
       if (name === 'select_slot') {
