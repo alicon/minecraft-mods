@@ -7520,6 +7520,23 @@ async function collectMineDrop(action, item, bed, protectedGround, triedDrops, c
     }
     if (!floor || !hasDrySupport(floor.b)) return;
   }
+  // xkjtuK: A drop on our own level can still lie across a missing floor (a cave mouth over lava).
+  // Do not walk through a column that has no footing at our level and lava below it.
+  const spanX = Math.abs(dx - start[0]);
+  const spanZ = Math.abs(dz - start[2]);
+  if (dy >= start[1] && Math.max(spanX, spanZ) > 1) {
+    const path = await action('get_blocks', { center: [Math.round((start[0] + dx) / 2), start[1] - 3, Math.round((start[2] + dz) / 2)],
+      size: [spanX + 3, 7, spanZ + 3], format: 'json' });
+    if (path?.stats?.unloadedChunks) return;
+    const n = Math.max(spanX, spanZ);
+    for (let i = 1; i <= n; i++) {
+      const x = Math.round(start[0] + (dx - start[0]) * i / n);
+      const z = Math.round(start[2] + (dz - start[2]) * i / n);
+      const column = path?.cells?.filter(c => c.x === x && c.z === z) ?? [];
+      const footing = column.some(c => (c.y === start[1] - 1 || c.y === start[1]) && hasDrySupport(c.b));
+      if (!footing && column.some(c => c.y < start[1] && /lava/.test(c.b))) return;
+    }
+  }
   // O5iAtf: During one camp wait, walk for each loose drop once, even across mining trips.
   const key = `mine-drop:${item.id}`;
   if (triedDrops?.has(key)) return;
