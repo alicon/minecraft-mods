@@ -5904,7 +5904,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
 
 export async function forageExpeditionMeal(action, {
   camp, toward, minimum = 1, regroup, restUntilDaylight, companionUuid, nearbyCompanion, minimumCompanionHealth = 9,
-  maxAttempts = Infinity, daylightRecovery = false, explorationSector, visited = [],
+  maxAttempts = Infinity, daylightRecovery = false, explorationSector, visited = [], dogWaiting = false,
 } = {}) {
   if (daylightRecovery) return gatherDaylightFood(action);
   const rejectedSteps = new Set();
@@ -5946,8 +5946,10 @@ export async function forageExpeditionMeal(action, {
   const nearbyAttempts = Math.max(3, minimum * 2);
   // YgEXHA: with Mushroom in tow the walks are short, and 28 of them spent 45 s on a snowy ridge with no
   // animals in view before the first meal was found. A search with a dog beside us gets the directed-search budget.
+  // WnhtIa: a hungry original Mushroom waiting at the quarry is a directed search too. The undirected 28-step
+  // budget ran out in 22 s of one-block shuffles on a snowy ridge and failed the S1-stone run at food 5/20.
   let attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? nearbyAttempts
-    : camp || toward || companionUuid ? 48 : 28);
+    : camp || toward || companionUuid ? 48 : dogWaiting ? 96 : 28);
   let closestMeal = Infinity;
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
     const inventory = await action('get_inventory');
