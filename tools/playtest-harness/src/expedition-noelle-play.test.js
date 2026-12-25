@@ -388,6 +388,20 @@ test('Noelle counts only confirmed meals and pats before running off together', 
   }
 });
 
+test('a pat blocked by another animal is retried from a clear spot (ycdLRx)', async () => {
+  const { playLikeNoelle } = await load();
+  const { state, action, helpers } = world();
+  const { pet } = helpers;
+  const tried = [];
+  helpers.pet = async options => {
+    tried.push(options.inPlace);
+    if (options.inPlace && !state.sitting && state.feeds === 2 && tried.filter(Boolean).length) return false;
+    return pet(options);
+  };
+  assert.equal(await playLikeNoelle(action, UUID, [0, 64, 0], 'feed-spam', helpers), true);
+  assert.ok(tried.includes(false));
+});
+
 test('a Mushroom who does not follow fails the run', async () => {
   const { playLikeNoelle } = await load();
   const { action, helpers } = world({ follows: false });

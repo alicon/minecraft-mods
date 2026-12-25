@@ -528,7 +528,11 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       const fed = await feed(uuid, at, 12).catch(() => false);
       if (!fed) throw new Error(`Mushroom missed his meal in round ${round}`);
       const cue = { inPlace: true, confirmSitChange: true };
-      if (!await pet(cue)) throw new Error(`Mushroom missed his pat in round ${round}`);
+      // ycdLRx: a sheep stood between the player and Mushroom, so the crosshair never landed on him
+      // and the in-place pat could not fire. Like a person, shuffle to a clear spot and pat again.
+      if (!await pet(cue) && !await pet({ ...cue, inPlace: false })) {
+        throw new Error(`Mushroom missed his pat in round ${round}`);
+      }
       await wait(400);
       if (!await release(action, uuid, () => pet(cue))) throw new Error(`Mushroom did not follow in round ${round}`);
       action.reportObjectiveProgress?.(profile, round);
