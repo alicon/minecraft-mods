@@ -22375,3 +22375,19 @@ test('2O9XDk: forage for a nearby meal while Mushroom wanders a little past eigh
   };
   assert.equal(await forageExpeditionMeal(action, { nearbyCompanion: dog.uuid }), true);
 });
+
+test('6xLGDs: a sheep scout keeps leaving searched ground across a desert with no grass', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [97, 63, -25];
+  const sand = (x, z) => ({ x: start[0] + x, y: 62, z: start[2] + z, b: 'minecraft:sand' });
+  // A short arm leads away from the searched side; a longer one runs across it.
+  const cells = [];
+  for (let x = -8; x <= 0; x++) cells.push(sand(x, 0));
+  for (let z = -12; z < 0; z++) cells.push(sand(0, z));
+  const visited = [[125, 63, -25], [140, 63, -25], [155, 63, -25], start];
+  const scout = terrain => dryWaypoint(terrain, start, visited, undefined, 'grass', new Set(), undefined, undefined,
+    { preferPasture: true });
+  assert.ok(scout(cells)[0] < start[0], 'walk on, away from the searched ground');
+  assert.equal(scout([...cells, { x: 110, y: 62, z: 0, b: 'minecraft:grass_block' }])[0], start[0],
+    'with grass in view, a longer stretch of sand earns nothing');
+});

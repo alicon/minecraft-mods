@@ -1441,6 +1441,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return bearing + 0.7 * open + 0.15 * Number(lit);
   };
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
+  const grassInSurvey = preferredGround === 'grass' && cells.some(({ b }) => b === 'minecraft:grass_block');
   const scoreShoreRisk = Boolean(preferInland && !exactTargets);
   const seekingTimber = preferredGround === 'timber' && !destination && !exactTargets;
   const horizonWaters = new Map();
@@ -1775,7 +1776,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         let progress = reach + outward;
         // 6omImc, T7w5yc: walking farther across ice or sand doesn't bring a sheep scout closer to pasture.
         // Ig1Ocs, WuCdTw: a sandbar adds no timber range, but keep the full walk along the shore.
-        if ((preferredGround === 'grass' && (ICE.test(support) || SAND.test(support)))
+        // 6xLGDs: with no grass anywhere in view, sand or ice is the way out, so keep leaving searched ground.
+        if ((preferredGround === 'grass' && grassInSurvey && (ICE.test(support) || SAND.test(support)))
             || (seekingTimber && surfaceWater.size && shoreRisk(tx, ty, tz))) progress = Math.min(0, progress);
         // dBRLLv: steps back along the approach don't earn distance toward new pasture.
         if (approach && progress > 0) {
