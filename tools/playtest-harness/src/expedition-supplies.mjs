@@ -3043,7 +3043,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
   if (checkpoint.fedDog === false) {
     await narrate('Objective', 'Find a meal for the original Mushroom.');
     await withCompanionMealReserved(action, async () => {
-      assert.ok(await forageExpeditionMeal(action, { toward: checkpoint.scentBearings?.village }),
+      assert.ok(await forageExpeditionMeal(action, { toward: checkpoint.scentBearings?.village, dogWaiting: true }),
         'Could not earn a meal for the original dog');
       const player = await action('observe');
       const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);

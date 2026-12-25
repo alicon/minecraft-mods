@@ -1202,6 +1202,35 @@ test('KgzVA8: a closing approach to a meal outlasts the 48-step base budget', as
   assert.ok(steps > 48, `walked ${steps} steps`);
 });
 
+test('WnhtIa: a hungry original Mushroom waiting gets the directed search budget in an empty field', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const search = async options => {
+    let x = 0.5;
+    let steps = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe':
+          return { inWorld: true, onGround: true, health: 20, food: 5, position: { x, y: 69, z: 0.5 } };
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: [] };
+        case 'get_blocks':
+          return { cells: Array.from({ length: 12 }, (_, index) => cell(Math.floor(x) - 3 + index, 68, 0)) };
+        case 'go_to':
+          steps++;
+          x = args.pos[0] + 0.5;
+          return { arrived: true, position: [x, 69, 0.5] };
+        case 'look': return {};
+        default: assert.fail(`Unexpected action: ${name}`);
+      }
+    };
+    assert.equal(await forageExpeditionMeal(action, options), false);
+    return steps;
+  };
+  const undirected = await search({});
+  const waiting = await search({ dogWaiting: true });
+  assert.ok(waiting > undirected, `${waiting} steps with the dog waiting vs ${undirected}`);
+});
+
 test('JTheb6: follow a shallow salmon across the ice before scouting the empty bank', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 527,
