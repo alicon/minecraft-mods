@@ -10541,6 +10541,12 @@ export function usablePortalPickaxe(inventory) {
     && durability(stack) >= 40);
 }
 
+// The same column, give or take a step of height, after having walked somewhere else in between.
+export function backAtSearchedSpot(searched, [x, y, z]) {
+  const same = tile => tile[0] === x && tile[2] === z && Math.abs(tile[1] - y) <= 1;
+  return searched.length > 0 && !same(searched.at(-1)) && searched.some(same);
+}
+
 export function earnStoneKit(action, craft, camp, policy) {
   // uAwmim: Keep quarry work on the materials we came for. A structure lead can wait.
   return withScentTargets([], () => quarryStoneKit(action, craft, camp, policy));
@@ -10688,7 +10694,11 @@ async function quarryStoneKit(playerAction, craft, camp,
       continue;
     }
     missedStone++;
-    const normalWork = missedStone >= 8 ? 'quarry' : 'scout';
+    // n0d6vV: the scout walked (9,126,-237) and (9,125,-239) turn about until the eighth miss, then dug right there.
+    // Back at a spot already searched, a player stops pacing and digs. A surface or porch search would only end early.
+    const dig = missedStone >= 8
+      || (!surfaceOnly && !shelterRange && missedStone >= 2 && backAtSearchedSpot(visited, feet(player)));
+    const normalWork = dig ? 'quarry' : 'scout';
     const work = chooseWork && !stairs.length && missedStone >= 4
       ? await chooseWork(player, { beforeNight, missedStone, cobblestone: count(inventory, COBBLESTONE), needed }, normalWork)
       : normalWork;

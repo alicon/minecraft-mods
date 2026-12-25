@@ -22426,3 +22426,14 @@ test('B0FzLw: a starving player at the bed eats the lone raw rabbit meant for th
   assert.equal(starvingMeal({ food: 6 }), true);
   assert.equal(starvingMeal({ food: 0 }), true);
 });
+
+test('n0d6vV: a stone scout back on a searched spot stops pacing and digs', async () => {
+  const { backAtSearchedSpot } = await import('./expedition-home.mjs');
+  const searched = [[6, 126, -229], [8, 128, -229], [8, 125, -237], [9, 127, -237]];
+  // A first visit, even right beside an earlier one, keeps scouting.
+  assert.equal(backAtSearchedSpot(searched, [9, 125, -239]), false);
+  // Staying put is not coming back.
+  assert.equal(backAtSearchedSpot(searched, [9, 127, -237]), false);
+  // The sixth miss landed one block lower than the fourth: the same spot to a player.
+  assert.equal(backAtSearchedSpot([...searched, [9, 125, -239]], [9, 126, -237]), true);
+});
