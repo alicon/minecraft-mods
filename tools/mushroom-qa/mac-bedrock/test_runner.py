@@ -297,6 +297,23 @@ class RunnerTest(unittest.TestCase):
         with patch.object(runner.subprocess, "run", side_effect=replies), patch.object(runner.time, "sleep"):
             self.assertFalse(session.client_in_foreground())
 
+    def test_trail_pulse_skips_a_silent_helper_instead_of_failing(self):
+        session = Mock()
+        frames = iter([runner.SilentHelper("The game window did not respond."),
+                       [{"text": "TEST WALK SOUTH"}], [{"text": "TEST WALK WEST"}], [{"text": "TEST TRAIL VERIFIED"}]])
+
+        def read(proof):
+            value = next(frames)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        session.read_fixture.side_effect = read
+        session.attached.return_value = set()
+        with patch.object(retail_scenarios.time, "sleep"), patch.object(retail_scenarios, "expect_phase"):
+            retail_scenarios.exercise_trail(session)
+        self.assertEqual(session.read_fixture.call_count, 4)
+
     def test_silent_launch_press_is_not_repeated(self):
         failed = subprocess.CompletedProcess([], 1, "", "")
         with patch.object(runner.subprocess, "run", return_value=failed) as run, \

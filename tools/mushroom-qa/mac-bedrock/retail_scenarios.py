@@ -26,6 +26,15 @@ class Blocked(RuntimeError):
     pass
 
 
+class UnreadableFrame(Blocked):
+    pass
+
+
+class SilentHelper(Blocked):
+    # A helper exited nonzero without a message, even after asking again. A bounded wait keeps asking.
+    pass
+
+
 class GameplayFailure(Blocked):
     def __init__(self, message, invariant=None):
         super().__init__(message)
@@ -155,7 +164,12 @@ def exercise_trail(session):
     ]:
         session.publish("playing", f"{label.replace('TEST ', '').title()} and verify that the original Mushroom follows.")
         for pulse in range(18):
-            rows = session.read_fixture(f"scenario-trail-{key}-{pulse:02}")
+            try:
+                rows = session.read_fixture(f"scenario-trail-{key}-{pulse:02}")
+            except (UnreadableFrame, SilentHelper):
+                # A silent helper or unreadable frame skips one pulse, like a player glancing away; the loop stays bounded.
+                time.sleep(.3)
+                continue
             texts = {" ".join(row["text"].upper().split()) for row in rows}
             reject_gameplay_failure(texts, "The retail fixture detected a problem during the companion trail.")
             if next_label in texts:
