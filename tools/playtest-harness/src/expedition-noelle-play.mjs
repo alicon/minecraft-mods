@@ -462,6 +462,15 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   };
   let playTrail;
   let incompleteLaps = false;
+  // ycdLRx, l1DCNn: another animal can stand between Noelle and Mushroom. Like a kid, step to a clear spot,
+  // wait a beat for it to wander off, and ask again. One rule for every single cue that has to land.
+  const cue = async options => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt) await wait(700);
+      if (await pet(attempt ? { ...options, inPlace: false } : options)) return true;
+    }
+    return false;
+  };
   const repeatPats = async (target, minimumPause, randomPause) => {
     const retries = 4;
     let accepted = 0;
@@ -495,7 +504,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   if (profile === 'command-spam') {
     // Sit! Up! Sit! Up! ... as fast as small hands click.
     const accepted = await repeatPats(10, 150, 450);
-    await release(action, uuid, pet);
+    await release(action, uuid, cue);
     if (accepted !== 10) throw new Error(`Mushroom accepted ${accepted} of 10 sit/follow cues`);
     log('Spammed sit and stand ten times');
   } else if (profile === 'stay-wander') {
@@ -503,7 +512,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       const dog = await findMushroom(action, uuid);
       // A missed cue needs another real interaction from reach, like a confirmed pat.
       if (!(dog?.health >= 9) || dog.sitting !== false || dog.sleeping || dog.recentlyHurt
-          || !await pet({ inPlace: false, confirmSitChange: true })) {
+          || !await cue({ inPlace: false, confirmSitChange: true })) {
         throw new Error('Mushroom did not take the stay cue');
       }
     }
@@ -516,14 +525,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       throw new Error('Mushroom left his stay spot while Noelle was away');
     }
     log('Wandered 40 blocks away and back while Mushroom stayed');
-    // l1DCNn: Cupcake stood in the line between Noelle and Mushroom, and one sidestep left her still in the way.
-    // A kid waits a beat for the sheep to wander off and calls again, so retry the cue a few times.
-    let followed = !back.sitting;
-    for (let attempt = 0; !followed && attempt < 4; attempt++) {
-      if (attempt) await wait(700);
-      followed = await pet({ inPlace: false, confirmSitChange: true });
-    }
-    if (!followed) {
+    if (back.sitting && !await cue({ inPlace: false, confirmSitChange: true })) {
       throw new Error('Mushroom did not take the follow cue');
     }
   } else if (profile === 'feed-spam') {
@@ -534,14 +536,10 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
       // GPbxiS: give Mushroom time to come for the food, then walk into reach if he stays away.
       const fed = await feed(uuid, at, 12).catch(() => false);
       if (!fed) throw new Error(`Mushroom missed his meal in round ${round}`);
-      const cue = { inPlace: true, confirmSitChange: true };
-      // ycdLRx: a sheep stood between the player and Mushroom, so the crosshair never landed on him
-      // and the in-place pat could not fire. Like a person, shuffle to a clear spot and pat again.
-      if (!await pet(cue) && !await pet({ ...cue, inPlace: false })) {
-        throw new Error(`Mushroom missed his pat in round ${round}`);
-      }
+      const pat = { inPlace: true, confirmSitChange: true };
+      if (!await cue(pat)) throw new Error(`Mushroom missed his pat in round ${round}`);
       await wait(400);
-      if (!await release(action, uuid, () => pet(cue))) throw new Error(`Mushroom did not follow in round ${round}`);
+      if (!await release(action, uuid, () => cue(pat))) throw new Error(`Mushroom did not follow in round ${round}`);
       action.reportObjectiveProgress?.(profile, round);
     }
     log('Fed and petted Mushroom three times in a row');
@@ -636,7 +634,7 @@ async function playProfile(action, uuid, start, profile, { pet, stay, feed, regr
   } else if (profile === 'pet-marathon') {
     // Twenty pats, slower than command spam; every second one is a sit/stand toggle.
     const accepted = await repeatPats(20, 800, 700);
-    await release(action, uuid, pet);
+    await release(action, uuid, cue);
     if (accepted !== 20) throw new Error(`Mushroom accepted ${accepted} of 20 pats`);
     log('Petted Mushroom twenty times');
   }
