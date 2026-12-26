@@ -7570,7 +7570,7 @@ const withinPickupDepth = (feetY, dropY) => Math.floor(dropY) >= feetY - 1;
 // i8WBac: the pickup box reaches diagonally. Wait for the drop before stepping off the rim.
 const withinPickupReach = ({ x, y, z }, pos) => withinPickupWidth([x, y, z], pos) && Math.abs(pos[1] - y) <= 1.8;
 
-async function collectMineDrop(action, item, bed, protectedGround, triedDrops, cells) {
+export async function collectMineDrop(action, item, bed, protectedGround, triedDrops, cells) {
   const approachStart = await action('observe');
   // g6sLnw: A loose pickup is only worth a descent the player can jump back up in one step.
   if (!approachStart?.position || !item.pos || !withinPickupDepth(feet(approachStart)[1], item.pos[1])) return;
@@ -7613,6 +7613,12 @@ async function collectMineDrop(action, item, bed, protectedGround, triedDrops, c
       const footing = column.some(c => (c.y === start[1] - 1 || c.y === start[1]) && hasDrySupport(c.b));
       if (!footing && column.some(c => c.y < start[1] && /lava/.test(c.b))) return;
     }
+  }
+  // 1E19ME: A drop on the lip of a fall into lava can slide in, and a walk that follows the item goes over with it
+  // (cobblestone at 29,78,30 beside lava two below; the player died chasing it). Leave that one where it lies.
+  if (!cells || cells.some(c => /lava/.test(c.b))) {
+    const lip = await action('get_blocks', { center: [dx, dy, dz], size: [3, 9, 3], format: 'json' });
+    if (lip?.stats?.unloadedChunks || lavaDropsBeside(lip, [dx, dy, dz]).length) return;
   }
   // O5iAtf: During one camp wait, walk for each loose drop once, even across mining trips.
   const key = `mine-drop:${item.id}`;

@@ -2086,3 +2086,25 @@ test('T5eHju: a null survey makes mineVisible give up instead of crashing the ru
   assert.equal(await mineVisible(action, [-623, 98, 60], new Set(),
     new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), false);
 });
+
+test('a drop on the lip of a lava fall is left where it lies (1E19ME)', async () => {
+  const { collectMineDrop } = await import('./expedition-home.mjs');
+  const item = { id: 1294, pos: [29.34, 78.22, 30.51], item: { id: 'minecraft:cobblestone' } };
+  const run = async below => {
+    const walks = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x: 27.5519, y: 79, z: 31.6193 } };
+        case 'get_blocks': return { origin: [28, 74, 29], size: [3, 9, 3],
+          cells: [cell(29, 77, 30, 'stone'), cell(28, 76, 30, below)] };
+        case 'go_to': walks.push(args); return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    await collectMineDrop(action, item, [21, 76, 26]);
+    return walks.length;
+  };
+  assert.equal(await run('lava'), 0);
+  assert.equal(await run('stone'), 1);
+});
