@@ -776,7 +776,25 @@ async function walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, 
     throw new ExpeditionStall('The player could not find a dry route back to the expedition bed');
   }
   if (!uuid) return action('observe');
-  for (let check = 0; check < 16; check++) {
+  // CRl2Jq: Mushroom stalled 11 blocks away at an unsafe crossing while the player stood at camp for
+  // four seconds and gave up. A person walks back for a dog that has not come, then returns with him.
+  let fetched = false;
+  for (let check = 0; check < 32; check++) {
+    if (check === 16 && report && !optionalDestination && !fetched) {
+      fetched = true;
+      await report('Mushroom has not reached camp. Go back and bring him in.');
+      try {
+        const together = await regroupExpeditionCompanion(action, uuid, lastDog?.pos ?? lastSeen ?? regroupTrail?.[0],
+          regroupTrail ?? [], { quarryTrail, waitForBank: true });
+        lastSeen = together?.pos ?? lastSeen;
+        await travelToward(action, camp, atCamp, 60, travel);
+      } catch (error) {
+        if (!(error instanceof ExpeditionStall)) throw error;
+      }
+      check = 0;
+      continue;
+    }
+    if (check >= 16 && !fetched) break;
     const owner = await action('observe');
     if (optionalDestination && owner?.inWorld && owner.dimension === OVERWORLD
         && !owner.dead && !atCamp(owner.position)) return null;
