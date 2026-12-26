@@ -1908,3 +1908,11 @@ export function planStrongholdScout(cells, here, visited, rejected, tried, targe
   });
   return { target: next, step };
 }
+
+// ef2obI: bearing from a swimmer to the last dry block it stood on; undefined when already there.
+export function timberSwimBackYaw(from, [x, , z] = []) {
+  if (!from || !Number.isFinite(x) || !Number.isFinite(z)) return undefined;
+  const dx = x + 0.5 - from.x;
+  const dz = z + 0.5 - from.z;
+  return Math.hypot(dx, dz) < 2 ? undefined : Math.atan2(-dx, dz) * 180 / Math.PI;
+}
