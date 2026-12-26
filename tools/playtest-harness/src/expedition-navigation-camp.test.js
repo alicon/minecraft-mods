@@ -37,7 +37,7 @@ async function assertWoolScoutResumesAtDawn(dawnThreats) {
       case 'observe': {
         const sealed = cap && !cleared.has(String(cap));
         const timeOfDay = sealed ? (shelteredPolls++ === 0 ? 13_000 : 1_000)
-          : dawn ? 1_000 : searches >= 397 ? 11_500 : 9_000;
+          : dawn ? 1_000 : searches >= 397 ? 12_300 : 9_000;
         if (sealed && String(aim) !== String(cap)) {
           assert.ok(shelteredPolls <= 3, 'Distant dawn threats kept the owner inside the dugout');
         }

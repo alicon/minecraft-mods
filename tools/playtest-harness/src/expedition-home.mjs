@@ -95,6 +95,10 @@ const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const WOOL_SCOUT_FINISH_FLOCK_ROUNDS = 32;
 const CAMP_WORK_END = 11_900;
 export const FIELD_CAMP_WORK_END = 11_500;
+// sFcLp3: a wool scout with full health dug in at 11,647 and sat out 11,000 ticks, spending the
+// stage window on the dark. Hostiles spawn from ~13,000, so a player keeps looking until the
+// light is nearly gone and digs in then (a dugout takes ~150 ticks).
+export const WOOL_SCOUT_DIG_IN = 12_000;
 // WOj3WP: gather timber within the same radius used to pack supplies at camp.
 const CAMP_SUPPLY_RADIUS = 12;
 const CAMP_FURNACE_HANDLING_TICKS = 200;
@@ -4116,7 +4120,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         .sort((a, b) => compareLivestockApproach(a, b, player.position.y));
     };
     if (player.dimension === 'minecraft:overworld' && player.onGround
-        && player.timeOfDay >= FIELD_CAMP_WORK_END && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
+        && player.timeOfDay >= WOOL_SCOUT_DIG_IN && player.timeOfDay < 23_460 && player.gameTime >= nextDugoutSurvey) {
       // Distant mobs behind terrain leave a chance to dig.
       const threats = Array.isArray(player.threats)
         ? player.threats.filter(isImmediateShelterThreat)
