@@ -720,8 +720,15 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         // from anywhere the recall cue itself was allowed (<= 3.2).
         // zLmzzy: a walk back through leaves can fall short of the exact stance yet end beside him,
         // so look again from wherever it ended before giving up.
-        assert.ok(await walkStance(here, seated?.pos, safeInteractionFooting, canReleaseHere)
-          || await canReleaseHere(), 'Could not find a safe stance to release Mushroom from stay');
+        // ssRtW1: the walk back stepped down off the bed ledge and ended 3.69 from him with no scored
+        // stance in reach. A person just steps toward the dog until the cue is in reach, so close the
+        // last blocks with one plain walk before giving up.
+        const released = await walkStance(here, seated?.pos, safeInteractionFooting, canReleaseHere)
+          || await canReleaseHere()
+          || (seated?.pos && await action('go_to', {
+            pos: seated.pos.map(Math.floor), stopDistance: 2.6, maxTicks: 60,
+          }).then(() => canReleaseHere(), () => false));
+        assert.ok(released, 'Could not find a safe stance to release Mushroom from stay');
       }
       await useEmptyHandOnCompanion(action, uuid);
     }
