@@ -476,7 +476,8 @@ export function isolatesLeaf(cells, [x, y, z], [cx, cy, cz]) {
   return !attachedLeaf(block, x, y, z);
 }
 
-export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false, openStep = false } = {}) {
+export function canopyLanding(cells, [x, y, z], health,
+  { starterRecovery = false, openStep = false, shallowWater = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
   const bamboo = support?.b === 'minecraft:bamboo';
@@ -491,7 +492,10 @@ export function canopyLanding(cells, [x, y, z], health, { starterRecovery = fals
     ? blocks.find(cell => cell.y === firstBelow.y - 1) : firstBelow;
   // A stranded scout can cut the top of a bamboo stalk and land on the next intact segment.
   const nextSegment = bamboo && floor?.b === support.b && floor.y === y - 2;
-  if (!floor || (!hasDrySupport(floor.b) && !nextSegment)) return null;
+  // r3t6bG: a short fall into a shallow pond is as safe as a fall onto grass, and the bank is a swim away.
+  const pond = shallowWater && floor?.b === 'minecraft:water'
+    && blocks.some(cell => cell.y < floor.y && cell.y >= floor.y - 2 && hasDrySupport(cell.b));
+  if (!floor || (!hasDrySupport(floor.b) && !nextSegment && !pond)) return null;
   if (support && LEAVES.test(floor.b) && isolatesLeaf(cells, [x, floor.y, z], [x, y - 1, z])) return null;
   const landingY = floor.y + 1;
   // r67aTY: keep our footing instead of cutting into a shaft with no headroom to step out.
