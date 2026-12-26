@@ -1913,3 +1913,35 @@ test('sKDx8I: a meal search gives polar bears space even when the threat list is
   await forageExpeditionMeal(action, { dogWaiting: true, maxAttempts: 2 });
   assert.ok(retreated, 'never moved away from the bears');
 });
+
+test('67eXcM: steps that close on a wounded sheep do not use up the hunt', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  // The trial's ranges before each swing chance. It quit at the fourth, 3.6 blocks out.
+  const ranges = [4.8, 4.3, 2.8, 3.6, 2.5];
+  const floor = [];
+  for (let x = 88; x <= 104; x++) for (let z = -102; z <= -88; z++) floor.push(cell(x, x <= 95 ? 92 : 91, z));
+  let position = { x: 93.6, y: 93, z: -95.5 };
+  let step = 0;
+  let struck = false;
+  const sheep = () => ({ id: 65, type: 'minecraft:sheep', pos: [97.1 + step, 92, -95.1], health: 4, distance: ranges[step] });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: struck || args.type === 'item' ? [] : [sheep()] };
+      case 'observe': return { inWorld: true, health: 20, onGround: true, position,
+        crosshair: step === ranges.length - 1 ? { id: 65 } : { type: 'miss' } };
+      case 'look': return {};
+      case 'get_blocks': return { cells: floor };
+      case 'go_to': {
+        step = Math.min(step + 1, ranges.length - 1);
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: Object.values(position) };
+      }
+      case 'attack_entity': struck = true; return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await hunt(action, sheep(), () => false), true);
+  assert.ok(struck);
+});
