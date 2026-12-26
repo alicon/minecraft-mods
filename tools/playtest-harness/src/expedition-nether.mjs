@@ -25,6 +25,7 @@ const NUGGET = 'minecraft:iron_nugget';
 const GRAVEL = 'minecraft:gravel';
 const GRAVEL_DROPS = new Set([FLINT, GRAVEL]);
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const LAVA_STANDOFF = 5;
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
 const PORTAL_CLEARABLE = /^minecraft:(?:netherrack|magma_block|cobblestone|mossy_cobblestone|stone(?:_bricks|_brick_stairs|_brick_slab|_brick_wall)?|(?:cracked_|mossy_|chiseled_)?stone_bricks|blackstone|polished_blackstone(?:_bricks)?|gilded_blackstone|dirt|coarse_dirt|grass_block|podzol|mycelium|sand|red_sand|sandstone|gravel|tuff|andesite|diorite|granite|deepslate|cobbled_deepslate|iron_bars|gold_block|[a-z_]+_leaves|vine|glow_lichen|fire|snow|short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter)$/;
 const CASTING_FILL_BLOCKS = new Set(['minecraft:dirt', 'minecraft:grass_block', 'minecraft:coarse_dirt', 'minecraft:stone', 'minecraft:cobblestone']);
@@ -1065,6 +1066,27 @@ export async function walk(action, pos) {
   assert.ok(walk?.arrived, `Could not safely walk to ${pos}: ${walk?.reason ?? 'interrupted'}`);
 }
 
+export function lavaWithin(cells, here, range = LAVA_STANDOFF) {
+  return cells.filter(cell => cell.b === 'minecraft:lava' && cell.y >= here[1] - 1 && cell.y <= here[1] + 3
+    && Math.hypot(cell.x + 0.5 - (here[0] + 0.5), cell.z + 0.5 - (here[2] + 0.5)) <= range)
+    .map(({ x, y, z }) => [x, y, z]);
+}
+
+// EWZxWi: step back along observed dry footing when lava is within a few blocks (it spreads); returns true if moved.
+async function retreatFromNearbyLava(action, player) {
+  const here = feet(player);
+  const survey = await action('get_blocks', { center: here, size: [13, 9, 13], format: 'json' });
+  if (!survey?.cells?.length || survey.stats?.unloadedChunks) return false;
+  if (!lavaWithin(survey.cells, here).length) return false;
+  const hazards = survey.cells.filter(cell => cell.b === 'minecraft:lava').map(({ x, y, z }) => [x, y, z]);
+  const dryAir = new Set(survey.cells.filter(cell => AIR.test(cell.b)).map(({ x, y, z }) => String([x, y, z])));
+  const retreat = dryWaypoint(survey.cells, here, [], undefined, undefined, undefined,
+    hazards, undefined, { survey, knownAir: dryAir, maxDrop: 0, minimumRange: LAVA_STANDOFF + 2, escapeHazards: true });
+  if (!retreat) return false;
+  try { await walkToPortalLanding(action, retreat); } catch { return false; }
+  return true;
+}
+
 async function walkToPortalLanding(action, pos) {
   await walk(action, pos);
   if (await settleOnDryStep(action, pos, setTimeout, true)) return;
@@ -1178,8 +1200,15 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
   if (workInNether) await workInNether(exit, returnAt);
   await withScentTargets([], async () => {
     if (workInNether) await walkToPortalLanding(action, exit.landing);
-    await waitFor(action, player => player.dimension === NETHER && player.gameTime >= returnAt,
-      'The Nether portal cooldown did not clear on dry ground');
+    // EWZxWi: a lava lake four blocks from the waiting spot flowed over the player and burned them from 20 to 4 HP while
+    // they stood still. A person waiting beside lava keeps walking away from it, so retreat whenever it comes close.
+    let polls = 0;
+    await waitFor(action, async player => {
+      if (player.dimension !== NETHER) return false;
+      if (player.gameTime >= returnAt) return true;
+      if (polls++ % 4 === 0 || player.onFire) await retreatFromNearbyLava(action, player);
+      return false;
+    }, 'The Nether portal cooldown did not clear on dry ground');
     // A lavafall can reach the dog during cooldown even when the arrival survey was dry (#891).
     const bank = await action('get_blocks', { center: exit.opening, size: [9, 7, 9], format: 'json' });
     if (!bank?.cells?.length || bank.stats?.unloadedChunks) throw new Error('Unobserved portal return corridor');
