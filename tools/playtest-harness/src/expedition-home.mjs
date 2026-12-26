@@ -175,8 +175,11 @@ export function isBedtime(player) {
 export async function lookAlongWalk(action, player) {
   const watchGround = ['minecraft:the_end', 'minecraft:the_nether'].includes(player?.dimension)
     || player?.threats?.some(threat => threat.type === 'minecraft:enderman' && threat.distance <= 18);
-  const endermen = !watchGround && isBedtime(player)
-    ? await action('get_entities', { type: 'enderman', radius: 18, max: 8 })
+  // 0h0Jci: a daylight Enderman 10 blocks out was missing from the bridge threat list, the level look
+  // aggravated it and it killed the player in three hits. A player never meets an Enderman's eyes: check
+  // for one in any light and keep the camera on the ground.
+  const endermen = !watchGround
+    ? await action('get_entities', { type: 'enderman', radius: 32, max: 8 })
     : null;
   await action('look', { pitch: watchGround || endermen?.entities?.length ? 26 : 4 });
 }
