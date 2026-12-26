@@ -787,8 +787,12 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     if (livestock) {
       const { entities } = await action('get_entities', { radius: 6, max: 96 });
       const prey = entities.find(entity => entity.id === animal.id);
-      if (prey?.pos && entities.some(entity => NEUTRAL_ATTACKER.test(entity.type)
-          && entity.health > 0 && Math.hypot(...entity.pos.map((axis, i) => axis - prey.pos[i])) < 2.5)) return false;
+      // 9xGDXT: a pack of wolves hunting the same flock hit back once clipped. Four blocks from the
+      // sheep or from us is too close; the player went from 20 to 1.8 HP chasing the same sheep.
+      const crowds = entity => NEUTRAL_ATTACKER.test(entity.type) && entity.health > 0 && entity.pos
+        && (Math.hypot(...entity.pos.map((axis, i) => axis - prey.pos[i])) < (/wolf/.test(entity.type) ? 4 : 2.5)
+          || (/wolf/.test(entity.type) && aimed?.position && Math.hypot(entity.pos[0] - aimed.position.x, entity.pos[2] - aimed.position.z) < 4));
+      if (prey?.pos && entities.some(crowds)) return false;
     }
     await action('attack_entity', { entityId: animal.id });
     hit++;
