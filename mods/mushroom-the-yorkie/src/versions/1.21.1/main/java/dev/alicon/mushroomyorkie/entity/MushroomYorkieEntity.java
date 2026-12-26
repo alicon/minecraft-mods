@@ -112,6 +112,7 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 		return DoggyDaycarePolicy.clampCoatIndex(this.entityData.get(DATA_COAT_INDEX));
 	}
 
+	/** Sets which coat this pup wears. */
 	public void setCoatIndex(int coatIndex) {
 		this.entityData.set(DATA_COAT_INDEX, DoggyDaycarePolicy.clampCoatIndex(coatIndex));
 	}
@@ -121,14 +122,17 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 		return this.entityData.get(DATA_DAYCARE_CLIENT);
 	}
 
+	/** Marks this pup as a daycare client. */
 	public void setDaycareClient(boolean client) {
 		this.entityData.set(DATA_DAYCARE_CLIENT, client);
 	}
 
+	/** Returns the game day this pup was dropped off. */
 	public long getDaycareAssignedDay() {
 		return this.daycareAssignedDay;
 	}
 
+	/** Records the game day this pup was dropped off. */
 	public void setDaycareAssignedDay(long day) {
 		this.daycareAssignedDay = day;
 	}
