@@ -1630,3 +1630,12 @@ test('the portal cooldown wait holds the bank against a scent lead (DdYuTU)', as
   await afterPortalCooldown(action, async () => {})({}, 7887);
   assert.equal(followed, 0);
 });
+
+test('EWZxWi: a player waiting out the portal cooldown notices lava within five blocks', async () => {
+  const { lavaWithin } = await import('./expedition-nether.mjs');
+  const here = [8, 76, 14];
+  const cells = [{ x: 12, y: 76, z: 16, b: 'minecraft:lava' }, { x: 14, y: 76, z: 15, b: 'minecraft:lava' },
+    { x: 8, y: 75, z: 14, b: 'minecraft:cobblestone' }, { x: 8, y: 70, z: 14, b: 'minecraft:lava' }];
+  assert.deepEqual(lavaWithin(cells, here), [[12, 76, 16]]);
+  assert.deepEqual(lavaWithin(cells, [8, 76, 24]), []);
+});
