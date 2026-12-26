@@ -20448,6 +20448,23 @@ test('Aa6o9r: a hit as the player stops on the final stair does not undo the cli
   assert.equal(await replay(6, -12.419010), false);
 });
 
+test('VVOA6g: a pillager hit that knocks the player airborne on the final stair does not fail the climb', async () => {
+  const { settleOnDryStep } = await import('./expedition-home.mjs');
+  const samples = [
+    { x: -286.645869, y: 70, onGround: true, health: 13 },
+    { x: -286.450767, y: 70, onGround: true, health: 13 },
+    { x: -286.424143, y: 70, onGround: true, health: 9 },
+    { x: -286.424143, y: 70.275, onGround: false, health: 9 },
+    { x: -286.424143, y: 70, onGround: true, health: 9 },
+    { x: -286.424143, y: 70, onGround: true, health: 9 },
+  ];
+  const action = async () => {
+    const s = samples.shift() ?? { x: -286.424143, y: 70, onGround: true, health: 9 };
+    return { inWorld: true, onGround: s.onGround, health: s.health, position: { x: s.x, y: s.y, z: 216.5 } };
+  };
+  assert.equal(await settleOnDryStep(action, [-287, 70, 216], async () => {}, true, 13, undefined, { finalStep: true }), true);
+});
+
 test('h1OU3j: abandon optional timber at a dangerous drop beside the bed', async () => {
   const { harvestReachableLog } = await import('./expedition-home.mjs');
   const walks = [];
