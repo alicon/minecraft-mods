@@ -819,7 +819,10 @@ export function quarryStep(cells, [x, y, z], bed, walked,
         || walked.some(([px, , pz]) => px === tx && pz === tz)) continue;
     for (const drop of drops) {
       const landing = [tx, y - drop, tz];
-      if (rejected?.has(String(landing)) || !quarryBlock(at([tx, y - drop - 1, tz]), masonry)) continue;
+      // DCJr9v: in a desert the sand is many blocks deep and nothing at hand counts as a floor, so the bot
+      // paced 70 hops and never dug. A sand floor whose column rests on rock is as firm as dirt; step down onto it.
+      if (rejected?.has(String(landing))
+          || !(quarryBlock(at([tx, y - drop - 1, tz]), masonry) || supportedSand([tx, y - drop - 1, tz]))) continue;
       // The native walk can carry the player past its landing while airborne.
       const ahead = at([tx + dx, landing[1] - 1, tz + dz]);
       if (!masonry && drop && !hasDrySupport(ahead)

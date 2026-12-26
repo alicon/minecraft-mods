@@ -22477,3 +22477,13 @@ test('a far tree stays picked when a capped scan drops it from the next tile (Pf
   assert.deepEqual(keepPickedTimber(east, [14, 46, 4], high), [14, 46, 4]);
   assert.deepEqual(keepPickedTimber([11, 43, 6], west, high), west);
 });
+
+test('DCJr9v: a quarry steps down through deep desert sand that rests on sandstone', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const start = [-222, 70, 249];
+  const column = (x, z) => [cell(x, 66, z, 'sandstone'), cell(x, 67, z, 'sand'), cell(x, 68, z, 'sand'), cell(x, 69, z, 'sand')];
+  const cells = [-223, -222, -221].flatMap(x => [248, 249, 250].flatMap(z => column(x, z)));
+  const options = { wantedBlocks: new Set(['minecraft:stone']) };
+  assert.ok(quarryStep(cells, start, undefined, [], options), 'a step is cut');
+  assert.equal(quarryStep(cells.filter(c => c.y !== 66), start, undefined, [], options), null, 'no rock under the sand');
+});
