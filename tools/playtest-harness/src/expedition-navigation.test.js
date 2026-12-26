@@ -6662,7 +6662,7 @@ test('P2ilZP: a wool scout still checks for sheep while daylight remains', async
 test('a wool scout looks for overnight cover in late daylight while hostiles are still clear', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 18, dimension: 'minecraft:overworld',
-    timeOfDay: 11_500, gameTime: 11_500, position: { x: 0.5, y: 64, z: 0.5 } };
+    timeOfDay: 12_300, gameTime: 12_300, position: { x: 0.5, y: 64, z: 0.5 } };
   const examiningGround = new Error('Checking the local dugout terrain');
   const continuingWoolSearch = new Error('Continuing the wool search');
   for (const hostiles of [[], [{ id: 1, type: 'minecraft:zombie', hostile: true, distance: 17 }]]) {
@@ -6691,7 +6691,7 @@ test('a wool scout that is gaining ground uses the remaining daylight before dig
   const ledge = Array.from({ length: 4 }, (_, i) => cell(-166, 109, -330 + i));
   const nextWalk = new Error('Continued toward the sheep');
   const surveyedShelter = new Error('Surveyed the ground for shelter');
-  for (const timeOfDay of [10_501, 11_500]) {
+  for (const timeOfDay of [10_501, 12_300]) {
     const player = { inWorld: true, onGround: true, health: 20, food: 16, dimension: 'minecraft:overworld',
       timeOfDay: 10_491, gameTime: 10_491, threats: [], position: { x: -164.509, y: 110, z: -330.453 } };
     const action = async (name, args) => {
@@ -6740,7 +6740,7 @@ test('a wool scout steps onto suitable ground before digging at dusk', async () 
   assert.deepEqual(planEmergencyDugout(terrain, next)?.cap, [-656, 69, 334]);
   const startedDigging = new Error('Started preparing the verified dugout');
   const player = { inWorld: true, onGround: true, health: 20, food: 15, dimension: 'minecraft:overworld',
-    timeOfDay: 11_500, gameTime: 11_500, threats: [],
+    timeOfDay: 12_300, gameTime: 12_300, threats: [],
     position: { x: -655.489, y: 70, z: 335.385 } };
   const action = async (name, args) => {
     switch (name) {
@@ -6764,7 +6764,7 @@ test('a wool scout steps onto suitable ground before digging at dusk', async () 
 test('iapHIE: leave red sand at dusk for solid shelter one step above or below', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   for (const height of [66, 64]) {
-    const player = { inWorld: true, onGround: true, health: 20, food: 5, timeOfDay: 11577, threats: [],
+    const player = { inWorld: true, onGround: true, health: 20, food: 5, timeOfDay: 12377, threats: [],
       position: { x: -156.5, y: 65, z: 864.5 } };
     const cells = [cell(-157, 64, 864, 'red_sand')];
     for (let x = -160; x <= -154; x++) {
@@ -6818,7 +6818,7 @@ test('a wool scout uses a dugout with a supported sand wall at dusk (j6UpN2)', a
     ...makeColumn(0, -3, 'dirt', 'dirt', 'dirt', 'grass_block'),
   ];
   const player = { inWorld: true, onGround: true, health: 20, food: 6, dimension: 'minecraft:overworld',
-    timeOfDay: 11_988, gameTime: 11_988, threats: [], position: { x: 54.5, y, z: -181.5 } };
+    timeOfDay: 12_788, gameTime: 12_788, threats: [], position: { x: 54.5, y, z: -181.5 } };
   const startedDigging = new Error('Started digging at the verified dusk shelter');
   const action = async (name, args) => {
     if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_planks', count: 5, slot: 8 }] };
@@ -9153,7 +9153,7 @@ test('a crossing that closes on the flock counts as daylight pursuit (hsxCok)', 
     ...Array.from({ length: 7 }, (_, i) => cell(92 + i, 62, 19))];
   const nextWalk = new Error('Continued toward the flock');
   const surveyedShelter = new Error('Surveyed the ground for shelter');
-  for (const arrivalTick of [10_613, 11_500]) {
+  for (const arrivalTick of [10_613, 12_300]) {
     let x = 75.5;
     const action = async (name, args) => {
       const inWater = x >= 76 && x < bank;
@@ -9915,7 +9915,7 @@ test('a wool scout checks for a dugout at dusk despite mobs below the hillside',
   const surveyed = new Error('The scout checked for a dugout');
   const player = {
     inWorld: true, onGround: true, health: 20, food: 18, dimension: 'minecraft:overworld',
-    position: { x: -527.24, y: 72, z: 285.5 }, gameTime: 11_500, timeOfDay: 11_500,
+    position: { x: -527.24, y: 72, z: 285.5 }, gameTime: 12_300, timeOfDay: 12_300,
     threats: [
       { type: 'minecraft:skeleton', pos: [-528.18, 58, 269.26], distance: 21.46, lineOfSight: false },
       { type: 'minecraft:zombie', pos: [-537.51, 52, 278.91], distance: 23.43, lineOfSight: false },
@@ -19281,19 +19281,20 @@ test('m4UuLL, jSTByl: spend the last daylight on a nearby flock that can finish 
   const go = new Error('walking to flock');
   const dig = new Error('taking cover');
   for (const [wool, distance, timeOfDay, health, planks, expected, others = []] of [
-    [2, 14, 11_838, 20, 5, go],
-    [1, 14, 11_544, 20, 5, go, [{}]],
-    [0, 14, 11_544, 20, 5, go, [{}, {}]],
-    [1, 14, 11_544, 20, 5, dig, [{ color: 'white' }]],
-    [1, 14, 11_544, 20, 5, dig, [{ sheared: true }]],
-    [1, 14, 11_544, 20, 5, dig, [{ baby: true }]],
-    [1, 14, 11_544, 20, 5, dig, [{ distance: 42 }]],
+    [2, 14, 12_138, 20, 5, go],
+    [1, 14, 12_044, 20, 5, go, [{}]],
+    [0, 14, 11_300, 20, 5, go, [{}, {}]],
+    [0, 14, 12_044, 20, 5, dig, [{}, {}]], // sFcLp3: three wools no longer fit before bedtime
+    [1, 14, 12_044, 20, 5, dig, [{ color: 'white' }]],
+    [1, 14, 12_044, 20, 5, dig, [{ sheared: true }]],
+    [1, 14, 12_044, 20, 5, dig, [{ baby: true }]],
+    [1, 14, 12_044, 20, 5, dig, [{ distance: 42 }]],
     [1, 14, 12_250, 20, 5, dig, [{}]],
-    [1, 14, 11_838, 20, 5, dig],
-    [2, 48, 11_838, 20, 5, dig],
+    [1, 14, 12_138, 20, 5, dig],
+    [2, 48, 12_138, 20, 5, dig],
     [2, 14, 12_500, 20, 5, dig],
-    [2, 14, 11_838, 12, 5, dig],
-    [2, 14, 11_838, 20, 2, dig],
+    [2, 14, 12_138, 12, 5, dig],
+    [2, 14, 12_138, 20, 2, dig],
   ]) {
     const player = { inWorld: true, onGround: true, health, food: 19, dimension: 'minecraft:overworld',
       timeOfDay, gameTime: timeOfDay, threats: [], position: { x: -654.5, y: 71, z: -171.5 } };
