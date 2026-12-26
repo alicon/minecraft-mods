@@ -7252,7 +7252,9 @@ export async function adoptAtNight(action, camp, craft,
         const maxAttempts = 28;
         const roundTrip = 2 * maxAttempts * FORAGE_WALK_TICKS;
         const canSearch = !mealTrips || (mealTrips === 1 && daylight + roundTrip < FIELD_CAMP_WORK_END);
-        if (!door && !fallen && !priorDog && daylight < FIELD_CAMP_WORK_END && canSearch
+        // w56YeK (S0-adopt): a sheltered camp with a door skipped this search, so the player stood at the window
+        // for five minutes at food 9/20 with no meal for Mushroom and half the day left. A door is no reason to idle.
+        if (!fallen && !priorDog && daylight < FIELD_CAMP_WORK_END && canSearch
             && !dogMealCount(await action('get_inventory'))) {
           await forageExpeditionMeal(action, { camp: bed, maxAttempts, visited: pastureTrail, explorationSector: mealTrips || undefined });
           mealTrips++;
