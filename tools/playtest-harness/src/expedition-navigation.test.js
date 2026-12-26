@@ -9493,12 +9493,17 @@ test('a scout lowers the movement camera for an observed Enderman in daylight', 
   };
   await lookAlongWalk(action, player);
   assert.deepEqual(calls.splice(0), [['look', { pitch: 26 }]]);
+  // 0h0Jci: an unlisted daylight Enderman still lowers the camera.
   await lookAlongWalk(action, { ...player, threats: [] });
-  assert.deepEqual(calls.splice(0), [['look', { pitch: 4 }]]);
-  await lookAlongWalk(action, { ...player, timeOfDay: 16_000, threats: [] });
-  assert.deepEqual(calls, [
-    ['get_entities', { type: 'enderman', radius: 18, max: 8 }],
+  assert.deepEqual(calls.splice(0), [
+    ['get_entities', { type: 'enderman', radius: 32, max: 8 }],
     ['look', { pitch: 26 }],
+  ]);
+  const empty = async (name, args) => { calls.push([name, args]); if (name === 'get_entities') return { entities: [] }; };
+  await lookAlongWalk(empty, { ...player, threats: [] });
+  assert.deepEqual(calls.splice(0), [
+    ['get_entities', { type: 'enderman', radius: 32, max: 8 }],
+    ['look', { pitch: 4 }],
   ]);
 });
 
