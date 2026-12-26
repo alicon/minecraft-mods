@@ -63,6 +63,35 @@ test('2uVMLo: skip an optional workbench through the wall and use a reachable sp
     [-170, 63, 38]);
 });
 
+test('6iF7re: a hut with no floor left for a table sends the player out the door to set it in the yard', async () => {
+  const { placeCampWorkbench } = await import('./expedition-home.mjs');
+  const camp = { bed: [768, 64, -211], door: [770, 64, -212], entrance: [771, 64, -212] };
+  const table = { id: 'minecraft:crafting_table', slot: 1, count: 1 };
+  let outside = false;
+  const cells = [cell(770, 64, -212, 'jungle_door'), cell(770, 65, -212, 'jungle_door')];
+  for (let x = 764; x <= 775; x++) for (let z = -216; z <= -208; z++) cells.push(cell(x, 63, z, 'sand'));
+  const yard = ([x]) => x >= 772;
+  const action = async (name, args) => {
+    if (name === 'observe') return { position: outside ? { x: 771.5, y: 64, z: -211.5 } : { x: 767.5, y: 64, z: -211.5 },
+      health: 20, onGround: true };
+    if (name === 'get_inventory') return { slots: [table] };
+    if (name === 'select_slot') return { mainHand: table };
+    if (name === 'get_blocks') return { cells: outside || args.size.every(n => n === 1) ? cells : cells.filter(c => c.b.endsWith('door')) };
+    if (name === 'interact_block') return { success: true };
+    if (name === 'go_to') { outside = true; return { arrived: true, position: [771.5, 64, -211.5] }; }
+    if (name === 'can_reach') return { ok: true };
+    if (name === 'place_block') {
+      if (!outside || !yard(args.pos)) return { ok: false, status: 'blocked' };
+      cells.push(cell(...args.pos, 'crafting_table'));
+      return { placed: true, blockAtPos: table.id };
+    }
+    assert.fail(name);
+  };
+  const placed = await placeCampWorkbench(action, camp);
+  assert.ok(outside, 'walked out of the hut');
+  assert.ok(placed && placed[0] >= 772, `table in the yard, got ${placed}`);
+});
+
 test('a sheltered bed needs a complete bed, overhead cover and a supported doorway', async () => {
   const { shelteredBed } = await import('./expedition-shelter.mjs');
   assert.deepEqual(shelteredBed(house, bed), { bed, door, entrance, inside });
