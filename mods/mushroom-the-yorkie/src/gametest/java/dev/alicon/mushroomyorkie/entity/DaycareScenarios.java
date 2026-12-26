@@ -1,6 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import dev.alicon.mushroomyorkie.item.ModItems;
+import dev.alicon.mushroomyorkie.pet.DoggyDaycarePolicy;
 import dev.alicon.mushroomyorkie.pet.PetNeeds;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
@@ -77,6 +78,45 @@ final class DaycareScenarios {
 				"Treat released the lead or changed the harness or owner");
 		helper.assertTrue(holder.getMainHandItem().getCount() == treatsAfter && dog.needs.hunger() == 30
 				&& dog.getHealth() == dog.getMaxHealth() - 1, "Leashed treat did not apply normal food and inventory rules");
+	}
+
+	static void clientPupCareAndCoats(GameTestHelper helper) {
+		var players = helper.getLevel().getServer().getPlayerList();
+		var caretaker = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var clientPup = helper.spawn(ModEntities.MUSHROOM_YORKIE, 2, 1, 2);
+		try {
+			caretaker.setPos(clientPup.getX() - 1, clientPup.getY(), clientPup.getZ());
+			clientPup.configureAsDaycareClient(DoggyDaycarePolicy.COAT_CREAM, 1L);
+			helper.assertTrue(clientPup.isDaycareClient(), "Client pup flag was not set");
+			helper.assertTrue(clientPup.getCoatIndex() == DoggyDaycarePolicy.COAT_CREAM, "Client pup coat was not set");
+			helper.assertTrue(clientPup.hasHarness(), "Client pup must arrive wearing a harness for leads");
+
+			// Bubble bath with Sponge works and awards Paw Star
+			int starsBefore = DoggyDaycareInteractions.statsOf(caretaker.getUUID()).stars();
+			use(caretaker, clientPup, Items.SPONGE);
+			helper.assertTrue(DoggyDaycareInteractions.statsOf(caretaker.getUUID()).stars() == starsBefore + 1,
+					"Bubble bath on client pup did not award a Paw Star");
+
+			// Yorkie Treat trains & heals client pup without taming it away from NPC owner
+			clientPup.setHealth(clientPup.getMaxHealth() - 4);
+			use(caretaker, clientPup, ModItems.YORKIE_TREAT);
+			helper.assertTrue(!clientPup.isTame(), "Yorkie treat must not tame a visiting daycare client pup");
+			helper.assertTrue(clientPup.getHealth() == clientPup.getMaxHealth() - 1, "Yorkie treat did not heal client pup");
+
+			// Empty hand toggles Sit/Stand on visiting client pup
+			caretaker.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			caretaker.interactOn(clientPup, InteractionHand.MAIN_HAND);
+			helper.assertTrue(clientPup.isOrderedToSit(), "Empty hand did not sit visiting client pup");
+			caretaker.interactOn(clientPup, InteractionHand.MAIN_HAND);
+			helper.assertTrue(!clientPup.isOrderedToSit(), "Second empty-hand tap did not stand visiting client pup");
+
+			// Lead attaches natively to harnessed client pup
+			use(caretaker, clientPup, Items.LEAD);
+			helper.assertTrue(clientPup.getLeashHolder() == caretaker, "Lead did not attach to visiting client pup");
+			helper.succeed();
+		} finally {
+			players.remove(caretaker);
+		}
 	}
 
 	private static void use(ServerPlayer player, MushroomYorkieEntity dog, ItemLike item) {

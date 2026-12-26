@@ -9,6 +9,8 @@ final class MushroomYorkiePersistence {
 	private static final String HUNGER_KEY = "Hunger", POTTY_KEY = "Potty", MOOD_KEY = "Mood", ENERGY_KEY = "Energy";
 	private static final String LAST_HUNGER_TICK = "LastHungerTick", RESTING_FOR_HUNGER = "RestingForHunger";
 	private static final String NIGHT_WAKE_TICKS_KEY = "NightWakeTicks", HARNESS_KEY = "Harness";
+	private static final String COAT_INDEX_KEY = "CoatIndex", DAYCARE_CLIENT_KEY = "DaycareClient";
+	private static final String DAYCARE_ASSIGNED_DAY_KEY = "DaycareAssignedDay";
 	private static final String PEACEFUL_MOB_BARK_MUTED_UNTIL_KEY = "PeacefulMobBarkMutedUntil";
 	private static final String LAST_FOOD_BOWL_DAY_KEY = "LastFoodBowlDay", LAST_WATER_BOWL_DAY_KEY = "LastWaterBowlDay";
 	private static final String LAST_OWNER_CONTACT_GAME_TIME_KEY = "LastOwnerContactGameTime";
@@ -26,6 +28,9 @@ final class MushroomYorkiePersistence {
 		output.putInt(ENERGY_KEY, yorkie.needs.energy());
 		output.putInt(NIGHT_WAKE_TICKS_KEY, yorkie.nightWakeTicks);
 		output.putBoolean(HARNESS_KEY, yorkie.hasHarness());
+		output.putInt(COAT_INDEX_KEY, yorkie.getCoatIndex());
+		output.putBoolean(DAYCARE_CLIENT_KEY, yorkie.isDaycareClient());
+		output.putLong(DAYCARE_ASSIGNED_DAY_KEY, yorkie.getDaycareAssignedDay());
 		output.putInt(MushroomDiveTraining.SAVE_KEY, yorkie.getDiveTrainingPaws());
 		output.storeNullable(MushroomCampState.ANCHOR_KEY, GlobalPos.CODEC, yorkie.expeditionCamp.anchor());
 		output.putBoolean(MushroomCampState.HOLDING_KEY, yorkie.expeditionCamp.holding());
@@ -53,6 +58,9 @@ final class MushroomYorkiePersistence {
 		yorkie.restingForHunger = input.getBooleanOr(RESTING_FOR_HUNGER, false);
 		yorkie.nightWakeTicks = input.getIntOr(NIGHT_WAKE_TICKS_KEY, 0);
 		yorkie.setHarness(input.getBooleanOr(HARNESS_KEY, false));
+		yorkie.setCoatIndex(input.getIntOr(COAT_INDEX_KEY, 0));
+		yorkie.setDaycareClient(input.getBooleanOr(DAYCARE_CLIENT_KEY, false));
+		yorkie.setDaycareAssignedDay(input.getLongOr(DAYCARE_ASSIGNED_DAY_KEY, -1L));
 		yorkie.setDiveTrainingPaws(input.getIntOr(MushroomDiveTraining.SAVE_KEY, 0));
 		yorkie.diveTraining.reset();
 		yorkie.expeditionCamp.mark(input.read(MushroomCampState.ANCHOR_KEY, GlobalPos.CODEC).orElse(null));

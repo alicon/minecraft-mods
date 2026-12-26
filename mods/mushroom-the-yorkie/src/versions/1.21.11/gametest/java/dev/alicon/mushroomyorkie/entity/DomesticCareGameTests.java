@@ -44,6 +44,12 @@ public final class DomesticCareGameTests {
 		DaycareScenarios.shareLeads(helper);
 	}
 
+	/** Visiting daycare client pups have distinct coats, harnesses for leads, bubble baths, treats, and sit/stand. */
+	@GameTest
+	public void daycareClientPupCareAndCoats(GameTestHelper helper) {
+		DaycareScenarios.clientPupCareAndCoats(helper);
+	}
+
 	@GameTest
 	public void introducedSheepStayFamiliarAfterRelease(GameTestHelper helper) {
 		LeadIntroductionScenario.introduceSheep(helper);

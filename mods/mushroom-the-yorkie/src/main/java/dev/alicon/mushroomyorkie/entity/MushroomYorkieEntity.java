@@ -1,6 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import dev.alicon.mushroomyorkie.item.YorkieFetchToyStacks;
+import dev.alicon.mushroomyorkie.pet.DoggyDaycarePolicy;
 import dev.alicon.mushroomyorkie.pet.PetNeeds;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -54,6 +55,8 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	private static final EntityDataAccessor<Boolean> DATA_SLEEPING = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.BOOLEAN);
 	private static final EntityDataAccessor<Boolean> DATA_HARNESS = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.BOOLEAN);
 	private static final EntityDataAccessor<Integer> DATA_DIVE_PAWS = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Integer> DATA_COAT_INDEX = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Boolean> DATA_DAYCARE_CLIENT = SynchedEntityData.defineId(MushroomYorkieEntity.class, EntityDataSerializers.BOOLEAN);
 	static final double CREATIVE_FLIGHT_FOLLOW_DISTANCE_SQ = 6.25D;
 	static final double CREATIVE_FLIGHT_SPEED = 0.22D;
 
@@ -81,6 +84,8 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	int nightWakeTicks;
 	int scaredRunTicks;
 	int darkPanicTicks;
+	long daycareAssignedDay = -1L;
+	DoggyDaycarePolicy.DailyLog daycareDailyLog = DoggyDaycarePolicy.DailyLog.empty(-1L);
 
 	/**
 	 * Creates a Mushroom Yorkie entity instance.
@@ -100,6 +105,48 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 		builder.define(DATA_SLEEPING, false);
 		builder.define(DATA_HARNESS, false);
 		builder.define(DATA_DIVE_PAWS, 0);
+		builder.define(DATA_COAT_INDEX, DoggyDaycarePolicy.COAT_MUSHROOM);
+		builder.define(DATA_DAYCARE_CLIENT, false);
+	}
+
+	/** Coat variant index (0 = classic Mushroom; 1..5 = distinct daycare client coats). */
+	public int getCoatIndex() {
+		return DoggyDaycarePolicy.clampCoatIndex(this.entityData.get(DATA_COAT_INDEX));
+	}
+
+	public void setCoatIndex(int coatIndex) {
+		this.entityData.set(DATA_COAT_INDEX, DoggyDaycarePolicy.clampCoatIndex(coatIndex));
+	}
+
+	/** Whether this Yorkie is a visiting Doggy Daycare client pup. */
+	public boolean isDaycareClient() {
+		return this.entityData.get(DATA_DAYCARE_CLIENT);
+	}
+
+	public void setDaycareClient(boolean client) {
+		this.entityData.set(DATA_DAYCARE_CLIENT, client);
+	}
+
+	public long getDaycareAssignedDay() {
+		return this.daycareAssignedDay;
+	}
+
+	public void setDaycareAssignedDay(long day) {
+		this.daycareAssignedDay = day;
+	}
+
+	/** Configures this pup as a visiting daycare client with its distinct coat and harness for leads. */
+	public void configureAsDaycareClient(int coatIndex, long assignedDay) {
+		setDaycareClient(true);
+		setCoatIndex(coatIndex);
+		setDaycareAssignedDay(assignedDay);
+		setHarness(true);
+	}
+
+	DoggyDaycarePolicy.DailyResult consumeDaycareCare(DoggyDaycarePolicy.CareTask task, long currentDay) {
+		var result = DoggyDaycarePolicy.consumeDailyCare(this.daycareDailyLog, task, currentDay);
+		this.daycareDailyLog = result.nextLog();
+		return result;
 	}
 
 	/** Earned shared swims, synchronized for the guide and native observations. */

@@ -12,7 +12,12 @@ final class MushroomYorkieInteractions {
 	static InteractionResult handle(MushroomYorkieEntity yorkie, Player player, InteractionHand hand) {
 		ItemStack stack = player.getItemInHand(hand);
 
-		InteractionResult handled = MushroomFeedingInteractions.handle(yorkie, player, hand, stack);
+		InteractionResult handled = DoggyDaycareInteractions.handle(yorkie, player, hand, stack);
+		if (handled != null) {
+			return handled;
+		}
+
+		handled = MushroomFeedingInteractions.handle(yorkie, player, hand, stack);
 		if (handled != null) {
 			return handled;
 		}
