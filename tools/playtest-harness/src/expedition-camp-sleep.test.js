@@ -552,3 +552,23 @@ test('xRuen0: scout fresh ground after returning hungry if there is daylight for
     if (walks.length > 28) assert.ok(walks.at(-1)[0] >= 0, 'retraced the empty western pasture');
   }
 });
+
+test('8Io8ln: a sheltered player holding 51 cobblestone and a table makes the stone kit before bedtime', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [-445, 72, 195], door: [-443, 72, 194], entrance: [-442, 72, 194] };
+  const slots = [{ id: 'minecraft:cobblestone', count: 51, slot: 0 }, { id: 'minecraft:acacia_log', count: 20, slot: 1 },
+    { id: 'minecraft:mutton', count: 4, slot: 2 }, { id: 'minecraft:crafting_table', count: 1, slot: 3 },
+    { id: 'minecraft:stick', count: 4, slot: 4 }, { id: 'minecraft:wooden_pickaxe', count: 1, damage: 37, maxDamage: 59, slot: 5 }];
+  const leaving = new Error('left the shelter for the stone kit');
+  const action = async name => {
+    if (name === 'observe') return { ...player, raining: false, timeOfDay: 7178, gameTime: 7178, food: 20,
+      position: { x: -444.5, y: 72, z: 194.5 } };
+    if (name === 'get_inventory') return { slots, mainHand: slots[5] };
+    if (name === 'get_entities') return { entities: [] };
+    if (['look', 'select_slot', 'stop'].includes(name)) return {};
+    throw leaving;
+  };
+  action.idlePulse = async () => ({ job: 'survey' });
+  action.reportStationary = () => assert.fail('waited at the window with the stone kit unmade');
+  await assert.rejects(adoptAtNight(action, camp, assert.fail, { sleepStarted: true }), error => error === leaving);
+});
