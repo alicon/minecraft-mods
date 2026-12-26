@@ -711,11 +711,13 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       if (triedWalk) {
         const canReleaseHere = async current => {
           const seated = await findDog();
-          return seated?.distance <= 3 && safeInteractionFooting(current ?? await action('observe'))
+          return seated?.distance <= 3.2 && safeInteractionFooting(current ?? await action('observe'))
             && await visible(action, seated.id);
         };
         const seated = await findDog();
         // B8PVT0: a threat can interrupt practice while it is still safe to walk back for Mushroom.
+        // x2UzGY: a walk back ended 3.04 from him; his hitbox face is within reach there, so release
+        // from anywhere the recall cue itself was allowed (<= 3.2).
         // zLmzzy: a walk back through leaves can fall short of the exact stance yet end beside him,
         // so look again from wherever it ended before giving up.
         assert.ok(await walkStance(here, seated?.pos, safeInteractionFooting, canReleaseHere)
