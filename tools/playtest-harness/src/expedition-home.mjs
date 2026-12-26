@@ -656,6 +656,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   const rejectedSteps = new Set();
   let useSurveyedRoute = false;
   let blockedApproaches = 0;
+  let closest = Infinity;
   let aimClearances = 0;
   const lightCover = hit => hit?.pos && /^minecraft:(?:(?:short|tall)_(?:dry_)?grass|fern|large_fern|dead_bush)$/.test(hit.block);
   const findPrey = async () => {
@@ -668,6 +669,12 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     if (canContinue && !await canContinue()) return false;
     const present = await findPrey();
     if (!present || !canYieldDrops(present)) return false;
+    // 67eXcM: a wounded sheep was 3.6 blocks off after steps of 4.8, 4.3 and 2.8 when the hunt quit.
+    // An approach that gains ground is not a failed one. Only approaches that gain nothing use up the hunt.
+    if (present.distance <= closest - 0.5) {
+      closest = present.distance;
+      blockedApproaches = 0;
+    }
     const livestock = animal.type === 'minecraft:sheep' || BACKUP_MEAT[animal.type];
     const before = livestock && present.pos ? await action('observe') : undefined;
     // q4um43: even a one-block descent can hide a ravine between us and the animal.
@@ -762,6 +769,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       continue;
     }
     blockedApproaches = 0;
+    closest = Infinity;
     // Ty7XzM: switching to a sword resets its charge. A weak first hit sends the animal running.
     if (livestock && sword) {
       for (let check = 0; aimed.attackStrength < 1 && check < 5; check++) {
