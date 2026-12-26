@@ -1217,7 +1217,7 @@ for (const [example, start, back] of [['B8PVT0', 1.5, 1], ['JERxas', 0.5, 2]]) {
         case 'go_to':
           assert.equal(sitting, true);
           events.push(args.pos);
-          x = args.pos[0] === 3 ? 3.55 : args.pos[0] + 0.5;
+          x = args.pos[0] === 3 ? 3.75 : args.pos[0] + 0.5;
           return { arrived: true, position: [x, 64, 0.5] };
         case 'interact_entity':
           assert.equal(args.entityId, dog.id);
@@ -1255,7 +1255,7 @@ test('zLmzzy, WbUI4S: release Mushroom on the first safe step back into reach', 
       case 'go_to':
         // The walk back keeps landing a few tenths off the stance, in reach of Mushroom.
         walks++;
-        x = walks <= 1 ? 3.55 : 2.5;
+        x = walks <= 1 ? 3.75 : 2.5;
         return { arrived: true, position: [x, 64, 0.5] };
       case 'interact_entity':
         sitting = !sitting;
@@ -1465,4 +1465,31 @@ test('qO90hu: recheck the empty hand if the approach equipped a sword before the
     assert.equal(looked, true);
     assert.equal(clicks, Number(changed === 'none'));
   }
+});
+
+test('x2UzGY: release Mushroom from a stance 3.04 blocks away, inside his hitbox reach', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [0.5, 64, 0.5] };
+  const floor = Array.from({ length: 5 }, (_, x) => ({ x, y: 63, z: 0, b: 'minecraft:grass_block' }));
+  let x = 1.5;
+  let sitting = false;
+  const events = [];
+  const action = async (name) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x, y: 64, z: 0.5 },
+        crosshair: { id: dog.id },
+        threats: x > 3 ? [{ type: "minecraft:zombie", distance: 9.4, lineOfSight: true }] : [] };
+      case 'get_entities': return { entities: [{ ...dog, sitting, distance: Math.abs(x - dog.pos[0]) }] };
+      case 'get_blocks': return { cells: floor };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'go_to': x = 3.54; return { arrived: true, position: [x, 64, 0.5] };
+      case 'interact_entity': sitting = !sitting; events.push(sitting ? 'stay' : 'release'); return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  await practiceCampRecall(action, dog.uuid, [1, 64, 0], async state => events.push(state));
+  assert.equal(events.at(-1), 'release');
+  assert.equal(sitting, false);
 });
