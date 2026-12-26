@@ -680,7 +680,7 @@ test('FAnVCM: fight off the interruption and recheck a surveyed stair once befor
         case 'observe': return {
           inWorld: true, onGround: true, food: 20, health: attempts ? 18.5 : 20, gameTime: 100,
           position: { x: here[0] + 0.5, y: here[1], z: 0.5 },
-          threats: result === 'Ha44xx' || hits >= attempts ? [] : [result === 'creeper' ? { ...zombie, type: 'minecraft:creeper' } : zombie],
+          threats: result === 'Ha44xx' || hits >= Math.min(attempts, 1) ? [] : [result === 'creeper' ? { ...zombie, type: 'minecraft:creeper' } : zombie],
         };
         case 'attack_entity':
           assert.equal(args.entityId, zombie.id);
@@ -895,4 +895,19 @@ test('RqlZas: after sustained melee retreat, recheck each length of the stair up
   };
   assert.ok(await returnToCaveMark(action, [-46, 47, -42]));
   assert.deepEqual(scans, [46, 36, 41, 46]);
+});
+
+test('mh6NVU: a second fight interruption on the same carved step still retries it', async () => {
+  const { shouldRetryInterruptedStep } = await import('./expedition-cave.mjs');
+  const counts = new Map();
+  const next = [4, -5, 24];
+  const current = [4, -4, 24];
+  const player = { health: 20 };
+  const zombie = { id: 501, type: 'minecraft:zombie', distance: 1.5, health: 7.252 };
+  const stopped = { onGround: true, position: { x: 4.7, y: -4, z: 24.29 }, health: 17.8, threats: [zombie] };
+  assert.equal(shouldRetryInterruptedStep(counts, next, stopped, player, current), true);
+  assert.equal(shouldRetryInterruptedStep(counts, next, stopped, player, current), true);
+  assert.equal(shouldRetryInterruptedStep(counts, next, stopped, player, current), true);
+  assert.equal(shouldRetryInterruptedStep(counts, next, stopped, player, current), false);
+  assert.equal(shouldRetryInterruptedStep(new Map(), next, { ...stopped, health: 20, threats: [] }, player, current), false);
 });

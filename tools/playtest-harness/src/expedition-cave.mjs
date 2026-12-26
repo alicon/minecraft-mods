@@ -196,12 +196,28 @@ export async function shelterWaitingDog(action, dog, camp, opening, survey) {
   return true;
 }
 
+// mh6NVU: a zombie at 7 HP interrupted the same carved step twice (damage, then
+// "fighting under pressure") and the single retry marked the stair visited, so the
+// ravine ended at Y=-4 of -53. A fight says nothing about the passage: retry the
+// step up to three times while a mob is still on us, defending at the top of each pass.
+const MAX_STEP_INTERRUPTIONS = 3;
+export function shouldRetryInterruptedStep(counts, next, stopped, player, current) {
+  const key = String(next);
+  const tries = counts.get(key) ?? 0;
+  if (!stopped?.onGround || !sameTile(feet(stopped), current) || tries >= MAX_STEP_INTERRUPTIONS) return false;
+  const mobOnUs = caveThreats(stopped).some(mob => mob.distance <= 8 && mob.health !== 0);
+  // The first retry only needs a hit; later ones need a mob still on us.
+  if (!(mobOnUs || (tries === 0 && stopped.health < player.health))) return false;
+  counts.set(key, tries + 1);
+  return true;
+}
+
 export async function runCaveExpedition(action, { camp, dog, targetY }, narrate, capture, record) {
   const surveyedPath = [camp];
   const visited = new Set([String(camp)]);
   const mined = new Set();
   const interruptedDigs = new Set();
-  const interruptedSteps = new Set();
+  const interruptedSteps = new Map();
   const protectedGround = new Set([String(offset(camp, 0, -1, 0))]);
   let lastGoal;
   let lastTorchAt = -12;
@@ -380,11 +396,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
         }
         // FAnVCM, Ha44xx: retry once after a hit even if the native reflex already killed the attacker.
         const stopped = await action('observe');
-        if (stopped?.onGround && sameTile(feet(stopped), current) && !interruptedSteps.has(String(next))
-            && (stopped.health < player.health || caveThreats(stopped).some(withinSwordReach))) {
-          interruptedSteps.add(String(next));
-          continue;
-        }
+        if (shouldRetryInterruptedStep(interruptedSteps, next, stopped, player, current)) continue;
         visited.add(String(next));
       }
       if (await settleOnDryStep(action, current, setTimeout, true)
