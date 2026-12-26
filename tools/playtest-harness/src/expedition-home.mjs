@@ -6673,12 +6673,21 @@ export async function placeCampWorkbench(action, { bed, door, entrance }, requir
   // Leave a full step in every direction at the porch, including its only
   // walkable exit when the natural house has planters or rails on both sides.
   const aroundEntrance = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
-  return placeBeside(action, 'minecraft:crafting_table', {
+  const options = {
     avoidColumns: [bed, door, entrance, threshold, inside, ...aroundEntrance], required,
     // 3KFJsw: leave room beside both bed halves to walk out of the house after waking.
     placementAllowed: ([tx, ty, tz], cells) => !cells.some(({ x, y, z, b }) =>
       y === ty && Math.abs(tx - x) + Math.abs(tz - z) === 1 && VANILLA_BED.test(b)),
-  });
+  };
+  if (!required) return placeBeside(action, 'minecraft:crafting_table', options);
+  // 6iF7re: a one-room hut with the bed in it has no floor left for a table. A player walks out the door and
+  // sets the table down in the yard instead of ending the run.
+  try {
+    return await placeBeside(action, 'minecraft:crafting_table', options);
+  } catch (error) {
+    if (!/No nearby supported position/.test(error?.message ?? '') || !await leaveShelter(action, { door, entrance })) throw error;
+    return placeBeside(action, 'minecraft:crafting_table', { ...options, avoidColumns: options.avoidColumns.filter(c => c !== entrance) });
+  }
 }
 
 export async function prepareShelteredCamp(action, craft, camp, options) {
