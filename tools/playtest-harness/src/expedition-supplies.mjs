@@ -34,7 +34,7 @@ import {
   scoutApproachStalled, settleOnDryStep, shelterUnderRangedFire, sightExposedIron, sleepNearby, sleepOnOverworldRoute, starterWoodCounter, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery, tryRainyCampBed, verifyAndStockCamp,
   canLightCoveredStep, lightCoveredStep, hasShelterLightingSupplies, stillUnlit, lightPassage, observeAfterLanding, safeToLightShelter, usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, withCompanionMealReserved, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, isFreshTimberBank, MAX_WALK_SEGMENT } from './expedition-navigation.mjs';
+import { configureExploration, createScoutingBearing, hasDrySupport, hasOpenTerrace, isFreshTimberBank, MAX_WALK_SEGMENT, timberSwimBackYaw } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES,
   ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
@@ -3675,7 +3675,18 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     }
     // LP0n1N: momentum can carry a scout off a coastal shelf after a dry landing.
     if (positionAtStart?.inWater && !positionAtStart.dead && positionAtStart.health >= 8) {
-      assert.ok(await swimToDryGround(action, positionAtStart), 'Could not swim to a dry bank while looking for wood');
+      // ef2obI: a scout swam 100 blocks out to sea, saw no bank in its survey and bobbed in place until the run failed.
+      // A swimmer with no shore in sight turns back toward the last dry ground it stood on.
+      let reachedBank = await swimToDryGround(action, positionAtStart);
+      const lastDry = visited.at(-1);
+      if (!reachedBank && lastDry) {
+        const wet = await action('observe');
+        const yaw = timberSwimBackYaw(wet?.position, lastDry);
+        if (yaw !== undefined) {
+          reachedBank = await swimToDryGround(action, wet, false, lastDry, { openWaterYaw: yaw, maxOpenWater: 400 });
+        }
+      }
+      assert.ok(reachedBank, 'Could not swim to a dry bank while looking for wood');
       positionAtStart = await action('observe');
       continue;
     }

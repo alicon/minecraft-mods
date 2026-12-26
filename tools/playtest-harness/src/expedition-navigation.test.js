@@ -22539,3 +22539,11 @@ test('an empty quarry digs deeper the next time', async () => {
   const { quarryStairCap } = await import('./expedition-home.mjs');
   assert.deepEqual([0, 1, 2].map(quarryStairCap), [14, 28, 42]);
 });
+
+test('ef2obI: a scout lost in open ocean turns back toward its last dry block', async () => {
+  const { timberSwimBackYaw } = await import('./expedition-navigation.mjs');
+  // Trial ef2obI floated at 62.77, 333.64; it last stood on dry sand near 67, 72, 198 (due north, -z).
+  const yaw = timberSwimBackYaw({ x: 62.77, z: 333.64 }, [67, 72, 198]);
+  assert.ok(Math.abs(Math.abs(yaw) - 180) < 5, `expected a northward bearing, got ${yaw}`);
+  assert.equal(timberSwimBackYaw({ x: 67.4, z: 198.5 }, [67, 72, 198]), undefined);
+});
