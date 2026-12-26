@@ -7910,7 +7910,9 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
     } else {
       previous = undefined;
     }
-    if (player.health < minimumHealth) return false;
+    // VVOA6g: a pillager hit knocked the player airborne on the last stair (13 -> 9 HP). The climb had already
+    // reached the surface, so a hit while still settling there is not a failed climb; hand control back to defend.
+    if (player.health < minimumHealth && !(finalStep && player.health >= 8 && !player.onFire)) return false;
     // Extend the wait only for a player already supported in the verified
     // destination column. A drift out of it still invalidates the landing.
     // 1JasCc: a player still dropping through the opening (a slow rim step-off) is on its way in.
