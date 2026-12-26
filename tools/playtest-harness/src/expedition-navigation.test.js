@@ -22487,3 +22487,19 @@ test('DCJr9v: a quarry steps down through deep desert sand that rests on sandsto
   assert.ok(quarryStep(cells, start, undefined, [], options), 'a step is cut');
   assert.equal(quarryStep(cells.filter(c => c.y !== 66), start, undefined, [], options), null, 'no rock under the sand');
 });
+
+test('r3t6bG: cutting the trunk underfoot may drop into a shallow pond, never a deep or fiery one', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const column = (floorBlock, belowBlock) => [
+    { x: 17, y: 66, z: 18, b: 'minecraft:acacia_log' },
+    { x: 17, y: 62, z: 18, b: floorBlock }, { x: 17, y: 61, z: 18, b: belowBlock },
+  ];
+  const standing = [17, 67, 18];
+  const pond = column('minecraft:water', 'minecraft:dirt');
+  assert.equal(canopyLanding(pond, standing, 20, { starterRecovery: true }), null);
+  assert.deepEqual(canopyLanding(pond, standing, 20, { starterRecovery: true, shallowWater: true }), [17, 63, 18]);
+  const deep = [...column('minecraft:water', 'minecraft:water'), { x: 17, y: 60, z: 18, b: 'minecraft:water' },
+    { x: 17, y: 59, z: 18, b: 'minecraft:water' }];
+  assert.equal(canopyLanding(deep, standing, 20, { starterRecovery: true, shallowWater: true }), null);
+  assert.equal(canopyLanding(column('minecraft:lava', 'minecraft:stone'), standing, 20, { shallowWater: true }), null);
+});
