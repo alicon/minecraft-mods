@@ -20632,6 +20632,16 @@ test('a quarry stair can cut through a dirt path onto solid ground (Y33Oac)', as
   assert.equal(step(bank.slice(0, 2)), null);
 });
 
+test('a quarry stair digs through a snow layer over grass (jVCGcu)', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  // jVCGcu: a snowy plateau, grass at y119 under a snow layer at y120; every cut was rejected for the snow.
+  const column = (x, z) => [cell(x, 120, z, 'snow'), cell(x, 119, z, 'grass_block'), cell(x, 118, z, 'dirt')];
+  const cells = [[117, -62], [117, -64], [116, -63], [118, -63]].flatMap(([x, z]) => column(x, z));
+  const step = quarryStep(cells, [117, 120, -63], undefined, []);
+  assert.ok(step, 'snow cover must not stop the dig');
+  assert.deepEqual(step.landing[1], 119);
+});
+
 test('Fy3XZN: take exposed stone on a quiet wool scout only until the kit is covered', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:wooden_pickaxe', count: 1, damage: 1, maxDamage: 59 };
