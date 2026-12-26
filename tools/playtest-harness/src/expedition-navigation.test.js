@@ -22556,3 +22556,136 @@ test('4jcqp0: a worn mesa pickaxe is replaced from planks, sticks and a carried 
   assert.equal(freshPickaxeBoards(pack(['crafting_table', 1])), 5);
   assert.equal(freshPickaxeBoards(pack()), 9);
 });
+
+// QYvXJc: the bottom logs of an oak wrapped in low leaves cannot be reached from the ledge, and the way down is roofed.
+test('QYvXJc: a scout bouncing between two ledge tiles settles for the logs it can reach', async () => {
+  const { approachStarterTrunk } = await import('./expedition-home.mjs');
+  const layers = [
+  [92, [
+    '...x....x.x.Gdddd',
+    '.....x....GGGdddd',
+    '..x...x.xGGGddddd',
+    '...GGGGGGGGdddddd',
+    'GGGGGGGdddddddddd',
+    'GGddddddddddddddd',
+    'Gdddddddddddddddd',
+    'dddddddddddddddSS',
+    'ddddddddddSSSSSSS',
+    'ddddddSdSddSSSSSS',
+    'ddddddSSSddSSSSSS',
+    'ddddSSSSSdddSSSSS',
+    'ddSSSSSSSddddSSSS']],
+  [93, [
+    '.............GGGd',
+    '............xGGdd',
+    '..........x.GGGdd',
+    '........x..GGGddd',
+    '...x...LGGGGGdddd',
+    '..GGGGGGGGGGddddd',
+    '.GGGGGGGGGddddddd',
+    'GGGdddddddddddddd',
+    'GddddddddddddddSS',
+    'ddddddddSSSSSSSSS',
+    'ddddddSSSSSSSSSSS',
+    'ddddSSSSSSSSSSSSS',
+    'ddSdSSSSSSSSSSSSS']],
+  [94, [
+    '...............xG',
+    '...............GG',
+    '...............GG',
+    '.............xGGG',
+    '.......L....xGGGG',
+    '.....x...x..GGGGG',
+    '....x.xx.xGGGGGGG',
+    '..xGGGGGGGGGGGGdd',
+    '.GGGGGGGGGddddddS',
+    'GGGGGGdddddddSSSS',
+    'GGGddddSSSSSSSSSS',
+    'GddddSSSSSSSSSSSS',
+    'dddddSSSSSSSSSSSS']],
+  [95, [
+    '.................',
+    '...............x.',
+    '......llll.....xx',
+    '.....lllll....x..',
+    '.....llLll...xx..',
+    '.....lllll...x..x',
+    '.....llll.x....xx',
+    '...........x...GG',
+    '......x...GGGGGdd',
+    '.x.x..GGddddddddS',
+    '...GGGdddddSSSSSS',
+    '.GGGdddSSSSSSSSSS',
+    'GGdddSSSSSSSSSSSS']],
+  [96, [
+    '.................',
+    '.................',
+    '.....lllll.......',
+    '.....lllll.......',
+    '.....llLll.......',
+    '.....lllll.......',
+    '.....lllll.......',
+    '.................',
+    '...........xx.xGd',
+    '........GGGGGdddd',
+    '.....xGdddddddddd',
+    '..x.GdddSSSSSSSSS',
+    '..GGddSSSSSSSSSSS']],
+  [97, [
+    '.................',
+    '.................',
+    '.................',
+    '.......ll........',
+    '......lLl........',
+    '......ll.........',
+    '.................',
+    '.................',
+    '................G',
+    '.............GGGd',
+    '.......GGGGdddddd',
+    '.....Gddddddddddd',
+    '....GddSSSSSSSddS']],
+  [98, [
+    '.................',
+    '.................',
+    '.................',
+    '.......l.........',
+    '......lll........',
+    '.......l.........',
+    '.................',
+    '.................',
+    '.................',
+    '..............xxG',
+    '.........x.GGGGGG',
+    '......GGddddddddd',
+    '.....Gddddddddddd']],
+  ];
+  const names = { S: 'stone', d: 'dirt', G: 'grass_block', L: 'oak_log', l: 'oak_leaves', x: 'short_grass' };
+  const cells = [];
+  for (const [y, rows] of layers) {
+    rows.forEach((row, rowIndex) => [...row].forEach((ch, col) => {
+      if (ch !== '.') cells.push(cell(-27 + col, y, -22 + rowIndex, names[ch]));
+    }));
+  }
+  const trunk = [93, 94, 95, 96, 97].map(y => [-20, y, -18]);
+  let player = { position: { x: -18.25, y: 95, z: -13.5 }, onGround: true };
+  const visited = [];
+  const rejected = new Set();
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      moves.push(args.pos);
+      player = { position: { x: args.pos[0] + 0.4, y: args.pos[1], z: args.pos[2] + 0.5 }, onGround: true };
+      return { arrived: true, position: args.pos };
+    }
+    return { ok: true };
+  };
+  let result;
+  for (let call = 0; call < 6 && result !== 'in-reach'; call++) {
+    // Same window the scout uses: the three lowest logs from two blocks under our feet upward.
+    const logs = trunk.filter(([, y]) => y >= Math.floor(player.position.y) - 2).slice(0, 3);
+    result = await approachStarterTrunk(action, player, logs, visited, rejected, { nearby: true });
+      }
+  assert.equal(result, 'in-reach', `bounced: ${JSON.stringify(moves)}`);
+});

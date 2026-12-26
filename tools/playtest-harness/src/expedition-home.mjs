@@ -2595,9 +2595,21 @@ export function canReachStarterWood(position, pos) {
   return !isBelowFootprint(position, ...pos) && blockReachDistance(position, pos) <= BLOCK_REACH;
 }
 
+// QYvXJc: the lowest logs sat behind a leafy skirt the scout could not enter, so the ground that reaches all three
+// was out of range. The route bounced between two ledge tiles for 110s. A player who keeps coming back to the same
+// tile stops insisting on the bottom log and chops whatever they can reach from the ledge.
+const approachTiles = new WeakMap();
+
 export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, { nearby = false, canCross } = {}) {
-  const [first, approach = first] = logs;
   const [x, y, z] = feet(player);
+  const tiles = approachTiles.get(visited) ?? [];
+  approachTiles.set(visited, tiles);
+  tiles.push(String([x, y, z]));
+  tiles.splice(0, Math.max(0, tiles.length - 4));
+  const bouncing = tiles.length >= 3 && tiles.at(-1) === tiles.at(-3) && tiles.at(-1) !== tiles.at(-2);
+  // The caller chops this same array once we are in reach, so trim it in place.
+  if (bouncing && logs.length > 1) logs.splice(0, logs.length - 1);
+  const [first, approach = first] = logs;
   const inReachFrom = position => logs.every(pos => canReachStarterWood(position, pos));
   // O0TC9x: stay put when we can chop the trunk from our footing, including on the canopy.
   if (player.onGround && !player.inWater && inReachFrom(player.position)) return 'in-reach';
