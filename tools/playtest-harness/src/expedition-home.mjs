@@ -9102,7 +9102,8 @@ export async function shelterUnderRangedFire(action, player, {
   if (!plan) return false;
   const stock = await action('get_inventory');
   const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)
-    ?? stock.slots.find(stack => /^minecraft:\w+_planks$/.test(stack.id) && stack.count > 0)?.id;
+    ?? stock.slots.find(stack => DUGOUT_LID.test(stack.id) && stack.count > 0)?.id;
+  const heldPickaxe = stock.slots.some(({ id }) => TOOL_TIERS.some(tier => id === `minecraft:${tier}_pickaxe`));
 
   // Check that the pickaxe can finish the exit before opening a shaft in hard ground.
   const cuts = new Set([...plan.dig, ...plan.exit.flatMap(({ clear }) => clear)].map(String));
@@ -9112,8 +9113,12 @@ export async function shelterUnderRangedFire(action, player, {
     const surface = volume.cells.find(cell => String([cell.x, cell.y, cell.z]) === String(plan.cap));
     // COjzLh: an empty-handed scout under sustained crossfire needs the same
     // dirt lid in daylight. Keep running if a pursuer is already close.
-    if ((!waitThroughNight && !needsRangedCover(player, fled)) || !/^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
-        || cutBlocks.some(requiresPickaxe)) return false;
+    // C0wb9L: a night scout on mesa had no dirt, planks or cobblestone, so it never dug in and zombies
+    // took 14 HP. With a pickaxe, any block the shaft yields (terracotta, sand, stone) is the lid.
+    const yieldsLid = /^minecraft:(?:grass_block|dirt|podzol)$/.test(surface?.b)
+      || (heldPickaxe && (DIGGABLE.test(surface?.b) || requiresPickaxe(surface?.b)));
+    if ((!waitThroughNight && !needsRangedCover(player, fled)) || !yieldsLid
+        || (!heldPickaxe && cutBlocks.some(requiresPickaxe))) return false;
   }
   if (cutBlocks.some(requiresPickaxe)) {
     const pickaxeUses = [material, ...cutBlocks].filter(requiresPickaxe).length;
@@ -9127,6 +9132,8 @@ export async function shelterUnderRangedFire(action, player, {
     useEmergencyDugout(action, player, here, volume.cells, plan, material, { report, waitThroughNight, tendShelter, wait }));
 }
 
+// Full blocks a dugout roof can be made of (planks, or what a pickaxe digs out of dirt, sand and mesa).
+const DUGOUT_LID = /^minecraft:(?:\w+_planks|dirt|cobblestone|(?:red_)?sand|gravel|stone|(?:\w+_)?terracotta|(?:red_)?sandstone)$/;
 const DUGOUT_INTERRUPTION = /^interrupted: (?:defending against|took damage from) /;
 
 // WoY9IX, SjYfE2: a knockback can briefly clear the opening. Wait for quiet before digging in either direction.
@@ -9193,8 +9200,9 @@ async function useEmergencyDugout(action, player, here, cells, plan, material, {
     if (!material) {
       // The first step is still shallow enough to climb out if the drop was lost.
       for (let poll = 0; poll < 12; poll++) {
-        if (count(await action('get_inventory'), 'minecraft:dirt')) {
-          material = 'minecraft:dirt';
+        const dug = (await action('get_inventory')).slots.find(stack => DUGOUT_LID.test(stack.id) && stack.count > 0);
+        if (dug) {
+          material = dug.id;
           break;
         }
         await wait(125);

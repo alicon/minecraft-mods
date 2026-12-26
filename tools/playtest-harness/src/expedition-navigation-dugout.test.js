@@ -1663,3 +1663,31 @@ test('zv5hoF: a creeper 7 blocks off holds the dugout climb, a distant one does 
   assert.equal(await creeperTooCloseToClimb(seen([{ type: 'minecraft:creeper', distance: 10 }])), false);
   assert.equal(await creeperTooCloseToClimb(seen([{ type: 'minecraft:spider', distance: 5 }])), false);
 });
+
+// C0wb9L: a night wool scout on mesa carried only a table, wool and a wooden pickaxe (real inventory)
+// and never dug in. The first terracotta it mines is the roof, so it must start the shaft.
+test('a night scout with no dirt or planks digs into mesa and roofs it with the terracotta it mines (C0wb9L)', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const cells = ['orange_terracotta', 'terracotta', 'red_terracotta', 'terracotta'].flatMap((type, layer) =>
+    [64, 65, 66].flatMap(z => [493, 494, 495, 496, 497].map(x => cell(x, 92 + layer, z, type))));
+  const player = { inWorld: true, onGround: true, health: 20, food: 5, timeOfDay: 15_300, threats: [],
+    position: { x: 494.5, y: 96, z: 65.5 } };
+  const slots = [{ id: 'minecraft:crafting_table', slot: 1, count: 1 }, { id: 'minecraft:white_wool', slot: 2, count: 2 },
+    { id: 'minecraft:wooden_pickaxe', slot: 6, count: 1, damage: 1, maxDamage: 59 }];
+  let breaks = 0;
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots, mainHand: slots[0] };
+      case 'select_slot': return { mainHand: slots[2] };
+      case 'look': aim = args.at; return {};
+      case 'observe': return { ...player, crosshair: aim && {
+        pos: aim, block: cells.find(({ x, y, z }) => String([x, y, z]) === String(aim))?.b } };
+      case 'break_block': breaks++; return { broken: false, reason: 'test stops after the first cut' };
+      default: assert.fail(name);
+    }
+  };
+  await shelterUnderRangedFire(action, player, { waitThroughNight: true, allowNearbySite: true }).catch(() => {});
+  assert.ok(breaks > 0, 'The scout should start the shaft');
+});
