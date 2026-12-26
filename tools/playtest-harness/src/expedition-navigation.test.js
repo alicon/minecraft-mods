@@ -22547,3 +22547,12 @@ test('ef2obI: a scout lost in open ocean turns back toward its last dry block', 
   assert.ok(Math.abs(Math.abs(yaw) - 180) < 5, `expected a northward bearing, got ${yaw}`);
   assert.equal(timberSwimBackYaw({ x: 67.4, z: 198.5 }, [67, 72, 198]), undefined);
 });
+
+test('4jcqp0: a worn mesa pickaxe is replaced from planks, sticks and a carried table', async () => {
+  const { freshPickaxeBoards } = await import('./expedition-home.mjs');
+  const pack = (...entries) => ({ slots: entries.map(([id, n]) => ({ id: `minecraft:${id}`, count: n })) });
+  assert.equal(freshPickaxeBoards(pack(['oak_planks', 3], ['stick', 5], ['crafting_table', 1])), 3);
+  assert.equal(freshPickaxeBoards(pack(['oak_planks', 3], ['stick', 5])), 7);
+  assert.equal(freshPickaxeBoards(pack(['crafting_table', 1])), 5);
+  assert.equal(freshPickaxeBoards(pack()), 9);
+});
