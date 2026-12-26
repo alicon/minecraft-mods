@@ -830,7 +830,9 @@ export function quarryStep(cells, [x, y, z], bed, walked,
         at(pos) && (!gap(at(pos)) || !masonry && pos[1] !== y + 1));
       if (clear.some(pos => protectedGround?.has(String(pos)))) continue;
       // Y33Oac: dig through dirt paths like dirt, but keep the full-block footing check below the cut.
-      if (!clear.every(pos => gap(at(pos)) || at(pos) === 'minecraft:dirt_path' || quarryBlock(at(pos), masonry)
+      // jVCGcu: a snow layer breaks by hand like grass. Snowy plateau cuts were all rejected for it, so no stair was dug.
+      if (!clear.every(pos => gap(at(pos)) || at(pos) === 'minecraft:dirt_path' || at(pos) === 'minecraft:snow'
+          || quarryBlock(at(pos), masonry)
           || supportedSand(pos))) continue;
       const exposed = [[tx, y + 2, tz], ...CARDINAL.flatMap(([sx, sz]) =>
         height.map(by => [tx + sx, by, tz + sz]))];
