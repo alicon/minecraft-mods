@@ -10667,6 +10667,14 @@ async function craftCampTool(action, craft, tool) {
 
 // SeePbE: a mesa hides stone under ~35 blocks of terracotta. Three 14-step stairs in a row each stopped in clay and
 // the run failed with no cobblestone. A miner whose last shaft found nothing digs deeper: 14, 28, then 42 steps.
+// 4jcqp0: a mesa quarry wore the wooden pickaxe down to 7 uses while the pack held 3 planks, 5 sticks and a crafting
+// table, everything a second pickaxe needs. The old check wanted 7 boards as if the table were still to be built,
+// so the run kept the worn pick and failed. Count only what is missing: 3 for the head, 4 for a table not carried,
+// 2 for sticks when fewer than two are carried.
+export function freshPickaxeBoards(inventory) {
+  return 3 + (count(inventory, 'minecraft:crafting_table') ? 0 : 4) + (count(inventory, 'minecraft:stick') < 2 ? 2 : 0);
+}
+
 export function quarryStairCap(stalledQuarries = 0) {
   return 14 * (1 + Math.max(0, stalledQuarries));
 }
@@ -10728,7 +10736,7 @@ async function quarryStoneKit(playerAction, craft, camp,
       const worn = inventory.slots.find(stack => stack.id === PICKAXE && durability(stack) > 0);
       // aMZrxL: ask for the same boards the fresh-pickaxe path will need (sticks included); 7 in hand
       // passed the old check, then the real path wanted 9 and killed the run with a usable worn pick.
-      const boards = count(inventory, 'minecraft:stick') < 2 ? 9 : 7;
+      const boards = freshPickaxeBoards(inventory);
       if (worn && (wornPickaxeRetired || !await ensurePlanks(action, craft, boards).catch(() => false))) {
         wornPickaxeRetired = true;
         miningPick = worn;
@@ -10737,9 +10745,9 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (!miningPick) {
       progressing = false;
       const needsSticks = count(inventory, 'minecraft:stick') < 2;
-      await ensurePlanks(action, craft, needsSticks ? 9 : 7);
+      await ensurePlanks(action, craft, freshPickaxeBoards(inventory));
       if (needsSticks) await craft('minecraft:stick', 4);
-      await craft('minecraft:crafting_table', 1);
+      if (!count(inventory, 'minecraft:crafting_table')) await craft('minecraft:crafting_table', 1);
       const toolTable = await placeBeside(action, 'minecraft:crafting_table');
       await openCampTable(action, toolTable, visited);
       await craft(PICKAXE, 1);
