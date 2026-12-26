@@ -22503,3 +22503,32 @@ test('r3t6bG: cutting the trunk underfoot may drop into a shallow pond, never a 
   assert.equal(canopyLanding(deep, standing, 20, { starterRecovery: true, shallowWater: true }), null);
   assert.equal(canopyLanding(column('minecraft:lava', 'minecraft:stone'), standing, 20, { shallowWater: true }), null);
 });
+
+test('YH8Ij0: a wounded scout turns on a lone pillager that already chased it once', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const visited = [];
+  const calls = [];
+  const threat = { id: 77, type: 'minecraft:pillager', distance: 5, lineOfSight: true };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, timeOfDay: 1000, health: 12,
+    maxHealth: 20, position: { x: 157.5, y: 63, z: 113.5 }, threats: [threat] };
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'get_entities') {
+      return { entities: [{ ...threat, hostile: true, health: 24, pos: [157.5, 63, 118.5],
+        distance: calls.length > 12 ? 3 : 5 }] };
+    }
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') {
+      return { selectedSlot: 0, slots: [{ id: 'minecraft:wooden_sword', count: 1, slot: 0 }] };
+    }
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'attack_entity') return { attackStrength: 1 };
+    if (name === 'go_to') return { arrived: true };
+    return {};
+  };
+  await retreatFromNearbyMob(action, player, visited, new Set());
+  assert.ok(!calls.includes('attack_entity'), 'the first sighting still runs');
+  calls.length = 0;
+  assert.equal(await retreatFromNearbyMob(action, player, visited, new Set()), true);
+  assert.ok(calls.includes('attack_entity'), 'the second close pass fights back');
+});

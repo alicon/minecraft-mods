@@ -2191,7 +2191,7 @@ async function repelAttacker(action, player, target, trail) {
   return false;
 }
 
-async function engageCloseThreat(action, player, target, { archer = false } = {}) {
+async function engageCloseThreat(action, player, target, { archer = false, pursued = false } = {}) {
   const range = archer ? CLOSE_ARCHER_RANGE : 12;
   if (player.health < 7) return false;
   const inventory = await action('get_inventory');
@@ -2205,7 +2205,7 @@ async function engageCloseThreat(action, player, target, { archer = false } = {}
     if (!live || (live.distance ?? Infinity) > range) return true;
     const current = await action('observe');
     if (!current?.inWorld || current.dead || current.inWater || current.health < 7) return true;
-    if (archer && (current.health <= 14 || current.threats?.length !== 1
+    if (archer && ((current.health <= 14 && !pursued) || current.threats?.length !== 1
         || current.threats[0].id !== target.id || !current.threats[0].lineOfSight)) return true;
     shield = shield || current.offhand?.id === SHIELD;
     await action('look', { entityId: live.id });
@@ -2426,9 +2426,12 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   if (await repelAttacker(action, player, danger, visited)) return true;
   if (mountedTarget && await engageCloseThreat(action, player, mountedTarget)) return true;
   // X86xDp: running from a lone skeleton at close range led it sixty blocks away from Mushroom.
-  if (!wounded && player.onGround && !player.inWater && hazards.length === 1 && threats.length === 1
+  // YH8Ij0: a lone pillager followed a wounded scout for 80 seconds (20 -> 4 HP) because only a healthy player
+  // fought archers. An archer already fled once and still within sword range cannot be outrun: turn and fight.
+  const pursued = fled.has(danger.id);
+  if ((!wounded || pursued) && player.onGround && !player.inWater && hazards.length === 1 && threats.length === 1
       && ARCHER.test(danger.type) && threats[0].lineOfSight && danger.distance <= CLOSE_ARCHER_RANGE
-      && await engageCloseThreat(action, player, danger, { archer: true })) return true;
+      && await engageCloseThreat(action, player, danger, { archer: true, pursued })) return true;
   // Wx5quK: a wounded wool scout walked on 20 -> 4 HP with an iron sword in the pack while a zombie followed it at
   // five blocks and landed every hit from behind. A zombie keeps pace with a walker, so a player who has a sword
   // turns and fights it once it is close, even hurt. engageCloseThreat still stops below 7 HP.
