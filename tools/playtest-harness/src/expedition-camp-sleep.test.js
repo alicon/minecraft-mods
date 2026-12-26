@@ -344,6 +344,28 @@ test('60MSsz: a field camp with no dog food uses the daylight to look for some i
   await assert.rejects(adoptAtNight(action, { bed }, assert.fail, { sleepStarted: true }), error => error === searching);
 });
 
+test('w56YeK: a sheltered camp with a door also looks for dog food in daylight instead of standing at the window', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-336, 65, 62];
+  const slots = [{ id: 'minecraft:stick', count: 5, slot: 7 }, { id: 'minecraft:spruce_planks', count: 3, slot: 8 }];
+  const searching = new Error('searched for a meal');
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      return { ...player, raining: false, timeOfDay: 7235, gameTime: 7235, food: 9, position: { x: -334.5, y: 65, z: 61.5 } };
+    }
+    if (name === 'get_entities') {
+      if (args.max === 96) throw searching;
+      return { entities: [] };
+    }
+    if (name === 'get_inventory') return { slots, mainHand: slots[0] };
+    if (['select_slot', 'look', 'stop'].includes(name)) return {};
+    assert.fail(`Unexpected ${name} ${JSON.stringify(args)}`);
+  };
+  action.idlePulse = async () => assert.fail('stood idle instead of looking for food');
+  const camp = { bed, door: [-335, 65, 64], entrance: [-335, 65, 65] };
+  await assert.rejects(adoptAtNight(action, camp, assert.fail, { sleepStarted: true }), error => error === searching);
+});
+
 test('VXEsRf: a sheltered bed 3.2 blocks past the door tile is walked to before sleeping', async () => {
   const { walkIntoBedReach } = await import('./expedition-home.mjs');
   const shelteredBed = [129, 67, -158];
