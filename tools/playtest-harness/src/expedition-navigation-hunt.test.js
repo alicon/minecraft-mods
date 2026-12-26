@@ -999,7 +999,7 @@ test('Ty7XzM: let the sword recover after switching tools and check the target a
 test('QK4niz: leave livestock alone when a neutral animal crowds it on arrival', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const sheep = { id: 75, type: 'minecraft:sheep', pos: [-53.33, 69, 59.48], health: 3 };
-  for (const [type, offset, leave] of [['wolf', 0, true], ['bee', 1, true], ['wolf', 4, false], ['pig', 0, false]]) {
+  for (const [type, offset, leave] of [['wolf', 0, true], ['wolf', 3, true], ['bee', 1, true], ['wolf', 4, false], ['pig', 0, false]]) {
     let struck = false;
     const action = async (name, args) => {
       switch (name) {
