@@ -22533,3 +22533,9 @@ test('YH8Ij0: a wounded scout turns on a lone pillager that already chased it on
   assert.equal(await retreatFromNearbyMob(action, player, visited, new Set()), true);
   assert.ok(calls.includes('attack_entity'), 'the second close pass fights back');
 });
+
+// SeePbE: three 14-step stairs ended in terracotta on a mesa; each empty quarry now digs 14 steps deeper.
+test('an empty quarry digs deeper the next time', async () => {
+  const { quarryStairCap } = await import('./expedition-home.mjs');
+  assert.deepEqual([0, 1, 2].map(quarryStairCap), [14, 28, 42]);
+});

@@ -10657,6 +10657,12 @@ async function craftCampTool(action, craft, tool) {
   if (source) await action('click_slot', { slot: source.slot, action: 'swap', hotbar: wooden.slot });
 }
 
+// SeePbE: a mesa hides stone under ~35 blocks of terracotta. Three 14-step stairs in a row each stopped in clay and
+// the run failed with no cobblestone. A miner whose last shaft found nothing digs deeper: 14, 28, then 42 steps.
+export function quarryStairCap(stalledQuarries = 0) {
+  return 14 * (1 + Math.max(0, stalledQuarries));
+}
+
 async function quarryStoneKit(playerAction, craft, camp,
     { beforeNight = false, surfaceOnly = false, returnPoint = camp.bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
       forIron = false, reportScouting, timberSite } = {}) {
@@ -10766,7 +10772,7 @@ async function quarryStoneKit(playerAction, craft, camp,
     // zGdSX1: End the surface search when the next useful step is to dig and digging is unavailable.
     if (work === 'camp' || (surfaceOnly && work === 'quarry')) break;
     if (stairs.length || work === 'quarry') {
-      const descent = stairs.length < 14
+      const descent = stairs.length < quarryStairCap(stalledQuarries)
         ? await descendQuarry(action, player, bed, stairs, protectedGround,
           // wMBRpt: water on one side and the bed's two-block margin on the other ended three stairs
           // above the rock. After a quarry comes up empty, dig as near as one block from the bed.
