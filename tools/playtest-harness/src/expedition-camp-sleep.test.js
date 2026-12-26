@@ -572,3 +572,12 @@ test('8Io8ln: a sheltered player holding 51 cobblestone and a table makes the st
   action.reportStationary = () => assert.fail('waited at the window with the stone kit unmade');
   await assert.rejects(adoptAtNight(action, camp, assert.fail, { sleepStarted: true }), error => error === leaving);
 });
+
+test('Gsi3MP: a zombie in sight four blocks from the bed is the one to fight before bedtime', async () => {
+  const { closeBedtimeZombie } = await import('./expedition-home.mjs');
+  const zombie = { id: 2949, type: 'minecraft:zombie', distance: 3.9, health: 11.16, lineOfSight: true };
+  const skeleton = { id: 1396, type: 'minecraft:skeleton', distance: 8.4, health: 20, lineOfSight: false };
+  assert.equal(closeBedtimeZombie({ threats: [skeleton, zombie] }), zombie);
+  assert.equal(closeBedtimeZombie({ threats: [skeleton] }), undefined);
+  assert.equal(closeBedtimeZombie({ threats: [{ ...zombie, distance: 12 }] }), undefined);
+});

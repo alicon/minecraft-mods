@@ -2252,6 +2252,14 @@ export function closeZombieInReach(player) {
   return player?.threats?.find(threat => ZOMBIE.test(threat.type ?? '') && threat.distance <= 4.5);
 }
 
+// Gsi3MP: nearest zombie in sight within 8 blocks, the kind that blocks sleep and can be fought.
+export function closeBedtimeZombie(player) {
+  return player?.threats
+    ?.filter(threat => ZOMBIE.test(threat.type ?? '') && threat.distance <= 8 && threat.lineOfSight !== false
+      && !(threat.health <= 0))
+    .sort((a, b) => a.distance - b.distance)[0];
+}
+
 export function isCloseCreeper(threat) {
   return threat.type === 'minecraft:creeper' && threat.distance <= CLOSE_CREEPER_RANGE;
 }
@@ -7049,6 +7057,7 @@ export async function adoptAtNight(action, camp, craft,
   const onMissingBed = player => recoverMissingFieldBed(action, camp, player, triedBedDrops);
   let nextDaylightBedCheck = 0;
   let doorBedWalks = 0;
+  let bedBlockerFights = 0;
   let attemptsRemaining = 180;
   let lastDaylight;
   let lastDusk;
@@ -7119,6 +7128,15 @@ export async function adoptAtNight(action, camp, craft,
     // 4FPWlV, nh6HbW: use the same threat check at an exposed bed as on the walk to it.
     const exposed = !door && player.threats?.some(t =>
       isImmediateShelterThreat(t) && !isDistantDaylightSpider(player, t));
+    // Gsi3MP: at bedtime the bed answered "monsters nearby" for eight minutes while a zombie stood four blocks
+    // away; the player never drew the sword. A player clears the zombie that keeps them out of bed.
+    const bedBlocker = bedtime && !door && bedBlockerFights < 6 && player.health >= 14
+      ? closeBedtimeZombie(player) : undefined;
+    if (bedBlocker) {
+      bedBlockerFights++;
+      attemptsRemaining--;
+      if (await engageCloseThreat(action, player, bedBlocker)) continue;
+    }
     if (exposed && (!bedtime || player.health <= 14)
         && await retreatFromNearbyMob(action, player, bedApproach, rejectedBedSteps, 7, IDLE_WORK_THREAT_RANGE)) {
       attemptsRemaining--;
