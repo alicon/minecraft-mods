@@ -4,13 +4,20 @@ import dev.alicon.mushroomyorkie.MushroomTheYorkie;
 import dev.alicon.mushroomyorkie.block.DoghouseBlock;
 import dev.alicon.mushroomyorkie.block.ModBlocks;
 import dev.alicon.mushroomyorkie.entity.MushroomYorkieEntity;
+import dev.alicon.mushroomyorkie.pet.DoggyDaycarePolicy;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.resources.Identifier;
 
 /** Renderer that binds Mushroom's model layer and texture. */
 public final class MushroomYorkieRenderer extends MobRenderer<MushroomYorkieEntity, MushroomYorkieRenderState, MushroomYorkieModel> {
-	private static final Identifier TEXTURE = MushroomTheYorkie.id("textures/entity/mushroom_yorkie.png");
+	private static final Identifier[] COAT_TEXTURES = new Identifier[DoggyDaycarePolicy.COAT_COUNT];
+
+	static {
+		for (int i = 0; i < COAT_TEXTURES.length; i++) {
+			COAT_TEXTURES[i] = MushroomTheYorkie.id(DoggyDaycarePolicy.coatTexturePath(i));
+		}
+	}
 
 	/**
 	 * Creates the renderer from Minecraft's entity renderer context.
@@ -46,6 +53,7 @@ public final class MushroomYorkieRenderer extends MobRenderer<MushroomYorkieEnti
 		state.verticalSpeed = (float) entity.getDeltaMovement().y;
 		state.flightTrickType = entity.getFlightTrickType();
 		state.flightTrickProgress = flightTrickProgress(entity, partialTick);
+		state.coatIndex = entity.getCoatIndex();
 	}
 
 	private static float flightTrickProgress(MushroomYorkieEntity entity, float partialTick) {
@@ -60,6 +68,6 @@ public final class MushroomYorkieRenderer extends MobRenderer<MushroomYorkieEnti
 
 	@Override
 	public Identifier getTextureLocation(MushroomYorkieRenderState state) {
-		return TEXTURE;
+		return COAT_TEXTURES[DoggyDaycarePolicy.clampCoatIndex(state.coatIndex)];
 	}
 }

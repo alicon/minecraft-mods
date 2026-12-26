@@ -13,4 +13,5 @@ final class MushroomYorkieRenderState extends LivingEntityRenderState {
 	float verticalSpeed;
 	int flightTrickType;
 	float flightTrickProgress;
+	int coatIndex;
 }
