@@ -204,5 +204,11 @@ test('DTyOmK: trees remembered 60 blocks off still draw the bot back when no log
   const { rememberedTimber } = await import('./expedition-home.mjs');
   const site = [190, 78, 110];
   assert.deepEqual(rememberedTimber(site, { x: 218.5, y: 88, z: 68.5 }), site);
-  assert.equal(rememberedTimber(site, { x: 400, y: 88, z: 68.5 }), undefined);
+  assert.equal(rememberedTimber(site, { x: 600, y: 88, z: 68.5 }), undefined);
+});
+
+test('w5CAsQ: a grove 196 blocks behind the wool chase is still remembered', async () => {
+  const { rememberedTimber } = await import('./expedition-home.mjs');
+  const site = [-230, 72, -284];
+  assert.deepEqual(rememberedTimber(site, { x: -42.4, y: 64, z: -222.5 }), site);
 });
