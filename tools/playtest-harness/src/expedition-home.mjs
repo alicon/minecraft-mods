@@ -9099,6 +9099,11 @@ export function finishTimberApproach(player, approach, radius, previous) {
   if (remaining <= radius && remaining < best) return { approach, remaining };
 }
 
+// gyXrqY: an uphill climb toward timber earns back a search step each time it reaches new height.
+export function earnedClimbStep(height, y) {
+  return Number.isFinite(height) && Number.isFinite(y) && y > height;
+}
+
 export function canContinueTimberScout(player, trail, radius, woodCounts = []) {
   // T3lv18, liMcEl: a real pickup also counts as progress on familiar ground.
   const stretch = 24;

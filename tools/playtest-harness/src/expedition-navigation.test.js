@@ -18978,6 +18978,15 @@ test('kuBWio: closing on timber stops for a repeated distance, a new tree, darkn
   }
 });
 
+test('a climb that gains height earns back a timber search step (gyXrqY)', async () => {
+  const { earnedClimbStep } = await import('./expedition-home.mjs');
+  // gyXrqY hand-dug from y 96 to 102 in 110 steps.
+  assert.equal(earnedClimbStep(96, 97), true);
+  assert.equal(earnedClimbStep(102, 102), false);
+  assert.equal(earnedClimbStep(102, 100), false);
+  assert.equal(earnedClimbStep(102, undefined), false);
+});
+
 test('a healthy daylight scout continues on new ground or after gathering wood (liMcEl, T3lv18)', async () => {
   const { canContinueTimberScout } = await import('./expedition-home.mjs');
   const scout = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 4020,
