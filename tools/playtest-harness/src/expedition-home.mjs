@@ -4942,7 +4942,9 @@ export async function collectDroppedLog(action, log, maxTicks = 55) {
 
 // Dojo (#301) drill 2 anneals these; the defaults are the production values.
 // DTyOmK: a player walks back to trees they remember, even a hundred blocks off.
-const REMEMBERED_TIMBER_RANGE = 96;
+// w5CAsQ: wool chasing carried the bot 196 blocks from the only grove it had seen; the bed then
+// needed 3 planks in treeless stone and the run died. Remember the grove across a whole sheep chase.
+const REMEMBERED_TIMBER_RANGE = 256;
 export const rememberedTimber = (timberSite, { x, y, z }) => timberSite
   && Math.hypot(timberSite[0] - x, timberSite[2] - z) <= REMEMBERED_TIMBER_RANGE
   && Math.abs(timberSite[1] - y) <= 10 ? timberSite : undefined;
