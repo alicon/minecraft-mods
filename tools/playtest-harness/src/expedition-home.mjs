@@ -3931,6 +3931,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let escapedThreat;
   // wvOG8e: keep the next scouting walk clear of any threat we fled, even if it leaves scan range.
   const rememberEscape = { onEscape: threat => { escapedThreat = threat; } };
+  // qCMpff: a skeleton shot the scout, left the threat list when it lost sight, and 30 seconds later the walk
+  // toward a sheep went straight back at it from 23 blocks to 11 (16 -> 12 HP, then 1). An archer that has had a
+  // clear shot stays something to walk around for as long as the scan still shows it.
+  const shooters = new Set();
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
   let bestMatch = 0;
@@ -4010,6 +4014,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     checkingFreshGround = false;
     if (!player?.inWorld || !player.position) throw new Error('The world closed during the wool search');
     assert.ok(!player.dead && hasScoutingHealth(player), 'Sheep search ran out of safe health');
+    for (const threat of player.threats ?? []) {
+      if (threat.lineOfSight && ARCHER.test(threat.type)) shooters.add(threat.id);
+    }
     if (!player.onGround || player.inWater || player.onFire) pursuit = undefined;
     if (await tendSupplies?.(player, inventory)) {
       pursuit = undefined;
@@ -4572,7 +4579,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         leaveCanopy, avoidReversal, rejectedClimbs, avoidNearbyMobs: true,
         // OOgxqt, 6mPyC3: steer around bears and creepers before the next walk triggers another retreat.
         scoutHazardPositions: entities.filter(entity => entity.type === POLAR_BEAR
-          || entity.type === 'minecraft:creeper').map(entity => entity.pos),
+          || entity.type === 'minecraft:creeper' || shooters.has(entity.id)).map(entity => entity.pos),
         firstMeal: needMeal && !target && !lastSeen && !lastRetreat && !avoid && triedNearbyFood,
         bedDye: craft && !mixed && !target && !lastSeen && !lastRetreat && !avoid
           && here.timeOfDay < FIELD_CAMP_WORK_END && (meal || here.food > 12)

@@ -22773,3 +22773,32 @@ test('i6NrHr: a calcite peak is walkable footing, so the scout leaves the spawn'
   for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) cells.push(cell(x, 143, z, 'calcite'));
   assert.ok(dryWaypoint(cells, [0, 144, 0], [], undefined, 'surface'));
 });
+
+test('qCMpff: a wool scout does not walk back toward the skeleton that shot at it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const skeleton = { id: 1102, type: 'minecraft:skeleton', pos: [-161.5, 76, -203.5], distance: 17, hostile: true };
+  const sheep = { id: 953, type: 'minecraft:sheep', pos: [-194.5, 76, -203.5], distance: 50, color: 'white' };
+  const cells = [];
+  for (let x = -160; x <= -130; x++) for (let z = -206; z <= -201; z++) cells.push(cell(x, 75, z, 'stone'));
+  const walks = [];
+  let position = { x: -144.5, y: 76, z: -203.5 };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: walks.length === 2 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 17, food: 19, position,
+      threats: walks.length ? [] : [{ ...skeleton, lineOfSight: true }] };
+    if (name === 'get_entities') {
+      return { entities: args.type === 'sheep' ? [sheep] : args.type && args.type !== skeleton.type ? [] : [skeleton] };
+    }
+    if (name === 'get_blocks') return { cells };
+    if (name === 'set_reflexes' || name === 'look' || name === 'scan_blocks') return {};
+    if (name === 'go_to') {
+      walks.push(args.pos);
+      const [x, y, z] = args.pos;
+      position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true, position: [position.x, position.y, position.z] };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The floor is walkable')), 'white');
+  assert.ok(walks[1][0] >= walks[0][0], `walked back toward the archer: ${JSON.stringify(walks)}`);
+});
