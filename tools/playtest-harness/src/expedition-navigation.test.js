@@ -22744,3 +22744,13 @@ test('6j6LTP: any hostile within 24 blocks counts as a reason to wait when the p
   assert.deepEqual(await sunproofHostilesNear(action), []);
   assert.deepEqual((await sunproofHostilesNear(action, 24, { anyHostile: true })).map(e => e.id), [1, 2]);
 });
+
+test('csMO6h: fight the zombie at the elbow, not the fresh one still walking in', async () => {
+  const { meleeTargetInReach } = await import('./expedition-home.mjs');
+  const z = (id, distance, health = 20) => ({ id, type: 'minecraft:zombie', hostile: true, distance, health });
+  const entities = [z(259, 2.28, 14.1), z(273, 3.5), z(270, 2.68, 13.2), z(272, 5.4, 10)];
+  assert.equal(meleeTargetInReach(entities, entities[1], 12).id, 259);
+  assert.equal(meleeTargetInReach(entities, entities[0], 12).id, 259);
+  assert.equal(meleeTargetInReach(entities, z(999, 4), 12), undefined);
+  assert.equal(meleeTargetInReach([z(273, 14)], z(273, 14), 12), undefined);
+});
