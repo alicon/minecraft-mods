@@ -10532,6 +10532,13 @@ export async function tunnelTowardCompanion(action, findDog, steps = 96) {
         const pick = (await action('get_inventory'))?.slots?.find(stack => stack.slot < 9 && /_pickaxe$/.test(stack.id ?? ''));
         if (pick) await action('select_slot', { slot: pick.slot });
         await digBuildingBlock(action, here);
+        // iLGJy4: the bed was five blocks up in a treetop and the player stood 11 minutes at night in an open shaft,
+        // holding ten birch logs but no dirt or stone to pillar with. A player with logs makes planks and builds with them.
+        const stock = await action('get_inventory');
+        if (!buildingMaterial(stock, beneath)) {
+          const planks = stock?.slots?.map(stack => planksFromWood(stack.id)).find(Boolean);
+          if (planks) await action('craft', { item: planks, count: 4 });
+        }
       }
       // xnVD5m: a pillar jump needs room above the player before the block can go underfoot.
       if (pillar) {
