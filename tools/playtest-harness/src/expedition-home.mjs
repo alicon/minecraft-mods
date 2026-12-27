@@ -3335,7 +3335,9 @@ export async function climbWithEarth(action, player) {
   if (!safeCompanionWait(player)) return false;
   const stock = await action('get_inventory');
   // hmEwpz: once the workbench is packed, spare planks can finish the climb.
-  const solid = new Set(['minecraft:dirt']);
+  // Bl5Jb0: a quarry pit left the bot 3 blocks down holding 48 cobblestone and 4 dirt, and it never climbed out.
+  // Cobblestone is the player's obvious pillar block after quarrying.
+  const solid = new Set(['minecraft:dirt', 'minecraft:cobblestone']);
   if (count(stock, 'minecraft:crafting_table')) {
     for (const stack of stock.slots) if (stack.id.endsWith('_planks')) solid.add(stack.id);
   }
