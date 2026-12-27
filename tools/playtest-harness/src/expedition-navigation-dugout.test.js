@@ -1451,7 +1451,12 @@ async function checkSurfaceRetreat(pursued = false, roof, damage, overhang) {
   assert.equal(await shelterUnderRangedFire(action, player), true);
 }
 
-test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall', async () => {
+for (const [label, stopReason] of [
+  ['3O6NDe: jump when the walker mistakes the cleared stair support for a wall', 'blocked by minecraft:dirt at 924,84,90 (feet); break it or go around'],
+  // 1XqqH5: the last stair on a snowy bank ended at a ledge; the walker stopped one tick in with "drop of more than 3
+  // blocks ahead" while verified footing sat one block below the cut landing. A player simply hops up.
+  ['1XqqH5: hop onto the cut stair when the walker mistakes the ledge beyond it for a drop', 'drop of more than 3 blocks ahead, stopped'],
+]) test(label, async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const surface = [924, 87, 89];
   const firstStep = [924, 85, 90];
@@ -1504,7 +1509,7 @@ test('3O6NDe: jump when the walker mistakes the cleared stair support for a wall
         if (String(args.pos) === String(firstStep)) {
           assert.deepEqual(player.position, floorPosition);
           player.position = stoppedPosition;
-          return { arrived: false, reason: `blocked by minecraft:dirt at ${support} (feet); break it or go around` };
+          return { arrived: false, reason: stopReason };
         }
         assert.ok(jumped, 'Reach the first stair before continuing up');
         player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };

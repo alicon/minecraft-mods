@@ -9586,7 +9586,10 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
     // 3O6NDe: preserve the cut stair and jump if the native walk stops at its support.
     const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
     const [lx, ly, lz] = landing;
-    if (!moved?.arrived && moved?.reason?.includes(` at ${lx},${ly - 1},${lz} (feet)`)) {
+    // 1XqqH5: a ledge beyond the last cut stair also makes the walker stop with a "drop" warning one tick in.
+    // Verified footing below a dry, cut landing is the same case: hop up instead of giving up.
+    if (!moved?.arrived && (moved?.reason?.includes(` at ${lx},${ly - 1},${lz} (feet)`)
+        || moved?.reason?.includes('drop of more than 3 blocks'))) {
       const current = await action('observe');
       if (current?.inWorld && current.onGround && !current.dead && !current.inWater && !current.onFire
           && current.health >= stepHealth && String(dugoutFeet(current)) === String(footing)) {
