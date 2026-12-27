@@ -1652,9 +1652,12 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   // l99GP1: when already on a branch, cross it to reach solid ground on the way back uphill.
   // 34R5ir: a way off a leaf landing can cross live branches, but must end on solid ground.
   const [sx, sy, sz] = start;
-  const crossCanopy = preferredGround === 'surface' && !avoidCanopy && !targets && !escapeHazards
-    && (destination ? destination[1] >= sy
-      : LEAVES.test(block(sx, sy - 1, sz)) && attachedLeaf(block, sx, sy - 1, sz));
+  // bTZaL7: a player already standing on a branch keeps crossing branches toward exact stances too.
+  // The quarry stair's top sat on a canopy 7 blocks from the workbench; with leaves off-limits the walk
+  // went back down the stair 24 times and the run failed.
+  const onBranch = LEAVES.test(block(sx, sy - 1, sz)) && attachedLeaf(block, sx, sy - 1, sz);
+  const crossCanopy = preferredGround === 'surface' && !avoidCanopy && !escapeHazards
+    && (targets ? onBranch : destination ? destination[1] >= sy : onBranch);
   search: for (const { pos, path, repeatCost, shoreCost, zoneCost, routeCost } of queue) {
     if (routeCost > bestRouteCosts.get(String(pos))) continue;
     if (path.length >= (targets ? (longDryRoute ? 96 : 48) : searchSteps)) continue;
