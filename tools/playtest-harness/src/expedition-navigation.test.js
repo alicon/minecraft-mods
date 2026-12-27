@@ -22754,3 +22754,11 @@ test('csMO6h: fight the zombie at the elbow, not the fresh one still walking in'
   assert.equal(meleeTargetInReach(entities, z(999, 4), 12), undefined);
   assert.equal(meleeTargetInReach([z(273, 14)], z(273, 14), 12), undefined);
 });
+
+test('i6NrHr: a calcite peak is walkable footing, so the scout leaves the spawn', async () => {
+  const { dryWaypoint, hasDrySupport } = await import('./expedition-navigation.mjs');
+  assert.equal(hasDrySupport('minecraft:calcite'), true);
+  const cells = [];
+  for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) cells.push(cell(x, 143, z, 'calcite'));
+  assert.ok(dryWaypoint(cells, [0, 144, 0], [], undefined, 'surface'));
+});
