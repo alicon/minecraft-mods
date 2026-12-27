@@ -22857,3 +22857,24 @@ test('mvnsOa: a lone close skeleton is still fought when other hostiles stand fa
   assert.equal(await retreatFromNearbyMob(action, player, visited, new Set()), true);
   assert.equal(strikes, 1);
 });
+
+test('iLGJy4: with only logs in the pack, pillar toward the bed with crafted planks', async () => {
+  const { tunnelTowardCompanion } = await import('./expedition-home.mjs');
+  const events = [];
+  let planks = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+        position: { x: -130.46, y: 104, z: -144.5 } };
+      case 'get_blocks': return { cells: [cell(-131, 103, -145, 'dirt')] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:birch_log', slot: 11, count: 10 },
+        ...(planks ? [{ id: 'minecraft:birch_planks', slot: 0, count: 4 }] : [])] };
+      case 'craft': events.push(['craft', args.item]); planks = true; return { success: true };
+      case 'get_entities': return { entities: [] };
+      case 'select_slot': return {};
+      default: events.push([name]); return { error: 'stop', ok: false };
+    }
+  };
+  await tunnelTowardCompanion(action, async () => ({ pos: [-130.5, 109, -144.5], distance: 5 }), 1);
+  assert.deepEqual(events.find(event => event[0] === 'craft'), ['craft', 'minecraft:birch_planks']);
+});
