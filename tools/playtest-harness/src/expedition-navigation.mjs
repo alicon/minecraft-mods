@@ -810,10 +810,14 @@ export function quarryStep(cells, [x, y, z], bed, walked,
   const at = pos => blocks.get(String(pos));
   // JQGrfb: sand beside a cut stays put when its own column rests on solid ground.
   const sand = id => id === 'minecraft:sand' || id === 'minecraft:red_sand';
+  const floorY = cells.reduce((low, cell) => Math.min(low, cell.y), Infinity);
   const supportedSand = ([sx, sy, sz]) => {
     if (masonry || level || !wantedBlocks || !sand(at([sx, sy, sz]))) return false;
     while (sand(at([sx, sy, sz]))) sy--;
-    return quarryBlock(at([sx, sy, sz]));
+    // nIhBpL: a desert's sand ran below the bottom of the survey, so the walk down ended on "nothing" and no stair
+    // was ever dug (70 hops, zero breaks, no cobblestone). Natural sand that is still standing is resting on
+    // something; a column that leaves the surveyed volume is as firm as one that ends on rock.
+    return quarryBlock(at([sx, sy, sz])) || sy < floorY;
   };
   const candidates = [];
   const drops = level ? [0] : masonry ? [1, 2, 3] : [1];
