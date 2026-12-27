@@ -1696,3 +1696,49 @@ test('a night scout with no dirt or planks digs into mesa and roofs it with the 
   await shelterUnderRangedFire(action, player, { waitThroughNight: true, allowNearbySite: true }).catch(() => {});
   assert.ok(breaks > 0, 'The scout should start the shaft');
 });
+
+test('cQCZgR: a skeleton that walks up the dugout stair at 9 HP is fought, then the cut resumes', async () => {
+  const { leaveEmergencyDugout } = await import('./expedition-home.mjs');
+  const floor = [94, 101, 49], cap = [94, 103, 49];
+  const first = [94, 102, 50], last = [94, 103, 51];
+  const plan = { floor, cap, exit: [{ landing: first, clear: [first] }, { landing: last, clear: [last] }] };
+  const solid = new Set([String(cap), String(first), String(last)]);
+  let at = floor, aim, skeleton, struck = 0, cutsAtLast = 0;
+  const sword = { slot: 5, id: 'minecraft:wooden_sword', count: 1 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes': return { evadeCreepers: false };
+      case 'get_inventory': return { slots: [sword], mainHand: sword };
+      case 'select_slot': return { mainHand: sword };
+      case 'stop': return {};
+      case 'get_blocks': return { cells: solid.has(String(args.center)) ? [cell(...args.center, 'dirt')] : [] };
+      case 'get_entities': return { entities: skeleton ? [{ id: 5001, type: 'minecraft:skeleton', health: 6, distance: 1.3 }] : [] };
+      case 'look': aim = args.at; return {};
+      case 'observe': return { inWorld: true, onGround: true, health: 9, maxHealth: 20, attackStrength: 1, timeOfDay: 11_233,
+        mainHand: sword, position: { x: at[0] + 0.46, y: at[1], z: at[2] + 0.72 },
+        threats: skeleton ? [{ id: 5001, type: 'minecraft:skeleton', health: 6, distance: 1.3, lineOfSight: true }] : [],
+        crosshair: skeleton ? { id: 5001, type: 'entity' } : solid.has(String(aim)) ? { type: 'block', pos: aim, block: 'minecraft:dirt' } : { type: 'miss' } };
+      case 'break_block':
+        if (String(args.pos) === String(last) && !cutsAtLast++) {
+          skeleton = true;
+          return { broken: false, reason: 'interrupted: defending against minecraft:skeleton' };
+        }
+        assert.ok(!skeleton, 'fight the skeleton before cutting again');
+        solid.delete(String(args.pos));
+        return { broken: true };
+      case 'attack_entity': struck++; skeleton = false; return { attackStrength: 0 };
+      case 'go_to':
+        if (args.entityId) return { arrived: true };
+        // The skeleton blocks the retreat back to the floor.
+        if (String(args.pos) === String(floor)) return { arrived: false };
+        at = args.pos;
+        return { arrived: true };
+      default: return {};
+    }
+  };
+  const result = await leaveEmergencyDugout(action, { floor, cap, exit: [{ landing: first, clear: [] }, { landing: last, clear: [last] }] },
+    { wait: async () => {} }).catch(error => error);
+  assert.ok(!(result instanceof Error), String(result));
+  assert.ok(struck >= 1);
+  assert.equal(cutsAtLast, 2);
+});

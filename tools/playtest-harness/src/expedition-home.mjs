@@ -9569,9 +9569,22 @@ async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = 
       }
       if (removed?.broken) continue;
       // An interrupted cut can still have cleared the stair.
-      const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
-      if (current?.cells?.length === 0 && !current.stats?.unloadedChunks) continue;
+      const cleared = async () => {
+        const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
+        return current?.cells?.length === 0 && !current.stats?.unloadedChunks;
+      };
+      if (await cleared()) continue;
       if (canRetreat && await retreatToDugoutFloor(action, plan, 8, wait)) return 'retreated';
+      // cQCZgR: a skeleton walked up the stair at 9 HP and the run ended on the assert. A player fights
+      // the mob that is on them, then goes back to cutting.
+      if (DUGOUT_INTERRUPTION.test(removed?.reason)) {
+        const here = await action('observe');
+        const attacker = here?.threats?.filter(t => t.distance <= 4).sort((a, b) => a.distance - b.distance)[0];
+        if (attacker && await engageCloseThreat(action, here, attacker, { archer: ARCHER.test(attacker.type), pursued: true })) {
+          removed = await cutDugoutStair(action, block);
+          if (removed?.broken || await cleared()) continue;
+        }
+      }
       assert.fail('Could not clear the emergency exit stair');
     }
     // ZQMbbm: verify settled footing and use health after the cut to detect fresh damage on the step.
