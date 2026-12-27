@@ -9684,6 +9684,22 @@ export async function climbOutOfDugout(action, plan, coveredHealth, wait, { reop
         { finalStep: last && moved?.arrived });
     }
     if (!reached && canRetreat && await retreatToDugoutFloor(action, plan, stepHealth, wait)) return 'retreated';
+    if (!reached) {
+      // Ci7xyh: a skeleton and a zombie closed on the top stair at dawn; the climb was hit, the retreat was hit
+      // again and the run ended on the assert at 12 HP. A player fights the mob that is on them, then steps up.
+      const here = await action('observe');
+      const attacker = here?.inWorld && !here.dead
+        ? here.threats?.filter(t => t.distance <= 4).sort((a, b) => a.distance - b.distance)[0]
+        : undefined;
+      if (attacker && await engageCloseThreat(action, here, attacker, { archer: ARCHER.test(attacker.type), pursued: true })) {
+        const after = await action('observe');
+        if (after?.inWorld && !after.dead && after.health >= climbingHealth) {
+          await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
+          reached = await settleOnDryStep(action, landing, setTimeout, true, climbingHealth, dugoutFeet,
+            { finalStep: last });
+        }
+      }
+    }
     assert.ok(reached, 'Could not climb the emergency exit stair');
     footing = landing;
   }
