@@ -36,6 +36,28 @@ function roomBlocks(cells) {
   return ([x, y, z], offset = 0) => blocks.get(`${x},${y + offset},${z}`);
 }
 
+// W4i97X: an igloo's mouth is a tunnel, not a gap beside the bed. Walk from the
+// bedside to the first footing under the sky, and remember where the way turns.
+function walkOut(at, covered, inside) {
+  const paths = [[inside]];
+  const seen = new Set([String(inside)]);
+  for (const path of paths) {
+    const [x, y, z] = path.at(-1);
+    if (!covered(path.at(-1))) {
+      const way = path.toReversed();
+      const route = way.filter((pos, i) => i && (i === way.length - 1
+        || [0, 2].some(axis => pos[axis] - way[i - 1][axis] !== way[i + 1][axis] - pos[axis])));
+      return { entrance: way[0], route };
+    }
+    for (const [dx, dz] of CARDINAL) {
+      const next = [x + dx, y, z + dz];
+      if (seen.has(String(next)) || !canStand(at, next)) continue;
+      seen.add(String(next));
+      paths.push([...path, next]);
+    }
+  }
+}
+
 function roomDoor(cells, at, target, reachable) {
   for (const { x, y, z, b } of cells) {
     const door = [x, y, z];
@@ -67,23 +89,33 @@ export function shelteredBed(cells, bed, { allowOpen = false } = {}) {
   const table = cells.find(c => c.b === 'minecraft:crafting_table' && distance([c.x, c.y, c.z], bed) <= 5);
   if (!table) return;
   const [x, y, z] = bed;
-  for (const [dx, dz] of CARDINAL) {
-    const inside = [x + dx, y, z + dz];
-    if (!canStand(at, inside) || !covered(inside)) continue;
+  const bedsides = CARDINAL.map(([dx, dz]) => [x + dx, y, z + dz])
+    .filter(inside => canStand(at, inside) && covered(inside));
+  let cut;
+  for (const inside of bedsides) {
     for (const [ax, az] of CARDINAL) {
       const threshold = [inside[0] + ax, y, inside[2] + az];
       if (!hasDrySupport(at(threshold, -1))) continue;
       const entrance = outsideLanding(at, threshold, ax, az);
-      if (!entrance || (entrance[1] < y && at(entrance, 2))) continue;
+      // W4i97X: a landing under the same roof is still indoors, not a way in.
+      if (!entrance || covered(entrance) || (entrance[1] < y && at(entrance, 2))) continue;
       const passage = [[threshold[0], y + 1, threshold[2]], threshold];
       // dgdmdl: walk across carpet just as on the approach to the bed.
       const snow = passage.filter(pos => !gap(at(pos)));
       if (snow.some(pos => at(pos) !== 'minecraft:snow_block')) continue;
       if (cells.some(c => Math.abs(c.x - threshold[0]) + Math.abs(c.z - threshold[2]) <= 1
           && c.y >= y && c.y <= y + 2 && isQuarryHazard(c.b))) continue;
-      return { bed, inside, entrance, snow, table: [table.x, table.y, table.z] };
+      const site = { bed, inside, entrance, snow, table: [table.x, table.y, table.z] };
+      if (!snow.length) return site;
+      cut ??= site;
     }
   }
+  // Walk in by an open way before cutting through a wall.
+  for (const inside of bedsides) {
+    const out = walkOut(at, covered, inside);
+    if (out) return { bed, inside, ...out, snow: [], table: [table.x, table.y, table.z] };
+  }
+  return cut;
 }
 
 export async function findShelteredBed(action, player, excluded, options) {

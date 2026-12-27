@@ -1402,3 +1402,25 @@ test('9ZB1qx: leaving a bed room with two doors in a row opens the inner door th
   };
   assert.equal(await leaveShelter(action, { door, entrance }), true);
 });
+
+test('W4i97X: enter an igloo by its tunnel, not from a spot under the same dome', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [277, 63, -220];
+  // The surveyed igloo, x 272..280. S snow block, B bed, T workbench, c carpet, . air.
+  const layers = {
+    62: ['SSSSSSSSS', 'SSSSSSSSS', 'SSSSSSSSS', 'SSSSSSSSS', 'SSSSSSSSS', 'SSSSSSSSS', 'SSSSSSSSS', 'SSSSSSSSS', 'SSSSSSSSS'],
+    63: ['..S.S....', '..S.S....', '.S...S...', '.S.ccc.S.', '..cccB.S.', '.TcccBS..', '.ScccS...', '..SSS....', '.........'],
+    64: ['..S.S....', '..S.S....', '.S...S...', 'S.....S..', 'S.....S..', 'S.....S..', '.S...S...', '..SSS....', '.........'],
+    65: ['...S.....', '...S.....', '..SSS....', '.S...S...', '.S...S...', '.S...S...', '..SSS....', '.........', '.........'],
+    66: ['.........', '.........', '.........', '..SSS....', '..SSS....', '..SSS....', '.........', '.........', '.........'],
+  };
+  const names = { S: 'snow_block', B: 'red_bed', T: 'crafting_table', c: 'white_carpet' };
+  const cells = Object.entries(layers).flatMap(([y, rows]) => rows.flatMap((row, dz) => [...row]
+    .flatMap((b, dx) => names[b] ? [cell(272 + dx, Number(y), -224 + dz, names[b])] : [])));
+  cells.push(...[273, 274, 275, 276, 277].map(x => cell(x, 62, -225, 'snow_block')));
+  const site = shelteredBed(cells, bed, { allowOpen: true });
+  assert.deepEqual(site.entrance, [275, 63, -225]);
+  assert.deepEqual(site.snow, []);
+  assert.deepEqual(site.route.at(-1), site.inside);
+  assert.deepEqual(site.route[0], [275, 63, -220]);
+});

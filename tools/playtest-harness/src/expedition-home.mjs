@@ -3869,7 +3869,10 @@ async function enterBedShelter(action, player, site) {
   for (const pos of site.snow) {
     if (!(await breakVisible(action, pos, undefined, { expectedBlock: 'minecraft:snow_block' }))?.broken) return false;
   }
-  await action('go_to', { pos: site.inside, stopDistance: 0.3, maxTicks: 40 });
+  // W4i97X: follow a tunnel turn by turn; a straight line to the bedside clips its frame.
+  for (const pos of site.route ?? [site.inside]) {
+    await action('go_to', { pos, stopDistance: 0.3, maxTicks: 40 }, { nativeWalkOnly: Boolean(site.route) });
+  }
   if (!await settleOnDryStep(action, site.inside)) return false;
   const hit = await aimAtBlock(action, { at: site.bed });
   return String(hit?.pos) === String(site.bed) && VANILLA_BED.test(hit.block);
