@@ -9354,9 +9354,9 @@ async function quarryShelterWalls(action, plan, report) {
 }
 
 const SUNPROOF_HOSTILE = /husk|parched|stray|bogged|wither_skeleton/;
-export async function sunproofHostilesNear(action, radius = 24) {
+export async function sunproofHostilesNear(action, radius = 24, { anyHostile = false } = {}) {
   const view = await action('get_entities', { radius, max: 96 });
-  return (view?.entities ?? []).filter(entity => entity.hostile && SUNPROOF_HOSTILE.test(entity.type ?? '')
+  return (view?.entities ?? []).filter(entity => entity.hostile && (anyHostile || SUNPROOF_HOSTILE.test(entity.type ?? ''))
     && entity.distance <= radius);
 }
 
@@ -9446,7 +9446,11 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     // player dug out at dawn, scouted into them and died in six seconds. Sun does not burn those
     // mobs, so look a little farther before opening the roof. The wait is bounded and never fails the run.
     // Qv3zAM: time spent waiting for a guarded stair also gives the distant mobs time to leave.
-    if (daylight) farWaitUntil ??= hidden.gameTime + clearanceTicks;
+    // 6j6LTP: the player left the dugout at 2.8 HP (food 17, so no regeneration) with six hostiles inside 20
+    // blocks and died to the first arrow. Below half health a player waits longer and for any hostile, not just
+    // sunproof ones, to leave before opening the roof.
+    const frail = hidden.health < (hidden.maxHealth ?? 20) / 2;
+    if (daylight) farWaitUntil ??= hidden.gameTime + clearanceTicks * (frail ? 4 : 1);
     if (daylight && !nearby.length) {
       if (!Number.isFinite(hidden.gameTime)) return { health: coveredHealth, plan };
       if (hidden.gameTime >= farWaitUntil) {
@@ -9455,7 +9459,7 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
         if (next !== plan) await report?.('Taking a different stair away from the mobs at dawn.');
         return { health: coveredHealth, plan: next };
       }
-      const far = await sunproofHostilesNear(action);
+      const far = await sunproofHostilesNear(action, 24, { anyHostile: frail });
       if (!far.length) return { health: coveredHealth, plan };
       await report?.(`Waiting for a ${far[0].type.replace('minecraft:', '')} to move off before leaving the dugout.`);
       await wait(2_500);
