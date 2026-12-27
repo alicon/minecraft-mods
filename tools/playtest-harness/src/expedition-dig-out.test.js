@@ -125,3 +125,21 @@ test('EgLFrJ: after clearing the drift, cut a supported stair through dirt to op
   assert.deepEqual(plan([...bank, cell(3, 79, 0, 'gravel')]), []);
   assert.deepEqual(plan(bank.filter(b => b.x !== 3 || b.y !== 76)), []);
 });
+
+test('SuEogw: a player spawned on a cactus walks off it instead of cutting it', async () => {
+  const { digOutIfBuried } = await import('./expedition-dig-out.mjs');
+  const calls = [];
+  const act = async (name, args) => {
+    calls.push([name, args]);
+    if (name === 'observe') return { inWorld: true, dead: false, position: { x: 0.5, y: 72.9375, z: 0.5 } };
+    if (name === 'get_blocks') {
+      const cells = [{ x: 0, y: 72, z: 0, b: 'minecraft:cactus' }, { x: 1, y: 72, z: 0, b: 'minecraft:cactus' }];
+      return { cells: args.size[0] === 1 ? cells.slice(0, 1) : cells };
+    }
+    return { ok: true };
+  };
+  assert.equal(await digOutIfBuried(act), true);
+  assert.equal(calls.some(([name]) => name === 'break_block'), false);
+  const move = calls.find(([name]) => name === 'move')[1];
+  assert.notEqual(Math.round(move.yaw), -90);
+});
