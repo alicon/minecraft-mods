@@ -13,3 +13,12 @@ test('njvrwl: a failed night meal search waits for daylight and retries before g
   assert.match(block, /waitForDaylightRecovery/);
   assert.equal((block.match(/searchForMeal\(\)/g) ?? []).length, 2);
 });
+
+// mzkAT3: with 40 logs in a mangrove canopy but none reachable, the spare-table search threw and ended
+// a run that already held the wooden pickaxe and sword.
+test('a failed spare workbench timber search keeps the crafted tools instead of ending the run', () => {
+  const source = readFileSync(join(__dirname, 'expedition-supplies.mjs'), 'utf8');
+  const start = source.indexOf('async function packStarterTable');
+  const body = source.slice(start, source.indexOf('async function gatherStarterTools'));
+  assert.match(body, /catch \(error\)[\s\S]*Could not collect a reachable log[\s\S]*return;/);
+});

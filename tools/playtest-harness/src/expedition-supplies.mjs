@@ -4049,7 +4049,15 @@ function recoverLooseLogs() { return collectLooseLogs(action); }
 async function packStarterTable(pos, { required = true } = {}) {
   const replace = required ? async () => {
     await narrate('Decision', 'The workbench is out of reach. Make a replacement with earned planks.');
-    await ensurePlanks(action, craft, 4);
+    // mzkAT3: a mangrove canopy hid every log from the walker after the tools were already crafted.
+    // A spare table is a bonus, so a failed timber search keeps the tools and carries on.
+    try {
+      await ensurePlanks(action, craft, 4);
+    } catch (error) {
+      if (!/Could not collect a reachable log/.test(error?.message)) throw error;
+      await narrate('Decision', 'No reachable log for a spare workbench. Continue with the tools already crafted.');
+      return;
+    }
     await craft('crafting_table', 1);
   } : undefined;
   const packed = await recoverOrReplaceWorkbench(action, pos, replace);
