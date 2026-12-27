@@ -9571,9 +9571,15 @@ async function cutDugoutStair(action, block) {
   return removed;
 }
 
-async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = false, canRetreat = false } = {}) {
+export async function climbOutOfDugout(action, plan, coveredHealth, wait, { reopened = false, canRetreat = false } = {}) {
   let footing = plan.floor;
-  if (!reopened) assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
+  if (!reopened) {
+    // Qhb5ze: a sand roof placed on a side face fell at once and the dugout was open all night. A player who
+    // sees nothing overhead just climbs out instead of swinging at air.
+    const roof = await action('get_blocks', { center: plan.cap, size: [1, 1, 1], format: 'json' });
+    const gone = roof?.cells?.length === 0 && !roof.stats?.unloadedChunks;
+    if (!gone) assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
+  }
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
       // zv5hoF: a creeper 7 blocks off lined up while the stair was being cut; the player kept digging toward it,
