@@ -3042,8 +3042,17 @@ async function playExpedition(start, stage, continued, takeover, kit) {
   if (checkpoint.fedDog === false) {
     await narrate('Objective', 'Find a meal for the original Mushroom.');
     await withCompanionMealReserved(action, async () => {
-      assert.ok(await forageExpeditionMeal(action, { toward: checkpoint.scentBearings?.village, dogWaiting: true }),
-        'Could not earn a meal for the original dog');
+      const searchForMeal = () => forageExpeditionMeal(action, { toward: checkpoint.scentBearings?.village, dogWaiting: true });
+      let earned = await searchForMeal();
+      // njvrwl: a night search in a village full of hostile mobs and no animals spent its 96 steps in 150 s and
+      // ended the run. A player sleeps or shelters until daylight, then hunts again.
+      const nightfall = earned ? undefined : await action('observe');
+      if (nightfall?.dimension === 'minecraft:overworld' && nightfall.timeOfDay >= 12_000 && checkpoint.camp?.bed) {
+        await narrate('Decision', 'No food in the dark. Sheltering until daylight, then hunting for Mushroom.');
+        await waitForDaylightRecovery(action, checkpoint.camp.bed, message => narrate('Decision', message, 15_000));
+        earned = await searchForMeal();
+      }
+      assert.ok(earned, 'Could not earn a meal for the original dog');
       const player = await action('observe');
       const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
       assert.ok(await feedMushroom(checkpoint.dog, position), 'Could not feed the original dog before finishing');
