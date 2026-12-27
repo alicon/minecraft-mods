@@ -2203,6 +2203,18 @@ async function repelAttacker(action, player, target, trail) {
   return false;
 }
 
+// csMO6h: five night zombies closed in and the player kept walking toward a fresh one 3.5 blocks away
+// (go_to, "out_of_range") while two others stood at its elbow, so 20 HP became 4 without a landed hit.
+// A player hits what is already in reach. Hostile land mobs of the target's kind inside reach come first.
+export function meleeTargetInReach(entities, target, range) {
+  const live = entities?.find(entity => entity.id === target.id && (entity.health ?? 1) > 0);
+  if (!live || (live.distance ?? Infinity) > range) return undefined;
+  if ((live.distance ?? Infinity) <= 3.2) return live;
+  const adjacent = entities.filter(entity => entity.type === live.type && entity.hostile && (entity.health ?? 1) > 0
+    && (entity.distance ?? Infinity) <= 3.2).sort((a, b) => a.distance - b.distance)[0];
+  return adjacent ?? live;
+}
+
 async function engageCloseThreat(action, player, target, { archer = false, pursued = false } = {}) {
   const range = archer ? CLOSE_ARCHER_RANGE : 12;
   if (player.health < 7) return false;
@@ -2213,8 +2225,8 @@ async function engageCloseThreat(action, player, target, { archer = false, pursu
     || inventory?.slots?.some(stack => stack.id === SHIELD && stack.slot === 40);
   for (let beat = 0; beat < 6; beat++) {
     const view = await action('get_entities', { radius: 14, max: 96 });
-    const live = view?.entities?.find(entity => entity.id === target.id && (entity.health ?? 1) > 0);
-    if (!live || (live.distance ?? Infinity) > range) return true;
+    const live = meleeTargetInReach(view?.entities, target, range);
+    if (!live) return true;
     const current = await action('observe');
     if (!current?.inWorld || current.dead || current.inWater || current.health < 7) return true;
     if (archer && ((current.health <= 14 && !pursued) || current.threats?.length !== 1
