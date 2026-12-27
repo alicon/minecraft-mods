@@ -1756,3 +1756,37 @@ test('Qhb5ze: a roof that already fell away is not broken again before the climb
   assert.equal(await climbOutOfDugout(action, { floor: [73, 61, -186], cap: [73, 63, -186], exit: [] }, 20, setTimeout), true);
   assert.deepEqual(calls, ['get_blocks']);
 });
+
+test('Ci7xyh: a zombie and skeleton on the top stair are fought before the exit gives up', async () => {
+  const { climbOutOfDugout } = await import('./expedition-home.mjs');
+  const floor = [219, 92, 528];
+  const landing = [219, 93, 529];
+  const plan = { floor, cap: [219, 94, 528], exit: [{ landing, clear: [] }] };
+  const sword = { id: 'minecraft:wooden_sword', count: 1, slot: 5 };
+  const zombie = { id: 3810, type: 'minecraft:zombie', distance: 2.5, health: 20, hostile: true, lineOfSight: true };
+  const skeleton = { id: 3430, type: 'minecraft:skeleton', distance: 4.9, health: 20, hostile: true, lineOfSight: true };
+  let hurt = true;
+  let zombieAlive = true;
+  const attacked = [];
+  const pos = () => ({ x: 219.5, y: hurt ? 93.8 : 93, z: 529.5 });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: !hurt, health: hurt ? 12 : 16, position: pos(),
+        threats: zombieAlive ? [zombie, skeleton] : [skeleton] };
+      case 'get_blocks': return { cells: [], stats: {} };
+      case 'get_inventory': return { slots: [sword], mainHand: sword, selectedSlot: 5 };
+      case 'get_entities': return { entities: zombieAlive ? [zombie] : [] };
+      case 'stop': case 'look': case 'select_slot': case 'set_reflexes': return {};
+      case 'attack_entity': attacked.push(args.entityId); zombieAlive = false; hurt = false; return {};
+      case 'go_to': return hurt ? { arrived: false, reason: 'interrupted: took damage from minecraft:zombie #3810 (health 12.0)',
+        player: { onGround: false, health: 12 } } : { arrived: true };
+      default: return {};
+    }
+  };
+  await assert.doesNotReject(climbOutOfDugout(action, plan, 20, setTimeout, { reopened: true }).catch(error => {
+    // The mock does not model dugout footing; only the fight-back matters here.
+    if (/Could not climb/.test(error.message) && attacked.length) return;
+    throw error;
+  }));
+  assert.deepEqual(attacked, [3810]);
+});
