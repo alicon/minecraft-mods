@@ -22495,7 +22495,18 @@ test('DCJr9v: a quarry steps down through deep desert sand that rests on sandsto
   const cells = [-223, -222, -221].flatMap(x => [248, 249, 250].flatMap(z => column(x, z)));
   const options = { wantedBlocks: new Set(['minecraft:stone']) };
   assert.ok(quarryStep(cells, start, undefined, [], options), 'a step is cut');
-  assert.equal(quarryStep(cells.filter(c => c.y !== 66), start, undefined, [], options), null, 'no rock under the sand');
+  // The survey reaches y=64 elsewhere, so air under the sand is seen, not unsurveyed.
+  const seenAir = [...cells.filter(c => c.y !== 66), cell(-230, 64, 240, 'stone')];
+  assert.equal(quarryStep(seenAir, start, undefined, [], options), null, 'no rock under the sand');
+});
+
+test('nIhBpL: sand deeper than the survey window still gets a dug stair (70 desert hops, zero breaks)', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  // Real run: standing on sand at (123,87,182); the survey bottom was y=83 and every column was still sand.
+  const cells = [122, 123, 124].flatMap(x => [181, 182, 183].flatMap(z =>
+    [83, 84, 85, 86].map(y => cell(x, y, z, 'sand'))));
+  const step = quarryStep(cells, [123, 87, 182], [144, 81, 168], [], { wantedBlocks: new Set(['minecraft:stone']), bedRing: 2 });
+  assert.ok(step, 'a stair is cut down through the sand');
 });
 
 test('r3t6bG: cutting the trunk underfoot may drop into a shallow pond, never a deep or fiery one', async () => {
