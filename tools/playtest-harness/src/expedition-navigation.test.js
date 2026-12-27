@@ -22802,3 +22802,18 @@ test('qCMpff: a wool scout does not walk back toward the skeleton that shot at i
   assert.equal(await gatherWool(action, () => assert.fail('The floor is walkable')), 'white');
   assert.ok(walks[1][0] >= walks[0][0], `walked back toward the archer: ${JSON.stringify(walks)}`);
 });
+
+test('3pNRxO: bank the bed boards at the trees before chasing wool', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const calls = [];
+  const action = async name => {
+    calls.push(name);
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_log', count: 1, slot: 0 }] };
+    if (name === 'observe') return { inWorld: true, onGround: true, position: { x: 0, y: 80, z: 0 } };
+    throw new Error(`stop:${name}`);
+  };
+  const crafted = [];
+  const craft = async (item, count) => { crafted.push([item, count]); };
+  await assert.rejects(prepareAdoptionCamp(action, craft, undefined, { prepareStoneKit: false }));
+  assert.deepEqual(crafted[0], ['minecraft:oak_planks', 4]);
+});
