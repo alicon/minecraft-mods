@@ -22728,3 +22728,15 @@ test('bTZaL7: from a canopy at the quarry stair top, keep crossing leaves toward
       longDryRoute: true, checkDropExit: true, allowTwoBlockDrop: true, rejectedClimbs: new Set() });
   assert.deepEqual(walks[0], [-123, 85, 47]);
 });
+
+test('6j6LTP: any hostile within 24 blocks counts as a reason to wait when the player is below half health', async () => {
+  const { sunproofHostilesNear } = await import('./expedition-home.mjs');
+  const entities = [
+    { id: 1, type: 'minecraft:skeleton', hostile: true, distance: 14.1 },
+    { id: 2, type: 'minecraft:zombie', hostile: true, distance: 14.9 },
+    { id: 3, type: 'minecraft:creeper', hostile: true, distance: 30 },
+  ];
+  const action = async () => ({ entities });
+  assert.deepEqual(await sunproofHostilesNear(action), []);
+  assert.deepEqual((await sunproofHostilesNear(action, 24, { anyHostile: true })).map(e => e.id), [1, 2]);
+});
