@@ -3,6 +3,7 @@ import { hold } from './expedition-home.mjs';
 import { bowAim } from './expedition-ballistics.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 import { STALL_MS } from './walk-progress.mjs';
+import { useShelterDoor } from './expedition-shelter.mjs';
 
 const PROJECTILE_DRAW = new Map([
   ['minecraft:bow', 24],
@@ -118,7 +119,13 @@ export async function findClearTarget(action, args, { allowStep = true, allowPil
     }
     if (!placed?.placed) return reach;
   } else {
-    const moved = await action('go_to', { pos: reposition, stopDistance: 0.3, maxTicks: 40 });
+    let moved = await action('go_to', { pos: reposition, stopDistance: 0.3, maxTicks: 40 });
+    // slZWjL: the step to the clear spot was blocked by a closed wooden door (the bed room's inner door) and the
+    // bot retried the same walk for twenty minutes. A player opens the door in the way, then walks through.
+    const door = /minecraft:(?!iron_)\w+_door at (-?\d+),(-?\d+),(-?\d+) \(/.exec(moved?.reason ?? '')?.slice(1).map(Number);
+    if (!moved?.arrived && door && await useShelterDoor(action, door)) {
+      moved = await action('go_to', { pos: reposition, stopDistance: 0.3, maxTicks: 40 });
+    }
     if (!moved?.arrived) return reach;
   }
   reach = await askReach(action, args);
