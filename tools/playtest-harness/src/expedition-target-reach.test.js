@@ -182,3 +182,23 @@ test('rjBkP9: reaching the quarry stair clears earlier high landings', async () 
   }
   assert.equal(step([-74.45, 65, -56.5]).arrived, false);
 });
+
+test('slZWjL: a closed door blocking the step to a clear spot is opened before walking on', async () => {
+  const { retryTargetedAction } = await import('./expedition-target-reach.mjs');
+  const blocked = { status: 'blocked', blockedAt: [-139, 86, 9], reposition: [-139, 85, 10] };
+  let open = false;
+  let walks = 0;
+  const result = await retryTargetedAction(async (name, args) => {
+    if (name === 'can_reach') return args.suggest || !open ? blocked : { ok: true };
+    if (name === 'observe') return { onGround: true, health: 20, position: { x: -138.5, y: 85, z: 8.7 }, crosshair: { pos: [-139, 85, 9] } };
+    if (name === 'go_to') {
+      walks++;
+      return open ? { arrived: true } : { arrived: false, reason: 'blocked by minecraft:spruce_door at -139,85,9 (feet); break it or go around' };
+    }
+    if (name === 'interact_block' && args.pos?.[2] === 9) { open = true; return { success: true }; }
+    if (name === 'interact_block') return { success: true, clicked: args.pos };
+    assert.fail(name);
+  }, 'interact_block', { pos: [-140, 85, 10] }, { status: 'blocked', blockedAt: [-139, 86, 9] });
+  assert.equal(walks, 2);
+  assert.equal(result.success, true);
+});
