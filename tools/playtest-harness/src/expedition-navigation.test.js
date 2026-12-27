@@ -22817,3 +22817,34 @@ test('3pNRxO: bank the bed boards at the trees before chasing wool', async () =>
   await assert.rejects(prepareAdoptionCamp(action, craft, undefined, { prepareStoneKit: false }));
   assert.deepEqual(crafted[0], ['minecraft:oak_planks', 4]);
 });
+
+test('mvnsOa: a lone close skeleton is still fought when other hostiles stand far off', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const archer = { id: 1767, type: 'minecraft:skeleton', hostile: true, health: 20, distance: 5.31,
+    lineOfSight: true, pos: [240, 74, -259] };
+  const far = [{ id: 1, type: 'minecraft:zombie', hostile: true, distance: 20.5, pos: [230, 72, -285] },
+    { id: 2, type: 'minecraft:spider', hostile: true, distance: 24.7, pos: [250, 72, -285] }];
+  const player = { inWorld: true, onGround: true, health: 9, position: { x: 240.5, y: 74, z: -264.5 }, threats: [archer] };
+  const sword = { id: 'minecraft:wooden_sword', slot: 3, count: 1 };
+  const stop = new Error('retreat');
+  let strikes = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [archer, ...far] };
+      case 'get_inventory': return { slots: [sword] };
+      case 'select_slot': return { mainHand: sword };
+      case 'stop': case 'look': return {};
+      case 'observe': return player;
+      case 'go_to': archer.distance = 2.9; return { arrived: true };
+      case 'attack_entity': strikes++; archer.distance = 9; return {};
+      case 'set_reflexes': case 'get_blocks': throw stop;
+      default: assert.fail(name);
+    }
+  };
+  const visited = [];
+  // The first flight marks the archer as fled; the next pass turns and fights.
+  await assert.rejects(retreatFromNearbyMob(action, player, visited, new Set()), stop);
+  archer.distance = 5.31;
+  assert.equal(await retreatFromNearbyMob(action, player, visited, new Set()), true);
+  assert.equal(strikes, 1);
+});
