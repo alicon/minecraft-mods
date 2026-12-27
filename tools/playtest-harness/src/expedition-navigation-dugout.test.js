@@ -1085,6 +1085,7 @@ test('a dugout stair still works after snow falls away with its support', async 
       case 'set_reflexes': return { evadeCreepers: false };
       case 'get_blocks':
         if (args.size.every(side => side === 1)) {
+          if (String(args.center) === String([-29, 69, -29])) return { cells: [cell(...args.center, 'dirt')] }; // intact roof
           assert.deepEqual(args.center, unsupportedSnow);
           checkedSnow = true;
           return { cells: [] };
@@ -1191,6 +1192,7 @@ test('FoRB4Y: regain footing after a hit interrupts the low cut on the final sta
       case 'set_reflexes': return {};
       case 'get_inventory': return { slots: [] };
       case 'get_blocks':
+        if (String(args.center) === String(cap)) return { cells: [cell(...cap, 'dirt')] }; // intact roof
         assert.deepEqual(args.center, snow);
         return { cells: [cell(...snow, 'snow')] };
       case 'look':
@@ -1741,4 +1743,16 @@ test('cQCZgR: a skeleton that walks up the dugout stair at 9 HP is fought, then 
   assert.ok(!(result instanceof Error), String(result));
   assert.ok(struck >= 1);
   assert.equal(cutsAtLast, 2);
+});
+
+test('Qhb5ze: a roof that already fell away is not broken again before the climb', async () => {
+  const { climbOutOfDugout } = await import('./expedition-home.mjs');
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'get_blocks') return { cells: [], stats: { unloadedChunks: 0 } };
+    assert.fail(name);
+  };
+  assert.equal(await climbOutOfDugout(action, { floor: [73, 61, -186], cap: [73, 63, -186], exit: [] }, 20, setTimeout), true);
+  assert.deepEqual(calls, ['get_blocks']);
 });
