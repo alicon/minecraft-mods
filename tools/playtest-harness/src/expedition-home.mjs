@@ -144,7 +144,8 @@ const PLAYER_FOOD = [
 const DOG_FOOD = ['minecraft:rotten_flesh', ...PLAYER_FOOD];
 const RECALL_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, ...RAW_FISH];
 const FEEDING_SEARCH_RADIUS = 24;
-const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
+// VSphO5: a snow-block wall stood between the player and Mushroom for eight minutes; snow is terrain like dirt.
+const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block|snow_block|snow)$/;
 const WOOL_DYES = {
   white: { 'minecraft:lily_of_the_valley': 1, 'minecraft:bone_meal': 1 },
   black: { [INK_SAC]: 1 },
