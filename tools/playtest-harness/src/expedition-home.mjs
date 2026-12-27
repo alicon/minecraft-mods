@@ -2157,6 +2157,8 @@ export function mountedThreatTarget(candidate, entities = []) {
 }
 
 const CLOSE_ARCHER_RANGE = 6;
+// Hostiles farther than this are not part of the fight (mvnsOa).
+const LONE_ARCHER_SURROUNDINGS = 14;
 const MIN_CROSSFIRE_ARCHERS = 3;
 
 export async function readySword(action, inventory) {
@@ -2379,6 +2381,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   const wounded = player.health <= 14;
   let exposedToRangedThreat;
   let pursuers;
+  let nearHazardCount;
   let allowRetreatGap;
   let creeperInRange;
   let leaveCrossfire;
@@ -2442,6 +2445,8 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
       }
     }
     hazards = group.map(entity => entity.pos);
+    // mvnsOa: the survey reaches 27 blocks, so a zombie and a spider far off hid a lone close skeleton from the fight rule.
+    nearHazardCount = group.filter(entity => !(entity.distance > LONE_ARCHER_SURROUNDINGS)).length;
     const visible = group.filter(entity => threats.some(t => t.id === entity.id && t.lineOfSight));
     pursuers = visible.map(entity => entity.pos);
     const creepers = nearby.entities.filter(entity => entity.type === 'minecraft:creeper');
@@ -2461,7 +2466,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   // YH8Ij0: a lone pillager followed a wounded scout for 80 seconds (20 -> 4 HP) because only a healthy player
   // fought archers. An archer already fled once and still within sword range cannot be outrun: turn and fight.
   const pursued = fled.has(danger.id);
-  if ((!wounded || pursued) && player.onGround && !player.inWater && hazards.length === 1 && threats.length === 1
+  if ((!wounded || pursued) && player.onGround && !player.inWater && nearHazardCount === 1 && threats.length === 1
       && ARCHER.test(danger.type) && threats[0].lineOfSight && danger.distance <= CLOSE_ARCHER_RANGE
       && await engageCloseThreat(action, player, danger, { archer: true, pursued })) return true;
   // Wx5quK: a wounded wool scout walked on 20 -> 4 HP with an iron sword in the pack while a zombie followed it at
