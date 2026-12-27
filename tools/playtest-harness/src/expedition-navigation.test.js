@@ -1702,6 +1702,10 @@ test('hmEwpz: climb out with spare planks after packing the workbench', () =>
   checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24)],
     ['dirt', 'spruce_planks', 'spruce_planks', 'oak_planks'], true));
 
+// Bl5Jb0: quarried into a pit with cobblestone and no dirt; the pillar must use the cobblestone.
+test('Bl5Jb0: climb out of a quarry pit with cobblestone', () =>
+  checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24)], Array(4).fill('cobblestone')));
+
 async function checkBankClimb(trail, bank, blocks = Array(4).fill('dirt'), packedTable = false) {
   const { stepOut } = await import('./expedition-home.mjs');
   const { scoutingPillarExit } = await import('./expedition-navigation.mjs');
