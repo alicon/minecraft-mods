@@ -714,6 +714,36 @@ test('a nearby Mushroom can be fed through a cleared stone shelf with safe footi
   }
 });
 
+test('VSphO5 cuts the snow-block wall between the player and Mushroom to feed him', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 2659, uuid: 'original', pos: [-11.21, 115, 366.76], distance: 4.3, health: 12 };
+  const wall = [-11, 115, 368];
+  const meat = 'minecraft:bread';
+  const pickaxe = 'minecraft:stone_pickaxe';
+  let held = meat;
+  let cleared = false;
+  let meals = 6;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position: { x: -10.36, y: 115, z: 370.93 },
+          crosshair: cleared ? { id: dog.id } : { type: 'block', pos: wall, block: 'minecraft:snow_block' } };
+      case 'get_entities': return { entities: [dog] };
+      case 'look': return {};
+      case 'get_inventory':
+        return { mainHand: { id: held }, slots: [{ id: meat, count: meals, slot: 0 },
+          { id: pickaxe, count: 1, maxDamage: 131, slot: 1 }] };
+      case 'get_blocks': return { cells: [cell(...wall, 'snow_block')] };
+      case 'select_slot': held = args.slot === 1 ? pickaxe : meat; return { mainHand: { id: held } };
+      case 'break_block': assert.deepEqual(args.pos, wall); cleared = true; return { broken: true };
+      case 'interact_entity': assert.ok(cleared); meals--; return { success: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [-11, 115, 370], 2), true);
+  assert.equal(meals, 5);
+});
+
 test('uNjYe9 aims at Mushroom again without cutting the grass behind him', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { id: 1652, uuid: 'original', pos: [50.7, 65, -125.9], distance: 1.65 };
