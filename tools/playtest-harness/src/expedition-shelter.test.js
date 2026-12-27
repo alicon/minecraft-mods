@@ -130,7 +130,7 @@ test('n5d9iR: step through soft snow to the bed in a covered camp without a door
         position: { x: tile[0] + 0.5, y: tile[1], z: tile[2] + 0.5 },
         crosshair: aim && { type: 'block', pos: aim, block: String(aim) === String(bed) ? 'minecraft:red_bed' : 'minecraft:snow_block' } };
       case 'get_inventory': return { slots: [] };
-      case 'scan_blocks': return { matches: [{ positions: [bed] }] };
+      case 'scan_blocks': return { matches: args.blocks?.some(id => id.endsWith('_log')) ? [] : [{ positions: [bed] }] };
       case 'get_blocks': return { cells };
       case 'look': aim = args.at; return {};
       case 'break_block': cuts.push(args.pos); return { broken: true };

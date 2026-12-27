@@ -6652,6 +6652,12 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
     if (bedPos) await reportScouting?.('Set up camp with the bed already in our pack.');
   }
   if (!bedPos) {
+    // 3pNRxO: a wool chase ran ~330 blocks from the only grove and the bed then needed 3 planks in
+    // treeless hills. A player pockets the bed's boards while still at the trees, before wandering off.
+    if (!count(await action('get_inventory'), 'minecraft:white_wool')) {
+      // Camp mode: only trees within reach of here; never start a timber scout before the wool search.
+      await ensurePlanks(action, craft, 3, timberSite, { camp: feet(await action('observe')) }).catch(() => false);
+    }
     const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
       { tendShelter, tendSupplies, prepareStoneKit });
     if (typeof bedding !== 'string') {
