@@ -1424,3 +1424,31 @@ test('W4i97X: enter an igloo by its tunnel, not from a spot under the same dome'
   assert.deepEqual(site.route.at(-1), site.inside);
   assert.deepEqual(site.route[0], [275, 63, -220]);
 });
+
+test('423uXm: a bed found as the wool search runs out is still walked to', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // The trial saw a bed and had walked 10 rounds toward it when the round limit ended the run.
+  const fields = Array.from({ length: 24 }, (_, i) => cell(i - 24, 63, 0, 'grass_block'));
+  let x = -14;
+  let elsewhere = 392; // rounds spent scouting before the bed comes into view
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18, threats: [],
+        position: { x: x + 0.5, y: 64, z: 0.5 }, crosshair: { pos: door } };
+      case 'get_inventory': return { slots: [] };
+      case 'scan_blocks': return { matches: [{ positions: [bed] }] };
+      case 'get_blocks': return { cells: [...fields, ...house] };
+      case 'get_entities': return { entities: [] };
+      case 'go_to':
+        if (x >= 0) return { arrived: true };
+        x++; // one block a round, so the walk outlasts the 8 rounds left
+        return { arrived: true, position: [x + 0.5, 64, 0.5], player: { onGround: true } };
+      case 'look': case 'move': return {};
+      case 'interact_block': return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  const found = await gatherWool(action, async () => false, undefined, async () => {}, async () => {}, [],
+    { tendSupplies: async () => elsewhere-- > 0 });
+  assert.deepEqual(found.bed, bed);
+});

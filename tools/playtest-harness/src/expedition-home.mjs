@@ -4144,7 +4144,12 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           volume: shelter.approach, exactTargets: [shelter.entrance], longDryRoute: true,
         };
         if (await stepOut(action, player, visited, shelter.entrance, approach && 'surface', rejectedSteps,
-          undefined, undefined, 90, approach)) continue;
+          undefined, undefined, 90, approach)) {
+          // 423uXm: the search ran out 10 seconds after finding a bed, 16 blocks short of it. A found bed
+          // is no longer being searched for, so its walk (capped by shelterSteps) costs no search rounds.
+          roundLimit++;
+          continue;
+        }
       }
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
