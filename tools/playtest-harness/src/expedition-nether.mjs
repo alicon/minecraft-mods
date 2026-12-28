@@ -1214,9 +1214,12 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
     if (!bank?.cells?.length || bank.stats?.unloadedChunks) throw new Error('Unobserved portal return corridor');
     const [x, y, z] = exit.opening;
     const [lx, ly, lz] = exit.landing;
+    // SiUUwo: lava pooled behind the portal, one tile past the opening, failed a dry approach. Nobody walks there:
+    // the corridor is the landing, the opening and a one-tile margin everywhere except beyond the opening.
+    const dx = exit.axis === 'x' ? 0 : Math.sign(x - lx), dz = exit.axis === 'x' ? Math.sign(z - lz) : 0;
     const lava = bank.cells.find(c => c.b === 'minecraft:lava' && c.y >= Math.min(ly, y) - 1 && c.y <= y + 1
-      && c.x >= Math.min(x, lx) - 1 && c.x <= Math.max(x, lx) + 1
-      && c.z >= Math.min(z, lz) - 1 && c.z <= Math.max(z, lz) + 1);
+      && c.x >= Math.min(x, lx) - (dx < 0 ? 0 : 1) && c.x <= Math.max(x, lx) + (dx > 0 ? 0 : 1)
+      && c.z >= Math.min(z, lz) - (dz < 0 ? 0 : 1) && c.z <= Math.max(z, lz) + (dz > 0 ? 0 : 1));
     const opening = lava ? await besideFloodedEntrance(action, exit, bank) : exit.opening;
     if (!opening) {
       // DyCLQE (#891): retreat along observed dry footing before the bank floods too.
