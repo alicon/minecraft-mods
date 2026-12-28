@@ -3975,6 +3975,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   const shooters = new Set();
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
+  let shelterExtended = false;
   let bestMatch = 0;
   let finishingFlock;
   const scanShelter = (player, round, center) => findShelteredBed(action, player, blockedShelters, {
@@ -4239,7 +4240,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
             report: reportScouting, waitThroughNight: true, allowNearbySite: true, tendShelter,
           })) {
         // A safe emergence can earn one extension. Repeated nights cannot renew it.
-        if (roundLimit === MAX_WOOL_SCOUT_ROUNDS) {
+        // m41o2g: a finish-the-flock bump had already moved roundLimit off 400, so the night's dugout earned no
+        // extension and the search ended one round after daylight. Track the extension itself, not the limit's value.
+        if (!shelterExtended) {
+          shelterExtended = true;
           roundLimit = Math.max(roundLimit, round + 1 + WOOL_SCOUT_ROUNDS_AFTER_SHELTER);
         }
         await reportScouting?.('Reached daylight in the shelter. Resuming the wool search.');
