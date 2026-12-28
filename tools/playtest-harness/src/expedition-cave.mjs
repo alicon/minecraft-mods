@@ -70,7 +70,7 @@ async function clearPursuit(action) {
   }
 }
 
-export async function returnToCaveMark(action, mark, player, retried = false) {
+export async function returnToCaveMark(action, mark, player, retried = false, { nextToIsEnough = false } = {}) {
   // 5R2plg: a pickup can carry us across the block edge while we wait for the player to stop.
   player = await observeAfterLanding(action, player);
   if (!player?.inWorld) return false;
@@ -80,6 +80,9 @@ export async function returnToCaveMark(action, mark, player, retried = false) {
   }
   if (!player?.inWorld || !player.onGround || player.inWater || player.dead || player.health < 8) return false;
   let here = feet(player);
+  // aidIiw: something (a dog, the camp chest) held the camp tile and we stopped one tile beside it on the same
+  // grass. A player who is home at camp does not insist on the exact block.
+  if (nextToIsEnough && here[1] === mark[1] && Math.abs(here[0] - mark[0]) + Math.abs(here[2] - mark[2]) === 1) return true;
   if (sameTile(here, mark)) return false;
   const surveyed = await surveyAt(action, here);
   // A long retreat can put the mark outside the survey. On a straight
@@ -417,7 +420,7 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
     for (const tile of [...surveyedPath].reverse()) {
       const player = await action('observe');
       if (player.inWater) await swimToDryGround(action, player, false, tile);
-      assert.ok(await returnToCaveMark(action, tile), `Could not retrace the cave footing at ${tile}`);
+      assert.ok(await returnToCaveMark(action, tile, undefined, false, { nextToIsEnough: sameTile(tile, camp) }), `Could not retrace the cave footing at ${tile}`);
     }
   }
   assert.ok((await campDog(8))?.sitting, 'The original Mushroom was not waiting safely at the cave entrance');
