@@ -92,3 +92,15 @@ test('a matching lamb cannot contribute to a bed', async () => {
   assert.equal(pickWoolSheep(wool, [lamb]), undefined);
   assert.equal(pickWoolSheep(wool, [lamb, flock[0], flock[2]]), flock[2]);
 });
+
+test('agXauS: switches to the color that can finish a bed sooner than the carried one', async () => {
+  const { pickWoolSheep } = await import('./expedition-home.mjs');
+  const seen = [
+    { id: 'c037', color: 'black', distance: 8.5 }, { id: '9d90', color: 'black', distance: 15.2 },
+    { id: '5e4a', color: 'white', distance: 61 }, { id: '43dc', color: 'black', distance: 62 },
+    { id: 'a1c0', color: 'black', distance: 65 }, { id: '7b2f', color: 'black', distance: 67 },
+  ];
+  assert.equal(pickWoolSheep(holding(['white_wool', 1]), seen).id, 'c037');
+  // Two black sheep alone cannot finish a bed, so the carried color still leads.
+  assert.equal(pickWoolSheep(holding(['white_wool', 1]), seen.slice(0, 3)).id, '5e4a');
+});

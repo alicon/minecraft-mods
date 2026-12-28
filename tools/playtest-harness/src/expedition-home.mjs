@@ -255,15 +255,25 @@ export function canYieldDrops(entity) {
 
 // xntPl7: with 2 white wool carried, the nearest sheep was gray and left no bed to craft.
 // Hunt the color already carried most; take another sheep only when none is in reach.
+// agXauS: with 1 white wool it walked past black sheep 9 blocks off toward a lone white one 61 blocks
+// off, which could not finish a bed. Switch when another color in view can finish one sooner.
 export function pickWoolSheep(inventory, sheep) {
   const woolly = sheep.filter(entity => canYieldDrops(entity) && !entity.sheared);
   const carried = inventory.slots.map(({ id }) => WOOL.exec(id)?.[1]).filter(Boolean)
     .sort((a, b) => count(inventory, `minecraft:${b}_wool`) - count(inventory, `minecraft:${a}_wool`));
-  for (const color of carried) {
-    const match = woolly.find(entity => entity.color === color);
-    if (match) return match;
+  const match = carried.map(color => woolly.find(entity => entity.color === color)).find(Boolean);
+  if (!match) return woolly[0];
+  // How far off the last sheep needed for a bed of this color is; each sheep is good for one wool.
+  const reach = color => {
+    const distances = woolly.filter(entity => entity.color === color).map(entity => entity.distance)
+      .sort((a, b) => a - b);
+    return distances[2 - count(inventory, `minecraft:${color}_wool`)] ?? Infinity;
+  };
+  let best = match.color;
+  for (const { color } of woolly) {
+    if (color && reach(color) < reach(best)) best = color;
   }
-  return woolly[0];
+  return woolly.find(entity => entity.color === best);
 }
 
 function availableDye(inventory, color) {
