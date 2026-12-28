@@ -22915,3 +22915,11 @@ test('zooTWR: a scout walled into a one-block pocket breaks out through its own 
   assert.deepEqual(exit, [[79, 77, -45], [79, 78, -45]], 'cuts the cobblestone side away from the creeper');
   assert.equal(pocketExitSide(cells.slice(1), [79, 77, -46]), undefined, 'an open side is not a pocket');
 });
+
+test('rDLDSC: a scout standing in a one-deep mud pit with wet feet jumps up onto the rim', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  // Real trial numbers: feet (-262,62,-6) on mud (top 62.875), water west and north, mud rim at y=63.
+  const pit = [cell(-262, 62, -6, 'mud'), cell(-263, 62, -6, 'water'), cell(-262, 62, -7, 'water'),
+    cell(-262, 62, -5, 'mud'), cell(-262, 63, -5, 'mud'), cell(-261, 62, -6, 'mud'), cell(-261, 63, -6, 'mud')];
+  assert.equal(waterExitWaypoint(pit, [-262, 62, -6], 68, { wetFooting: 62 }).waypoint?.length, 2);
+});

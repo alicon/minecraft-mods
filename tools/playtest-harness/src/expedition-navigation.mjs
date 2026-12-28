@@ -208,6 +208,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   const crossings = [];
   const directedBanks = [];
   let isolatedBank;
+  let stepUp;
   let upstream;
   let highest = surface;
   for (const { tile: [px, pz], path } of queue) {
@@ -263,6 +264,9 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
+      // rDLDSC: standing on a pit floor with wet feet, the ground can sit one block above us. A player jumps up onto it.
+      if (wetFooting === surface && !path.length && !stepUp && hasDrySupport(at(tx, surface + 1, tz))
+          && gap(at(tx, surface + 2, tz)) && gap(at(tx, surface + 3, tz))) stepUp = [tx, tz];
       // 7avQtN, G10nL3: without a level exit, climb the highest adjacent flow with surveyed air above it.
       if (!path.length && !fromShore && !acceptBank && !retreat && isWaterColumnBlock(support)) {
         let top = surface;
@@ -311,7 +315,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
     const exit = (fromShore && walkable(3)) || walkable(0);
     return exit ? { surface, waypoint: exit.waypoint, bank: exit.landing } : { surface, waypoint: null };
   }
-  return { surface, waypoint: requireContinuation ? null : isolatedBank ?? upstream ?? null };
+  return { surface, waypoint: requireContinuation ? null : isolatedBank ?? stepUp ?? upstream ?? null };
 }
 
 // 4XczcT: when boxed in, cut one dirt lip only if it exposes a solid step with headroom.
