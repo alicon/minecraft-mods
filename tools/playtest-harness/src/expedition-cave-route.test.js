@@ -165,3 +165,12 @@ test('lHK3pJ: resurvey the whole stair after fleeing four steps from the return 
   assert.equal(plan([...cells, block([-47, 46, -42], 'minecraft:lava')]), undefined);
   assert.equal(plan([...cells, block([-47, 48, -42])]), undefined);
 });
+
+test('xtZtEn: the cave route walks around the tile a sitting dog occupies', async () => {
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const floor = [[0, 9, 0], [1, 9, 0], [1, 9, 1], [0, 9, 1], [2, 9, 1], [2, 9, 0], [3, 8, 0], [4, 7, 0]].map(pos => block(pos));
+  const cave = caveSurvey(floor);
+  assert.deepEqual(cave.opening([0, 10, 0])[0], [1, 10, 0]);
+  const around = cave.opening([0, 10, 0], [[1, 10, 0]]);
+  assert.ok(around && !around.some(tile => String(tile) === '1,10,0'));
+});
