@@ -8177,7 +8177,11 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
   const overhang = [tx, ty + 2, tz];
   let opened = false;
   for (const pos of step.clear) {
-    let result = await breakVisible(action, pos);
+    // lHDcjF: one step down, the view to the middle of the snow cell [80,64,554] passed over its thin layer, so
+    // three stone stairs on snow each ended after one step, one cobblestone short. Cut surveyed snow at its floor.
+    const cut = () => cells.some(({ x, y, z, b }) => b === 'minecraft:snow' && String([x, y, z]) === String(pos))
+      ? breakSnowLayer(action, pos) : breakVisible(action, pos);
+    let result = await cut();
     if (!result && await settleOnDryStep(action, start)) {
       const hit = (await action('observe'))?.crosshair;
       // eKbSOS: clear grass blocking the quarry sightline before retrying the same step.
@@ -8187,7 +8191,7 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
         const cover = await action('break_block', { pos: hit.pos, maxTicks: 25 });
         opened ||= Boolean(cover?.broken);
       }
-      result = await breakVisible(action, pos);
+      result = await cut();
     }
     if (/took damage from (?:lava|.*fire)/i.test(result?.reason ?? '')) {
       await moveAwayFromFire(action, cells.filter(({ b }) => /:(?:lava|fire|soul_fire)$/.test(b)));
