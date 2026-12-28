@@ -6720,7 +6720,12 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
     // treeless hills. A player pockets the bed's boards while still at the trees, before wandering off.
     if (!count(await action('get_inventory'), 'minecraft:white_wool')) {
       // Camp mode: only trees within reach of here; never start a timber scout before the wool search.
-      await ensurePlanks(action, craft, 3, timberSite, { camp: feet(await action('observe')) }).catch(() => false);
+      // ZSsK5A: the wool chase also left 0 planks for the stone pickaxe's sticks (1 stick carried, 2 needed) 190 blocks
+      // from any tree. Pocket the sticks' boards with the bed's and craft them now, while the boards are in hand.
+      const stickPlanks = quarryCraftingSupplies(await action('get_inventory'), true).needsSticks ? stickRecipe().planks : 0;
+      const stocked = await ensurePlanks(action, craft, 3 + stickPlanks, timberSite,
+        { camp: feet(await action('observe')) }).catch(() => false);
+      if (stocked && stickPlanks) await craft('minecraft:stick', stickRecipe().yields).catch(() => {});
     }
     const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
       { tendShelter, tendSupplies, prepareStoneKit });

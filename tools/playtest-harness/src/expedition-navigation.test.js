@@ -22827,6 +22827,28 @@ test('3pNRxO: bank the bed boards at the trees before chasing wool', async () =>
   assert.deepEqual(crafted[0], ['minecraft:oak_planks', 4]);
 });
 
+test('ZSsK5A: pocket the stone kit sticks with the bed boards before leaving the trees', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  // Trial numbers: 1 log, 1 plank, 1 stick carried at the grove; 0 planks left 190 blocks away for the sticks.
+  const stock = { log: 1, planks: 1, stick: 1 };
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:oak_log', count: stock.log, slot: 0 }, { id: 'minecraft:oak_planks', count: stock.planks, slot: 1 },
+      { id: 'minecraft:stick', count: stock.stick, slot: 2 }].filter(stack => stack.count) };
+    if (name === 'observe') return { inWorld: true, onGround: true, position: { x: 0, y: 80, z: 0 } };
+    throw new Error(`stop:${name}`);
+  };
+  const crafted = [];
+  const craft = async (item, count) => {
+    crafted.push([item, count]);
+    if (item === 'minecraft:oak_planks') { stock.log--; stock.planks += count; }
+    if (item === 'minecraft:stick') { stock.planks -= 2; stock.stick += count; }
+  };
+  await assert.rejects(prepareAdoptionCamp(action, craft, undefined, { prepareStoneKit: false }));
+  assert.deepEqual(crafted, [['minecraft:oak_planks', 4], ['minecraft:stick', 4]]);
+  assert.equal(stock.planks, 3);
+});
+
 test('mvnsOa: a lone close skeleton is still fought when other hostiles stand far off', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const archer = { id: 1767, type: 'minecraft:skeleton', hostile: true, health: 20, distance: 5.31,
