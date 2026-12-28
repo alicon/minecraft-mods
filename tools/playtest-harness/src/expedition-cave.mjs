@@ -257,7 +257,9 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   const seen = await campDog(8);
   const stayed = seen?.sitting || await askCompanionToStay(action, dog, { seen });
   const firstSurvey = await surveyAt(action, camp);
-  const opening = firstSurvey?.opening(camp);
+  // 9VQ2xk (xtZtEn): the dog sat on the first step of the route and shoved us off it. Walk around him.
+  const sitter = (await campDog(8))?.pos?.map(Math.floor);
+  const opening = firstSurvey?.opening(camp, sitter && !sameTile(sitter, camp) ? [offset(sitter, 0, 0, 0)] : []);
   assert.ok(opening?.length, 'No supported cave entrance found from the surface');
   assert.ok(stayed || await retryCompanionStay(action, camp, firstSurvey, dog),
     'Mushroom did not stay at the entrance camp');

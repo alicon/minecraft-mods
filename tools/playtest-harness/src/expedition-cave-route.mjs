@@ -44,9 +44,10 @@ export function caveSurvey(cells) {
     const lower = nextSteps(tile).filter(next => next[1] < tile[1]);
     return Math.min(tile[1], ...lower.map(descentFloor));
   }
-  function opening(from) {
+  // 9VQ2xk (xtZtEn): a sitting dog fills its tile, so the player is pushed off it. Route around such tiles.
+  function opening(from, blocked = []) {
     const queue = [[from]];
-    const visited = new Set([String(from)]);
+    const visited = new Set([String(from), ...blocked.map(String)]);
     const choices = [];
     while (queue.length) {
       const route = queue.shift();
