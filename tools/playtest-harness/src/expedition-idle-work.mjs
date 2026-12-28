@@ -416,7 +416,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
     return false;
   }
-  async function fetchOre(errand) {
+  async function fetchOre(errand, backBy = Infinity) {
     const { tag, ore: wanted, job } = errand;
     const half = (oreBelow + oreAbove) / 2;
     const center = [origin[0], origin[1] + oreAbove - half, origin[2]];
@@ -461,6 +461,9 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const returnLegs = walkLegs(view, stance, home, steps => steps.forEach(keepFloor));
       // EDgLeg: skip a mining trip if every target supports the walk home.
       if (!returnLegs || targets.every(key => protectedGround.has(key))) continue;
+      // mineFrom stops cutting 200 ticks before the deadline, which covers the walk home.
+      const out = legs.reduce((sum, leg, i) => sum + walkTicks(legs[i - 1] ?? origin, leg), 0);
+      if (pose.gameTime + out + 200 >= backBy) continue;
       for (const [index, leg] of legs.entries()) {
         const maxTicks = walkTicks(legs[index - 1] ?? origin, leg);
         const step = await action('go_to', { pos: leg, stopDistance: adjacentStop, maxTicks });
@@ -769,6 +772,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       const visit = await findTree();
       if (visit?.short && pose.gameTime + walkTicks(origin, visit.stance) + walkTicks(visit.stance, home)
           + logTicks + pickupTicks < due) return fellTree(visit);
+      // Cg8rhX: 25 s watching mutton cook with no cobblestone and the pit's stone six blocks down the
+      // stair. The same goes for ore: fetch it if the walk out, some swings and the walk back fit.
+      for (const errand of [coalErrand, stoneErrand]) {
+        if (tried.has(errand.tag)) continue;
+        const job = await fetchOre(errand, due);
+        if (job) return job;
+      }
     }
   }
   if (!gatherSupplies) tried.add('area-clear');
