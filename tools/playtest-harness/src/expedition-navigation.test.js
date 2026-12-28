@@ -22878,3 +22878,18 @@ test('iLGJy4: with only logs in the pack, pillar toward the bed with crafted pla
   await tunnelTowardCompanion(action, async () => ({ pos: [-130.5, 109, -144.5], distance: 5 }), 1);
   assert.deepEqual(events.find(event => event[0] === 'craft'), ['craft', 'minecraft:birch_planks']);
 });
+
+test('zooTWR: a scout walled into a one-block pocket breaks out through its own cobblestone', async () => {
+  const { pocketExitSide } = await import('./expedition-home.mjs');
+  const cell = (x, y, z, b) => ({ x, y, z, b });
+  // Real numbers: feet (79,77,-46); stone west, dirt north, cobblestone south and east.
+  const cells = [
+    cell(78, 77, -46, 'minecraft:stone'), cell(79, 77, -47, 'minecraft:dirt'),
+    cell(79, 77, -45, 'minecraft:cobblestone'), cell(80, 77, -46, 'minecraft:cobblestone'),
+    cell(78, 78, -46, 'minecraft:stone'), cell(79, 78, -47, 'minecraft:grass_block'),
+    cell(79, 78, -45, 'minecraft:cobblestone'), cell(80, 78, -46, 'minecraft:cobblestone'),
+  ];
+  const exit = pocketExitSide(cells, [79, 77, -46], [{ pos: [91, 69, -44] }]);
+  assert.deepEqual(exit, [[79, 77, -45], [79, 78, -45]], 'cuts the cobblestone side away from the creeper');
+  assert.equal(pocketExitSide(cells.slice(1), [79, 77, -46]), undefined, 'an open side is not a pocket');
+});
