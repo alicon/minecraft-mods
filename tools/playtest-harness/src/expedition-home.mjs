@@ -2116,7 +2116,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
   return !needsLanding && moved;
 }
 
-async function clearOverlappingFence(action, center, fence) {
+// 7EPX3x: a snow layer beside the post is walkable cover (every open tile of a snowy village pen had one), so
+// it must not hide the way out and leave the player wedged in the fence for a minute.
+export async function clearOverlappingFence(action, center, fence) {
   let player = await action('observe');
   for (let check = 0; player?.inWorld && !player.onGround && check < 6; check++) {
     await setTimeout(125);
@@ -2130,7 +2132,7 @@ async function clearOverlappingFence(action, center, fence) {
   const at = (bx, by, bz) => view.cells.find(cell => cell.x === bx && cell.y === by && cell.z === bz)?.b;
   if (at(x, y, z) !== fence || !hasDrySupport(at(x, y - 1, z))) return false;
   const exit = [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]].some(([tx, tz]) =>
-    hasDrySupport(at(tx, y - 1, tz)) && gap(at(tx, y, tz)) && gap(at(tx, y + 1, tz)));
+    hasDrySupport(at(tx, y - 1, tz)) && (gap(at(tx, y, tz)) || at(tx, y, tz) === 'minecraft:snow') && gap(at(tx, y + 1, tz)));
   if (!exit) return false;
   // CZCgii: clear the overlapping post from the top down so the lower half is visible.
   if (at(x, y + 1, z) === fence
