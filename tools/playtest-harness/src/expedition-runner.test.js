@@ -1520,6 +1520,23 @@ test('T3lv18: keep going after picking up a plank on the last scouting step', { 
   assert.deepEqual(next, [-58, 72, -21]);
 });
 
+test('SN837i: climb steps that lengthen the search do not cancel its daylight extension', { timeout: 25_000 }, async t => {
+  // SN837i climbed for eight extra steps, then quit at noon on step 118 with 20 health and 39 blocks of fresh ground.
+  const run = (from, length, y) => Array.from({ length }, (_, i) => [from + i, y, -21]);
+  const climb = [73, 74, 75, 76];
+  const next = await firstStarterScoutStep(t, {
+    position: { x: -168.5, y: 72, z: -20.5 }, yaw: -90, food: 9, timeOfDay: 6229,
+    replayedLandings: [
+      ...run(-168, 40, 72), ...climb.map((y, i) => [-128 + i, y, -21]), ...run(-124, 4, 72),
+      ...Array.from({ length: 6 }, (_, i) => [-121 + i % 2, 72, -21]),
+      ...climb.map((y, i) => [-119 + i, y, -21]), ...Array.from({ length: 100 }, (_, i) => [-115 + 2 * i, 76, -21]),
+    ],
+    cells: Array.from({ length: 24 }, (_, i) => ({ x: 80 + i, y: 75, z: -21, b: 'minecraft:terracotta' })),
+    expectedDecision: /Retrace the higher route[\s\S]*Still making progress in daylight/,
+  });
+  assert.ok(next);
+});
+
 async function firstStarterScoutStep(t, { position, yaw, food, timeOfDay, cells, oak,
   timber = oak ? [{ name: 'minecraft:oak_log', positions: [oak] }] : [], stage = 'adoption', replayedLandings = [],
   expectedDecision, airborneSamples = 0, threats = [], wildlife = [], recordCut = false, threatsAfterLanding = [], scans,
