@@ -29,10 +29,16 @@ test("reopen loads the saved Yorkie's chunk before looking up its original ID", 
 });
 
 // Run 49068423481 saved the same dog at (13.37, 231, 2.16) and later (14.93, 66.17, -0.66).
-test("the vest damage course keeps a wandering Yorkie on the test floor", async () => {
+test("the fenced vest course keeps its actors clear of the earlier adoption dog", async () => {
   let load;
   const blocks = new Map();
+  const actors = [];
   const dimension = {
+    spawnEntity(type, location) {
+      assert.equal(type, "mushroom_yorkie:mushroom_yorkie");
+      actors.push(location);
+      throw new Error("floor ready");
+    },
     fillBlocks({ from, to }, block) {
       for (let x = from.x; x <= to.x; x++) {
         for (let z = from.z; z <= to.z; z++) {
@@ -49,18 +55,26 @@ test("the vest damage course keeps a wandering Yorkie on the test floor", async 
   };
   const { messages } = await fixtureModule(world, {}, {
     BlockVolume: class { constructor(from, to) { Object.assign(this, { from, to }); } },
-    spawnSimulatedPlayer() { throw new Error("floor ready"); },
+    spawnSimulatedPlayer(location) { actors.push(location); return {}; },
   });
   await load();
   assert.match(messages[0], /floor ready/);
+  // #3143. Run 51297040910 saved another owner's Yorkie right in the two players' sightlines.
+  const adoptionDog = { x: 8.396845, y: 231, z: 9.027288 };
+  assert.equal(blocks.has("8,230,9"), false, "leave the adoption floor alone");
+  assert.equal(actors.length, 3);
+  for (const { x, y, z } of actors) {
+    assert.ok(Math.hypot(x - adoptionDog.x, z - adoptionDog.z) > 16);
+    assert.ok(x > 2 && x < 15 && z > 66 && z < 79 && y === 231);
+    assert.equal(blocks.get(String([Math.floor(x), y - 1, Math.floor(z)])), "minecraft:stone");
+    assert.equal(blocks.has(String([Math.floor(x), y, Math.floor(z)])), false);
+  }
   for (let n = 1; n <= 15; n++) {
     for (const edge of [1, 15]) {
-      assert.equal(blocks.get(String([n, 231, edge])), "minecraft:oak_fence");
-      assert.equal(blocks.get(String([edge, 231, n])), "minecraft:oak_fence");
+      assert.equal(blocks.get(String([n, 231, 64 + edge])), "minecraft:oak_fence");
+      assert.equal(blocks.get(String([edge, 231, 64 + n])), "minecraft:oak_fence");
     }
   }
-  assert.equal(blocks.get("8,230,9"), "minecraft:stone");
-  assert.equal(blocks.has("8,231,9"), false);
 });
 
 async function fixtureModule(world, system = {}, api = {}) {
@@ -225,10 +239,10 @@ test("a missed vest input can reacquire the same Yorkie without replacing or usi
 
 test("the guest steps away before the owner uses the worn vest, even with a clear ray", async () => {
   // #3064. Bedrock saw only the dog in the ray but refused Use with the guest 0.60 blocks away.
-  const dog = { id: "dog", location: { x: 4.686, y: 231, z: 6.364 }, getProperty: () => "none",
+  const dog = { id: "dog", location: { x: 4.686, y: 231, z: 64 + 6.364 }, getProperty: () => "none",
     getComponent: () => ({ tamedToPlayerId: "owner" }) };
   const guest = {
-    location: { x: 4.316, y: 231, z: 5.891 },
+    location: { x: 4.316, y: 231, z: 64 + 5.891 },
     teleport(location) { this.location = location; },
   };
   const returned = { typeId: "mushroom_yorkie:plated_vest", amount: 1, damage: 8 };
@@ -246,7 +260,7 @@ test("the guest steps away before the owner uses the worn vest, even with a clea
       uses++;
       assert.equal(held, returned);
       const { x, y, z } = guest.location;
-      assert.ok(x > 2 && x < 15 && z > 2 && z < 15 && y === 231);
+      assert.ok(x > 2 && x < 15 && z > 66 && z < 79 && y === 231);
       return Math.hypot(x - dog.location.x, z - dog.location.z) > 3;
     },
   };
@@ -255,7 +269,7 @@ test("the guest steps away before the owner uses the worn vest, even with a clea
   for (const x of [4.686, 12.314]) {
     dog.location.x = x;
     guest.location.x = x - 0.37;
-    guest.location.z = 5.891;
+    guest.location.z = 64 + 5.891;
     await use(owner, dog, returned, { bystander: guest });
   }
   assert.equal(uses, 2);
