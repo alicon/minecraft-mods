@@ -871,9 +871,15 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
     companion = await findDog();
     return readyToStay(companion) && fromCompanion(camp) <= CAMP_STAY_RADIUS;
   };
+  // 9hK8JC: a dog that ignores the food and just stands a little past the camp
+  // radius is still reachable. Walk to him like a person would instead of giving up.
   if (fromCompanion(camp) > CAMP_STAY_RADIUS) {
-    if (!await recall(player)) return false;
-    if (!companion.sitting && await askCompanionToStay(action, uuid, { seen: companion })) return true;
+    if (await recall(player)) {
+      if (!companion.sitting && await askCompanionToStay(action, uuid, { seen: companion })) return true;
+    } else {
+      companion = await findDog();
+      if (!readyToStay(companion)) return false;
+    }
   }
   if (companion.sitting) return true;
   // nQu3RQ: a single step can leave the rim between us and Mushroom.
@@ -894,7 +900,11 @@ export async function retryCompanionStay(action, camp, survey, uuid) {
       path.push(nearer);
       companion = await findDog();
       if (!readyToStay(companion)) return false;
-      if (fromCompanion(camp) > CAMP_STAY_RADIUS && !await recall(await action('observe'))) return false;
+      if (fromCompanion(camp) > CAMP_STAY_RADIUS && !await recall(await action('observe'))) {
+        // 9hK8JC: food did not bring him; ask where he stands once he is within reach.
+        companion = await findDog();
+        if (!readyToStay(companion)) return false;
+      }
       if (companion.sitting || await askCompanionToStay(action, uuid, { seen: companion })) return true;
     }
     return false;
