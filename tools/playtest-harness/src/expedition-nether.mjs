@@ -1060,7 +1060,10 @@ export function withCompanion(action, dimension, uuid, { maxDistance } = {}) {
 export async function walk(action, pos) {
   let walk = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 90 });
   // qQ30ZI: stopping to regroup with Mushroom (0.8 blocks away) is a pause, not a failed walk; a player keeps going.
-  for (let resumes = 0; !walk?.arrived && walk?.reason === 'interrupted: regrouped with Mushroom' && resumes < 3; resumes++) {
+  // R6Q9Bs: a ghast fireball hit mid-walk (health 20 to 16) and aborted the run; a healthy player keeps walking.
+  const resumable = async reason => reason === 'interrupted: regrouped with Mushroom'
+    || (/^interrupted: took damage from /.test(reason ?? '') && ((await action('observe'))?.health ?? 0) >= 10);
+  for (let resumes = 0; !walk?.arrived && await resumable(walk?.reason) && resumes < 3; resumes++) {
     walk = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 90 });
   }
   assert.ok(walk?.arrived, `Could not safely walk to ${pos}: ${walk?.reason ?? 'interrupted'}`);
