@@ -2108,3 +2108,25 @@ test('a drop on the lip of a lava fall is left where it lies (1E19ME)', async ()
   assert.equal(await run('lava'), 0);
   assert.equal(await run('stone'), 1);
 });
+
+test('8igvEH: a mid-air hop after a salvaged board does not end the plank salvage', async () => {
+  const { finishWithNearbyPlanks } = await import('./expedition-home.mjs');
+  const stock = [{ id: 'minecraft:dark_oak_planks', count: 4 }];
+  let airborne = 0;
+  let broken = 0;
+  const action = async (name) => {
+    switch (name) {
+      case 'get_inventory': return { slots: stock };
+      case 'observe': // right after the first board the player is mid-air for one frame, as in the trial
+        return { inWorld: true, health: 20, onGround: !(broken === 1 && airborne++ === 0), position: { x: -37.5, y: 76, z: 45.6 },
+          threats: [], crosshair: { type: 'block', pos: [-38, 79, 46], block: 'minecraft:dark_oak_planks' } };
+      case 'get_blocks': return { cells: [{ x: -38, y: 79, z: 46, b: 'minecraft:dark_oak_planks' }, { x: -38, y: 78, z: 46, b: 'minecraft:terracotta' }] };
+      case 'break_block': broken++; stock[0].count++; return { broken: true, block: 'minecraft:dark_oak_planks' };
+      case 'get_entities': return { entities: [] };
+      case 'look': case 'select_slot': return {};
+      default: return {};
+    }
+  };
+  assert.equal(await finishWithNearbyPlanks(action, 6), true);
+  assert.ok(broken >= 2, 'keeps breaking boards after the airborne observe');
+});

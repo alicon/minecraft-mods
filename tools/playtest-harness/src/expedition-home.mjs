@@ -5157,11 +5157,17 @@ const plankCount = slots => slots.reduce((total, stack) =>
   total + (stack.id.endsWith('_planks') ? stack.count : 0), 0);
 
 // cw1YPw: a beam in reach can supply the missing boards even when the log below it is buried.
-async function finishWithNearbyPlanks(action, needed) {
+export async function finishWithNearbyPlanks(action, needed) {
   const rejected = new Set();
   let stock = plankCount((await action('get_inventory')).slots);
   while (stock < needed) {
-    const player = await action('observe');
+    let player = await action('observe');
+    // 8igvEH: the hop after a dropped board left the player mid-air for one observe, and that read as unsafe and
+    // abandoned a mineshaft salvage that was working (5 of 9 boards). Let the player land before judging.
+    for (let settle = 0; settle < 4 && player?.inWorld && !player.onGround && !player.inWater; settle++) {
+      await setTimeout(250);
+      player = await action('observe');
+    }
     if (!safeCompanionWait(player)) return false;
     const here = feet(player);
     const volume = await action('get_blocks', { center: here, size: [11, 13, 11], format: 'json' });
