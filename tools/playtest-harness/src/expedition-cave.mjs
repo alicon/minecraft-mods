@@ -417,10 +417,17 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
   } finally {
     await record({ turnback, minimumY });
     await narrate('Decision', `Return on the marked route. ${turnback}.`);
-    for (const tile of [...surveyedPath].reverse()) {
+    for (let i = surveyedPath.length - 1; i >= 0; i--) {
+      const tile = surveyedPath[i];
       const player = await action('observe');
       if (player.inWater) await swimToDryGround(action, player, false, tile);
-      assert.ok(await returnToCaveMark(action, tile, undefined, false, { nextToIsEnough: sameTile(tile, camp) }), `Could not retrace the cave footing at ${tile}`);
+      if (await returnToCaveMark(action, tile, undefined, false, { nextToIsEnough: sameTile(tile, camp) })) continue;
+      // K9A4jm: fleeing a creeper carried us up the stairs past this mark. A player already standing on a later
+      // (closer to home) route tile does not walk back down to the step they skipped; they carry on from here.
+      const now = await action('observe');
+      const ahead = now?.inWorld ? surveyedPath.findLastIndex((t, j) => j < i && sameTile(t, feet(now))) : -1;
+      assert.ok(ahead >= 0, `Could not retrace the cave footing at ${tile}`);
+      i = ahead;
     }
   }
   assert.ok((await campDog(8))?.sitting, 'The original Mushroom was not waiting safely at the cave entrance');
