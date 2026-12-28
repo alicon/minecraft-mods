@@ -911,3 +911,33 @@ test('mh6NVU: a second fight interruption on the same carved step still retries 
   assert.equal(shouldRetryInterruptedStep(counts, next, stopped, player, current), false);
   assert.equal(shouldRetryInterruptedStep(new Map(), next, { ...stopped, health: 20, threats: [] }, player, current), false);
 });
+
+test('9hK8JC: walk up to a dog that ignores recall food just past the camp radius', async () => {
+  const { retryCompanionStay } = await import('./expedition-gear.mjs');
+  const { caveSurvey } = await import('./expedition-cave-route.mjs');
+  const camp = [-208, 73, -80];
+  const cells = [-80, -81, -82].map(z => ({ x: -208, y: 72, z, b: 'minecraft:grass_block' }));
+  const food = { id: 'minecraft:cooked_beef', slot: 1, count: 64 };
+  const dog = { uuid: 'original', id: 289, health: 12, sleeping: false, recentlyHurt: false, sitting: false,
+    pos: [-207.36, 73, -83.98] };
+  let selectedSlot = 0;
+  let here = camp;
+  const walked = [];
+  const hand = () => ({ selectedSlot, slots: [food], mainHand: selectedSlot === food.slot ? food : undefined });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [],
+        position: { x: here[0] + 0.5, y: 73, z: here[2] + 0.5 }, crosshair: { type: 'entity', id: dog.id } };
+      case 'go_to': here = args.pos; walked.push(here); return { arrived: true };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.hypot(dog.pos[0] - here[0] - 0.5, dog.pos[2] - here[2] - 0.5) }] };
+      case 'get_inventory': return hand();
+      case 'select_slot': selectedSlot = args.slot; return hand();
+      case 'look': return {};
+      case 'interact_entity': dog.sitting = true; return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await retryCompanionStay(action, camp, caveSurvey(cells), dog.uuid), true);
+  assert.ok(dog.sitting);
+  assert.deepEqual(walked.at(-1), camp);
+});
