@@ -41,7 +41,7 @@ func interactiveBystanderProbe(role string) bool {
 
 func interactiveOwnerProbe(role string) bool {
 	switch role {
-	case "owner-first", "owner-return", "watcher-owner", "watcher-return", "watcher-staging-owner", "watcher-lumber-owner", "watcher-supervised-owner":
+	case "owner-first", "owner-return", "watcher-owner", "watcher-return", "watcher-staging-owner", "watcher-lumber-owner", "watcher-supervised-owner", "watcher-death-owner":
 		return true
 	}
 	return false
@@ -197,6 +197,10 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	var tick, elapsed uint64
+	var deathProbe *teammateDeathProbe
+	if probe == "watcher-death-owner" {
+		deathProbe = &teammateDeathProbe{}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -209,6 +213,9 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 			return fmt.Errorf("observe interactive teammate session: %w", err)
 		case pk := <-packets:
 			s.observe(pk)
+			if deathProbe != nil {
+				deathProbe.observe(pk)
+			}
 			if msg, ok := pk.(*packet.Text); probe == "" && ok && msg.TextType == packet.TextTypeChat {
 				reply, dismiss := s.interactiveCommand(teammateChatSender(msg.SourceName), msg.Message, elapsed)
 				if err := sendTeammateChat(conn, reply); err != nil {
@@ -247,6 +254,12 @@ func (s *teammateSession) interactiveVisit(ctx context.Context, conn *minecraft.
 					walk, message, done := interactiveProbeInput(probe, elapsed)
 					if s.gather != nil && (!strings.HasPrefix(probe, "watcher-") || probe == "watcher-lumber-owner" || probe == "watcher-supervised-owner") {
 						walk, message, done = s.lumberProbeInput(probe, elapsed, input)
+					}
+					if deathProbe != nil {
+						message, done, err = deathProbe.step(conn, input, s.gather, elapsed)
+						if err != nil {
+							return err
+						}
 					}
 					if walk {
 						moveForward(input)

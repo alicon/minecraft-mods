@@ -81,7 +81,7 @@ func run() error {
 		if err != nil || !validSessionOwner(*sessionOwner) || ownerUUID == uuid.Nil || *port <= 0 || *realm != 0 || *setup ||
 			*guest || *carry != 0 || *teammate != "" || *gather || *delivery != "" || *walk || *hold != 0 ||
 			*sessionSeconds < 30 || *sessionSeconds > 1200 || !validSessionProbe(*sessionProbe, *sessionOwner, ownerUUID) ||
-			(*sessionObservation != "" && *sessionProbe != "") ||
+			(*sessionObservation != "" && *sessionProbe != "") || (*sessionProbe == "watcher-death-owner" && !*sessionLumber) ||
 			(*sessionActions != "" && (*sessionObservation == "" || *sessionOwner != teammateOwner || ownerUUID != teammateOwnerUUID)) ||
 			(*sessionSupervised && (!*sessionLumber || *sessionActions == "")) {
 			return errors.New("the interactive teammate requires a named owner and UUID, a loopback BDS port, and an exclusive session mode")
