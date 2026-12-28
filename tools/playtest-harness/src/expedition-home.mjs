@@ -7421,10 +7421,12 @@ export async function adoptAtNight(action, camp, craft,
             const widen = idleJobs.has('stone-kit-near');
             idleJobs.add('stone-kit-near');
             if (door) await prepareShelteredCamp(action, craft, camp, widen ? { ...shelterPolicy, stoneRange: 40 } : shelterPolicy);
-            else await earnStoneKit(action, craft, camp, { beforeNight: true });
+            // wgYjzT: with no door the retry was never allowed, so the player stood at the desert camp from
+            // mid-morning to dusk holding a wooden pickaxe. Same rule as the door camp: go farther once.
+            else await earnStoneKit(action, craft, camp, { beforeNight: true, stoneRange: widen ? 40 : 9 });
             const kit = await action('get_inventory');
             if ((await action('observe'))?.health < 14
-                || (door && !widen && (!count(kit, STONE_PICKAXE) || !count(kit, FURNACE)))) idleJobs.delete('stone-kit');
+                || (!widen && (!count(kit, STONE_PICKAXE) || !count(kit, FURNACE)))) idleJobs.delete('stone-kit');
             continue;
           }
         }
@@ -10906,7 +10908,7 @@ async function quarryStoneKit(playerAction, craft, camp,
     ? withControllerWheel('continuing a productive quarry route', () => playerAction(...args))
     : playerAction(...args), playerAction);
   const shelterRange = beforeNight && (camp.door || surfaceOnly) ? { pos: returnPoint, distance: stoneRange } : undefined;
-  const campRange = beforeNight ? 9 : 40;
+  const campRange = beforeNight ? Math.max(9, stoneRange) : 40;
   // 2d0Uoy: Mine and craft only the parts of the kit still missing after camp chores.
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => stoneForKit(inventory, needsPickaxe(inventory));
