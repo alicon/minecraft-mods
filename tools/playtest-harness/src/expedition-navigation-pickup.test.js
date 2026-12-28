@@ -1174,6 +1174,38 @@ test('a quarry cut reaches the exposed dirt face below an overhang (f8SV8M)', as
   assert.deepEqual(broken, [pos]);
 });
 
+test('lHDcjF: a quarry stair cuts the thin snow layer the middle aim passes over', async () => {
+  const { descendQuarry } = await import('./expedition-home.mjs');
+  const cells = [cell(81, 62, 554, 'dirt'), cell(82, 62, 554, 'dirt'), cell(82, 63, 554), cell(82, 64, 554, 'snow'),
+    cell(80, 60, 554, 'dirt'), cell(80, 61, 554, 'dirt'), cell(80, 62, 554, 'dirt'), cell(80, 63, 554),
+    cell(80, 64, 554, 'snow')];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 81.3, y: 63, z: 554.5 } };
+  let aim;
+  const broken = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: cells.filter(c => !broken.includes(String([c.x, c.y, c.z]))) };
+      case 'look': aim = args; return {};
+      case 'observe': {
+        let pos = aim?.at;
+        if (String(pos) === '80,64,554') pos = [77, 64, 554];
+        if (aim && !aim.at) pos = [80, 64, 554];
+        return { ...player, crosshair: pos && { type: 'block', pos,
+          block: cells.find(c => String([c.x, c.y, c.z]) === String(pos))?.b ?? 'minecraft:snow' } };
+      }
+      case 'get_inventory': return { selectedSlot: 0, slots: [] };
+      case 'break_block': broken.push(String(args.pos)); return { broken: true };
+      case 'go_to':
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: Object.values(player.position) };
+      default: assert.fail(name);
+    }
+  };
+  const landing = await descendQuarry(action, player, [0, 64, 0], [], new Set());
+  assert.deepEqual(landing, [80, 62, 554]);
+  assert.ok(broken.includes('80,64,554') && broken.includes('80,63,554'), String(broken));
+});
+
 test('packing a starter table can clear the leaf block actually in its sightline', async () => {
   const { breakVisible } = await import('./expedition-home.mjs');
   const table = [-461, 69, -292];
