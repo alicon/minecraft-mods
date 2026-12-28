@@ -3304,6 +3304,18 @@ async function breakOutOfPocket(action, player) {
   return true;
 }
 
+// ri2pHM: the stair back up toward the sky refused to cut one granite step by hand, gave up 11 blocks under
+// the grass and walked down into a dark cave. A scout with no pick digs its way up with its fists.
+export function cutTimberStair(action, player, climb, options) {
+  // A walked-out route needs no detour search. A climb toward a tree looks for a dry way around before tunneling.
+  if (climb.returning) return cutScoutingFoothold(action, player, { ...climb, allowHandRock: true });
+  const [tx, ty, tz] = climb.anchor;
+  const { x, y, z } = player.position;
+  return cutScoutingFoothold(action, player, {
+    ...climb, ...options, handCutBareRock: true, maxAnchorDistance: Math.hypot(tx - x, ty - y, tz - z),
+  });
+}
+
 export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);

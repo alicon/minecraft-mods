@@ -25,7 +25,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, earnedClimbStep, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, keepPickedTimber, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, keepPickedTimber, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, cutTimberStair, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   claimTrunkDescent, descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   canStartSurveyedSwim, packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -3621,13 +3621,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const climbTowardTimber = async (player, climb) => {
     // cs4xNN: use carried blocks first when they reach a surveyed exit.
     if (await climbWithEarth(action, player)) return true;
-    if (climb.returning) return cutScoutingFoothold(action, player, climb);
-    const [tx, ty, tz] = climb.anchor;
-    const { x, y, z } = player.position;
-    return cutScoutingFoothold(action, player, {
-      ...climb, handCutBareRock: true, visited, rejectedSteps: rejected,
-      maxAnchorDistance: Math.hypot(tx - x, ty - y, tz - z),
-    });
+    return cutTimberStair(action, player, climb, { visited, rejectedSteps: rejected });
   };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const trunkRange = ([tx, , tz], { x, z }) => Math.hypot(tx + 0.5 - x, tz + 0.5 - z);
