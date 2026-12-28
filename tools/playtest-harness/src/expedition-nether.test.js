@@ -1515,6 +1515,16 @@ test('qQ30ZI: a walk paused to regroup with Mushroom resumes instead of failing'
   await assert.rejects(walk(async () => ({ arrived: false, reason: 'lava ahead, stopped' }), [16, 78, 0]));
 });
 
+test('R6Q9Bs: a healthy walk hit by a ghast fireball resumes; a hurt one still stops', async () => {
+  const { walk } = await import('./expedition-nether.mjs');
+  const hit = { arrived: false, reason: 'interrupted: took damage from unknown (fall, projectile or effect) (health 16.0)' };
+  const results = [hit, { arrived: true }];
+  let gos = 0;
+  await walk(async name => name === 'observe' ? { health: 16 } : results[gos++], [0, 74, 0]);
+  assert.equal(gos, 2);
+  await assert.rejects(walk(async name => name === 'observe' ? { health: 6 } : hit, [0, 74, 0]));
+});
+
 test('2SSOV2: wait for the portal behind obsidian when a ghast can shoot the nearest bank', async () => {
   const { findPortalFrame } = await import('./expedition-nether.mjs');
   const player = { x: 2.5, y: 73, z: 22.5 };
