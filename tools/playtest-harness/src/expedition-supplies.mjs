@@ -3645,6 +3645,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const woodCounts = [];
   const observeCarriedWood = starterWoodCounter(bridgeAction.reportObjectiveProgress);
   let maxScoutSteps = searchLength;
+  let daylightExtended = false;
   for (let step = 0; step <= maxScoutSteps; step++) {
     // FIFflc kept scouting after the watcher put five planks in inventory for a three-plank bed.
     const inventory = await action('get_inventory');
@@ -3655,7 +3656,9 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     woodCounts.push(wood);
     if (step === maxScoutSteps) {
       const closer = !companion && finishTimberApproach(positionAtStart, timberApproach, widerRadius, finishingTree);
-      if (step === searchLength && !companion && canContinueTimberScout(positionAtStart, visited, widerRadius, woodCounts)) {
+      // SN837i: earned climb and crossing steps move the end of the search. Offer the daylight extension wherever it ends.
+      if (!daylightExtended && !companion && canContinueTimberScout(positionAtStart, visited, widerRadius, woodCounts)) {
+        daylightExtended = true;
         maxScoutSteps += searchLength;
         await narrate('Decision', 'Still making progress in daylight. Keep looking for wood.');
       } else if (closer) {
