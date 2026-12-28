@@ -18,13 +18,20 @@ function alphabetical(first, second) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function trace(stage, detail) {
+  console.warn("NARWHAL_TRACE " + JSON.stringify({ stage, tick: system.currentTick, ...detail }));
+}
+
 function regroup(player) {
+  const name = player.isValid ? player.name : null;
+  trace("regroup-start", { name, valid: player.isValid });
   if (!player.isValid || player.getGameMode() === GameMode.Spectator) {
     return;
   }
   const previous = recent.get(player.id);
   const now = system.currentTick;
   if (previous && now - previous.tick < COOLDOWN_TICKS) {
+    trace("cooldown", { name, elapsed: now - previous.tick });
     message(player, "teleport_cooldown");
     return;
   }
@@ -36,7 +43,10 @@ function regroup(player) {
   targets.sort(alphabetical);
   const index = targets.findIndex((other) => other.id === previous?.targetId);
   const target = targets[(index + 1) % targets.length];
+  trace("target", { name, target: target.name, dimension: target.dimension.id,
+    location: target.location, from: player.dimension.id });
   const location = safeLanding(target, player.id);
+  trace("landing", { name, location: location ?? null });
   if (!location) {
     message(player, "unsafe", target.name);
     return;
@@ -47,6 +57,7 @@ function regroup(player) {
     dimension: target.dimension, rotation: target.getRotation(), checkForBlocks: true,
     forceProvidedPositionOnDimensionChange: true, keepVelocity: false,
   });
+  trace("teleport", { name, success, actualDimension: player.dimension.id, position: player.location });
   if (!success) {
     message(player, "unsafe", target.name);
     return;
@@ -57,6 +68,9 @@ function regroup(player) {
 }
 
 world.beforeEvents.itemUse.subscribe((event) => {
+  if (event.itemStack.typeId === CHARM) {
+    trace("item-use", { name: event.source.name, cancelled: event.cancel });
+  }
   if (!event.cancel && event.itemStack.typeId === CHARM) {
     const player = event.source;
     event.cancel = true;
