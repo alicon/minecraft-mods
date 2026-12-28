@@ -1651,3 +1651,24 @@ test('EWZxWi: a player waiting out the portal cooldown notices lava within five 
   assert.deepEqual(lavaWithin(cells, here), [[12, 76, 16]]);
   assert.deepEqual(lavaWithin(cells, [8, 76, 24]), []);
 });
+
+test('5fw9wa: a player waiting at the portal steps out of ghast fire, not only away from lava', async () => {
+  const { retreatFromNearbyLava } = await import('./expedition-nether.mjs');
+  const player = { position: { x: -9.5, y: 72, z: 7.5 }, onGround: true, health: 5.3 };
+  const cells = [];
+  for (let x = -16; x <= -4; x++) for (let z = 1; z <= 13; z++) for (const y of [71, 72, 73, 74]) cells.push({ x, y, z, b: y === 71 ? 'minecraft:netherrack' : 'minecraft:air' });
+  const run = async fire => {
+    const calls = [];
+    const all = fire ? [...cells.filter(c => !(c.x === -9 && c.z === 7 && c.y === 72)), { x: -9, y: 72, z: 7, b: 'minecraft:fire' }] : cells;
+    const action = async (name, args) => {
+      calls.push(name);
+      if (name === 'get_blocks') return { cells: all, stats: {} };
+      if (name === 'observe') return { inWorld: true, ...player };
+      return { arrived: true };
+    };
+    await retreatFromNearbyLava(action, player).catch(() => {});
+    return calls;
+  };
+  assert.ok(!(await run(false)).includes('go_to'));
+  assert.ok((await run(true)).includes('go_to'));
+});

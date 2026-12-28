@@ -26,6 +26,7 @@ const GRAVEL = 'minecraft:gravel';
 const GRAVEL_DROPS = new Set([FLINT, GRAVEL]);
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const LAVA_STANDOFF = 5;
+const FIRE = /^minecraft:(soul_)?fire$/;
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
 const PORTAL_CLEARABLE = /^minecraft:(?:netherrack|magma_block|cobblestone|mossy_cobblestone|stone(?:_bricks|_brick_stairs|_brick_slab|_brick_wall)?|(?:cracked_|mossy_|chiseled_)?stone_bricks|blackstone|polished_blackstone(?:_bricks)?|gilded_blackstone|dirt|coarse_dirt|grass_block|podzol|mycelium|sand|red_sand|sandstone|gravel|tuff|andesite|diorite|granite|deepslate|cobbled_deepslate|iron_bars|gold_block|[a-z_]+_leaves|vine|glow_lichen|fire|snow|short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter)$/;
 const CASTING_FILL_BLOCKS = new Set(['minecraft:dirt', 'minecraft:grass_block', 'minecraft:coarse_dirt', 'minecraft:stone', 'minecraft:cobblestone']);
@@ -1076,12 +1077,16 @@ export function lavaWithin(cells, here, range = LAVA_STANDOFF) {
 }
 
 // EWZxWi: step back along observed dry footing when lava is within a few blocks (it spreads); returns true if moved.
-async function retreatFromNearbyLava(action, player) {
+export async function retreatFromNearbyLava(action, player) {
   const here = feet(player);
   const survey = await action('get_blocks', { center: here, size: [13, 9, 13], format: 'json' });
   if (!survey?.cells?.length || survey.stats?.unloadedChunks) return false;
-  if (!lavaWithin(survey.cells, here).length) return false;
-  const hazards = survey.cells.filter(cell => cell.b === 'minecraft:lava').map(({ x, y, z }) => [x, y, z]);
+  // 5fw9wa: ghast fireballs lit the floor around the waiting player, who stood in the flames from 20 to 5 HP. A person
+  // steps out of fire as they would away from lava, so fire within two blocks counts as a hazard to leave.
+  const fires = survey.cells.filter(cell => FIRE.test(cell.b) && cell.y >= here[1] - 1 && cell.y <= here[1] + 1
+    && Math.hypot(cell.x - here[0], cell.z - here[2]) <= 2);
+  if (!lavaWithin(survey.cells, here).length && !fires.length) return false;
+  const hazards = survey.cells.filter(cell => cell.b === 'minecraft:lava' || FIRE.test(cell.b)).map(({ x, y, z }) => [x, y, z]);
   const dryAir = new Set(survey.cells.filter(cell => AIR.test(cell.b)).map(({ x, y, z }) => String([x, y, z])));
   const retreat = dryWaypoint(survey.cells, here, [], undefined, undefined, undefined,
     hazards, undefined, { survey, knownAir: dryAir, maxDrop: 0, minimumRange: LAVA_STANDOFF + 2, escapeHazards: true });
