@@ -1431,7 +1431,7 @@ test('portal search with allowClearable mines netherrack and leaves obstructing 
   assert.equal(lit, true);
 });
 
-for (const fault of ['fossil scent', 'spreading lava', 'DyCLQE second flow', 'unloaded bank', 'distant lava']) {
+for (const fault of ['fossil scent', 'spreading lava', 'DyCLQE second flow', 'unloaded bank', 'distant lava', 'SiUUwo lava behind the portal']) {
   test(`portal return checks the original bank after cooldown with ${fault}`, async () => {
     const { NETHER, OVERWORLD, netherRoundTrip } = await import('./expedition-nether.mjs');
     const { createScentFollower } = await import('./expedition-scent-follow.mjs');
@@ -1468,7 +1468,9 @@ for (const fault of ['fossil scent', 'spreading lava', 'DyCLQE second flow', 'un
           if (!landed) return { cells };
           surveyed = true;
           return { cells: [...cells,
-            { x: 14, y: 38, z: fault === 'spreading lava' || secondFlow ? -5 : -8, b: 'minecraft:lava' },
+            // SiUUwo: lava one tile beyond the opening is not on the way in.
+            { x: fault.startsWith('SiUUwo') ? 11 : 14, y: 38,
+              z: fault === 'spreading lava' || secondFlow || fault.startsWith('SiUUwo') ? -5 : -8, b: 'minecraft:lava' },
             ...(secondFlow ? [
               { x: 15, y: 38, z: -2, b: 'minecraft:lava' },
               ...[-6, -7, -8].flatMap(z => [
