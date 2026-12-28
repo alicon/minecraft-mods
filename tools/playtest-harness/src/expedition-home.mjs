@@ -6873,7 +6873,7 @@ export async function walkBackToShelterEntrance(action, entrance) {
 }
 
 async function prepareCampWithCover(action, craft, camp,
-  { reportScouting, chooseCampSupplies, chooseMiningTarget, prepareStoneKit = true } = {}) {
+  { reportScouting, chooseCampSupplies, chooseMiningTarget, prepareStoneKit = true, stoneRange } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14
       || player.timeOfDay >= CAMP_DEPARTURE_CUTOFF || shelterWorkThreatened(player)) return;
@@ -6914,7 +6914,7 @@ async function prepareCampWithCover(action, craft, camp,
       // u3reQR: secure meals first, then let the food actually packed decide whether to quarry.
       if (forageFirst) stock = await action('get_inventory');
       await earnStoneKit(action, craft, camp, {
-        beforeNight: true, surfaceOnly: dogMealCount(stock) < 2, returnPoint: entrance, chooseMiningTarget,
+        beforeNight: true, surfaceOnly: dogMealCount(stock) < 2, returnPoint: entrance, chooseMiningTarget, stoneRange,
       });
     }
     if (needFood && !forageFirst) await forageBesideShelter(action, craft, camp);
@@ -7383,9 +7383,16 @@ export async function adoptAtNight(action, camp, craft,
           if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE))
               && (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE))) {
             idleJobs.add('stone-kit');
-            if (door) await prepareShelteredCamp(action, craft, camp, shelterPolicy);
+            // TRgQby: in a desert the nine-block porch sortie dug four sandstone stairs, found no cobblestone and
+            // the job was spent; the player then stood by the window through the daylight. A player who came back
+            // empty-handed with daylight left goes farther once, instead of waiting.
+            const widen = idleJobs.has('stone-kit-near');
+            idleJobs.add('stone-kit-near');
+            if (door) await prepareShelteredCamp(action, craft, camp, widen ? { ...shelterPolicy, stoneRange: 40 } : shelterPolicy);
             else await earnStoneKit(action, craft, camp, { beforeNight: true });
-            if ((await action('observe'))?.health < 14) idleJobs.delete('stone-kit');
+            const kit = await action('get_inventory');
+            if ((await action('observe'))?.health < 14
+                || (door && !widen && (!count(kit, STONE_PICKAXE) || !count(kit, FURNACE)))) idleJobs.delete('stone-kit');
             continue;
           }
         }
@@ -10855,14 +10862,14 @@ export function quarryStairCap(stalledQuarries = 0) {
 
 async function quarryStoneKit(playerAction, craft, camp,
     { beforeNight = false, surfaceOnly = false, returnPoint = camp.bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
-      forIron = false, reportScouting, timberSite } = {}) {
+      forIron = false, reportScouting, timberSite, stoneRange = 9 } = {}) {
   const { table, bed } = camp;
   // yAcm0E: Keep working after a confirmed pickup or quarry step. Let the watcher help once the route stops advancing.
   let progressing = false;
   const action = Object.assign((...args) => progressing
     ? withControllerWheel('continuing a productive quarry route', () => playerAction(...args))
     : playerAction(...args), playerAction);
-  const shelterRange = beforeNight && (camp.door || surfaceOnly) ? { pos: returnPoint, distance: 9 } : undefined;
+  const shelterRange = beforeNight && (camp.door || surfaceOnly) ? { pos: returnPoint, distance: stoneRange } : undefined;
   const campRange = beforeNight ? 9 : 40;
   // 2d0Uoy: Mine and craft only the parts of the kit still missing after camp chores.
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
