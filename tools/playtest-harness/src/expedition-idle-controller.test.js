@@ -3793,6 +3793,54 @@ test('M3AqLl: short of wood, fell a birch a few steps away while dinner cooks', 
   assert.notEqual((await run(3700)).job?.job, 'gather-wood', 'no trip when dinner is nearly ready');
 });
 
+test('Cg8rhX: short of stone, mine the exposed stone nearby while dinner cooks', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  // 25 s beside the furnace from tick 7049, no cobblestone, stone showing a few blocks away.
+  const cells = [{ x: 103, y: 64, z: 34, b: 'minecraft:furnace' }, { x: 98, y: 64, z: 35, b: 'minecraft:stone' }];
+  for (let x = 96; x <= 107; x++) {
+    for (let z = 32; z <= 38; z++) cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+  }
+  const run = async due => {
+    let position = { x: 103.5, y: 64, z: 35.5 };
+    let aimed, cobblestone = 0;
+    const has = pos => cells.find(cell => String([cell.x, cell.y, cell.z]) === String(pos));
+    const gone = new Set();
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        const hit = aimed && !gone.has(String(aimed)) && has(aimed);
+        return pose(7049, { timeOfDay: 7049, food: 19, position,
+          crosshair: hit ? { type: 'block', pos: aimed, block: hit.b } : { type: 'miss' } });
+      }
+      if (name === 'get_blocks') return { cells: cells.filter(c => !gone.has(String([c.x, c.y, c.z]))) };
+      if (name === 'get_inventory') {
+        const slots = [{ id: 'minecraft:stone_pickaxe', slot: 8, count: 1, maxDamage: 131 },
+          { id: 'minecraft:cobblestone', slot: 1, count: cobblestone }];
+        return { slots, mainHand: slots[0], selectedSlot: 8 };
+      }
+      if (name === 'get_entities') return { entities: [] };
+      if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+      if (name === 'look') return void (aimed = args.at);
+      if (name === 'go_to') {
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: [position.x, position.y, position.z] };
+      }
+      if (name === 'break_block') {
+        gone.add(String(args.pos));
+        cobblestone++;
+        return { broken: true };
+      }
+      return {};
+    };
+    const job = await doIdleWork(action, await action('observe'), { activity: 'cooking',
+      anchor: [103.5, 64, 34.5], due, tried: new Set(['look', 'sapling', 'cooking-craft']) });
+    return { job, position };
+  };
+  const { job, position } = await run(7522);
+  assert.deepEqual(job, { job: 'mine-stone', mined: 1 });
+  assert.ok(Math.hypot(position.x - 103.5, position.z - 34.5) <= 4, 'back beside the furnace');
+  assert.notEqual((await run(7200)).job?.job, 'mine-stone', 'no trip when dinner is nearly ready');
+});
+
 test('J2Zdqf: cut the two dirt blocks off the stone walked to instead of standing by the bed', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   const player = pose(4548, { timeOfDay: 4548, position: { x: 88.5, y: 65, z: 41.47 } });
