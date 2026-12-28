@@ -3261,6 +3261,37 @@ async function walkScoutingRoute(action, expected, route, searched) {
   return expected;
 }
 
+// zooTWR: after a skeleton shot the scout, it walled itself in with cobblestone and then stalled five rounds in the
+// one-block pocket (9 HP, so the foothold cutter refused) and aborted the run. A player breaks out of their own wall.
+// Pick the side whose feet-level block is solid, preferring our cobblestone and the side facing away from threats.
+export function pocketExitSide(cells, here, threats = []) {
+  const at = (x, y, z) => cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
+  const solid = block => block && !/air$|water$|lava$/.test(block);
+  const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  if (!sides.every(([dx, dz]) => solid(at(here[0] + dx, here[1], here[2] + dz)))) return undefined;
+  const score = ([dx, dz]) => {
+    const block = at(here[0] + dx, here[1], here[2] + dz);
+    const away = Math.min(...threats.map(({ pos }) => Math.hypot(here[0] + dx - pos[0], here[2] + dz - pos[2])), 99);
+    return (block === 'minecraft:cobblestone' ? 100 : 0) + away - (/bedrock|obsidian/.test(block) ? 1e3 : 0);
+  };
+  const [dx, dz] = sides.reduce((best, side) => score(side) > score(best) ? side : best);
+  return [[here[0] + dx, here[1], here[2] + dz], [here[0] + dx, here[1] + 1, here[2] + dz]]
+    .filter(([x, y, z]) => solid(at(x, y, z)));
+}
+
+async function breakOutOfPocket(action, player) {
+  if (!player.onGround) return false;
+  const here = feet(player);
+  const volume = await action('get_blocks', { center: here, size: [3, 3, 3], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const blocks = pocketExitSide(volume.cells, here, player.threats?.filter(threat => threat.pos));
+  if (!blocks?.length) return false;
+  for (const block of blocks.reverse()) {
+    if (!(await breakVisible(action, block, undefined, { allowHandRock: true }))?.broken) return false;
+  }
+  return true;
+}
+
 export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);
@@ -4651,7 +4682,8 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const threatProgress = here.threats?.some(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE && threat.id != null
       && previousThreats.some(before => before.id === threat.id && before.health > threat.health));
     previousThreats = here.threats ?? [];
-    if (moved || climbedToward || threatProgress || await leaveCanopy(here)) {
+    if (moved || climbedToward || threatProgress || await leaveCanopy(here)
+        || stalls >= 1 && await breakOutOfPocket(action, here)) {
       stalls = 0;
     } else {
       stalls++;
