@@ -3641,6 +3641,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     return column.cells.some(({ b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b));
   };
   const searchLength = 110;
+  const FRESH_BANK_SEARCH_STEPS = 40;
   const woodCounts = [];
   const observeCarriedWood = starterWoodCounter(bridgeAction.reportObjectiveProgress);
   let maxScoutSteps = searchLength;
@@ -3985,6 +3986,8 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
           // On a searched coast, a surveyed bank can open new ground before any tree is visible.
           if (sustainedSearch && await crossToFreshBank(positionAtStart)) {
             await narrate('Decision', 'Crossed to a new dry bank to look for wood.');
+            // n3nlY6: a crossing onto green ground opens a fresh search; don't spend it from the old budget (ran out 80s after landing).
+            maxScoutSteps += FRESH_BANK_SEARCH_STEPS;
             walksWithoutTimber = 0;
             positionAtStart = await action('observe');
             continue;
