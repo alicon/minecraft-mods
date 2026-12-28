@@ -941,3 +941,14 @@ test('9hK8JC: walk up to a dog that ignores recall food just past the camp radiu
   assert.ok(dog.sitting);
   assert.deepEqual(walked.at(-1), camp);
 });
+
+test('aidIiw: back at camp, stopping one tile beside the camp tile is home', async () => {
+  const { returnToCaveMark } = await import('./expedition-cave.mjs');
+  const mark = [-16, 68, 17];
+  const action = async name => {
+    if (name === 'get_blocks') return { cells: [] };
+    return { position: { x: -14.98, y: 68, z: 17.78 }, inWorld: true, onGround: true, health: 20 };
+  };
+  assert.equal(await returnToCaveMark(action, mark), false);
+  assert.equal(await returnToCaveMark(action, mark, undefined, false, { nextToIsEnough: true }), true);
+});
