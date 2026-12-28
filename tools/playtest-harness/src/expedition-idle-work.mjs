@@ -418,6 +418,8 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
   }
   async function fetchOre(errand, backBy = Infinity) {
     const { tag, ore: wanted, job } = errand;
+    // vTnOhG: no walk fits in under 200 ticks, so don't stop to search the survey for one.
+    if (pose.gameTime + 200 >= backBy) return;
     const half = (oreBelow + oreAbove) / 2;
     const center = [origin[0], origin[1] + oreAbove - half, origin[2]];
     const view = await action('get_blocks', { center, size: [supplyView[0], 2 * half + 1, supplyView[2]], format: 'json' });
@@ -768,7 +770,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
     // M3AqLl: 25 s beside the furnace with two planks and a birch five blocks away. Short of wood, take
     // a tree while dinner cooks if the walk out, a log and the walk back fit before it is ready.
-    if (activity === 'cooking' && gatherSupplies) {
+    // vTnOhG: dinner was 46 ticks off, and the player stood 16 seconds at the furnace planning a tree,
+    // coal and stone trip that could not fit. Plan a trip only with time for the shortest one.
+    if (activity === 'cooking' && gatherSupplies
+        && pose.gameTime + 2 * walkTicks(origin, origin) + logTicks + pickupTicks < due) {
       const visit = await findTree();
       if (visit?.short && pose.gameTime + walkTicks(origin, visit.stance) + walkTicks(visit.stance, home)
           + logTicks + pickupTicks < due) return fellTree(visit);
