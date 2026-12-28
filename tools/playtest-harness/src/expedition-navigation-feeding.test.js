@@ -928,3 +928,34 @@ test('a rock blocking the feeding approach is mined with a pickaxe before offeri
   assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 9), true);
   assert.equal(meals, 1);
 });
+
+test('AJgsfv: a dog behind a wall three blocks away is approached to arm\'s length, not paced beside', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 22, uuid: 'original', pos: [228.29, 70, -304.68], health: 12 };
+  const meat = 'minecraft:bread';
+  let pos = [226.49, 69, -302.49];
+  let meals = 2;
+  const closeIns = [];
+  const dist = () => Math.hypot(pos[0] - dog.pos[0], pos[1] - dog.pos[1], pos[2] - dog.pos[2]);
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: pos[0], y: pos[1], z: pos[2] },
+        crosshair: dist() <= 1.5 ? { id: dog.id } : { type: 'block', block: 'minecraft:oak_planks', pos: [227, 69, -303] } };
+      case 'get_entities': return { entities: [{ ...dog, distance: dist() }] };
+      case 'get_inventory': return { mainHand: { id: meat }, slots: [{ id: meat, count: meals }] };
+      case 'look': return {};
+      case 'get_blocks': return { cells: [] };
+      case 'go_to':
+        if (args.entityId) {
+          if (args.stopDistance === 1) { closeIns.push(args); pos = [dog.pos[0] - 1, 70, dog.pos[2]]; }
+          return { arrived: true, ticks: args.stopDistance === 1 ? 30 : 0 };
+        }
+        return { arrived: true, ticks: 5 };
+      case 'interact_entity': meals--; return { success: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [226, 69, -303], 24), true);
+  assert.ok(closeIns.length >= 1 && closeIns.length <= 3);
+  assert.equal(meals, 1);
+});

@@ -5654,6 +5654,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
   const rejectedSteps = new Set();
   const approachVisits = new Map();
   let clearedObstacles = 0;
+  let closeIns = 0;
   let previousDistance = Infinity;
   // z8kHnD: keep the same driver while rechecking a close offer after a miss.
   const mealReason = 'finish and verify Mushroom’s meal';
@@ -5776,6 +5777,16 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
               continue;
             }
           }
+        }
+        // AJgsfv: Mushroom stood three blocks away behind a hut wall; go_to stopped at 2.2 blocks of straight-line
+        // distance with zero ticks and the ray hit the wall for three minutes. A player walks up to the dog, so
+        // close in to arm's length and let the route go round the wall (door) instead of pacing the near side.
+        if (attempt >= 8 && dog.distance <= 3.5 && vertical <= 1.25 && closeIns < 3 && !(player.position.y - dog.pos[1] >= 1.75)) {
+          closeIns++;
+          await action('go_to', { entityId: dog.id, stopDistance: 1, maxTicks: 90 });
+          const near = await action('observe');
+          if (!near?.inWorld || near.dead) return false;
+          continue;
         }
         // AIL60F: walk down to Mushroom instead of pacing the rim above him.
         const downhill = player.position.y - dog.pos[1] >= 1.75 && safeCompanionWait(player);
