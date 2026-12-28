@@ -3793,6 +3793,26 @@ test('M3AqLl: short of wood, fell a birch a few steps away while dinner cooks', 
   assert.notEqual((await run(3700)).job?.job, 'gather-wood', 'no trip when dinner is nearly ready');
 });
 
+test('vTnOhG: with dinner nearly ready, plan no trip and stay at the furnace', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const cells = [{ x: -196, y: 66, z: -697, b: 'minecraft:furnace' }];
+  for (let x = -200; x <= -190; x++) {
+    for (let z = -700; z <= -693; z++) cells.push({ x, y: 65, z, b: 'minecraft:grass_block' });
+  }
+  const surveys = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return pose(7343, { timeOfDay: 7343, food: 17, position: { x: -194.3, y: 66, z: -696.6 } });
+    if (name === 'get_blocks') { surveys.push(args.size[0]); return { cells }; }
+    if (name === 'get_inventory') return { slots: [{ slot: 0, id: 'minecraft:stone_pickaxe', count: 1 }] };
+    if (name === 'get_entities') return { entities: [] };
+    return {};
+  };
+  const job = await doIdleWork(action, await action('observe'), { activity: 'cooking', anchor: [-195.5, 66, -696.5],
+    due: 7389, tried: new Set() });
+  assert.deepEqual(job, { job: 'survey' });
+  assert.deepEqual(surveys, [9]);
+});
+
 test('Cg8rhX: short of stone, mine the exposed stone nearby while dinner cooks', async () => {
   const { doIdleWork } = await import('./expedition-idle-work.mjs');
   // 25 s beside the furnace from tick 7049, no cobblestone, stone showing a few blocks away.
