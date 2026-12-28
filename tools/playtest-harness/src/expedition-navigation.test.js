@@ -22923,3 +22923,25 @@ test('rDLDSC: a scout standing in a one-deep mud pit with wet feet jumps up onto
     cell(-262, 62, -5, 'mud'), cell(-262, 63, -5, 'mud'), cell(-261, 62, -6, 'mud'), cell(-261, 63, -6, 'mud')];
   assert.equal(waterExitWaypoint(pit, [-262, 62, -6], 68, { wetFooting: 62 }).waypoint?.length, 2);
 });
+
+test('ri2pHM: a scout with no pick cuts the granite step on its stair back toward the sky', async () => {
+  const { cutTimberStair } = await import('./expedition-home.mjs');
+  // The recorded ledge at 26,47,-62: each column is solid from y43 to this height. Grass is 11 blocks up.
+  const tops = { '-64': [47, 45, 44, 43], '-63': [48, 48, 45, 45, 44], '-62': [50, 49, 46, 48, 46],
+    '-61': [51, 51, 50, 49, 48], '-60': [51, 51, 51, 51, 51] };
+  const cells = Object.entries(tops).flatMap(([z, heights]) => heights.flatMap((top, dx) =>
+    Array.from({ length: top - 42 }, (_, i) => ({ x: 24 + dx, y: 43 + i, z: Number(z),
+      b: 24 + dx === 27 && 43 + i === 48 && z === '-62' ? 'minecraft:granite' : 'minecraft:stone' }))));
+  const cuts = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: {} };
+    if (name === 'observe') return { crosshair: { type: 'block', pos: [27, 48, -62], block: 'minecraft:granite' } };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'break_block') { cuts.push(args.pos); return { broken: false }; }
+    return {};
+  };
+  const player = { onGround: true, health: 20, position: { x: 26.5, y: 47, z: -61.65 } };
+  const climb = { anchor: [26, 57, -62], returning: true, allowCeiling: true, rejectedClimbs: new Set() };
+  await cutTimberStair(action, player, climb, { visited: [], rejectedSteps: new Set() });
+  assert.deepEqual(cuts, [[27, 48, -62]]);
+});
