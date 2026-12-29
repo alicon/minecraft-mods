@@ -2088,8 +2088,17 @@ test('MwHXbC: a hidden zombie past seven blocks does not stop work beside the be
     threats: [{ type: 'minecraft:zombie', distance, lineOfSight }] });
   assert.equal(safeIdleWork(near(8.1, false)), true);
   assert.equal(safeIdleWork(near(9.8, false)), true);
-  assert.equal(safeIdleWork(near(8.1, true)), false);
+  assert.equal(safeIdleWork(near(7.9, true)), false);
   assert.equal(safeIdleWork(near(7, false)), false);
+});
+
+test('2XoPCN: zombies seen 8.3 and 9.6 blocks away in a cave do not stop a healthy quarrying player', async () => {
+  const { safeIdleWork } = await import('./expedition-idle-work.mjs');
+  const threats = [{ type: 'minecraft:zombie', distance: 8.3, lineOfSight: true },
+    { type: 'minecraft:zombie', distance: 9.6, lineOfSight: true }];
+  assert.equal(safeIdleWork(pose(6_564, { timeOfDay: 6_564, threats })), true);
+  const skeleton = [{ type: 'minecraft:skeleton', distance: 9.6, lineOfSight: true }];
+  assert.equal(safeIdleWork(pose(6_564, { timeOfDay: 6_564, threats: skeleton })), false);
 });
 
 test('C5ukyA: with no wood and three minutes to kill, walk to the oak 22 blocks from the bed', async () => {

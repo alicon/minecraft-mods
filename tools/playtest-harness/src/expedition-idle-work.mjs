@@ -1,4 +1,4 @@
-import { EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, carriedWoodInPlanks, chopLog, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareCookingFuel, spareQuarryRecipe } from './expedition-home.mjs';
+import { ARCHER, EARLIEST_NATIVE_BEDTIME, FIELD_CAMP_WORK_END, SOFT_VEGETATION, campMiningPick, carriedWoodInPlanks, chopLog, hold, logsUntilCampAxe, isDistantDaylightSpider, mineVisible, observeAfterLanding, selectBreakingTool, settleOnDryStep, spareCookingFuel, spareQuarryRecipe } from './expedition-home.mjs';
 import { standingTile } from './expedition-companion-tether.mjs';
 import { dryWaypoint, hasDrySupport, pickupNeighbors, withinPickupWidth } from './expedition-navigation.mjs';
 
@@ -52,6 +52,7 @@ function surveyHeadings(pose, cells) {
 // 4wlzKy: camp work stopped at 17:30 and the player stared at a torch until the bed opened at 18:32.
 // A player waiting for bed keeps busy until the bed is usable.
 export const IDLE_WORK_THREAT_RANGE = 10;
+const MELEE_IDLE_THREAT_RANGE = 8;
 
 export function safeIdleWork(pose) {
   return pose?.inWorld && pose.dimension === 'minecraft:overworld' && pose.onGround && !pose.dead
@@ -63,7 +64,12 @@ export function safeIdleWork(pose) {
 
 // MwHXbC, SQZpes: work past distant hidden mobs and daylight spiders until they get close.
 function clearOfThreats(pose) {
-  return Array.isArray(pose?.threats) && !pose.threats.some(threat => threat.distance <= IDLE_WORK_THREAT_RANGE && !isDistantDaylightSpider(pose, threat)
+  // 2XoPCN: two zombies stood 8.3 and 9.6 blocks away in a cave below the quarry, and the healthy iron-sworded
+  // player stopped working and stood 110 s at noon. A walker only worries a player once inside 8 blocks, the
+  // reach where autoDefend takes over; ranged mobs and creepers keep the longer range.
+  const reach = threat => /:(?:creeper|witch)$/.test(threat.type ?? '') || ARCHER.test(threat.type ?? '')
+    ? IDLE_WORK_THREAT_RANGE : MELEE_IDLE_THREAT_RANGE;
+  return Array.isArray(pose?.threats) && !pose.threats.some(threat => threat.distance <= reach(threat) && !isDistantDaylightSpider(pose, threat)
       && (threat.lineOfSight !== false || threat.distance <= 7));
 }
 
