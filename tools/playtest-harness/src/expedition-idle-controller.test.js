@@ -27,6 +27,40 @@ test('the shared detector requires four native seconds of safe stillness without
   assert.equal(idle.isIdle(pose(251)), false);
 });
 
+test('d4laSP: after cutting a log in a wait, take the next chore without standing four seconds first', async () => {
+  const { createIdleController } = await import('./expedition-idle-controller.mjs');
+  const player = pose(5271, { timeOfDay: 5271, yaw: 179.07509, pitch: 4,
+    position: { x: -29.496, y: 66, z: 130.485 } });
+  const cells = [-31, -30, -27].map(x => ({ x, y: 66, z: 131, b: 'minecraft:short_grass' }));
+  const cleared = [];
+  let view;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: cells.filter(c => !cleared.includes(String([c.x, c.y, c.z]))) };
+      case 'get_entities': return { entities: [] };
+      case 'look': view = args; return;
+      case 'observe': return { ...player, crosshair: { pos: view.at, block: 'minecraft:short_grass' } };
+      case 'break_block': cleared.push(String(args.pos)); return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  const idle = createIdleController(action, { notice: async () => undefined });
+  idle.restart({ ...player, gameTime: 5177 });
+  const options = { anchor: [-28.5, 66, 130.5], due: 11500, leash: 4, tried: new Set() };
+  await idle.pulse('before-bed', player, options);
+  assert.equal(cleared.length, 1);
+  idle.observe('break_block', { broken: true });
+  // The trial's cuts were 22 ticks apart from start to next look.
+  const next = { ...player, gameTime: 5293 };
+  idle.observe('observe', next);
+  assert.equal(await idle.pulse('between-objectives', next, options), undefined);
+  await idle.pulse('before-bed', next, options);
+  assert.equal(cleared.length, 2);
+  idle.restart({ ...player, gameTime: 5315 });
+  await idle.pulse('before-bed', { ...player, gameTime: 5316 }, options);
+  assert.equal(cleared.length, 2, 'A new stretch of waiting starts with the usual pause');
+});
+
 test('a ready primary task prevents a fill and a later external reply stops an already-started fill', async () => {
   const { createIdleController, waitForIdleReply } = await import('./expedition-idle-controller.mjs');
   const calls = [];
