@@ -23009,3 +23009,32 @@ test('T8jpuU: slide down a hanging vine from a mangrove crown to the swamp below
   // No floor under the vine: stay on the crown.
   assert.equal(canopyLanding(cells.slice(0, 6), [-32, 73, -76], 20), null);
 });
+
+test('Hr0zgE: at bedtime go back for a dog trailing 11.6 blocks instead of ending the meal search', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 11.61, pos: [-277.98, 58, 213.7] };
+  const close = { ...dog, distance: 3, pos: [-285, 55, 216] };
+  const drop = { id: 81, distance: 2, pos: [-290, 55, 217], item: { id: 'minecraft:rabbit' } };
+  let regrouped = false;
+  let stocked = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: stocked ? [{ id: drop.item.id, count: 1 }] : [] };
+      // gameTime 13842: bedtime, so no safe wait applies.
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 6, timeOfDay: 13842,
+        dimension: 'minecraft:overworld', position: { x: -288.5, y: 55, z: 217.5 }, threats: [] };
+      case 'get_entities':
+        if (!args.type) return { entities: [drop] };
+        if (args.radius === 128) regrouped = true;
+        return { entities: [regrouped ? close : dog] };
+      case 'go_to':
+        if (args.entityId === drop.id) { assert.ok(regrouped); stocked = true; return { arrived: true }; }
+        regrouped = true;
+        return { arrived: true };
+      case 'get_blocks': return { origin: [-300, 44, 205], size: [23, 15, 23], cells: [] };
+      default: return {};
+    }
+  };
+  assert.ok(await forageExpeditionMeal(action, { companionUuid: dog.uuid }));
+  assert.ok(regrouped && stocked);
+});

@@ -6199,6 +6199,10 @@ export async function forageExpeditionMeal(action, {
     // Rvu1fF: a hunt down a hillside leaves a following Mushroom five blocks below, still coming.
     // Only a dog stranded six or more blocks away vertically ends the search.
     if (dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 5) return true;
+    // Hr0zgE (S0-adopt): at dusk the meal walk dropped to y55 with Mushroom 11.6 blocks behind (the limit is 10),
+    // and no wait applies at bedtime, so the search ended with the first meal unfound. A dog still in view and
+    // awake is someone to walk back to, as in EKQv7y, so remember him for the single regroup.
+    if (!canWait && dog.distance <= 24 && !dog.sitting && !dog.sleeping && dog.health >= 9) stalledDog = dog;
     return canWait && !dog.sitting && !dog.sleeping && await waitForForagingCompanion(action, owner, dog, 8, {
       onStall: original => { stalledDog = original; },
     });
@@ -6252,7 +6256,8 @@ export async function forageExpeditionMeal(action, {
       // EKQv7y: if Mushroom is still stranded after a safe wait, meet him before resuming the search.
       if (!stalledDog || walkedBack) return false;
       walkedBack = true;
-      await regroupExpeditionCompanion(action, companionUuid, stalledDog.pos);
+      // Hr0zgE: an unreachable dog ends the search as it did before, rather than stalling the run.
+      if (!await regroupExpeditionCompanion(action, companionUuid, stalledDog.pos).then(() => true, () => false)) return false;
       sighting = undefined;
       continue;
     }
