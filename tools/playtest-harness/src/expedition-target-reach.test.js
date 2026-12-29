@@ -228,4 +228,11 @@ test('oxOArG: an arrival still resting on the higher block walks on until the fe
   const deep = { pos: [-179, 19, -138], stopDistance: 0.3 };
   assert.equal(await stepOffLip(send('minecraft:stone'), deep, ledge, wait), ledge);
   assert.equal(moves.length, 1);
+  // PigJQR: the target is the last block before a cliff (x=34 is void), so no nudge east.
+  const rim = { arrived: true, position: [33.27, 107, 5.49] };
+  const edge = { pos: [33, 106, 5], stopDistance: 0.3 };
+  const cliff = async (name, input) => name === 'get_blocks'
+    ? { cells: input.center[0] === 33 ? [{ b: 'minecraft:grass_block' }] : [] } : send('x')(name, input);
+  assert.equal(await stepOffLip(cliff, edge, rim, wait), rim);
+  assert.equal(moves.length, 1);
 });
