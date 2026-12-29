@@ -202,3 +202,25 @@ test('slZWjL: a closed door blocking the step to a clear spot is opened before w
   assert.equal(walks, 2);
   assert.equal(result.success, true);
 });
+
+test('oxOArG: an arrival still resting on the higher block walks on until the feet are down', async () => {
+  const { stepOffLip } = await import('./expedition-target-reach.mjs');
+  const args = { pos: [8, 93, -57], stopDistance: 0.3 };
+  const lip = { arrived: true, position: [8.47, 94, -56.24] };
+  const moves = [];
+  const send = floor => async (name, input) => {
+    if (name === 'get_blocks') return { cells: floor ? [{ b: floor }] : [] };
+    if (name === 'move') { moves.push(input); return {}; }
+    return { onGround: true, position: { x: 8.49, y: 93, z: -56.55 } };
+  };
+  const wait = async () => {};
+  const down = await stepOffLip(send('minecraft:grass_block'), args, lip, wait);
+  assert.deepEqual(down.position, [8.49, 93, -56.55]);
+  assert.equal(moves.length, 1);
+  assert.equal(Math.round(Math.abs(moves[0].yaw)), 173); // north, toward the cell's center
+  // No floor under the planned cell, or already at its height: stay where the walk ended.
+  assert.equal(await stepOffLip(send(), args, lip, wait), lip);
+  const level = { arrived: true, position: [8.47, 93, -56.24] };
+  assert.equal(await stepOffLip(send('minecraft:grass_block'), args, level, wait), level);
+  assert.equal(moves.length, 1);
+});

@@ -51,7 +51,7 @@ import { blazePowderCount, craftBlazePowder, earnBlazeRods, scoutNetherFortress 
 import { clearGeneratedCrystals, dragonBlocksRoutineMeal, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { openSkillMailbox } from './expedition-skills.mjs';
 import { runNativeReachProbe } from './expedition-target-reach-probe.mjs';
-import { checkStepArrival, bridgeActionObservation, finishPendingWalk, feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
+import { checkStepArrival, stepOffLip, bridgeActionObservation, finishPendingWalk, feltTarget, retryTargetedAction } from './expedition-target-reach.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom, openEndPortal } from './expedition-end-entry.mjs';
@@ -816,7 +816,9 @@ async function sendPlayerAction(name, args = {}, { recoverCraft = true } = {}) {
       result = { isError: false };
     }
   }
-  if (name === 'go_to' && !result.isError) observation = checkStepArrival(perchedOn, args, observation);
+  if (name === 'go_to' && !result.isError) {
+    observation = checkStepArrival(perchedOn, args, await stepOffLip(sendPlayerAction, args, observation, setTimeout));
+  }
   if (!result.isError) {
     const notice = noticeObstacle(name, observation);
     if (notice) {

@@ -20,6 +20,34 @@ export const needsClearance = result => ['blocked', 'out_of_range'].includes(res
 const missingReach = observation => observation?.error === 'unknown tool: can_reach';
 const uncheckedReach = new WeakSet();
 
+// oxOArG: a step down is not taken until the feet are down. A tight walk "arrived" 0.26 short of the center with the
+// hitbox still resting on the higher block, so the scout paced (6,80,-47)<->(7,81,-47) and (8,93,-57)<->(8,94,-56)
+// for 90 seconds. A player keeps walking until they drop; nudge to the center when the target has a floor.
+export async function stepOffLip(send, args, observation, wait = sleep) {
+  const at = observation?.position;
+  if (!observation?.arrived || !Array.isArray(args.pos) || !Array.isArray(at)
+      || (args.stopDistance ?? 1) > 0.5) return observation;
+  const [x, y, z] = args.pos;
+  const above = Math.floor(at[1] + 0.01) - y;
+  const [dx, dz] = [x + 0.5 - at[0], z + 0.5 - at[2]];
+  // Within 0.2 of the center the 0.6-wide hitbox is already clear of the neighbouring column.
+  if (above < 1 || above > 3 || Math.floor(at[0]) !== x || Math.floor(at[2]) !== z
+      || Math.hypot(dx, dz) <= 0.2) return observation;
+  const floor = await send('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
+  if (!hasDrySupport(floor?.cells?.[0]?.b)) return observation;
+  await send('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 2 });
+  let player;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await wait(150);
+    player = await send('observe');
+    if (!player?.position || player.onGround) break;
+  }
+  if (!player?.position) return observation;
+  const position = [player.position.x, player.position.y, player.position.z];
+  return { ...observation, position,
+    ...(observation.player && { player: { ...observation.player, position } }) };
+}
+
 export function checkStepArrival(perchedOn, args, observation) {
   const at = observation?.position;
   if (!observation?.arrived || !Array.isArray(args.pos) || !Array.isArray(at)
