@@ -5735,6 +5735,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
   const mealReason = 'finish and verify Mushroom’s meal';
   const recheck = (...args) => withControllerWheel(mealReason, () => action(...args));
   let retryingMeal = false;
+  let climbedToDog = false;
   for (let attempt = 0; attempt < attempts; attempt++) {
     const check = retryingMeal ? recheck : action;
     retryingMeal = false;
@@ -5798,6 +5799,14 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
         await hold(action, meal);
         continue;
       }
+    }
+    // CkUzG2: the player dug down a shaft after a rabbit while Mushroom waited four blocks above on the surface, and
+    // paced the bottom for two minutes (the dog stood just outside the camp radius, so no approach ran). A player whose
+    // dog is well above them climbs back out to him; regrouping already knows how to leave a pit.
+    if (!inPlace && !climbedToDog && attempt >= 3 && dog && dog.pos[1] - player.position.y >= 2.5 && dog.distance <= 12) {
+      climbedToDog = true;
+      await regroupExpeditionCompanion(action, uuid, dog.pos, visited.slice(-8)).catch(() => undefined);
+      continue;
     }
     if (inPlace) {
       // GPbxiS: give a visible dog time to turn back toward the food.

@@ -959,3 +959,30 @@ test('AJgsfv: a dog behind a wall three blocks away is approached to arm\'s leng
   assert.ok(closeIns.length >= 1 && closeIns.length <= 3);
   assert.equal(meals, 1);
 });
+
+test('CkUzG2: climb out of a shaft to a dog standing four blocks above before feeding', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const meal = 'minecraft:rabbit';
+  let y = 78, portions = 1, climbs = 0, regroups = 0;
+  const dogAt = [-53.65, 82, 13.7];
+  const action = async (name, args) => {
+    if (name === 'get_entities' && args.radius === 128) regroups++;
+    const here = { x: -52.5, y, z: 13.5 };
+    const distance = Math.hypot(dogAt[0] - here.x, dogAt[1] - y, dogAt[2] - here.z);
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 19, threats: [], position: here,
+        crosshair: y === 82 ? { id: 3 } : { type: 'block', block: 'minecraft:stone', pos: [-53, 79, 13] } };
+      case 'get_entities': return { entities: [{ id: 3, uuid: 'original', health: 12, pos: dogAt, distance }] };
+      case 'get_inventory': return { mainHand: { id: meal }, slots: [{ id: meal, count: portions }] };
+      case 'get_blocks': return { cells: [] };
+      case 'go_to': if (args.pos && args.pos[1] >= 82) { y = 82; climbs++; } return { arrived: y === 82 };
+      case 'look': case 'select_slot': case 'move': case 'stop': return {};
+      case 'interact_entity': assert.equal(y, 82); portions--; return { success: true };
+      default: return {};
+    }
+  };
+  // The mock has no map to climb, so the feed itself cannot land; the rule is that the player starts regrouping with
+  // the dog (a climb out) instead of pacing the shaft floor for the rest of the attempts.
+  await feedAdoptedDog(action, 'original', [-32, 89, 3], 14);
+  assert.ok(regroups > 0, 'a dog four blocks overhead is reached by climbing out, not by pacing below him');
+});
