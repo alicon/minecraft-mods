@@ -2289,10 +2289,14 @@ export function closeZombieInReach(player) {
 }
 
 // Gsi3MP: nearest zombie in sight within 8 blocks, the kind that blocks sleep and can be fought.
+// SV957i (S0-adopt): a night spider 8.8 blocks away, out of sight, kept the bed answering "monsters nearby" while the
+// player clicked it 40 times in two minutes. The bed ignores sightlines, so any melee land mob near the bed is the
+// one to clear: zombies in sight within 8, spiders within 10 even behind terrain.
 export function closeBedtimeZombie(player) {
   return player?.threats
-    ?.filter(threat => ZOMBIE.test(threat.type ?? '') && threat.distance <= 8 && threat.lineOfSight !== false
-      && !(threat.health <= 0))
+    ?.filter(threat => !(threat.health <= 0) && (
+      (ZOMBIE.test(threat.type ?? '') && threat.distance <= 8 && threat.lineOfSight !== false)
+      || (threat.type === 'minecraft:spider' && threat.distance <= 10)))
     .sort((a, b) => a.distance - b.distance)[0];
 }
 
