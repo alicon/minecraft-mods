@@ -595,6 +595,26 @@ test('8Io8ln: a sheltered player holding 51 cobblestone and a table makes the st
   await assert.rejects(adoptAtNight(action, camp, assert.fail, { sleepStarted: true }), error => error === leaving);
 });
 
+test('vZT7ZM: an adopting player behind a door goes back out in daylight instead of watching the window', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const camp = { bed: [58, 64, 46], door: [60, 64, 46], entrance: [61, 64, 46] };
+  const slots = [['string', 8], ['sand', 5], ['bread', 2], ['wooden_sword', 1], ['wooden_pickaxe', 1], ['stick', 5],
+    ['dark_oak_planks', 3]].map(([item, count], slot) => ({ id: 'minecraft:' + item, count, slot }));
+  const leaving = new Error('left the house for another trip');
+  const action = async name => {
+    if (name === 'observe') return { ...player, raining: false, timeOfDay: 7066, gameTime: 6591, food: 20,
+      position: { x: 59.5, y: 64, z: 46.5 } };
+    if (name === 'get_inventory') return { slots, mainHand: slots[2] };
+    if (name === 'get_entities') return { entities: [] };
+    if (['look', 'select_slot', 'stop'].includes(name)) return {};
+    throw leaving;
+  };
+  action.idlePulse = async () => ({ job: 'survey' });
+  action.reportStationary = () => assert.fail('waited at the window with half the day left');
+  await assert.rejects(adoptAtNight(action, camp, assert.fail, { sleepStarted: true, prepareStoneKit: false }),
+    error => error === leaving);
+});
+
 test('Gsi3MP: a zombie in sight four blocks from the bed is the one to fight before bedtime', async () => {
   const { closeBedtimeZombie } = await import('./expedition-home.mjs');
   const zombie = { id: 2949, type: 'minecraft:zombie', distance: 3.9, health: 11.16, lineOfSight: true };

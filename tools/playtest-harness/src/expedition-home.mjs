@@ -7463,7 +7463,10 @@ export async function adoptAtNight(action, camp, craft,
         // 8Io8ln: behind a door the idle quarry filled the pack with 51 cobblestone and the camp job made a table,
         // then the player stood at the window for five minutes and crafted the stone kit after waking.
         // A player with the stone and a table in hand steps out and makes the kit while it is still light.
-        if ((door || camp.table) && craft && prepareStoneKit && !fallen && daylight < CAMP_DEPARTURE_CUTOFF
+        // vZT7ZM (S0-adopt): the trip before the wait dug desert sand, found no stone and came home; adoption plans
+        // no stone kit, so the player stood at the window for five minutes. The door camp's first trip already makes
+        // the kit at every stage, so its second, farther one does too.
+        if ((door || (camp.table && prepareStoneKit)) && craft && !fallen && daylight < CAMP_DEPARTURE_CUTOFF
             && !idleJobs.has('stone-kit')) {
           const stock = await action('get_inventory');
           if ((count(stock, PICKAXE) || count(stock, STONE_PICKAXE))
