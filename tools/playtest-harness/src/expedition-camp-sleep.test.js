@@ -607,3 +607,13 @@ test('Gsi3MP: a zombie in sight four blocks from the bed is the one to fight bef
   assert.equal(closeBedtimeZombie({ threats: [{ ...spider, distance: 11 }] }), undefined);
   assert.equal(closeBedtimeZombie({ threats: [{ ...zombie, distance: 12 }] }), undefined);
 });
+
+test('MiEouD: waits for the sword to recharge before swinging at a zombie', async () => {
+  const { awaitSwingCharge } = await import('./expedition-home.mjs');
+  const strengths = [0.3, 0.6, 0.9];
+  let observes = 0;
+  const action = async () => ({ attackStrength: strengths[observes++] });
+  assert.equal(await awaitSwingCharge(action, { pollMs: 1 }), true);
+  assert.equal(observes, 3);
+  assert.equal(await awaitSwingCharge(async () => ({ attackStrength: 0.1 }), { pollMs: 1, polls: 3 }), false);
+});
