@@ -1911,14 +1911,22 @@ export async function stepOut(action, player, visited, destination, preferredGro
   // OARmnF, FUOoZO: try a closer step before doubling back away from a goal, even if it isn't uphill.
   if (rejectedClimbs && !player.onFire && (walkingAway && (repeatedAt(center) || turnsBack && !avoid)
       || uphill && (returningToLedge || walkingAway && pos[1] < y))) {
-    if (await cutScoutingFoothold(action, player, {
+    const untried = new Set(rejectedClimbs);
+    const cut = {
       // dgPjnn: clear safe headroom for the next uphill step before retracing the climb.
       anchor: destination, rejectedClimbs, approachSurvey: volume, allowCeiling: true,
       maxAnchorDistance: Math.hypot(destination[0] - player.position.x,
         destination[1] - player.position.y, destination[2] - player.position.z),
-    })) return true;
+    };
+    if (await cutScoutingFoothold(action, player, cut)) return true;
     // n36L2I: if the wall resists the cut, build up before retracing the bank.
     if (uphill && returningToLedge && !avoid && !exactTargets && !stayNear && await climbWithEarth(action, player)) return true;
+    // 2gnNPg: with no pick and nothing to build with, a player punches through the granite step rather than
+    // walk back down from a tree overhead.
+    if (uphill && await cutScoutingFoothold(action, player, { ...cut, allowHandRock: true, rejectedClimbs: untried })) {
+      for (const landing of untried) rejectedClimbs.add(landing);
+      return true;
+    }
   }
   if (!pos && requireStoneFace) return false;
   if (!pos && onCanopy && crossCanopy && await dropCanopy(player)) return true;
@@ -3382,6 +3390,7 @@ export async function cutScoutingFoothold(action, player, detour) {
     if (current?.inWorld && !current.dead && !current.onFire && String(feet(current)) === String(step.landing)) {
       await cutScoutingFoothold(action, current, {
         anchor: detour.anchor, landing: step.stair, rejectedClimbs: detour.rejectedClimbs,
+        allowHandRock: detour.allowHandRock,
       });
     }
   }

@@ -1688,6 +1688,39 @@ test('dgPjnn: clear headroom over a fresh step before walking back downhill', as
   assert.deepEqual(cuts, [[7, 91, 68], [6, 91, 68], [6, 90, 68]]);
 });
 
+test('2gnNPg: an empty-handed scout breaks one granite step toward a tree overhead', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [26, 47, -62], back = [26, 46, -63];
+  const cells = [cell(26, 45, -63, 'stone'), cell(26, 46, -62, 'stone'), cell(27, 46, -62, 'stone'),
+    cell(27, 47, -62, 'stone'), cell(27, 48, -62, 'granite'), cell(25, 46, -62, 'stone'),
+    cell(25, 47, -62, 'stone'), cell(25, 48, -62, 'stone')];
+  const player = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: 26.5, y: 47, z: -61.42 } };
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks': return { cells };
+      case 'get_entities': return { entities: [] };
+      case 'get_inventory': return { slots: [], selectedSlot: 0 };
+      case 'look':
+        player.crosshair = { pos: args.at, block: cells.find(({ x, y, z }) => String([x, y, z]) === String(args.at))?.b };
+        return {};
+      case 'break_block': cuts.push(args.pos); return { broken: true };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        player.position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: args.pos };
+      }
+      default: assert.fail(name);
+    }
+  };
+  await stepOut(action, player, [back, start], [36, 69, -54], 'elevation', new Set(),
+    undefined, undefined, 90, { volume: { cells }, rejectedClimbs: new Set() });
+  assert.deepEqual(cuts, [[27, 48, -62]]);
+  assert.deepEqual(player.position, { x: 27.5, y: 48, z: -61.5 });
+});
+
 test('n36L2I: use carried dirt to reach a supported shelf before retracing the bank', () =>
   checkBankClimb([[-67, 71, -24]], [cell(-68, 70, -24), cell(-67, 70, -24)]));
 
