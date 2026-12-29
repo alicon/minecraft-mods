@@ -7080,10 +7080,12 @@ test('8AqFxu: a late wool pickup buys time to finish the set, only while the woo
   const black = n => Array(n).fill('black_wool');
   await play(n => black(n < 396 ? 1 : n < 403 ? 2 : 3), 403, 'black');
   await play(n => black(n < 400 ? 2 : 3), 400, 'black');
-  await play(n => n < 400 || n % 2 ? black(1) : black(2), 432);
+  await play(n => n < 400 || n % 2 ? black(1) : black(2), 500);
   await play(n => n < 399 ? black(1) : [...black(1), 'mutton'], 400);
   // QZr6EL: black wool early, then brown wool just before the cap. The second color is progress too.
   await play(n => n < 399 ? black(1) : [...black(1), 'brown_wool', 'mutton'], 431);
+  // fRHlez: two white blocks plus a black one is one white sheep short, which earns a longer search.
+  await play(n => n < 399 ? ['white_wool', 'white_wool'] : ['white_wool', 'white_wool', 'black_wool'], 499);
 });
 
 test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
