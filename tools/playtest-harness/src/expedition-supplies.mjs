@@ -72,7 +72,7 @@ import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
 import { assertFreshInventory, collectCreativeKit } from './expedition-creative-kit.mjs';
 import { runDeepDive } from './expedition-deep-dive.mjs';
-import { runForestFire } from './expedition-forest-fire.mjs';
+import { douseSelf, runForestFire } from './expedition-forest-fire.mjs';
 import { runCaveExpedition } from './expedition-cave.mjs';
 import { runStripMining } from './expedition-strip-mining.mjs';
 import { smeltExpeditionIron } from './expedition-furnace.mjs';
@@ -503,6 +503,8 @@ async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnl
 
 
 let gasping = false;
+let dousing = false;
+let lastDouse = -Infinity;
 let eating = false;
 const avoidedInfested = new Set();
 let lastHealingMeal = -Infinity;
@@ -585,6 +587,22 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
       result = await playerAction('observe');
     } finally {
       gasping = false;
+    }
+  }
+  // gxc5AO: any lane that looks at a burning player puts them out before carrying on.
+  if (name === 'observe' && result?.onFire && !dousing && !gasping && !(result.gameTime < lastDouse + 100)) {
+    dousing = true;
+    try {
+      lastDouse = result.gameTime;
+      if (await douseSelf(playerAction, result)) {
+        await narrate('Decision', 'On fire. Pour the water bucket at your feet.');
+        result = await playerAction('observe');
+      }
+    } catch (error) {
+      // A fumbled bucket must never end the run.
+      await narrate('Action', `Could not put out the fire: ${error?.message ?? error}`).catch(() => undefined);
+    } finally {
+      dousing = false;
     }
   }
   // Hurt and peckish: health only comes back on a full-ish stomach, so a player eats (Vx6p8P sat at 10.5 HP
