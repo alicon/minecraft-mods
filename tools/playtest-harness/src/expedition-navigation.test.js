@@ -7058,7 +7058,7 @@ test('L5uE6C: count a settled three-block descent toward a sheep on the last sea
   assert.equal(rounds, 401);
 });
 
-test('8AqFxu: a late wool pickup buys time to finish the set, only while the best match grows', async () => {
+test('8AqFxu: a late wool pickup buys time to finish the set, only while the wool count grows', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const play = async (inventory, expectedRounds, color) => {
     let rounds = 0;
@@ -7081,7 +7081,9 @@ test('8AqFxu: a late wool pickup buys time to finish the set, only while the bes
   await play(n => black(n < 396 ? 1 : n < 403 ? 2 : 3), 403, 'black');
   await play(n => black(n < 400 ? 2 : 3), 400, 'black');
   await play(n => n < 400 || n % 2 ? black(1) : black(2), 432);
-  await play(n => n < 399 ? black(1) : [...black(1), 'white_wool', 'mutton'], 400);
+  await play(n => n < 399 ? black(1) : [...black(1), 'mutton'], 400);
+  // QZr6EL: black wool early, then brown wool just before the cap. The second color is progress too.
+  await play(n => n < 399 ? black(1) : [...black(1), 'brown_wool', 'mutton'], 431);
 });
 
 test('G6DD7W: finish closing on a flock at the scouting limit, without extending a stalled pursuit', async () => {
