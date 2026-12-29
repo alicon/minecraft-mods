@@ -256,6 +256,15 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
       });
     blockedByThisDoor = frame || reason.includes(`_door at ${x},${y},${z} (`)
       || reason.includes(`_door at ${x},${y + 1},${z} (`);
+    // b6abVp: a doorstep raised one block over the path ("blocked by grass_block at 254,69,11 (feet)") stopped
+    // the walk three times and the bot gave the house up. A player jumps up a one-block step toward the door.
+    const step = /blocked by minecraft:(?!\w*_door)\w+ at (-?\d+),(-?\d+),(-?\d+) \(feet\)/.exec(reason)?.slice(1).map(Number);
+    if (step && Array.isArray(result?.position) && Math.abs(step[1] - result.position[1]) < 1.5
+      && Math.hypot(step[0] + 0.5 - result.position[0], step[2] + 0.5 - result.position[2]) <= 2) {
+      const yaw = Math.atan2(-(x + 0.5 - result.position[0]), z + 0.5 - result.position[2]) * 180 / Math.PI;
+      await action('move', { forward: true, yaw, ticks: 8, jump: true });
+      continue;
+    }
     const couldBeDoorway = frame || reason.includes('_door at') || reason.startsWith('timed out');
     if (couldBeDoorway && await walkCenteredDoorway(action, door, pos)) return true;
     if (attempt && !blockedByThisDoor) break;

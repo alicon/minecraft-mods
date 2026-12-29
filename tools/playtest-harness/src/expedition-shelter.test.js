@@ -1478,3 +1478,24 @@ test('8GmanN: camp work never aims at stone buried behind other blocks', async (
   assert.ok(aimed.length > 0);
   for (const [, y, z] of aimed) assert.ok(z <= -41, `aimed at buried stone ${[y, z]}`);
 });
+
+test('b6abVp: a one-block doorstep over the path is jumped, not given up on', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [253, 71, 11];
+  const inside = [252, 71, 11];
+  let jumped = false;
+  const open = new Set();
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [], position: { x: 255.3, y: 69.94, z: 11.5 }, crosshair: {} };
+      case 'look': return {};
+      case 'move': jumped = jumped || args.jump === true; return {};
+      case 'interact_block': return { success: true };
+      case 'go_to': return jumped ? { arrived: true }
+        : { arrived: false, reason: 'blocked by minecraft:grass_block at 254,69,11 (feet); break it or go around', position: [255.3, 69.94, 11.5] };
+      default: assert.fail(name);
+    }
+  };
+  await enterShelter(action, { door, inside });
+  assert.equal(jumped, true);
+});
