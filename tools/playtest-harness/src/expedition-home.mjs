@@ -3446,10 +3446,15 @@ export async function climbWithEarth(action, player) {
   // Bl5Jb0: a quarry pit left the bot 3 blocks down holding 48 cobblestone and 4 dirt, and it never climbed out.
   // Cobblestone is the player's obvious pillar block after quarrying.
   const solid = new Set(['minecraft:dirt', 'minecraft:cobblestone']);
-  if (count(stock, 'minecraft:crafting_table')) {
+  // 5DVIp9: a pillar spent one of the bed's three boards mid wool-search; the bed then failed 2 short of planks and the
+  // run died 100 blocks from any tree. Boards are spare only beyond the bed's three, until a bed is carried.
+  const bedReserve = stock.slots.some(stack => /_bed$/.test(stack.id)) ? 0 : 3;
+  const sparePlanks = stock.slots.reduce((sum, stack) => sum + (stack.id.endsWith('_planks') ? stack.count : 0), 0) - bedReserve;
+  const usable = id => id.endsWith('_planks') ? Math.max(0, Math.min(count(stock, id), sparePlanks)) : count(stock, id);
+  if (count(stock, 'minecraft:crafting_table') && sparePlanks > 0) {
     for (const stack of stock.slots) if (stack.id.endsWith('_planks')) solid.add(stack.id);
   }
-  const blocks = [...solid].reduce((sum, id) => sum + count(stock, id), 0);
+  const blocks = [...solid].reduce((sum, id) => sum + usable(id), 0);
   const loose = ['minecraft:red_sand', 'minecraft:sand', 'minecraft:gravel'];
   const falling = loose.reduce((sum, id) => sum + count(stock, id), 0);
   if (!blocks && !falling) return false;
@@ -3463,7 +3468,7 @@ export async function climbWithEarth(action, player) {
   let height = y;
   let raised = player;
   for (const id of [...solid, ...loose]) {
-    const size = count(stock, id);
+    const size = usable(id);
     if (!size) continue;
     if (!await hold(action, id, { allowConsumed: true })) return height > y;
     const here = await action('observe');
