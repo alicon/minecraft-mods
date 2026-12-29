@@ -31,7 +31,9 @@ export async function stepOffLip(send, args, observation, wait = sleep) {
   const above = Math.floor(at[1] + 0.01) - y;
   const [dx, dz] = [x + 0.5 - at[0], z + 0.5 - at[2]];
   // Within 0.2 of the center the 0.6-wide hitbox is already clear of the neighbouring column.
-  if (above < 1 || above > 3 || Math.floor(at[0]) !== x || Math.floor(at[2]) !== z
+  // TdNDLz: only a one-block step. Stopped on a ledge 3 above the target (y22 -> 19), the 2-tick nudge's momentum
+  // carried the bot past that column and down a 22-block chasm (20 -> 4 HP). A deeper drop is left to the walker.
+  if (above !== 1 || Math.floor(at[0]) !== x || Math.floor(at[2]) !== z
       || Math.hypot(dx, dz) <= 0.2) return observation;
   const floor = await send('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
   if (!hasDrySupport(floor?.cells?.[0]?.b)) return observation;

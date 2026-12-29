@@ -223,4 +223,9 @@ test('oxOArG: an arrival still resting on the higher block walks on until the fe
   const level = { arrived: true, position: [8.47, 93, -56.24] };
   assert.equal(await stepOffLip(send('minecraft:grass_block'), args, level, wait), level);
   assert.equal(moves.length, 1);
+  // TdNDLz: a ledge 3 above the target is not nudged; momentum carried the bot into a 22-block chasm.
+  const ledge = { arrived: true, position: [-178.51, 22, -137.74] };
+  const deep = { pos: [-179, 19, -138], stopDistance: 0.3 };
+  assert.equal(await stepOffLip(send('minecraft:stone'), deep, ledge, wait), ledge);
+  assert.equal(moves.length, 1);
 });
