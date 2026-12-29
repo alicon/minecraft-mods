@@ -80,6 +80,7 @@ const HOSTILE_MOUNT = /^minecraft:(?:zombie_horse|skeleton_horse|ravager|hoglin)
 const MOUNTED_RIDER = /^minecraft:(?:zombie|husk|zombie_villager|skeleton|stray|bogged|parched|piglin|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const SCOUT_GROUND_RANGE = 4;
+const RETURNED_RISE_RANGE = 8;
 const LIVESTOCK_HUNT_RANGE = 6;
 const HUNT_STOP_DISTANCE = 1.65;
 const NEARBY_FLOCK_RANGE = 20;
@@ -3200,10 +3201,13 @@ function recentScoutingReversal(trail) {
   return dryStepKey(turn, start) === dryStepKey(turn, current) ? turn : undefined;
 }
 
-export function timberScoutingRecovery(trail, target, walksWithoutTimber, rejectedAscents) {
+export function timberScoutingRecovery(trail, target, walksWithoutTimber, rejectedAscents, returnedRises = []) {
   if (!target && walksWithoutTimber < 12) return null;
   const detour = scoutingDetour(trail, { minRise: 2 });
-  if (detour?.anchor) return detour;
+  // G7gzHV: the scout climbed back to one ridge again and again and never left a 25-block pocket.
+  // A player who has been back up a rise and seen no wood walks on instead.
+  if (detour?.anchor && !returnedRises.some(([x, , z]) =>
+    Math.hypot(x - detour.anchor[0], z - detour.anchor[2]) <= RETURNED_RISE_RANGE)) return detour;
   // 56IV7p: spawned in a cave, the scout paced two tiles for 150s with no higher trail tile to retrace.
   // With no tree in sight and no trail to climb back to, a player digs a stair up toward the sky.
   if (detour && !target && trail.slice(-8).every(([x, y, z]) => Math.abs(y - detour.origin[1]) <= 1

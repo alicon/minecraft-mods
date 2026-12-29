@@ -22978,3 +22978,15 @@ test('ri2pHM: a scout with no pick cuts the granite step on its stair back towar
   await cutTimberStair(action, player, climb, { visited: [], rejectedSteps: new Set() });
   assert.deepEqual(cuts, [[27, 48, -62]]);
 });
+
+test('G7gzHV: a timber scout does not climb back to the same barren ridge twice', async () => {
+  const { timberScoutingRecovery } = await import('./expedition-home.mjs');
+  // The trial's walk tiles at 23:22:17, after it had already retraced to this ridge several times.
+  const trail = [[-117, 95, 78], [-121, 93, 78], [-126, 93, 78], [-126, 92, 77], [-126, 91, 76], [-129, 93, 76],
+    [-129, 92, 75], [-130, 93, 75], [-130, 92, 74], [-130, 91, 72], [-131, 92, 72], [-131, 93, 73],
+    [-131, 92, 72], [-130, 91, 72], [-130, 91, 73], [-129, 91, 73]];
+  assert.deepEqual(timberScoutingRecovery(trail, undefined, 12, new Set())?.anchor, [-121, 93, 78]);
+  assert.equal(timberScoutingRecovery(trail, undefined, 12, new Set(), [[-117, 95, 78]]), null);
+  // A rise on fresh ground is still worth climbing back to.
+  assert.deepEqual(timberScoutingRecovery(trail, undefined, 12, new Set(), [[-90, 95, 78]])?.anchor, [-121, 93, 78]);
+});

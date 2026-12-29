@@ -3616,6 +3616,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     undefined, undefined, undefined, rememberEscape);
   const trunkDescents = new Set();
   const rejectedAscents = new Set();
+  const returnedRises = [];
   const rejectedClimbs = new Set();
   // s9TOKJ: a stalled climb and a stalled approach can face the same wall before we have a pick.
   const climbTowardTimber = async (player, climb) => {
@@ -3914,7 +3915,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
       const descendingTowardTree = target && recent[0][1] > y
         && trunkRange(target, positionAtStart.position) <= Math.hypot(target[0] - recent[0][0], target[2] - recent[0][2]) - 1;
       const higherTrail = !ascent && !companion
-        ? timberScoutingRecovery(visited, target, walksWithoutTimber, rejectedAscents)?.anchor : undefined;
+        ? timberScoutingRecovery(visited, target, walksWithoutTimber, rejectedAscents, returnedRises)?.anchor : undefined;
       const ascentAnchor = higherTrail ?? target;
       // iH7ipC: steps aimed at the previous tree cannot establish a loop on this approach.
       if (!ascent && !companion && ascentAnchor && !descendingTowardTree && !rejectedAscents.has(String(ascentAnchor))
@@ -3931,6 +3932,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             continue;
           }
         }
+        if (higherTrail) returnedRises.push(higherTrail);
         ascent = { anchor: ascentAnchor, returning: Boolean(higherTrail), allowCeiling: true,
           abandonTarget: Boolean(higherTrail && target), height: y, stalled: 0, rejectedClimbs: new Set() };
         await narrate('Decision', higherTrail ? 'The timber scout keeps returning to the same low ground. Retrace the higher route.'
