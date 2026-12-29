@@ -1378,7 +1378,8 @@ test('lGvuCu: craft spare sticks at the shelter even when adoption skips gatheri
   const camp = { bed: [-6, 68, 48], door: [-7, 68, 45] };
   const slots = [{ id: 'minecraft:crafting_table', count: 1 }, { id: 'minecraft:bread', count: 9 },
     { id: 'minecraft:wooden_sword', count: 1 }, { id: 'minecraft:wooden_pickaxe', count: 1 },
-    { id: 'minecraft:stick', count: 1 }, { id: 'minecraft:spruce_planks', count: 5 }];
+    { id: 'minecraft:stick', count: 1 }, { id: 'minecraft:spruce_planks', count: 5 },
+    { id: 'minecraft:stone_pickaxe', count: 1 }, { id: 'minecraft:furnace', count: 1 }];
   const crafts = [];
   const action = async name => {
     if (name === 'observe') return pose(1752, { timeOfDay: 1752, food: 20, position: { x: -6.492, y: 68, z: 46.636 } });
@@ -3553,7 +3554,7 @@ async function campSwordCrafts(timeOfDay, cobblestone, stick, swaps = []) {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const camp = { bed: [50, 64, 30], door: [48, 64, 31], table: [49, 64, 30] };
   const stock = { cobblestone, oak_log: 16, oak_planks: 1, crafting_table: 1,
-    wooden_sword: 1, wooden_pickaxe: 1, stick };
+    wooden_sword: 1, wooden_pickaxe: 1, stick, stone_pickaxe: 1, furnace: 1 };
   const crafts = [];
   const action = async (name, args) => {
     if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 33, slot: 34 }] };
