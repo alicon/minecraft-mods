@@ -221,7 +221,9 @@ test('5pwYD6, TEuVna: a wool scout can outlast a weakening threat before giving 
   assert.ok(await run([20, 19.06, 15.124, 11.188, 7.252]) > 5);
   const archer = { id: 4377, type: 'minecraft:skeleton', distance: 3.6, lineOfSight: false };
   assert.ok(await run([3, 2, 2, 2, 1], archer) > 5);
-  assert.equal(await run([3], archer), 5);
+  // SwkBE2: a walled-out mob (no line of sight) is waited out, up to the bounded waits, even when close.
+  assert.ok(await run([3], archer) > 5);
+  assert.equal(await run([3], { ...archer, lineOfSight: true }), 5);
 });
 
 test('erjJAl: look for a short descent with an onward path before giving up on a dry ledge', async () => {
@@ -22186,6 +22188,12 @@ test('SGeRfu: a scout waits out mobs milling outside its hole instead of failing
   };
   assert.equal(await run([{ id: 1, type: 'minecraft:zombie', distance: 2, health: 20 }]), 5);
   assert.ok(await run([{ id: 5303, type: 'minecraft:spider', distance: 4.7, health: 16 }]) > 5);
+  // SwkBE2: real numbers from the dirt pillar at -659,70,-377. Walled-out mobs 2.5 blocks away are waited out.
+  assert.ok(await run([
+    { id: 4741, type: 'minecraft:skeleton', distance: 2.5, health: 19, lineOfSight: false },
+    { id: 5000, type: 'minecraft:spider', distance: 3.3, health: 16, lineOfSight: false },
+  ]) > 5);
+  assert.equal(await run([{ id: 4741, type: 'minecraft:skeleton', distance: 2.5, health: 19, lineOfSight: true }]), 5);
 });
 
 test('yRyNDI: a swimmer in a cave pool steps down onto a dry nook two blocks under the waterline', async () => {

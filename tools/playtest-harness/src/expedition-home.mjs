@@ -4773,7 +4773,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       // SGeRfu: at dawn, a spider and skeleton milling outside the dugout blocked every step for five quick rounds
       // and ended the run. A player waits in the hole for a mob outside to wander off; only a quiet stall is a dead end.
       // A mob within a few blocks is a fight, not something to wait out.
-      if (here.threats?.length && here.threats.every(threat => threat.distance >= 4 && threat.distance <= EXTENDED_RETREAT_DISTANCE) && stalls >= 3 && threatWaits < 6) {
+      // SwkBE2: a skeleton and spider pressed against a dirt pillar 2.5 blocks away, both with no line of sight, ended the
+      // run in 7 seconds. A mob that cannot see or reach us is walled out, so the player waits it out like a distant one.
+      if (here.threats?.length && here.threats.every(threat => threat.distance <= EXTENDED_RETREAT_DISTANCE
+          && (threat.distance >= 4 || threat.lineOfSight === false)) && stalls >= 3 && threatWaits < 6) {
         threatWaits++;
         stalls = 2;
         await setTimeout(2_000);
