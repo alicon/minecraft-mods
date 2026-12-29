@@ -11,3 +11,12 @@ test('zaMkLo: stop trident retreats that never leave the spot', async () => {
   assert.equal(tridentRetreatStalled(h, at), true);
   assert.equal(tridentRetreatStalled(h, { x: -650, z: -899 }), false);
 });
+
+// Ettzk3: the bear retreat shares the stall check. Ten minutes at 32,-391 on an ice shore never left the spot.
+test('repeated bear retreats from the same ice shore count as stalled', async () => {
+  const { tridentRetreatStalled } = await import('./expedition-home.mjs');
+  const h = [];
+  assert.equal(tridentRetreatStalled(h, { x: 32.5, z: -391.5 }), false);
+  assert.equal(tridentRetreatStalled(h, { x: 32.5, z: -392.5 }), false);
+  assert.equal(tridentRetreatStalled(h, { x: 33.5, z: -391.5 }), true);
+});
