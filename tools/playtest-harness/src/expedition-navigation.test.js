@@ -22999,3 +22999,13 @@ test('G7gzHV: a timber scout does not climb back to the same barren ridge twice'
   // A rise on fresh ground is still worth climbing back to.
   assert.deepEqual(timberScoutingRecovery(trail, undefined, 12, new Set(), [[-90, 95, 78]])?.anchor, [-121, 93, 78]);
 });
+
+test('T8jpuU: slide down a hanging vine from a mangrove crown to the swamp below', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const cells = [cell(-32, 72, -76, 'mangrove_leaves'),
+    ...[71, 70, 69, 68, 67].map(y => cell(-32, y, -76, 'vine')),
+    cell(-32, 62, -76, 'water'), cell(-32, 61, -76, 'mud')];
+  assert.deepEqual(canopyLanding(cells, [-32, 73, -76], 20), [-32, 63, -76]);
+  // No floor under the vine: stay on the crown.
+  assert.equal(canopyLanding(cells.slice(0, 6), [-32, 73, -76], 20), null);
+});
