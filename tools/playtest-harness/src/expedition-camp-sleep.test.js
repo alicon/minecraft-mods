@@ -601,5 +601,9 @@ test('Gsi3MP: a zombie in sight four blocks from the bed is the one to fight bef
   const skeleton = { id: 1396, type: 'minecraft:skeleton', distance: 8.4, health: 20, lineOfSight: false };
   assert.equal(closeBedtimeZombie({ threats: [skeleton, zombie] }), zombie);
   assert.equal(closeBedtimeZombie({ threats: [skeleton] }), undefined);
+  // SV957i: the real threat that blocked sleep for two minutes.
+  const spider = { id: 760, type: 'minecraft:spider', distance: 8.8, health: 16, lineOfSight: false };
+  assert.equal(closeBedtimeZombie({ threats: [spider] }), spider);
+  assert.equal(closeBedtimeZombie({ threats: [{ ...spider, distance: 11 }] }), undefined);
   assert.equal(closeBedtimeZombie({ threats: [{ ...zombie, distance: 12 }] }), undefined);
 });
