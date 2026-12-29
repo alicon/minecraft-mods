@@ -4010,6 +4010,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let shelterSteps = 0;
   let stalls = 0;
   const tridentRetreats = [];
+  const bearRetreats = [];
   let threatWaits = 0; // SGeRfu: bounded waits for mobs outside the hole
   let previousThreats = [];
   let walksWithoutTarget = 0;
@@ -4346,7 +4347,11 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
         continue;
       }
     }
-    if (await giveBearsSpace(action, player, visited, rejectedSteps, rememberEscape, entities)) {
+    // Ettzk3: ten minutes of "giving the bears space" paced one block on an ice shore at 20 HP. Like the
+    // trident retreat, three retreats that never leave the spot hand the next move to the normal scout.
+    if (entities.some(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE)
+        && !tridentRetreatStalled(bearRetreats, player.position)
+        && await giveBearsSpace(action, player, visited, rejectedSteps, rememberEscape, entities)) {
       pursuit = undefined;
       await reportScouting?.('Giving the polar bears space before resuming the wool search.');
       continue;
