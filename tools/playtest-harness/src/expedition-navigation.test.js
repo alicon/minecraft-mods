@@ -9051,6 +9051,46 @@ test('a wool scout crosses to a bank closer to the flock after a dry loop (P3tmB
   assert.equal(x, bank + 0.5);
 });
 
+test('a wool scout swims toward a village it can see when the shore walk loops (liyw2e)', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  // liyw2e: the house was 54 blocks across a lake. The scout walked the near shore for 84s.
+  const trail = [[104, 63, -130], [102, 64, -140], [103, 63, -140], [102, 64, -140],
+    [102, 63, -141], [101, 64, -141]];
+  const villager = { id: 7, type: 'minecraft:villager', pos: [156, 63, -141] };
+  const bank = 130;
+  const terrain = [101, 102, bank].map(x => cell(x, 62, -141, 'grass_block'))
+    .concat(cell(bank, 62, -140, 'grass_block'))
+    .concat(Array.from({ length: bank - 103 }, (_, i) => cell(103 + i, 62, -141, 'water')));
+  let x = 102.739;
+  let walks = 0;
+  const observe = () => {
+    const inWater = x >= 103 && x < bank;
+    return { inWorld: true, dimension: 'minecraft:overworld', onGround: !inWater, inWater,
+      air: 300, health: 20, food: 19, timeOfDay: 2580, gameTime: 1000,
+      position: { x, y: inWater ? 62.45 : 63, z: -140.501 }, threats: [] };
+  };
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_inventory') return { slots: x >= bank ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:villager'
+      ? [{ ...villager, distance: villager.pos[0] - x }] : [] };
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'get_blocks') {
+      return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((axis, index) =>
+        Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    }
+    if (name === 'move') {
+      x = Math.min(bank + 0.5, x + 2);
+      return {};
+    }
+    assert.ok(++walks < 6, 'Swim toward the village instead of walking the shore again');
+    if (name === 'go_to') x = args.pos[0] + 0.5;
+    return { arrived: true, position: [x, 63, -140.501] };
+  };
+  assert.equal(await gatherWool(action, async () => false, undefined, async () => {}, undefined, trail), 'white');
+  assert.equal(x, bank + 0.5);
+});
+
 test('xA0Fgn: approach the river on the side toward the flock after a dry loop', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const trail = [[136, 65, -222], [136, 63, -223], [135, 64, -223], [136, 63, -223],

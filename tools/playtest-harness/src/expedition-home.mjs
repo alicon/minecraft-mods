@@ -4533,15 +4533,19 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
           const flock = target === sheep ? sheep : undefined;
           // P3tmBP: when a dry pursuit loops, take a surveyed crossing that gains ground on the flock.
           // a4DwBy: with no flock in sight, try a surveyed crossing to fresh ground before retracing the loop.
-          if (flock || !target && (!sighting || sighting.expires < round)) {
+          // liyw2e: the same goes for a place we can see. A house 54 blocks across a lake was walked
+          // at from the near shore for 84s. A player swims to what they are after.
+          if (flock || !target) {
             const searched = [...visited, ...scoutingTrail];
+            const seen = !flock && sighting?.expires >= round ? sighting.pos : undefined;
+            const goal = flock?.pos ?? seen;
+            const from = flock?.distance ?? (seen && Math.hypot(...tile.map((value, axis) => value - seen[axis])));
             // FNj3F8: when following sheep, even a narrow stream can lead to new ground.
-            // Require a wider gap from the trail only when exploring without a target.
-            const clearance = flock ? 1 : 8;
+            // Require a wider gap from the trail only when exploring without a goal.
+            const clearance = goal ? 1 : 8;
             // fHPYeJ: the walk to the water may already have beaten the proposed landing.
-            if (await crossScoutingShore(here, visibleSheep?.pos, ([x, y, z], departureDistance = Infinity) =>
-              (!flock || Math.hypot(x - flock.pos[0], y - flock.pos[1], z - flock.pos[2])
-                < Math.min(flock.distance, departureDistance))
+            if (await crossScoutingShore(here, visibleSheep?.pos ?? seen, ([x, y, z], departureDistance = Infinity) =>
+              (!goal || Math.hypot(x - goal[0], y - goal[1], z - goal[2]) < Math.min(from, departureDistance))
               && searched.every(([sx, , sz]) => Math.hypot(x - sx, z - sz) >= clearance))) {
               // hsxCok: a dry landing closer to the flock counts as progress through a crossing.
               const landed = flock && await action('observe');
