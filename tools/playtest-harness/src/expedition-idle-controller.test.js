@@ -1879,8 +1879,8 @@ test('odVvWP: travel farther for timber when camp or a planned house needs it', 
   cells.push(...trunk.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:birch_log' })),
     { x: 8, y: 67, z: 1, b: 'minecraft:birch_leaves' });
   const tried = new Set(['look', 'sapling', 'coal', 'stone']);
-  const gather = async (logs, housePlanks = 0, site = tried) => {
-    let player = pose(9676, { timeOfDay: 9676, position: { x: anchor[0], y: anchor[1], z: anchor[2] } });
+  const gather = async (logs, housePlanks = 0, site = tried, time = 9676) => {
+    let player = pose(time, { timeOfDay: time, position: { x: anchor[0], y: anchor[1], z: anchor[2] } });
     let aimed;
     const walks = [];
     const broken = [];
@@ -1904,12 +1904,56 @@ test('odVvWP: travel farther for timber when camp or a planned house needs it', 
     await doIdleWork(action, player, { activity: 'before-bed', anchor, due: 12542, tried: site, leash: 5, housePlanks });
     return { walks, broken };
   };
-  assert.deepEqual(await gather(17), { walks: [], broken: [] });
+  // 8Y0Hfh: a surplus trip stays off the list only while it cannot finish before field work ends.
+  assert.deepEqual(await gather(17, 0, tried, 11_450), { walks: [], broken: [] });
   assert.ok((await gather(2)).broken.length, 'a new shortage can still reach the tree');
   const fresh = () => new Set(['look', 'sapling', 'coal', 'stone']);
   const plan = starterHousePlanks();
   assert.ok((await gather(12, plan, fresh())).broken.length, 'a declared build can still fund a longer trip');
-  assert.deepEqual(await gather(Math.ceil(plan / 4), plan, fresh()), { walks: [], broken: [] }, 'a funded build needs no longer trip');
+  assert.equal((await gather(Math.ceil(plan / 4), plan, fresh())).broken.length, trunk.length,
+    '8Y0Hfh: with nothing nearer to do, a funded player still takes the tree instead of standing');
+});
+
+test('8Y0Hfh: with every reserve full, clear the bedside first, then walk to a farther tree instead of standing', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  const anchor = [30.5, 70, -115.5];
+  const cells = [{ x: 30, y: 70, z: -117, b: 'minecraft:short_grass' }];
+  for (let x = 29; x <= 45; x++) for (let z = -119; z <= -114; z++) {
+    cells.push({ x, y: 69, z, b: 'minecraft:grass_block' });
+  }
+  const trunk = [70, 71, 72, 73].map(y => [43, y, -117]);
+  cells.push(...trunk.map(([x, y, z]) => ({ x, y, z, b: 'minecraft:spruce_log' })),
+    { x: 43, y: 73, z: -116, b: 'minecraft:spruce_leaves' });
+  let player = pose(7334, { timeOfDay: 7334, position: { x: 31.5, y: 70, z: -117.5 } });
+  let aimed;
+  const gone = new Set();
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: cells.filter(c => !gone.has(String([c.x, c.y, c.z]))) };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:spruce_log', count: 14 },
+      { id: 'minecraft:coal', count: 8 }, { id: 'minecraft:cobblestone', count: 64 },
+      { id: 'minecraft:iron_axe', count: 1, slot: 0, maxDamage: 250 }] };
+    if (name === 'observe') {
+      const cell = cells.find(c => String([c.x, c.y, c.z]) === String(aimed));
+      return { ...player, mainHand: { id: 'minecraft:iron_axe' }, crosshair: { type: 'block', pos: aimed, block: cell?.b } };
+    }
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'select_slot' || name === 'click_slot') return { success: true, mainHand: { id: 'minecraft:iron_axe' } };
+    if (name === 'go_to') {
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    gone.add(String(args.pos));
+    return { broken: true };
+  };
+  const tried = new Set(['look', 'sapling', 'coal', 'stone']);
+  const pulse = () => doIdleWork(action, player, { activity: 'before-bed', anchor, due: 12_542, tried, leash: 5 });
+  assert.equal((await pulse())?.job, 'clear-grass');
+  const job = await pulse();
+  assert.equal(job?.job, 'gather-wood');
+  assert.equal(job.logs, trunk.length);
 });
 
 test('4wlzKy: camp work carries on past 17:30 until the bed opens', async () => {
