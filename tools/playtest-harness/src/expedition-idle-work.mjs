@@ -399,8 +399,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       if (job) return job;
     }
     // 5tjz8X, 4ywcBS: only leave for surplus wood with time to walk out and back before dusk.
-    if (visit && pose.timeOfDay + walkTicks(origin, visit.stance) + walkTicks(visit.stance, home)
-        < FIELD_CAMP_WORK_END) return fellTree(visit);
+    if (visit && fitsBeforeDusk(visit)) return fellTree(visit);
   }
   // OYWnRC, rUPOJf: skip supply routes through a blocked step, even when the target changes.
   function outboundLegs(view, stance) {
@@ -547,7 +546,10 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       return { job, mined: mined.size };
     }
   }
-  async function findTree() {
+  function fitsBeforeDusk({ stance }) {
+    return pose.timeOfDay + walkTicks(origin, stance) + walkTicks(stance, home) < FIELD_CAMP_WORK_END;
+  }
+  async function findTree(beyondCamp = false) {
     if (tried.has('no-tree')) return;
     const lacksWood = stock => {
       const carried = stock?.slots?.filter(item => /_(?:log|planks)$/.test(item.id))
@@ -555,7 +557,7 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       return carried < woodReserve || (housePlanks > 0 && carriedWoodInPlanks(stock) < housePlanks);
     };
     let stock;
-    if (tried.has('no-nearby-tree')) {
+    if (!beyondCamp && tried.has('no-nearby-tree')) {
       stock = await action('get_inventory');
       if (!lacksWood(stock)) return;
     }
@@ -596,25 +598,26 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
     stock ??= await action('get_inventory');
     const short = lacksWood(stock);
+    const roam = short || beyondCamp;
     // odVvWP: leave the camp work area for needed timber and keep optional cuts close to the bed.
     // kwKXAd: count the walk around the trunk. Straight-line distance only bounds it from below.
     let best, bestCost = Infinity;
     for (const visit of visits) {
       if (walkPerLog(visit) >= bestCost) break;
-      if (!short && !inBounds(visit.stance)) continue;
+      if (!roam && !inBounds(visit.stance)) continue;
       const legs = outboundLegs(view, visit.stance);
-      if (!legs || (!short && !legs.every(inBounds))) continue;
+      if (!legs || (!roam && !legs.every(inBounds))) continue;
       const distance = legs.reduce((sum, leg, i) => sum + range(tileCenter(leg),
         i ? tileCenter(legs[i - 1]) : coords(pose)), 0);
       const cost = distance / visit.targets.length;
       if (cost >= bestCost) continue;
       const returning = walkLegs(view, visit.stance, home);
-      if (!returning || (!short && !returning.every(inBounds))) continue;
+      if (!returning || (!roam && !returning.every(inBounds))) continue;
       best = { ...visit, legs };
       bestCost = cost;
     }
     if (best) return { ...best, view, logLimit: logsUntilCampAxe(stock), short };
-    tried.add(short ? 'no-tree' : 'no-nearby-tree');
+    tried.add(roam ? 'no-tree' : 'no-nearby-tree');
   }
   // What shows of this tree from the stance, bottom first.
   function reachableFrom(cells, { log: { x, y, z, b }, stance }) {
@@ -787,6 +790,13 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
     }
   }
   if (!gatherSupplies) tried.add('area-clear');
+  // 8Y0Hfh: 14 logs, 8 coal and 64 cobblestone filled every reserve, and the player stood at the bed for four
+  // and a half daylight minutes beside a spruce forest. Camp work comes first, but any work beats standing
+  // still: with nothing nearer to do, walk to a farther tree if the trip fits before field work ends.
+  if (canFellTree) {
+    const visit = await findTree(true);
+    if (visit && fitsBeforeDusk(visit)) return fellTree(visit);
+  }
   // WSjEbF: During a wait, walk only for a specific errand. Survey from here otherwise.
   return lookAround(area.cells);
 }
