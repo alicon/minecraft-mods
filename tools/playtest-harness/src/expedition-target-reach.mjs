@@ -37,6 +37,12 @@ export async function stepOffLip(send, args, observation, wait = sleep) {
       || Math.hypot(dx, dz) <= 0.2) return observation;
   const floor = await send('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
   if (!hasDrySupport(floor?.cells?.[0]?.b)) return observation;
+  // PigJQR: the target was the last block before a cliff (x=33 grass, nothing at x>=34). The 2-tick nudge east
+  // plus its momentum carried the bot off the edge: 22 blocks, 20 -> 1 HP. Nudge only when the column the
+  // momentum runs into, one step past the target, has ground within a 3-block drop.
+  const [sx, sz] = Math.abs(dx) >= Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
+  const beyond = await send('get_blocks', { center: [x + sx, y - 3, z + sz], size: [1, 4, 1], format: 'json' });
+  if (!beyond?.cells?.some(cell => hasDrySupport(cell.b))) return observation;
   await send('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 2 });
   let player;
   for (let attempt = 0; attempt < 6; attempt++) {
