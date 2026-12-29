@@ -94,6 +94,8 @@ const MAX_WOOL_SCOUT_ROUNDS = 400;
 const hasScoutingHealth = player => player.health > 4;
 const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const WOOL_SCOUT_FINISH_FLOCK_ROUNDS = 32;
+// fRHlez: a set one sheep short of matching (two white) earns a real search window, not a finish window.
+const WOOL_SCOUT_ROUNDS_ONE_SHORT = 100;
 const CAMP_WORK_END = 11_900;
 export const FIELD_CAMP_WORK_END = 11_500;
 // sFcLp3: a wool scout with full health dug in at 11,647 and sat out 11,000 ticks, spending the
@@ -4090,7 +4092,10 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     if (wool > mostWool) {
       mostWool = wool;
       finishingFlock = undefined;
-      roundLimit = Math.max(roundLimit, round + WOOL_SCOUT_FINISH_FLOCK_ROUNDS);
+      // fRHlez: two white blocks and a black one (killed at 11:31:29) bought 32 rounds, about a minute of 1-2 s rounds,
+      // and the search ended with one white sheep still to find. A player one sheep short keeps looking.
+      const oneShort = inventory.slots.some(({ id }) => WOOL.test(id) && count(inventory, id) >= 2);
+      roundLimit = Math.max(roundLimit, round + (oneShort ? WOOL_SCOUT_ROUNDS_ONE_SHORT : WOOL_SCOUT_FINISH_FLOCK_ROUNDS));
     }
     if (round === roundLimit) break;
     const missing = 3 - count(inventory, WHITE_WOOL);
