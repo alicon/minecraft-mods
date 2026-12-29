@@ -106,13 +106,22 @@ export function createIdleController(action, { report, enabled = () => process.e
   const detector = createIdleDetector();
   let busy = false;
   let lastAttempt = -Infinity;
+  // d4laSP: waiting for bed, the player cut a log, stood four seconds, then cut the next, eight times over.
+  // The four still seconds are for starting work. A player who just got something done takes the next chore.
+  let productive;
   return {
     observe: detector.see,
-    restart: detector.restart,
+    restart(pose) {
+      productive = undefined;
+      detector.restart(pose);
+    },
     async pulse(activity, pose, { anchor = pose?.position && point(pose), due = pose?.gameTime + 70,
       leash = LEASH, tried = new Set(), ready, signal, lookOnly = false, gatherSupplies = true,
       housePlanks = 0, stop = action } = {}) {
-      if (!enabled() || busy || !anchor || !detector.isIdle(pose) || pose.gameTime - lastAttempt < 15) return;
+      const working = productive?.activity === activity && pose?.gameTime - productive.tick < IDLE_TICKS
+        && safeIdleWork(pose);
+      if (!enabled() || busy || !anchor || !(working || detector.isIdle(pose))
+          || pose.gameTime - lastAttempt < 15) return;
       busy = true;
       try {
         if (signal?.aborted || await ready?.()) return;
@@ -143,6 +152,8 @@ export function createIdleController(action, { report, enabled = () => process.e
           activity, anchor, due, leash: Math.max(0, Math.min(LEASH, leash)), tried, lookOnly, gatherSupplies, housePlanks,
           surveyFirst: hint && hint.kind !== 'idle' && hint.kind !== 'long_idle',
         });
+        productive = job && (job.broken || job.gathered > 0 || job.mined > 0 || job.planted)
+          ? { activity, tick: pose.gameTime } : undefined;
         if (job) await action.reportIdleWork?.(activity, { ...job, ...(hint && { noticed: hint.kind }) }, pose.gameTime);
         return job;
       } catch (error) {
