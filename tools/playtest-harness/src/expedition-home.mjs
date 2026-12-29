@@ -4024,7 +4024,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
   let nextDugoutSurvey = 0;
   let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
   let shelterExtended = false;
-  let bestMatch = 0;
+  let mostWool = 0;
   let finishingFlock;
   const scanShelter = (player, round, center) => findShelteredBed(action, player, blockedShelters, {
     allowOpen: true, center,
@@ -4082,10 +4082,13 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     const inventory = await action('get_inventory');
     const color = woolColor(inventory);
     if (color) return color;
-    // 8AqFxu: count the last pickup before going home. Finish the flock when the matching set grows.
-    const matching = Math.max(0, ...inventory.slots.filter(({ id }) => WOOL.test(id)).map(({ id }) => count(inventory, id)));
-    if (matching > bestMatch) {
-      bestMatch = matching;
+    // 8AqFxu: count the last pickup before going home.
+    // QZr6EL: a brown block joined the black one 10 seconds before the cap, with another brown sheep 19 blocks
+    // off. Any new wool is progress (dye can match it), so it buys time to finish, including the next approach.
+    const wool = woolCount(inventory);
+    if (wool > mostWool) {
+      mostWool = wool;
+      finishingFlock = undefined;
       roundLimit = Math.max(roundLimit, round + WOOL_SCOUT_FINISH_FLOCK_ROUNDS);
     }
     if (round === roundLimit) break;
