@@ -485,6 +485,16 @@ export function canopyLanding(cells, [x, y, z], health,
   { starterRecovery = false, openStep = false, shallowWater = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
+  // T8jpuU: a mangrove crown 11 blocks over a swamp had a vine hanging under the leaf. A player cuts the leaf,
+  // slides down the vine (no fall damage on a climbable) and judges the drop from the vine's end.
+  if (canopyBlock(support?.b) && blocks.some(cell => cell.y === y - 2 && cell.b === 'minecraft:vine')) {
+    let bottom = y - 2;
+    while (blocks.some(cell => cell.y === bottom - 1 && cell.b === 'minecraft:vine')) bottom--;
+    // The scout hangs at the vine's last block, so stand it on a stand-in support one block below.
+    const landing = canopyLanding([...cells, { x, y: bottom - 1, z, b: 'minecraft:mangrove_roots' }],
+      [x, bottom, z], health, { shallowWater: true });
+    if (landing) return landing;
+  }
   const bamboo = support?.b === 'minecraft:bamboo';
   if (!bamboo && !canopyBlock(support?.b)
       && !(openStep && !support && blocks.some(cell => cell.y === y - 2 && canopyBlock(cell.b)))) return null;
