@@ -3971,7 +3971,7 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     });
   }, playerAction);
   let pasture;
-  let turnedBack = false;
+  let leash = PASTURE_LEASH;
   const visited = [];
   const nearScoutedGround = ([x, , z], range) => visited.some(([tx, , tz]) => Math.hypot(x - tx, z - tz) < range);
   const rejectedSteps = new Set();
@@ -4579,14 +4579,16 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
     }
     // EORNip: sheep graze on grass. The scout crossed 360 blocks of frozen ocean for nine minutes with
     // no grass in any survey. A player turns back once the grass is well behind them.
+    // WJF8Qx: the walk back broke off at a cliff and the scout drifted 300 blocks into frozen coast. Turn back
+    // again each time the grass falls another leash farther behind.
     if (grassInView) {
       grassInView = false;
       pasture = tile;
-      turnedBack = false;
-    } else if (pasture && !turnedBack && !target && !lastRetreat && !(sighting?.expires >= round)) {
+      leash = PASTURE_LEASH;
+    } else if (pasture && !target && !lastRetreat && !(sighting?.expires >= round)) {
       const behind = Math.hypot(tile[0] - pasture[0], tile[2] - pasture[2]);
-      if (behind > PASTURE_LEASH) {
-        turnedBack = true;
+      if (behind > leash) {
+        leash = behind + PASTURE_LEASH;
         sighting = { grass: true, pos: pasture, best: Math.hypot(...tile.map((axis, index) => axis - pasture[index])),
           expires: round + SCOUT_SIGHTING_ROUNDS };
       }

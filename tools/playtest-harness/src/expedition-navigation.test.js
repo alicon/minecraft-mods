@@ -22312,8 +22312,8 @@ test('QsUGvA: a walk home stops at a stone face that is no farther from the work
 test('EORNip: a wool scout turns back once the grass is well behind it', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   // The trial's own walk west: grass at x=-262, then none from x=-294 across the frozen ocean.
-  const run = async grass => {
-    const walk = [[-262, -101, grass], [-294, -105, 0], [-327, -116, 0], [-349, -138, 0], [-361, -140, 0]];
+  const run = async (grass, walk = [[-262, -101, grass], [-294, -105, 0], [-327, -116, 0], [-349, -138, 0],
+    [-361, -140, 0]]) => {
     let round = -1;
     const done = new Error('walked enough');
     const reports = [];
@@ -22343,6 +22343,11 @@ test('EORNip: a wool scout turns back once the grass is well behind it', async (
   // x=-294 is 32 blocks past the grass and x=-327 is 67 past it.
   assert.equal((await run(146))[0], -327);
   assert.deepEqual(await run(0), [], 'no grass seen, so nowhere to return to');
+  // WJF8Qx: grass at z=160. The first walk back at z=228 broke off, and the scout drifted on to z=309.
+  const turns = await run(146, [[176, 160, 146], [180, 228, 0], ...Array(8).fill([208, 259, 0]), [268, 309, 0],
+    [280, 363, 0]]);
+  assert.equal(turns[0], 180);
+  assert.ok(turns.includes(268), `turns back again another leash out: ${turns}`);
 });
 
 test('Bn04e1: with no block to build with, mine one from the pit wall beside the player', async () => {
