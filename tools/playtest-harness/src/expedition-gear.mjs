@@ -727,6 +727,12 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
           || await canReleaseHere()
           || (seated?.pos && await action('go_to', {
             pos: seated.pos.map(Math.floor), stopDistance: 2.6, maxTicks: 60,
+          }).then(() => canReleaseHere(), () => false))
+          // 3QjNn2: the dog sat 2 blocks up a grass ledge, 2.99 away but hidden behind the ledge face,
+          // so the 2.6 stop was already satisfied on the flat below. A person climbs up to him:
+          // path to his own cell with a short stop distance so the route goes over the ledge.
+          || (seated?.pos && await action('go_to', {
+            pos: seated.pos.map(Math.floor), stopDistance: 1.4, maxTicks: 80,
           }).then(() => canReleaseHere(), () => false));
         assert.ok(released, 'Could not find a safe stance to release Mushroom from stay');
       }
