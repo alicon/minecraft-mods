@@ -2270,13 +2270,22 @@ async function engageCloseThreat(action, player, target, { archer = false, pursu
       }
       continue;
     }
-    const aimed = await action('observe');
-    if ((aimed?.attackStrength ?? 1) < 0.85) {
-      await setTimeout(150);
-    }
+    await awaitSwingCharge(action);
     await action('attack_entity', { entityId: live.id });
   }
   return true;
+}
+
+// MiEouD (S1-stone): two cave zombies, wooden sword, swings every 0.37 s. A wooden sword recharges in ~0.6 s, so
+// most swings landed at 0.9-2 damage instead of 4 and 20 HP became 5 with both zombies still standing.
+// A player waits for the sword to recharge before swinging. Poll the charge, bounded to about 0.8 s.
+export async function awaitSwingCharge(action, { pollMs = 100, polls = 8 } = {}) {
+  for (let poll = 0; poll < polls; poll++) {
+    const aimed = await action('observe');
+    if ((aimed?.attackStrength ?? 1) >= 0.85) return true;
+    await setTimeout(pollMs);
+  }
+  return false;
 }
 
 const CLOSE_CREEPER_RANGE = 6;
