@@ -5394,7 +5394,15 @@ async function craftCampFurnace(action, craft, table, inventory) {
   }
 }
 
-async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
+// 8GmanN: aim only at blocks with a face the player can see. The camp pit had 136 stone
+// cells in reach and 5 visible faces, and sweeping them all took 40 standing seconds.
+const BLOCKS_SIGHT = /:(?:stone|dirt|grass_block|cobblestone|deepslate|granite|diorite|andesite|gravel|sand|\w+_ore|\w+_log|\w+_planks)$/;
+function faceInSight(blocks, pos, eye) {
+  return pos.some((low, axis) => [-1, 1].some(side => (eye[axis] - low - (side > 0 ? 1 : 0)) * side > 0
+    && !BLOCKS_SIGHT.test(blocks.get(String(pos.map((value, i) => i === axis ? value + side : value))) ?? '')));
+}
+
+export async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
   const checked = new Set();
   const wanted = /:(?:stone|coal_ore|\w+_log)$/;
   let madeFurnace = false;
@@ -5417,10 +5425,13 @@ async function prepareCamp(action, craft, table, bed, prepareStoneKit) {
     }
     const origin = feet(player);
     const { cells } = await action('get_blocks', { center: origin, size: [9, 7, 9], format: 'json' });
+    const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+    const eye = [player.position.x, player.position.y + 1.62, player.position.z];
     const nearby = cells.map(({ x, y, z, b }) => ({
       b, pos: [x, y, z],
       reach: Math.hypot(x + 0.5 - player.position.x, y + 0.5 - player.position.y - 1.62, z + 0.5 - player.position.z),
     })).filter(({ b, pos, reach }) => wanted.test(b) && reach <= 4.25 && !checked.has(pos.join(','))
+      && faceInSight(blocks, pos, eye)
       // The bed head and foot need their supporting blocks at night.
       && (pos[1] >= bed[1] || Math.max(Math.abs(pos[0] - bed[0]), Math.abs(pos[2] - bed[2])) > 2)
       && (b.endsWith('_log') ? wood < planksNeeded

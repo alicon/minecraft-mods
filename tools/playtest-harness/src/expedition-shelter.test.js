@@ -1452,3 +1452,29 @@ test('423uXm: a bed found as the wool search runs out is still walked to', async
     { tendSupplies: async () => elsewhere-- > 0 });
   assert.deepEqual(found.bed, bed);
 });
+
+test('8GmanN: camp work never aims at stone buried behind other blocks', async () => {
+  const { prepareCamp } = await import('./expedition-home.mjs');
+  // The trial's stance, with a solid rock face to the south.
+  const position = { x: -7.3, y: 67, z: -42.4 };
+  const cells = [];
+  for (let x = -10; x <= -5; x++) {
+    for (let z = -42; z <= -39; z++) {
+      for (let y = 66; y <= 70; y++) if (z > -42 || y === 66) cells.push(cell(x, y, z, 'stone'));
+    }
+  }
+  const aimed = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { position, health: 20, food: 20, timeOfDay: 1900 };
+      case 'get_inventory': return { slots: [{ slot: 0, id: 'minecraft:wooden_pickaxe', count: 1, maxDamage: 59 }] };
+      case 'get_blocks': return { cells };
+      case 'look': aimed.push(args.at); return {};
+      case 'go_to': return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  await prepareCamp(action, () => assert.fail('nothing to craft'), undefined, [-9, 67, -45], true);
+  assert.ok(aimed.length > 0);
+  for (const [, y, z] of aimed) assert.ok(z <= -41, `aimed at buried stone ${[y, z]}`);
+});
