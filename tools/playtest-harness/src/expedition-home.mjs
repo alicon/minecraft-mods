@@ -8095,7 +8095,10 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
   // PXh70Q: aim at clear centers first so nearby blocked targets can't use up all twelve tries.
   // Keep the others for side shots and shallow digging if the native crosshair misses.
   const clear = visibleBlockCenters(volume, player, targets.map(({ pos }) => pos));
-  targets.sort((a, b) => clear.has(String(b.pos)) - clear.has(String(a.pos)) || a.reach - b.reach);
+  // Cf9HsM: coal is only wanted while we lack fuel, so a clear face goes before the next stone.
+  const fuel = target => target.block === 'minecraft:coal_ore';
+  targets.sort((a, b) => clear.has(String(b.pos)) - clear.has(String(a.pos)) || fuel(b) - fuel(a)
+    || a.reach - b.reach);
   const safeOre = new Set(targets.map(({ pos }) => String(pos)));
   const sumDrops = stock => [...drops].reduce((total, item) => total + count(stock, item), 0);
   const before = sumDrops(await action('get_inventory'));
@@ -11080,7 +11083,11 @@ async function quarryStoneKit(playerAction, craft, camp,
     if (inventory.mainHand?.id !== miningPick.id || durability(inventory.mainHand) <= (miningPick.id === PICKAXE ? 5 : 8)) {
       await hold(action, miningPick.id);
     }
-    if (await mineVisible(action, bed, mined, ore, drops, protectedGround,
+    // Cf9HsM: five sticks, no torch, and six coal faces beside an unlit stair, all passed for stone.
+    // With no light or fuel, coal is wanted too; the next waypoint makes the torch.
+    const unlit = !['minecraft:torch', COAL, CHARCOAL].some(item => count(inventory, item));
+    if (await mineVisible(action, bed, mined, unlit ? new Set([...ore, 'minecraft:coal_ore']) : ore,
+      unlit ? new Set([...drops, COAL]) : drops, protectedGround,
       { uncoverShallowStone: true, stairs, chooseMiningTarget })) {
       progressing = true;
       missedStone = 0;
