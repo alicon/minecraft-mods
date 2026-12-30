@@ -3997,3 +3997,56 @@ test('QDrk3e: logs and a furnace do not light the quarry face', async () => {
   assert.equal(stillUnlit({ block_light: 0, sky_light: 15 }, stock), undefined);
   assert.equal(stillUnlit(face, { slots: [{ id: 'minecraft:torch', count: 1 }] }), undefined);
 });
+
+test('GWIIyx: walk out of a bending quarry tunnel along what was dug, not straight through the rock', async () => {
+  const { doIdleWork } = await import('./expedition-idle-work.mjs');
+  let player = pose(8379, { timeOfDay: 8379, position: { x: 0.5, y: 64, z: 0.5 } });
+  // Mining left the player round a bend from where they started cutting, as at [-9,63,2] to [-15,64,0].
+  const camp = (x, z) => x >= 0 && x <= 3 && Math.abs(z) <= 1;
+  const tunnel = (x, z) => (x === 3 && z >= 0 && z <= 4) || (z === 4 && x >= 3 && x <= 7);
+  let dug = false;
+  const open = (x, z) => camp(x, z) || (dug && tunnel(x, z));
+  const world = () => {
+    const cells = [{ x: 4, y: 64, z: 0, b: 'minecraft:stone' }];
+    for (let x = -1; x <= 9; x++) {
+      for (let z = -2; z <= 6; z++) {
+        cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+        for (const y of [64, 65]) {
+          if (!open(x, z) && !(x === 4 && z === 0 && y === 64)) cells.push({ x, y, z, b: 'minecraft:dirt' });
+        }
+      }
+    }
+    return dug ? cells.filter(cell => cell.b !== 'minecraft:stone') : cells;
+  };
+  // The straight-line mover stops at the first solid block between here and the target.
+  const clear = ([x, , z]) => Array.from({ length: 41 }, (_, i) => i / 40).every(t =>
+    open(Math.floor(player.position.x + (x + 0.5 - player.position.x) * t),
+      Math.floor(player.position.z + (z + 0.5 - player.position.z) * t)));
+  let aimed;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: world() };
+    if (name === 'get_inventory') {
+      const slots = [{ id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 },
+        { id: 'minecraft:cobblestone', slot: 1, count: dug ? 64 : 63 }];
+      return { slots, mainHand: slots[0], selectedSlot: 0 };
+    }
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:stone_pickaxe' } };
+    if (name === 'observe') return { ...player, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+    if (name === 'look') return void (aimed = args.at);
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      if (!clear(args.pos)) return { arrived: false, reason: 'blocked by minecraft:stone' };
+      const [x, y, z] = args.pos;
+      player = { ...player, position: { x: x + 0.5, y, z: z + 0.5 } };
+      return { arrived: true };
+    }
+    assert.equal(name, 'break_block');
+    dug = true;
+    player = { ...player, position: { x: 7.5, y: 64, z: 4.5 } };
+    return { broken: true };
+  };
+  const job = await doIdleWork(action, player, { activity: 'before-bed', anchor: [0.5, 64, 0.5],
+    due: 12_542, tried: new Set(['look', 'sapling', 'no-tree', 'coal']), leash: 3 });
+  assert.equal(job?.mined, 1);
+  assert.deepEqual([player.position.x, player.position.z], [0.5, 0.5], 'back where the player was waiting');
+});

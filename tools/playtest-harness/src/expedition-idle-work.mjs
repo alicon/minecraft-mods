@@ -496,7 +496,12 @@ export async function doIdleWork(action, pose, { activity, anchor, due, tried, l
       }
       // SAdMCH: follow the protected route home before a smaller survey loses sight of camp.
       const from = standingTile(coords(await action('observe')));
-      if (String(from) !== String(stance)) returnLegs.unshift(stance);
+      if (String(from) !== String(stance)) {
+        // GWIIyx: mining ended round a bend from where it started, and walking straight back ran into rock.
+        // Survey again and go back out along what you dug.
+        const dug = await action('get_blocks', { center, size: [supplyView[0], 2 * half + 1, supplyView[2]], format: 'json' });
+        returnLegs.unshift(...(dug?.cells && walkLegs(dug, from, stance)) || [stance]);
+      }
       await walkBack(from, returnLegs);
       return result;
     }
