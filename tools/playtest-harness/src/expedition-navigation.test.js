@@ -23162,3 +23162,15 @@ test('a nudge that overshoots the stair walks back to its middle (PHNhvo)', asyn
   assert.equal(await settleOnDryStep(action, landing, async () => {}, true, 8, undefined, { recentre: true }), true);
   assert.equal(walks, 1);
 });
+
+test('waterSideSpots sets the table into the lake beside the last log of a stump (8e8izj)', async () => {
+  const { waterSideSpots } = await import('./expedition-navigation.mjs');
+  const cells = [{ x: -235, y: 62, z: 208, b: 'minecraft:oak_log' }];
+  for (let x = -238; x <= -232; x++) for (let z = 205; z <= 211; z++) {
+    if (x !== -235 || z !== 208) cells.push({ x, y: 62, z, b: 'minecraft:water' });
+  }
+  const spots = waterSideSpots(cells, { x: -234.3, y: 63, z: 208.5 });
+  assert.ok(spots.length >= 1);
+  assert.ok(spots.every(({ pos: [x, y, z] }) => y === 62 && Math.abs(x + 235) + Math.abs(z - 208) === 1));
+  assert.deepEqual(waterSideSpots(cells.filter(c => c.b !== 'minecraft:oak_log'), { x: -234.3, y: 63, z: 208.5 }), []);
+});

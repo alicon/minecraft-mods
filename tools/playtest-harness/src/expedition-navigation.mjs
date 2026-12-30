@@ -581,6 +581,26 @@ export function workbenchNotches(cells, player) {
     .map(({ pos }) => ({ pos, clear: [pos], maxTicks: 100 }));
 }
 
+// 8e8izj: a player left on the last log of a stump in a lake sets the table into the water against that
+// log's side, since water yields to placed blocks. Only cells beside a dry-support block qualify.
+export function waterSideSpots(cells, player) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
+  const px = Math.floor(player.x);
+  const py = Math.floor(player.y);
+  const pz = Math.floor(player.z);
+  const spots = [];
+  for (let x = px - 2; x <= px + 2; x++) {
+    for (let z = pz - 2; z <= pz + 2; z++) {
+      const y = py - 1;
+      if (blocks.get(`${x},${y},${z}`) !== 'minecraft:water' || !air(blocks.get(`${x},${y + 1},${z}`))) continue;
+      if (!CARDINAL.some(([dx, dz]) => hasDrySupport(blocks.get(`${x + dx},${y},${z + dz}`)))) continue;
+      const reach = Math.hypot(x + 0.5 - player.x, z + 0.5 - player.z);
+      if (reach <= 3.6) spots.push({ pos: [x, y, z], reach });
+    }
+  }
+  return spots.sort((a, b) => a.reach - b.reach).map(({ pos }) => ({ pos, clear: [] }));
+}
+
 export function buildingSpotsWithGroundCover(cells, player, bed, allowAdjacent = false) {
   const coverType = bed ? HEADROOM : TABLE_COVER;
   const soft = id => !air(id) && (id === 'minecraft:snow' || coverType.test(id));
