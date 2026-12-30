@@ -1076,6 +1076,21 @@ export function lavaWithin(cells, here, range = LAVA_STANDOFF) {
     .map(({ x, y, z }) => [x, y, z]);
 }
 
+// MPXw2j: the native survey lists only non-air blocks, so an air set built from listed cells was empty and the lava
+// retreat found no step while lava spread beside the waiting player. Unlisted cells inside the survey are air.
+export function surveyAir(survey) {
+  const solid = new Set(survey.cells.filter(cell => !AIR.test(cell.b)).map(({ x, y, z }) => String([x, y, z])));
+  const air = new Set(survey.cells.filter(cell => AIR.test(cell.b)).map(({ x, y, z }) => String([x, y, z])));
+  if (survey.origin && survey.size) {
+    const [ox, oy, oz] = survey.origin, [sx, sy, sz] = survey.size;
+    for (let x = ox; x < ox + sx; x++) for (let y = oy; y < oy + sy; y++) for (let z = oz; z < oz + sz; z++) {
+      const key = String([x, y, z]);
+      if (!solid.has(key)) air.add(key);
+    }
+  }
+  return air;
+}
+
 // EWZxWi: step back along observed dry footing when lava is within a few blocks (it spreads); returns true if moved.
 export async function retreatFromNearbyLava(action, player) {
   const here = feet(player);
@@ -1087,7 +1102,7 @@ export async function retreatFromNearbyLava(action, player) {
     && Math.hypot(cell.x - here[0], cell.z - here[2]) <= 2);
   if (!lavaWithin(survey.cells, here).length && !fires.length) return false;
   const hazards = survey.cells.filter(cell => cell.b === 'minecraft:lava' || FIRE.test(cell.b)).map(({ x, y, z }) => [x, y, z]);
-  const dryAir = new Set(survey.cells.filter(cell => AIR.test(cell.b)).map(({ x, y, z }) => String([x, y, z])));
+  const dryAir = surveyAir(survey);
   const retreat = dryWaypoint(survey.cells, here, [], undefined, undefined, undefined,
     hazards, undefined, { survey, knownAir: dryAir, maxDrop: 0, minimumRange: LAVA_STANDOFF + 2, escapeHazards: true });
   if (!retreat) return false;
@@ -1236,7 +1251,7 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
       if (survey?.cells?.length && !survey.stats?.unloadedChunks) {
         const hazards = survey.cells.filter(cell => cell.b === 'minecraft:lava'
           && cell.y >= here[1] - 1 && cell.y <= here[1] + 3).map(({ x, y, z }) => [x, y, z]);
-        const dryAir = new Set(survey.cells.filter(cell => AIR.test(cell.b)).map(({ x, y, z }) => String([x, y, z])));
+        const dryAir = surveyAir(survey);
         const retreat = hazards.length && dryWaypoint(survey.cells, here, [], undefined, undefined, undefined,
           hazards, undefined, { survey, knownAir: dryAir, maxDrop: 0, minimumRange: 2 });
         if (retreat) await walkToPortalLanding(action, retreat);

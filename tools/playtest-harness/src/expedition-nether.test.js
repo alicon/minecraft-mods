@@ -1672,3 +1672,28 @@ test('5fw9wa: a player waiting at the portal steps out of ghast fire, not only a
   assert.ok(!(await run(false)).includes('go_to'));
   assert.ok((await run(true)).includes('go_to'));
 });
+
+test('MPXw2j: the lava retreat steps away on a native survey that omits air cells', async () => {
+  const { retreatFromNearbyLava, surveyAir } = await import('./expedition-nether.mjs');
+  // Real trial geometry: cobblestone pad at y74 (x -3..4, z -3..5), netherrack walls, lava flooding in from the west.
+  const lava = [[-1, 3], [-2, 3], [-3, 3], [-1, 2], [-2, 2], [-3, 2], [-2, 4], [-3, 4], [-1, 1], [0, 1], [0, 2]];
+  const cells = [];
+  for (let x = -6; x <= 6; x++) for (let z = -3; z <= 9; z++) {
+    cells.push({ x, y: 74, z, b: x >= -3 && x <= 4 && z >= -3 && z <= 5 ? 'minecraft:cobblestone' : 'minecraft:netherrack' });
+    if (x < -3 || x > 4 || z > 5) cells.push({ x, y: 75, z, b: 'minecraft:netherrack' });
+  }
+  for (const [x, z] of lava) cells.push({ x, y: 75, z, b: 'minecraft:lava' });
+  const survey = { origin: [-6, 71, -3], size: [13, 9, 13], cells, stats: {} };
+  assert.ok(surveyAir(survey).has('1,75,3'));
+  assert.ok(!surveyAir(survey).has('-1,75,3'));
+  const player = { position: { x: 0.5, y: 75, z: 3.5 }, onGround: true, health: 20 };
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push([name, args]);
+    if (name === 'get_blocks') return survey;
+    if (name === 'observe') return { inWorld: true, ...player };
+    return { arrived: true };
+  };
+  await retreatFromNearbyLava(action, player).catch(() => {});
+  assert.ok(calls.some(([name]) => name === 'go_to'), 'walked away from the lava');
+});
