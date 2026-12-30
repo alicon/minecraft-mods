@@ -23086,3 +23086,29 @@ test('Hr0zgE: at bedtime go back for a dog trailing 11.6 blocks instead of endin
   assert.ok(await forageExpeditionMeal(action, { companionUuid: dog.uuid }));
   assert.ok(regrouped && stocked);
 });
+
+test('Cf9HsM: an unlit stone quarry takes the coal beside the stair before more stone', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const sticks = { id: 'minecraft:stick', slot: 7, count: 5 };
+  const stone = [66, 58, 142];
+  const coal = [66, 58, 144];
+  const taken = new Error('Cut the first block');
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 4000,
+        position: { x: 66.3, y: 58, z: 143.3 },
+        crosshair: aim && { pos: aim, block: String(aim) === String(coal) ? 'minecraft:coal_ore' : 'minecraft:stone' } };
+      case 'get_inventory': return { slots: [pick, sticks], mainHand: pick };
+      case 'get_blocks': return { cells: [cell(66, 57, 143, 'stone'), cell(...stone, 'stone'),
+        cell(...coal, 'coal_ore')] };
+      case 'look': aim = args.at; return {};
+      case 'select_slot': return { mainHand: pick };
+      case 'break_block': assert.deepEqual(args.pos, coal); throw taken;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnStoneKit(action, () => assert.fail('Still short of cobblestone'),
+    { bed: [70, 63, 145], table: [68, 63, 145] }, { beforeNight: true }), error => error === taken);
+});
