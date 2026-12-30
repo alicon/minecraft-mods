@@ -11013,6 +11013,9 @@ async function quarryStoneKit(playerAction, craft, camp,
     { beforeNight = false, surfaceOnly = false, returnPoint = camp.bed, chooseWork, chooseEscape, chooseMiningTarget, waitForCoaching,
       forIron = false, reportScouting, timberSite, stoneRange = 9 } = {}) {
   const { table, bed } = camp;
+  // 6TcWM3: walk for each loose drop once a trip. Three drops held up by a snow block were walked to again after
+  // every cut, for nearly four minutes of the camp wait.
+  const triedDrops = new Set();
   // yAcm0E: Keep working after a confirmed pickup or quarry step. Let the watcher help once the route stops advancing.
   let progressing = false;
   const action = Object.assign((...args) => progressing
@@ -11095,7 +11098,7 @@ async function quarryStoneKit(playerAction, craft, camp,
     const unlit = !['minecraft:torch', COAL, CHARCOAL].some(item => count(inventory, item));
     if (await mineVisible(action, bed, mined, unlit ? new Set([...ore, 'minecraft:coal_ore']) : ore,
       unlit ? new Set([...drops, COAL]) : drops, protectedGround,
-      { uncoverShallowStone: true, stairs, chooseMiningTarget })) {
+      { uncoverShallowStone: true, stairs, chooseMiningTarget, triedDrops })) {
       progressing = true;
       missedStone = 0;
       continue;
@@ -11263,6 +11266,8 @@ export function earnIronKit(action, craft, camp, policy) {
 }
 
 async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
+  // 6TcWM3: walk for each loose drop once a trip.
+  const triedDrops = new Set();
   const stairs = [];
   const protectedGround = new Set();
   const knownQuarrySteps = new Set();
@@ -11596,7 +11601,7 @@ async function quarryIronKit(action, craft, { bed, table }, policy = {}) {
     if (usable) {
       const before = mined.size;
       const collected = await mineVisible(action, bed, mined, wanted, drops, protectedGround,
-        { chooseMiningTarget: policy.chooseMiningTarget, stairs,
+        { chooseMiningTarget: policy.chooseMiningTarget, stairs, triedDrops,
           saveQuarry: async (steps, landing) => {
             quarryLanding = landing;
             await policy.saveQuarry?.(steps, landing);
