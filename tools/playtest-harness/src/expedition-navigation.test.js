@@ -23207,3 +23207,26 @@ test('waterSideSpots sets the table into the lake beside the last log of a stump
   assert.ok(spots.every(({ pos: [x, y, z] }) => y === 62 && Math.abs(x + 235) + Math.abs(z - 208) === 1));
   assert.deepEqual(waterSideSpots(cells.filter(c => c.b !== 'minecraft:oak_log'), { x: -234.3, y: 63, z: 208.5 }), []);
 });
+
+// Te0lkC: the camp table was 8 blocks off up a cliff; with 2 logs in the pack the quarry kit sets down a new table.
+test('an unreachable camp table is replaced by a field table from carried logs', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const crafts = [];
+  let placed = false;
+  let thrown;
+  let surveys = 0;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:cobblestone', count: 11 }, { id: 'minecraft:stick', count: 7 },
+      crafts.includes('minecraft:oak_planks') ? { id: 'minecraft:oak_planks', count: 4 } : { id: 'minecraft:oak_log', count: 2 },
+      ...(crafts.includes('minecraft:crafting_table') && !placed ? [{ id: 'minecraft:crafting_table', count: 1 }] : []),
+    ] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5700,
+      position: { x: 110.5 - surveys * 0.001, y: 103, z: -82.5 }, threats: [] };
+    if (name === 'get_blocks') { surveys++; return undefined; }
+    return {};
+  };
+  await earnStoneKit(action, async item => { crafts.push(item); }, { table: [107, 110, -90], bed: [107, 110, -93] },
+    { beforeNight: true }).catch(error => { thrown = String(error); });
+  assert.ok(crafts.includes('minecraft:crafting_table'), JSON.stringify(crafts) + thrown);
+});

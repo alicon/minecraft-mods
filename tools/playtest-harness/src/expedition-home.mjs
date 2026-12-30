@@ -8859,7 +8859,7 @@ async function clearBlockSightline(action, target) {
   return cleared;
 }
 
-async function openCampTable(action, table, visited, { entrance, allowMissing = false } = {}) {
+async function openCampTable(action, table, visited, { entrance, allowMissing = false, giveUp = false } = {}) {
   const rejectedSteps = new Set();
   const rejectedClimbs = new Set();
   let closest = Infinity;
@@ -8896,6 +8896,7 @@ async function openCampTable(action, table, visited, { entrance, allowMissing = 
     // xR5LDh: When the walk back to the workbench repeats, cut a surveyed stair out.
     await stepBackTo(action, player, visited, table, 3, false, rejectedSteps, { rejectedClimbs, allowTwoBlockDrop: true });
   }
+  if (giveUp) return;
   throw new Error('Could not walk back to the crafting table after quarrying');
 }
 
@@ -11251,7 +11252,19 @@ async function quarryStoneKit(playerAction, craft, camp,
       }
     }
     // NxVtJy: Replace a workbench confirmed missing before walking back toward it again.
-    if (!nearbyTable && !await openCampTable(action, fieldTable ?? table, visited, { allowMissing: true, entrance: camp.entrance })) {
+    // Te0lkC: the camp table stood 8 blocks off but up a cliff from the quarry floor, and the walk back gave up
+    // with 8 planks of wood in the pack. A player who can't get to the bench sets down a new one where they stand.
+    let reached = nearbyTable || await openCampTable(action, fieldTable ?? table, visited,
+      { allowMissing: true, entrance: camp.entrance, giveUp: !fieldTable && carriedWoodInPlanks(await action('get_inventory')) >= 4 });
+    if (reached === undefined) {
+      if (!count(await action('get_inventory'), 'minecraft:crafting_table')) {
+        await ensurePlanks(action, craft, 4, timberSite);
+        await craft('minecraft:crafting_table', 1);
+      }
+      fieldTable = await placeBeside(action, 'minecraft:crafting_table', { required: false });
+      reached = fieldTable ? await openCampTable(action, fieldTable, visited) : false;
+    }
+    if (!reached) {
       if (!count(await action('get_inventory'), 'minecraft:crafting_table')) {
         await ensurePlanks(action, craft, 4, timberSite);
         await craft('minecraft:crafting_table', 1);
