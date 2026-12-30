@@ -183,6 +183,24 @@ export async function useShelterDoor(action, door) {
   return false;
 }
 
+// fJxMAW: the walk home from a village animal pen paced inside the fence for 24 s and missed the door. Fence gates
+// are not walkable until used. A player in a pen opens the nearest closed gate, so pick the nearest unused one.
+export function nearestFenceGate(cells, [px, py, pz], tried = new Set(), reach = 8) {
+  let best;
+  for (const { x, y, z, b } of cells ?? []) {
+    if (!/^minecraft:[a-z0-9_]*fence_gate$/.test(b) || tried.has(`${x},${y},${z}`) || Math.abs(y - py) > 1) continue;
+    const d = Math.hypot(x + 0.5 - px, z + 0.5 - pz);
+    if (d <= reach && (!best || d < best.d)) best = { pos: [x, y, z], d };
+  }
+  return best?.pos;
+}
+
+export async function openFenceGate(action, gate) {
+  const [x, y, z] = gate;
+  await action('go_to', { pos: [x, y, z], stopDistance: 2.2, maxTicks: 60 }, { nativeWalkOnly: true }).catch(() => {});
+  return Boolean((await action('interact_block', { pos: gate }))?.success);
+}
+
 export async function enterShelter(action, site, { beforeClosing, requireClosed = false } = {}) {
   if (!await crossShelterDoor(action, site.door, site.inside, 0.3, 24)) return false;
   if (beforeClosing && !await beforeClosing()) return false;

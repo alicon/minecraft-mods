@@ -20,7 +20,7 @@ import {
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { campCookingFuel, charcoalFuel, cookExpeditionMutton, FURNACE_COOK_TICKS, makeExpeditionCharcoal, openFurnace, planksForIron, safeCampCooking, smeltExpeditionIron } from './expedition-furnace.mjs';
-import { canOpenPassage, chestDoor, enterShelter, findShelteredBed, leaveShelter, SHELTER_BED_SCAN_RADIUS, shelteredBed, shelterExitBeside, useShelterDoor } from './expedition-shelter.mjs';
+import { canOpenPassage, chestDoor, enterShelter, findShelteredBed, leaveShelter, SHELTER_BED_SCAN_RADIUS, shelteredBed, shelterExitBeside, useShelterDoor, nearestFenceGate, openFenceGate } from './expedition-shelter.mjs';
 import { withControllerWheel } from './expedition-wheel.mjs';
 
 import { resetWalkProgress, terrainBlocked, walkResult, walkTowardGoal, withWalkRecovery } from './walk-progress.mjs';
@@ -6973,6 +6973,7 @@ export async function walkBackToShelterEntrance(action, entrance) {
   let fewestSteps = Infinity;
   // XJBwnh: charge the stall budget only while we are no closer to the entrance.
   let closest = Infinity;
+  const triedGates = new Set();
   for (let stalled = 0; stalled < 12; stalled++) {
     const current = await action('observe');
     if (atShelterEntrance(current, entrance)) break;
@@ -6995,6 +6996,12 @@ export async function walkBackToShelterEntrance(action, entrance) {
       2 * Math.min(32, Math.max(radius, Math.abs(center[axis] - entrance[axis]) + margin)) + 1;
     const size = [span(0, 16), span(1, 9, 1), span(2, 16)];
     const volume = await action('get_blocks', { center, size, format: 'json' });
+    // fJxMAW: fenced in at a village pen, steps pace without getting closer. Open the nearest gate and walk out.
+    const gate = stalled >= 2 ? nearestFenceGate(volume?.cells, [current.position.x, current.position.y, current.position.z], triedGates) : undefined;
+    if (gate) {
+      triedGates.add(String(gate));
+      if (await openFenceGate(action, gate)) { stalled = 0; continue; }
+    }
     // Going around a cliff can shorten the walk while the house gets farther away.
     const plannedRoute = path => {
       if (path.length < fewestSteps) {
