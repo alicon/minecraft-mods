@@ -15,7 +15,7 @@ import {
   SWIM_TICKS_PER_BLOCK, WALK_TICKS_PER_BLOCK,
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, waterSideSpots, workbenchNotches,
   dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
-  hazardClearance, saferHazardStep, seesAnyBlock, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep, withinPickupWidth,
+  hazardClearance, saferHazardStep, seesAnyBlock, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, pillarSummitDig, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep, withinPickupWidth,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -3241,6 +3241,15 @@ export function timberScoutingRecovery(trail, target, walksWithoutTimber, reject
     return { ...detour, anchor: overhead(detour.origin) };
   }
   return null;
+}
+
+export async function digDownPillar(action, player) {
+  if (!player?.onGround || player.inWater || player.health < 8) return false;
+  const here = feet(player);
+  const view = await action('get_blocks', { center: here, size: [5, 9, 5], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks) return false;
+  const dig = pillarSummitDig(view.cells, here);
+  return Boolean(dig && (await breakVisible(action, dig, undefined, { allowHandRock: true }))?.broken);
 }
 
 export async function descendScoutingLedge(action, player, toward, rejected) {

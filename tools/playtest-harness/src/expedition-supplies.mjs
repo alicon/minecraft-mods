@@ -25,7 +25,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, earnedClimbStep, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, keepPickedTimber, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, cutTimberStair, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, keepPickedTimber, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, cutTimberStair, digDownPillar, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   claimTrunkDescent, descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   canStartSurveyedSwim, packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -4028,6 +4028,11 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             salvagePlanks: true,
             // ucfpf0: a tree in sight doesn't make a repeated ledge any easier to leave.
             rejectedClimbs: companion ? undefined : rejectedClimbs });
+        // 45LCyh: no step off a pillar top; dig down it like a player would.
+        if (!moved && !companion && await digDownPillar(action, await action('observe'))) {
+          positionAtStart = await action('observe');
+          continue;
+        }
         if (!moved && !companion) {
           const landing = await descendFromCanopy(await action('observe'),
             { starterRecovery: true, visited, toward: target, rejected });
