@@ -23146,3 +23146,19 @@ test('6TcWM3: the stone quarry walks for a drop it cannot reach once, not after 
   assert.ok(broken.size >= 2, `cut ${broken.size} blocks`);
   assert.deepEqual(walks, [1347]);
 });
+
+test('a nudge that overshoots the stair walks back to its middle (PHNhvo)', async () => {
+  const { settleOnDryStep } = await import('./expedition-home.mjs');
+  const landing = [81, 79, -16];
+  const position = { x: 82.17552993683078, y: 79, z: -15.534041319081377 };
+  let walks = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position: { ...position } };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, landing);
+    walks++;
+    position.x = 81.5;
+  };
+  assert.equal(await settleOnDryStep(action, landing, async () => {}, true, 8, undefined, { recentre: true }), true);
+  assert.equal(walks, 1);
+});

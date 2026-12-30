@@ -8195,7 +8195,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
 }
 
 export async function settleOnDryStep(action, landing, wait = setTimeout, confirmStopped = false, minimumHealth = 8,
-  footing = feet, { allowNudge = true, stepOffRim = false, finalStep = false, onLanding } = {}) {
+  footing = feet, { allowNudge = true, stepOffRim = false, finalStep = false, recentre = false, onLanding } = {}) {
   const target = landing.join(',');
   let previous;
   for (let attempt = 0; attempt < (confirmStopped ? 14 : 12); attempt++) {
@@ -8225,7 +8225,13 @@ export async function settleOnDryStep(action, landing, wait = setTimeout, confir
     const dropping = !player.onGround && player.position.y > landing[1] && player.position.y - landing[1] < 1.5
       && Math.floor(player.position.x) === landing[0] && Math.floor(player.position.z) === landing[2];
     if (attempt >= 7 && !previous && !(dropping && attempt < 11)) return false;
-    if (allowNudge && attempt >= 3 && player.onGround && Math.abs(player.position.y - landing[1] - 1) < 0.05) {
+    // PHNhvo: the one-tick nudge off the rim carried the player 0.5 block past the stair (x 82.07 for a stair at 81)
+    // while still resting on its edge. A person steps back to the middle of the tile; never give up an overshoot.
+    if (allowNudge && recentre && !previous && attempt >= 3 && player.onGround && Math.abs(player.position.y - landing[1]) < 0.05
+        && footing(player).join(',') !== target
+        && Math.hypot(landing[0] + 0.5 - player.position.x, landing[2] + 0.5 - player.position.z) < 1) {
+      await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 15 });
+    } else if (allowNudge && attempt >= 3 && player.onGround && Math.abs(player.position.y - landing[1] - 1) < 0.05) {
       const dx = landing[0] + 0.5 - player.position.x;
       const dz = landing[2] + 0.5 - player.position.z;
       const [x, , z] = feet(player);
@@ -8264,7 +8270,7 @@ export async function reachQuarryLanding(action, landing, drop = 1, masonry = fa
   const warned = outcome?.reason?.includes('drop of more than 3 blocks');
   if (outcome?.arrived || (warned && overDryLanding(outcome, landing, drop) && outcome.position[1] < landing[1] + drop)) {
     return settleOnDryStep(action, landing, setTimeout, true, 8, masonry ? strongholdFeet : feet,
-      { allowNudge: Boolean(outcome.arrived), onLanding });
+      { allowNudge: Boolean(outcome.arrived), recentre: true, onLanding });
   }
   if (!warned) return false;
 
