@@ -5769,7 +5769,14 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
         const mealCount = count(inventory, meal);
         if (inventory.mainHand?.id !== meal) await hold(action, meal);
         const aimed = await aimAtEntity(action, dog.id);
-        if (aimed?.crosshair?.id !== dog.id) return { meal, aimed };
+        if (aimed?.crosshair?.id !== dog.id) {
+          // oz4ed2: Mushroom trotted up to 0.9 blocks, the ray went past him, and he wandered off again before the
+          // owner chased him across the camp. A player with a dog at their feet steps back so he is in view.
+          if (!inPlace && dog.distance < 1.5 && aimed?.crosshair?.id !== dog.id) {
+            await action('move', { back: true, yaw: aimed.yaw, ticks: 4 });
+          }
+          return { meal, aimed };
+        }
         const interaction = await action('interact_entity', { entityId: dog.id });
         await setTimeout(350);
         const remaining = count(await readFeedingInventory(action), meal);

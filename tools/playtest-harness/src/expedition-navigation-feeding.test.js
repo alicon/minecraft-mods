@@ -986,3 +986,26 @@ test('CkUzG2: climb out of a shaft to a dog standing four blocks above before fe
   await feedAdoptedDog(action, 'original', [-32, 89, 3], 14);
   assert.ok(regroups > 0, 'a dog four blocks overhead is reached by climbing out, not by pacing below him');
 });
+
+test('oz4ed2: step back when Mushroom stands at our feet and the aim misses him', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const meal = { id: 'minecraft:mutton', count: 2, slot: 3 };
+  const stock = { mainHand: meal, slots: [meal] };
+  const dog = { id: 458, uuid: 'original', distance: 0.92, pos: [-94.58, 72, 32.51], health: 7 };
+  const calls = [];
+  let steppedBack = false;
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'get_inventory') return stock;
+    if (name === 'observe') return { onGround: true, health: 20, yaw: -89.6, position: { x: -95.5, y: 72, z: 32.5 },
+      crosshair: steppedBack ? { id: dog.id } : { type: 'block', pos: [-95, 71, 32], block: 'minecraft:grass_block' } };
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'look' || name === 'select_slot') return {};
+    if (name === 'move') { assert.equal(args.back, true); steppedBack = true; return {}; }
+    if (name === 'interact_entity') { meal.count--; dog.health = 12; return { success: true }; }
+    throw new Error(`unexpected ${name}`);
+  };
+  assert.equal(await feedAdoptedDog(action, 'original', [-96, 72, 32], 6), true);
+  assert.ok(calls.includes('move'));
+  assert.ok(!calls.includes('go_to'));
+});
