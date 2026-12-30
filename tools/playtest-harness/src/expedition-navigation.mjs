@@ -319,10 +319,11 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
 }
 
 // 4XczcT: when boxed in, cut one dirt lip only if it exposes a solid step with headroom.
+// DFvId7: a player in a well-like pocket (stone walls one block above the waterline) digs the stone too.
 export function waterlineStep(cells, [x, , z], surface, skipEdge) {
   return cells.find(({ x: a, y, z: b, b: block }) => {
     if (y !== surface + 1 || Math.abs(a - x) + Math.abs(b - z) !== 1
-        || !/^minecraft:(dirt|grass_block)$/.test(block) || skipEdge(x, z, a, b)) return false;
+        || !/^minecraft:(dirt|grass_block|stone|cobblestone|andesite|diorite|granite|gravel|sand)$/.test(block) || skipEdge(x, z, a, b)) return false;
     const at = height => cells.find(t => t.x === a && t.y === height && t.z === b)?.b;
     return hasDrySupport(at(surface)) && gap(at(y + 1));
   });
