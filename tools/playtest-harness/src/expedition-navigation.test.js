@@ -23112,3 +23112,37 @@ test('Cf9HsM: an unlit stone quarry takes the coal beside the stair before more 
   await assert.rejects(earnStoneKit(action, () => assert.fail('Still short of cobblestone'),
     { bed: [70, 63, 145], table: [68, 63, 145] }, { beforeNight: true }), error => error === taken);
 });
+
+test('6TcWM3: the stone quarry walks for a drop it cannot reach once, not after every cut', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, damage: 0, maxDamage: 59 };
+  const stones = [[13, 104, -67], [13, 105, -67], [13, 106, -67]];
+  const drop = { id: 1347, pos: [13.5, 107, -64.5], distance: 2.5, item: { id: 'minecraft:cobblestone', count: 1 } };
+  const walks = [];
+  const broken = new Set();
+  let aimed = stones[0];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 6000,
+        position: { x: 12.5, y: 105, z: -66.5 }, crosshair: { type: 'block', pos: aimed, block: 'minecraft:stone' } };
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
+      case 'get_blocks': return { cells: [cell(12, 104, -67, 'snow_block'),
+        ...stones.filter(stone => !broken.has(String(stone))).map(stone => cell(...stone, 'stone'))] };
+      case 'look': if (args.at) aimed = args.at.map(Math.floor); return {};
+      case 'break_block':
+        broken.add(String(args.pos));
+        return { broken: true };
+      case 'get_entities': return { entities: args.type === 'item' ? [drop] : [] };
+      case 'go_to':
+        if (args.entityId !== drop.id) return { arrived: true, position: args.pos };
+        walks.push(args.entityId);
+        if (broken.size === stones.length) throw new Error('quarry done');
+        return { arrived: false, reason: 'blocked by minecraft:snow_block at 12,107,-65 (head); break it or go around' };
+      default: return {};
+    }
+  };
+  await earnStoneKit(action, () => assert.fail('No stone collected'), { bed: [15, 102, -80], table: [11, 102, -79] },
+    { beforeNight: true, surfaceOnly: true, returnPoint: [12, 105, -67], stoneRange: 40 }).catch(() => {});
+  assert.ok(broken.size >= 2, `cut ${broken.size} blocks`);
+  assert.deepEqual(walks, [1347]);
+});
