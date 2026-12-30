@@ -1071,6 +1071,24 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     || a.clear.length - b.clear.length)[0] ?? null;
 }
 
+// 45LCyh: spawned on a one-block gravel pillar 19 blocks above the sea, the scout observed for 63s without one move:
+// every side was a drop past the three-block limit. A player digs down the pillar they stand on, one block at a time.
+// Returns the soft block under the feet when no neighbour offers a step within three blocks down or one up.
+export function pillarSummitDig(cells, [x, y, z]) {
+  const at = (cx, cy, cz) => cells.find(cell => cell.x === cx && cell.y === cy && cell.z === cz)?.b;
+  const soft = /^minecraft:(?:grass_block|dirt|coarse_dirt|sand|red_sand|gravel|clay|snow_block|stone|cobblestone)$/;
+  if (!soft.test(at(x, y - 1, z) ?? '')) return null;
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+    if (!dx && !dz) continue;
+    for (let cy = y - 3; cy <= y + 1; cy++) {
+      const block = at(x + dx, cy, z + dz);
+      if (block && !/water$/.test(block)) return null;
+    }
+  }
+  if (cells.some(cell => cell.x === x && cell.z === z && cell.y < y && /lava$/.test(cell.b))) return null;
+  return [x, y - 1, z];
+}
+
 // tosm09: save the long bare-handed stone cuts if the dirt in hand reaches a way out.
 export function scoutingPillarExit(survey, [x, y, z], dirt, loose = 0) {
   if (!survey?.cells || survey.stats?.unloadedChunks || !survey.origin || !survey.size) return;
