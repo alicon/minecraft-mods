@@ -22653,6 +22653,39 @@ test('YH8Ij0: a wounded scout turns on a lone pillager that already chased it on
   assert.ok(calls.includes('attack_entity'), 'the second close pass fights back');
 });
 
+test('sJSS4n: a chasing pillager in sword reach is fought though a second one stands farther off', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  for (const [second, fights] of [[8.3, true], [5, false]]) {
+    const visited = [];
+    const calls = [];
+    const threats = [{ id: 2519, type: 'minecraft:pillager', distance: 6, lineOfSight: true },
+      { id: 2805, type: 'minecraft:pillager', distance: second, lineOfSight: true }];
+    const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, timeOfDay: 9400, health: 18,
+      maxHealth: 20, position: { x: 42.4, y: 85, z: -246.5 }, threats };
+    const action = async (name) => {
+      calls.push(name);
+      if (name === 'get_entities') {
+        return { entities: threats.map((threat, i) => ({ ...threat, hostile: true, health: 24,
+          distance: i === 0 && calls.includes('go_to') ? 3 : threat.distance,
+          pos: [42.4 - 6 - i * 2, 85, -246.5] })) };
+      }
+      if (name === 'observe') return player;
+      if (name === 'get_inventory') {
+        return { selectedSlot: 0, slots: [{ id: 'minecraft:wooden_sword', count: 1, slot: 0 }] };
+      }
+      if (name === 'get_blocks') return { cells: [] };
+      if (name === 'attack_entity') return { attackStrength: 1 };
+      if (name === 'go_to') return { arrived: true };
+      return {};
+    };
+    await retreatFromNearbyMob(action, player, visited, new Set());
+    assert.ok(!calls.includes('attack_entity'), 'the first sighting still runs');
+    calls.length = 0;
+    await retreatFromNearbyMob(action, player, visited, new Set());
+    assert.equal(calls.includes('attack_entity'), fights, `second pillager at ${second}`);
+  }
+});
+
 // SeePbE: three 14-step stairs ended in terracotta on a mesa; each empty quarry now digs 14 steps deeper.
 test('an empty quarry digs deeper the next time', async () => {
   const { quarryStairCap } = await import('./expedition-home.mjs');

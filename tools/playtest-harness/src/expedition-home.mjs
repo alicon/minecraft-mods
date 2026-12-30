@@ -2254,8 +2254,9 @@ async function engageCloseThreat(action, player, target, { archer = false, pursu
     if (!live) return true;
     const current = await action('observe');
     if (!current?.inWorld || current.dead || current.inWater || current.health < 7) return true;
-    if (archer && ((current.health <= 14 && !pursued) || current.threats?.length !== 1
-        || current.threats[0].id !== target.id || !current.threats[0].lineOfSight)) return true;
+    if (archer && ((current.health <= 14 && !pursued)
+        || !current.threats?.some(t => t.id === target.id && t.lineOfSight)
+        || current.threats.some(t => t.id !== target.id && (!pursued || t.distance <= CLOSE_ARCHER_RANGE)))) return true;
     shield = shield || current.offhand?.id === SHIELD;
     await action('look', { entityId: live.id });
     const gap = Number.isFinite(live.distance)
@@ -2418,6 +2419,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let exposedToRangedThreat;
   let pursuers;
   let nearHazardCount;
+  let reachHazardCount;
   let allowRetreatGap;
   let creeperInRange;
   let leaveCrossfire;
@@ -2483,6 +2485,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     hazards = group.map(entity => entity.pos);
     // mvnsOa: the survey reaches 27 blocks, so a zombie and a spider far off hid a lone close skeleton from the fight rule.
     nearHazardCount = group.filter(entity => !(entity.distance > LONE_ARCHER_SURROUNDINGS)).length;
+    reachHazardCount = group.filter(entity => !(entity.distance > CLOSE_ARCHER_RANGE)).length;
     const visible = group.filter(entity => threats.some(t => t.id === entity.id && t.lineOfSight));
     pursuers = visible.map(entity => entity.pos);
     const creepers = nearby.entities.filter(entity => entity.type === 'minecraft:creeper');
@@ -2501,9 +2504,14 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   // X86xDp: running from a lone skeleton at close range led it sixty blocks away from Mushroom.
   // YH8Ij0: a lone pillager followed a wounded scout for 80 seconds (20 -> 4 HP) because only a healthy player
   // fought archers. An archer already fled once and still within sword range cannot be outrun: turn and fight.
+  // sJSS4n: at 18 HP a chasing pillager stood 6 blocks off and a second one 8 blocks off. The second one kept the
+  // sword in the pack while both walked in (18 -> 4 HP). Against a chaser, only a second hostile in the same sword
+  // fight counts.
   const pursued = fled.has(danger.id);
-  if ((!wounded || pursued) && player.onGround && !player.inWater && nearHazardCount === 1 && threats.length === 1
-      && ARCHER.test(danger.type) && threats[0].lineOfSight && danger.distance <= CLOSE_ARCHER_RANGE
+  const duel = pursued ? reachHazardCount === 1 && !creeperInRange
+    : !wounded && nearHazardCount === 1 && threats.length === 1;
+  if (duel && player.onGround && !player.inWater && ARCHER.test(danger.type)
+      && threats.some(t => t.id === danger.id && t.lineOfSight) && danger.distance <= CLOSE_ARCHER_RANGE
       && await engageCloseThreat(action, player, danger, { archer: true, pursued })) return true;
   // Wx5quK: a wounded wool scout walked on 20 -> 4 HP with an iron sword in the pack while a zombie followed it at
   // five blocks and landed every hit from behind. A zombie keeps pace with a walker, so a player who has a sword
