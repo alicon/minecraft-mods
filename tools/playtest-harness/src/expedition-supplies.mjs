@@ -3642,8 +3642,17 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
   const climbTowardTimber = async (player, climb) => {
     // cs4xNN: use carried blocks first when they reach a surveyed exit.
     if (await climbWithEarth(action, player)) return true;
-    return cutTimberStair(action, player, climb, { visited, rejectedSteps: rejected });
+    // NZCLtS: a bare-handed scout dug a 38-step terracotta staircase (6.6 s a block, nine minutes) into the dark.
+    // A player with no pick gives up on a hill after a dozen fist-cut steps and walks around it.
+    const stock = await action('get_inventory');
+    const picked = stock?.slots?.some(stack => /_pickaxe$/.test(stack.id));
+    if (!picked && !climb.returning && handCutClimbs >= HAND_CUT_CLIMB_LIMIT) return false;
+    const cut = await cutTimberStair(action, player, climb, { visited, rejectedSteps: rejected });
+    if (cut && !picked) handCutClimbs++;
+    return cut;
   };
+  const HAND_CUT_CLIMB_LIMIT = 12;
+  let handCutClimbs = 0;
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const trunkRange = ([tx, , tz], { x, z }) => Math.hypot(tx + 0.5 - x, tz + 0.5 - z);
   const widerRadius = 32;
