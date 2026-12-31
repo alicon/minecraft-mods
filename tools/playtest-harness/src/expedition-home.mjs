@@ -2376,7 +2376,10 @@ function needsRangedCover(player, fled) {
   const archers = player.threats.filter(t => (t.lineOfSight || fled?.has(t.id)) && ARCHER.test(t.type) && t.distance <= 16);
   // ncnCnY: without natural regeneration a single shot can now push us
   // below the eight-health scouting floor before the next opening.
-  if (player.health <= 12 && player.food < 18) return archers.length > 0;
+  // 9s8uEp: one pillager 12.6 blocks off took 19 -> 3 HP in two minutes of scouting (food 13, no regeneration);
+  // the bot dug in only at dusk. A player already down a quarter of their health, with no regeneration to
+  // refill it, covers up from a single shooter instead of walking on.
+  if (player.health <= 15 && player.food < 18) return archers.length > 0;
   return archers.length >= (player.health <= 14 ? 2 : 3);
 }
 

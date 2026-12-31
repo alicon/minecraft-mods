@@ -13187,7 +13187,10 @@ test('IKQBsu: a wounded scout can break sight before sprinting past a safe dugou
   await assert.rejects(retreat(), /dig at the last sheltered crossing/);
   const flight = [];
   slots = [];
+  // 9s8uEp: at 14 HP without regeneration even an empty-handed scout takes dirt for a lid; above 15 it keeps running.
+  player.health = 16;
   await assert.rejects(retreat(flight), /keep running/);
+  player.health = 14;
   slots = [lid];
   // z794Xz: a wall broke sight for one step. Keep digging under cover while fleeing that shooter.
   enemy.lineOfSight = false;
@@ -18901,6 +18904,7 @@ test('an empty-handed scout recovers dirt from the first shallow cut before digg
     ['vJKCTA', true, 15, [8.2, 9.2, 10.9], 19],
     ['4QoKFu', true, 18.7, [7.4, 9.5, 10.2, 10.3], 20],
     ['ncnCnY', true, 11.83, [12.2], 16],
+    ['9s8uEp', true, 15, [12.6], 13],
     ['regenerating', false, 11.83, [12.2], 18],
     ['close pursuit', false, 11.83, [6.9], 16],
   ]) {
