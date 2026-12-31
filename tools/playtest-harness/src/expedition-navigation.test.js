@@ -23230,3 +23230,16 @@ test('an unreachable camp table is replaced by a field table from carried logs',
     { beforeNight: true }).catch(error => { thrown = String(error); });
   assert.ok(crafts.includes('minecraft:crafting_table'), JSON.stringify(crafts) + thrown);
 });
+
+test('a turned timber scout does not head back over ground it walked (qQP8M2)', async () => {
+  const { createScoutingBearing } = await import('./expedition-navigation.mjs');
+  // The trial turned at (-68,366). The first compass turn pointed at the shore corner near (-93,389).
+  const here = [-68, 66, 366];
+  const trail = [[11, 69, 355], [-43, 64, 389], [-93, 63, 389], [-60, 69, 355], here];
+  const scout = createScoutingBearing();
+  scout.turn(here, trail);
+  assert.equal(scout.sector, 2);
+  const open = createScoutingBearing();
+  open.turn(here, [here]);
+  assert.equal(open.sector, 1);
+});

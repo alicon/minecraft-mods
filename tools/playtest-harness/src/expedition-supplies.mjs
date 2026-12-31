@@ -3977,7 +3977,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
             rejectedAscents.add(String(ascent.anchor));
             ascent = undefined;
             lookElsewhereUntil = step + 10;
-            bearing.turn(here);
+            bearing.turn(here, visited);
             await narrate('Decision', 'No safe step up remains on this route. Look for another way out.');
           }
         }
@@ -4001,7 +4001,7 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
-        if (!target && bearing.observe(here)) {
+        if (!target && bearing.observe(here, visited)) {
           // On a searched coast, a surveyed bank can open new ground before any tree is visible.
           if (sustainedSearch && await crossToFreshBank(positionAtStart)) {
             await narrate('Decision', 'Crossed to a new dry bank to look for wood.');
