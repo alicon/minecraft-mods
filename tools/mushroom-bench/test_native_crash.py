@@ -61,6 +61,15 @@ class NativeCrashTests(unittest.TestCase):
         (self.root / 'expedition-survival.second').mkdir()
         self.assertFalse(results.crashed_client(self.root))
 
+    def test_client_without_a_window_is_a_harness_failure_not_a_timeout(self):
+        # Trial 7hvDCH: GLX refused a context on the Linux display and the client waited 22 minutes.
+        self.game.write_text('press enter to continue [07:14:01] [Render thread/WARN] (Minecraft) Failed to create window: \n\n'
+                             'com.mojang.blaze3d.platform.Window$WindowInitFailed: GLFW error 65543: GLX: Failed to create context\n')
+        self.assertTrue(results.crashed_client(self.root))
+        outcome, message = results.classify(self.report, PASS, 143, True)
+        self.assertEqual(outcome, 'fail-harness')
+        self.assertIn('could not open a window', message)
+
     def test_mac_uses_normal_close_grace_instead_of_the_deadline(self):
         source = self.root / 'source'
         source.mkdir()

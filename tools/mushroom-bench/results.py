@@ -293,6 +293,15 @@ def startup_failure(report, controller=None):
                  if line.lstrip().startswith('AssertionError') and port_error in line), None)
 
 
+def window_failure(game):
+    # Noelle-sheep-chase plateau (7hvDCH, 808zxj, reJUyN, R2wyMF, MUpEFp, JF2Wq6): the Linux display refused a GL context
+    # (GLFW error 65543), the client sat at "press enter to continue" and every trial burned 22 minutes into a
+    # bot-looking timeout. A client with no window never played; it is a host fault, not a gameplay result.
+    found = re.search(r'^.*WindowInitFailed: (GLFW error \d+: [^\r\n]*)', game, re.MULTILINE)
+    if found:
+        return f'Minecraft client could not open a window: {found[1]}'
+
+
 def native_crash(game):
     # 2IFROE: an integrated server can crash while the launcher and the bridge linger.
     # Require Minecraft's report, not an ordinary Java exception, a chat line or a partial dump.
@@ -318,7 +327,8 @@ def crashed_client(root):
             else:
                 stream.seek(0)
             tail = stream.read(256 * 1024)
-        return b'-- System Details --' in tail and bool(native_crash(tail.decode('utf-8', 'replace')))
+        text = tail.decode('utf-8', 'replace')
+        return (b'-- System Details --' in tail and bool(native_crash(text))) or bool(window_failure(text))
     except OSError:
         return False
 
@@ -344,7 +354,7 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         return 'fail-mushroom', violation_category(events[-1])
     if monitor:
         outcome, error = 'fail-mushroom', monitor
-    elif crash := native_crash(game):
+    elif crash := native_crash(game) or window_failure(game):
         outcome, error = 'fail-harness', crash
     elif timed_out:
         outcome, error = 'timeout', WALL_TIMEOUT
