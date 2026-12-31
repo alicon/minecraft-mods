@@ -8862,14 +8862,17 @@ export async function openNearbyExpeditionTable(action, { tryShelterExit = false
 
 // 2H1zdN: a dark oak trunk stood between the player and a placed bed for 487 seconds. A player chops a log
 // or pushes through leaves in the line, like dirt or snow, then clicks again.
-async function clearBlockSightline(action, target) {
+// TX9yM4: a go_to that timed out mid-hop left the player airborne at every check, so the snow block between
+// the player and the bed was never cut and the bot cycled for 3 minutes until a zombie arrived. A player lets
+// the hop finish, then cuts.
+export async function clearBlockSightline(action, target) {
   let cleared = false;
   for (let cut = 0; cut < 3; cut++) {
     const reach = await action('can_reach', { pos: target, operation: 'block', suggest: true });
     if (reach?.status !== 'blocked' || !Array.isArray(reach.blockedAt)) break;
     const blocker = reach.blockedAt;
     if (String(blocker) === String(target)) break;
-    const player = await action('observe');
+    const player = await observeAfterLanding(action);
     if (!player?.inWorld || !player.onGround || player.dead || player.health < 8
         || blocker[1] < Math.floor(player.position.y) || isBelowFootprint(player.position, ...blocker)) break;
     const view = await action('get_blocks', { center: blocker, size: [1, 1, 1], format: 'json' });
