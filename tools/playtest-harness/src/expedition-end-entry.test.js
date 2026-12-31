@@ -1813,3 +1813,23 @@ test('EuvGls: get a clear angle and call the seated Mushroom before walking home
   assert.equal(arrived.dog.uuid, dog.uuid);
   assert.equal(arrived.dog.sitting, false);
 });
+
+test('4Y1q9a: a care return at the bed waits for Mushroom to stand beside the player, not at the edge of reach', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const bed = [0, 64, 0];
+  const floor = Array.from({ length: 9 }, (_, x) => cell(x - 4, 63, 0, 'grass_block'));
+  const position = { x: 0.5, y: 64, z: 0.5 };
+  let looks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, food: 20, gameTime: 400, timeOfDay: 400, position };
+      // The real trial's dog hovered 5.1-5.9 blocks away, then left to 6.7 right after the stage ended.
+      case 'get_entities': return { entities: [{ uuid: 'original', health: 10, distance: ++looks < 12 ? 5.9 : 3, pos: [3.5, 64, 0.5] }] };
+      case 'get_blocks': return { cells: floor };
+      default: assert.fail(name);
+    }
+  };
+  const arrived = await returnToCampWithCompanion(action, 'original', bed, [], { report: async () => {} });
+  assert.ok(arrived.dog.distance <= 5, `Finished with Mushroom ${arrived.dog.distance} blocks away`);
+});
