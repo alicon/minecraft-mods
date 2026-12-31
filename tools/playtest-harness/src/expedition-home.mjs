@@ -3794,6 +3794,8 @@ export async function swimToDryGround(playerAction, player, leaveShelf = false, 
         }
         if (branch?.waypoint) route = branch;
       }
+      // MAYIwf: out of cuts, jump up onto a rim one block above the waterline rather than bobbing in place.
+      if (route && !route.waypoint && route.rim) route = { ...route, waypoint: route.rim };
       if (route?.bank) bank = route.bank;
       const waypoint = route?.waypoint && (route.seekAir || player.air >= 270 && player.position.y >= route.surface - 0.6)
         ? route.waypoint : null;

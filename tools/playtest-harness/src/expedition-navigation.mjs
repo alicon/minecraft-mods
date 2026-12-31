@@ -219,6 +219,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   const directedBanks = [];
   let isolatedBank;
   let stepUp;
+  let rim;
   let upstream;
   let highest = surface;
   for (const { tile: [px, pz], path } of queue) {
@@ -244,6 +245,12 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           if (hasDrySupport(at(tx, floorY - drop, tz))) { floorY -= drop; headroomY = floorY; break; }
         }
       }
+      // MAYIwf: a swimmer in a pit whose rim stands one block over the waterline jumps up onto it, as a player
+      // does. The trial hopped in place for 60s because only waterline-level floors counted as an exit.
+      if (!fromShore && !rim && !acceptBank && !toward && !bank && isWaterColumnBlock(support)
+          && hasDrySupport(at(tx, surface + 1, tz)) && !at(tx, surface + 1, tz).endsWith('_leaves')
+          && gap(at(tx, surface + 2, tz)) && gap(at(tx, surface + 3, tz))
+          && dryWaypoint(cells, [tx, surface + 2, tz], [], undefined, 'surface')) rim = [tx, tz];
       const floor = at(tx, floorY, tz);
       if ((!fromShore || path.length) && hasDrySupport(floor) && !floor.endsWith('_leaves')
           && gap(at(tx, headroomY + 1, tz)) && gap(at(tx, headroomY + 2, tz))) {
@@ -325,7 +332,9 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
     const exit = (fromShore && walkable(3)) || walkable(0);
     return exit ? { surface, waypoint: exit.waypoint, bank: exit.landing } : { surface, waypoint: null };
   }
-  return { surface, waypoint: requireContinuation ? null : isolatedBank ?? stepUp ?? upstream ?? null };
+  const waypoint = requireContinuation ? null : isolatedBank ?? stepUp ?? upstream ?? null;
+  // MAYIwf: the rim is a last resort, after the caller's own cut-a-step options.
+  return rim && !waypoint ? { surface, waypoint, rim } : { surface, waypoint };
 }
 
 // 4XczcT: when boxed in, cut one dirt lip only if it exposes a solid step with headroom.
