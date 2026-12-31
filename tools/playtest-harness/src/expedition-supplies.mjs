@@ -1,3 +1,4 @@
+import { retryBreakUnderwater } from './expedition-water-dig.mjs';
 import { recordBrainKnobs } from './brain-knobs.mjs';
 import { runSkillTransferProbe } from './expedition-skill-transfer-probe.mjs';
 import { bridgeRequestTimeout } from './bridge-request-deadline.mjs';
@@ -502,6 +503,7 @@ async function action(name, args = {}, { deferAvatarSkill = false, nativeWalkOnl
 }
 
 
+let waterDigging = false;
 let gasping = false;
 let dousing = false;
 let lastDouse = -Infinity;
@@ -560,6 +562,14 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
     }
   }
   let result = await breakWithTemporaryTool(playerAction, probed, () => playerAction(name, args));
+  if (name === 'break_block' && !gasping && !waterDigging) {
+    waterDigging = true;
+    try {
+      result = await retryBreakUnderwater(playerAction, args, result);
+    } finally {
+      waterDigging = false;
+    }
+  }
   // A ghost block (SjIoqT: the server still had a smooth stone slab overhead while the client saw air, so ~280
   // breaks failed with "there is no block"): a player right-clicks it so the server re-sends it, then mines it.
   if (name === 'break_block' && /there is no block/.test(result?.error ?? '') && probed
