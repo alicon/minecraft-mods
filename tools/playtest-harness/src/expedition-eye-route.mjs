@@ -779,6 +779,7 @@ async function walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, 
   // CRl2Jq: Mushroom stalled 11 blocks away at an unsafe crossing while the player stood at camp for
   // four seconds and gave up. A person walks back for a dog that has not come, then returns with him.
   let fetched = false;
+  let besideOwner = false;
   for (let check = 0; check < 32; check++) {
     if (check === 16 && report && !optionalDestination && !fetched) {
       fetched = true;
@@ -802,8 +803,15 @@ async function walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, 
       'The player moved away from the camp during reunification');
     const dogs = await action('get_entities', { type: DOG, radius: 24 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0 && entity.distance <= 6);
+    // 4Y1q9a: Mushroom orbited 5-6.7 blocks away and the stage ended on one close sample just before he
+    // wandered out of reach. A person waits until the dog is beside them on two looks in a row; after
+    // two seconds of waiting, within reach is enough.
+    const beside = dog && (dog.distance <= 5 || check >= 8);
     if (dog && Math.hypot(dog.pos[0] - camp.x, dog.pos[1] - bed[1], dog.pos[2] - camp.z) <= 8
-        && (!report || await companionWaterAtFeet(action, dog.pos) !== true)) return { owner, dog };
+        && (!report || await companionWaterAtFeet(action, dog.pos) !== true)) {
+      if (!report || (beside && besideOwner)) return { owner, dog };
+      besideOwner = Boolean(beside);
+    } else besideOwner = false;
     await setTimeout(250);
   }
   if (optionalDestination) return null;
