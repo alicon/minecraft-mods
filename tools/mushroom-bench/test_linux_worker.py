@@ -126,6 +126,30 @@ class LinuxCollectionTests(unittest.TestCase):
                                         root, Event(), root / 'live')
             record.assert_not_called()
 
+    def test_timed_out_client_without_a_window_is_a_harness_failure_not_a_source_evidence_error(self):
+        # noelle-stay-wander BSM2rr: GLFW 65543 at startup, receipt said timeout, no Java source evidence.
+        worker = Mock()
+        receipt = {'job': 'linux-fixture', 'max_ticks': 600, 'tick_rate': 20, 'stage': 'noelle-play', 'outcome': 'timeout', 'report': 'reports/expedition-survival.BSM2rr',
+                   'category': 'Benchmark exceeded its wall-clock deadline'}
+        worker.worker.return_value = {'state': 'scored', 'receipt': receipt}
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / receipt['report']
+            report.mkdir(parents=True)
+            (root / 'scored.json').write_text(__import__('json').dumps(receipt))
+            (report / 'game.log').write_text(
+                'Failed to create window: \n\ncom.mojang.blaze3d.platform.Window$WindowInitFailed: GLFW error 65543: '
+                'GLX: Failed to create context: BadValue (integer parameter out of range for operation)\n')
+            with patch('linux_worker.fetch_report'), patch('linux_worker.compact_collected_world'), \
+                    patch('linux_worker.record_collected'), patch('linux_worker.release_due'), \
+                    patch('linux_worker.native_scenario_score', return_value={}), \
+                    patch('linux_worker.violation_counts', return_value={}), \
+                    patch('linux_worker.record_creative_kit', side_effect=lambda collected, *a: collected):
+                result = collect_linux_trial(worker, 'linux-fixture', {'max_ticks': 600, 'tick_rate': 20, 'stage': 'noelle-play'},
+                                             root, Event(), root / 'live')
+        self.assertEqual(result['outcome'], 'fail-harness')
+        self.assertIn('GLFW error 65543', result['category'])
+
     def collect(self, worker, stop):
         with TemporaryDirectory() as temp:
             root = Path(temp)

@@ -14,7 +14,7 @@ from fixtures import compact_collected_world, read_json, write_json
 from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from linux_job import fixture_key
-from results import native_scenario_score, read_log, record_creative_kit, violation_counts, wall_timeout_seconds
+from results import native_scenario_score, read_log, record_creative_kit, violation_counts, wall_timeout_seconds, window_failure
 from worker import LinuxBenchmark, clean_source_build
 from linux_release import record as record_collected, release_due  # noqa: E402
 
@@ -170,6 +170,12 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     local = (root / result['report']).resolve()
     if not local.is_relative_to(root.resolve()) or not local.is_dir():
         raise ValueError('Linux benchmark receipt names an invalid native report')
+    # Plateau noelle-stay-wander (BSM2rr, BfH3yM, 2OhUUV, 59Lvwf, 6jmoBJ): the client never opened a window (GLFW 65543),
+    # idled to the deadline, and the remote receipt said "timeout". Without Java-side source evidence the collector then
+    # raised ValueError, which hid the host fault. A client that never played is a harness failure, whatever the receipt says.
+    window = window_failure(read_log(local, 'game.log'))
+    if window and result['outcome'] != 'fail-harness':
+        result = {**result, 'outcome': 'fail-harness', 'category': window}
     if (result['outcome'] != 'fail-harness'
             and not clean_source_build(local, request['revision'], request.get('baritone_sha256'))):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
