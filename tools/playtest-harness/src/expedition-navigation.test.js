@@ -23274,3 +23274,20 @@ test('bnT4FC: marooned on a one-log islet, swim toward the sheep that can be see
   assert.ok(strokes > 0, 'left the islet');
   assert.equal(ok, true);
 });
+
+test('MAYIwf: a swimmer in a pit jumps onto a rim one block above the waterline', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  // Trial numbers: feet [-66,62,208], water top y62, grass rim at y63 with wildflowers on it.
+  const cells = [];
+  for (let x = -68; x <= -50; x++) for (let z = 196; z <= 220; z++) {
+    cells.push({ x, y: 61, z, b: 'minecraft:sand' });
+    const wet = x <= -66;
+    // The grass rim sits on water at x=-65: its own waterline cell is wet, as in the surveyed pit.
+    cells.push({ x, y: 62, z, b: wet || x === -65 ? 'minecraft:water' : 'minecraft:dirt' });
+    if (!wet) cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+  }
+  cells.push({ x: -65, y: 64, z: 208, b: 'minecraft:wildflowers' });
+  const plan = waterExitWaypoint(cells, [-66, 62, 208], 68, { requireContinuation: true });
+  assert.equal(plan.surface, 62);
+  assert.deepEqual(plan.rim, [-65, 208]);
+});
