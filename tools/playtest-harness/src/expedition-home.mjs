@@ -5023,6 +5023,12 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       return placeBeside(action, item, { avoidColumns: [...avoidColumns, ...failed], required, placementAllowed, replaceTable,
         relocatedForBed: true });
     }
+    // yGrH41: a lone trunk in the sea under a canopy lets the table click only graze the log underfoot.
+    // A player slips into the water and swims to the bank to set the table down there.
+    if (table && view?.cells.some(cell => isWaterColumnBlock(cell.b)) && await swimToDryGround(action, player, true)) {
+      return placeBeside(action, item, { avoidColumns: [...avoidColumns, ...failed], required, placementAllowed, replaceTable,
+        relocatedForBed: true });
+    }
   }
   if (required) throw new Error(`No nearby supported position for ${item}`);
 }

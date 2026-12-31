@@ -1330,6 +1330,32 @@ test('BhK4Rr: line up with the opening when the walk catches the post beside the
   assert.equal(steps, 2);
 });
 
+test('yGrH41: a table on a lone sea log under a canopy swims for the bank when every click grazes the log', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const stack = { id: 'minecraft:crafting_table', slot: 6, count: 1 };
+  // Trial numbers: feet at 134.5, 63, -425.3 on a one-log stack; water all around, oak leaves from y=64 up.
+  const terrain = [cell(134, 62, -426, 'oak_log'), cell(134, 61, -426, 'oak_log'), cell(133, 64, -426, 'oak_leaves')];
+  for (let x = 126; x <= 142; x++) for (let z = -434; z <= -418; z++) for (const y of [61, 62]) {
+    if (x !== 134 || z !== -426) terrain.push(x >= 140 ? cell(x, y, z, 'dirt') : cell(x, y, z, 'water'));
+  }
+  const swims = [];
+  let placed = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, health: 20, onGround: true, air: 300, position: { x: 134.5, y: 63, z: -425.3 } };
+      case 'get_inventory': return { slots: [stack] };
+      case 'select_slot': return { mainHand: stack };
+      case 'get_blocks': return { cells: [...terrain] };
+      case 'place_block': placed++; return { status: 'blocked', blockedAt: [134, 62, -426] };
+      case 'get_entities': return { entities: [] };
+      case 'look': case 'stop': return {};
+      default: if (placed) swims.push(name); console.log(name, JSON.stringify(args)); return { success: true };
+    }
+  };
+  await assert.rejects(placeBeside(action, stack.id), /No nearby supported position/);
+  assert.ok(swims.length > 0, 'after every click grazed the log, swam off it instead of failing');
+});
+
 test('CEbwvX: a table with no footing on a felled trunk walks down to open ground before giving up', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const stack = { id: 'minecraft:crafting_table', slot: 6, count: 1 };
