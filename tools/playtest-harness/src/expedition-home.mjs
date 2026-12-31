@@ -3978,7 +3978,19 @@ export async function leaveSearchedShore(action, player, acceptBank, toward, sur
     }
     return leaveSearchedShore(action, here, acceptBank, toward, { cells });
   };
-  return swimToDryGround(action, edge, true, toward, { acceptBank, tryOtherShore });
+  if (await swimToDryGround(action, edge, true, toward, { acceptBank, tryOtherShore })) return true;
+  // bnT4FC: a scout that chopped the only tree on a one-log islet had water on every side and no bank on the
+  // chart, and gave up in 3 seconds with a sheep 55 blocks away. A player marooned like that swims toward the
+  // land they can see rather than waiting for a bank to show up on the chart.
+  const [x, y, z] = start;
+  const here = await action('observe');
+  if (!toward || survey || !here?.position || !safeCompanionWait(here) || here.food <= 6 || here.air < 270
+      || Math.hypot(here.position.x - player.position.x, here.position.z - player.position.z) > 3
+      || ![[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]].every(([nx, nz]) => water.has(String([nx, y - 1, nz])))
+      || Math.hypot(toward[0] - here.position.x, toward[2] - here.position.z) < 12) return false;
+  const yaw = Math.atan2(-(toward[0] + 0.5 - here.position.x), toward[2] + 0.5 - here.position.z) * 180 / Math.PI;
+  await action('move', { yaw, forward: true, ticks: SWIM_STROKE_TICKS });
+  return swimToDryGround(action, await action('observe'), false, undefined, { openWaterYaw: yaw, maxOpenWater: 128, acceptBank });
 }
 
 async function enterBedShelter(action, player, site) {
