@@ -23243,3 +23243,32 @@ test('a turned timber scout does not head back over ground it walked (qQP8M2)', 
   open.turn(here, [here]);
   assert.equal(open.sector, 1);
 });
+
+test('bnT4FC: marooned on a one-log islet, swim toward the sheep that can be seen', async () => {
+  const { leaveSearchedShore } = await import('./expedition-home.mjs');
+  const sheep = [27, 65, 80];
+  const bank = 40;
+  // Water at z 8..39 around a log at (27,62,12); land from z=40.
+  const world = [
+    ...Array.from({ length: 31 }, (_, i) => [cell(26, 62, 9 + i, 'water'), cell(27, 62, 9 + i, 'water'), cell(28, 62, 9 + i, 'water')]).flat(),
+    cell(26, 62, 12, 'water'), cell(28, 62, 12, 'water'),
+    ...[26, 27, 28].map(x => cell(x, 62, bank, 'grass_block'))];
+  world.push(cell(27, 62, 12, 'oak_log'));
+  let z = 12.5, strokes = 0;
+  const observe = () => ({ inWorld: true, health: 20, food: 20, air: 300, timeOfDay: 1000,
+    onGround: z < 13 || z >= bank, inWater: z >= 13 && z < bank,
+    position: { x: 27.5, y: z >= 13 && z < bank ? 62.5 : 63, z } });
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_blocks') return { cells: world.filter(c => [c.x, c.y, c.z].every((v, i) =>
+      Math.abs(v - args.center[i]) <= Math.floor(args.size[i] / 2))) };
+    assert.equal(name, 'move');
+    assert.equal(Math.abs(Math.round(args.yaw)), 0, 'swim along the bearing to the sheep');
+    strokes++;
+    z += 3;
+    return {};
+  };
+  const ok = await leaveSearchedShore(action, observe(), () => true, sheep);
+  assert.ok(strokes > 0, 'left the islet');
+  assert.equal(ok, true);
+});
