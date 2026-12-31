@@ -32,8 +32,18 @@ export function createScoutingBearing() {
   let farthest = 0;
   let stagnant = 0;
 
-  function turn(here) {
-    sector++;
+  // qQP8M2: at (-68,366) the next compass heading pointed 137 degrees, straight back at the shore
+  // corner walked at (-93,389). A new direction must not lead back over ground already walked.
+  const leadsBack = (here, trail, heading) => trail.some(([x, , z]) => {
+    const range = Math.hypot(x - here[0], z - here[2]);
+    return range > 16 && range <= 48
+      && ((x - here[0]) * Math.cos(heading) + (z - here[2]) * Math.sin(heading)) / range > Math.SQRT1_2;
+  });
+
+  function turn(here, trail = []) {
+    let next = sector + 1;
+    while (next <= sector + 8 && leadsBack(here, trail, next * GOLDEN_ANGLE)) next++;
+    sector = next > sector + 8 ? sector + 1 : next;
     origin = here;
     farthest = 0;
     stagnant = 0;
@@ -43,14 +53,14 @@ export function createScoutingBearing() {
     get sector() { return sector; },
     get stagnant() { return stagnant; },
     turn,
-    observe(here) {
+    observe(here, trail) {
       origin ??= here;
       const range = Math.hypot(here[0] - origin[0], here[2] - origin[2]);
       if (range >= farthest + 4) {
         farthest = range;
         stagnant = 0;
       } else if (++stagnant >= 14) {
-        turn(here);
+        turn(here, trail);
         return true;
       }
       return false;
