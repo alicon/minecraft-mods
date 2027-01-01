@@ -808,6 +808,29 @@ export function dugoutStone(cells, { floor: [x, y, z], exit }) {
   return targets;
 }
 
+// lcm5E0: the player sat out a ten-minute night in a dirt dugout with stone one block under the floor
+// (y72 floor, stone at y70). A player digs one stair down to the stone and keeps the lid shut. The new
+// column must be sealed on every face, and the old floor becomes the first step back out.
+export function planShelterStep(cells, plan) {
+  const blocks = new Map(cells.map(c => [String([c.x, c.y, c.z]), c.b]));
+  const block = (x, y, z) => blocks.get(String([x, y, z]));
+  const solid = (x, y, z) => isShelterBlock(block(x, y, z))
+    || supportedWall(pos => blocks.get(String(pos)), x, y, z);
+  const [x, y, z] = plan.floor;
+  for (const [dx, dz] of CARDINAL) {
+    const tx = x + dx, tz = z + dz;
+    if (plan.exit.some(({ landing }) => landing[0] === tx && landing[2] === tz)) continue;
+    const column = [y + 1, y, y - 1];
+    const sealed = solid(x, y - 1, z) && solid(tx, y - 2, tz) && solid(tx, y + 2, tz)
+      && column.every(h => (block(tx, h, tz) === undefined || dugoutBlock(block(tx, h, tz)))
+        && solid(tx + dx, h, tz + dz) && solid(tx + dz, h, tz - dx) && solid(tx - dz, h, tz + dx));
+    if (!sealed || block(tx, y - 1, tz) === undefined) continue;
+    return { ...plan, floor: [tx, y - 1, tz], exit: [{ landing: plan.floor, clear: [] }, ...plan.exit],
+      clear: column.filter(h => block(tx, h, tz) !== undefined).map(h => [tx, h, tz]) };
+  }
+  return null;
+}
+
 // z3Du5E: a guarded lid stays shut. Only tunnel through solid ground to another verified stair.
 export function planCoveredExit(cells, [x, startY, z], hazards, passagesDug = 0) {
   // B1p6LD: if a mob follows us to the new shaft, try one more surveyed passage.
