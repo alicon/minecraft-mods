@@ -9364,6 +9364,14 @@ export function earnedClimbStep(height, y) {
   return Number.isFinite(height) && Number.isFinite(y) && y > height;
 }
 
+// M20X6Q: walking a stepped sandstone hillside takes one ledge per walk, so the 110-step search ended
+// after three minutes of daylight. A short step up or down onto new ground doesn't spend a search step.
+export function earnedLedgeStep(trail, from, to) {
+  if (!from || !to || Math.abs(to.y - from.y) < 0.5) return false;
+  const [x, z] = [Math.floor(to.x), Math.floor(to.z)];
+  return Math.hypot(to.x - from.x, to.z - from.z) < 3 && !trail.some(([tx, , tz]) => tx === x && tz === z);
+}
+
 export function canContinueTimberScout(player, trail, radius, woodCounts = []) {
   // T3lv18, liMcEl: a real pickup also counts as progress on familiar ground.
   const stretch = 24;
