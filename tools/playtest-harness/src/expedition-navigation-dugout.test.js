@@ -694,10 +694,18 @@ test('7SeUS0: light the sealed dugout once when the zombie clears, then exit at 
 });
 
 test('Wi7ss9: use a safe night to get stone from the walls without cutting the exit stair', async () => {
-  const quarry = { mined: [] };
+  const quarry = { mined: [], cobble: 8 };
   await verifyDugoutOpening([17_486, 17_536, 17_586, 24_008], tick =>
     tick === 17_486 ? [{ type: 'minecraft:zombie', distance: 9 }] : [], undefined, { quarry, collectDirt: true });
   assert.deepEqual(quarry.mined.map(pos => pos.join(',')).sort(), ['52,67,1', '53,67,0', '53,67,2']);
+});
+
+test('lcm5E0: short of stone, step down under the lid and still climb out at dawn', async () => {
+  const quarry = { mined: [], steps: [], deep: true };
+  await verifyDugoutOpening([17_486, 17_536, 17_586, 24_008], tick =>
+    tick === 17_486 ? [{ type: 'minecraft:zombie', distance: 9 }] : [], undefined, { quarry, collectDirt: true });
+  assert.equal(quarry.steps[0][1], 66, 'Walk down one step from the y67 floor');
+  assert.ok(quarry.mined.length > 3, 'Keep cutting stone below the first floor');
 });
 
 test('leave the wall sealed against gaps, liquids and falling blocks, and save the last pick for the stairs', async () => {
@@ -974,6 +982,11 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
       terrain.set('52,68,1', cell(52, 68, 1, 'gravel'));
     }
   }
+  if (quarry?.deep) {
+    for (let x = 49; x <= 57; x++) for (let z = -3; z <= 5; z++) for (let y = 61; y < 67; y++) {
+      terrain.set(String([x, y, z]), cell(x, y, z, 'stone'));
+    }
+  }
   if (fuel) slots.push({ id: 'minecraft:' + fuel, count: 1, slot: 1 });
   if (sticks) slots.push({ id: 'minecraft:stick', count: sticks, slot: 2 });
   if (torches) slots.push({ id: 'minecraft:torch', count: torches, slot: 4 });
@@ -993,7 +1006,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
       case 'get_entities': return { entities: entitiesAt(ticks[poll]) };
       case 'get_blocks': return { cells: [...terrain.values()] };
       case 'get_inventory': return { slots, mainHand };
-      case 'select_slot': mainHand = slots.find(item => item.slot === args.slot); return { mainHand };
+      case 'select_slot': mainHand = slots.find(item => item.slot === args.slot) ?? { id: 'minecraft:air' }; return { mainHand };
       case 'craft':
         assert.ok(sealed && fuel && sticks > 0);
         assert.deepEqual(args, { item: 'minecraft:torch', count: 4 });
@@ -1014,15 +1027,18 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
           threats: sealed ? threatsAt(gameTime) : [],
           crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
       }
-      case 'break_block':
+      case 'break_block': {
+        const broken = terrain.get(String(args.pos))?.b;
         assert.ok(terrain.delete(String(args.pos)));
         if (sealed) {
           if (quarry && String(args.pos) !== cap) {
             quarry.mined.push(args.pos);
             assert.equal(ticks[poll], 17_536);
             assert.ok(terrain.has(cap));
-            assert.equal(mainHand.id, 'minecraft:wooden_pickaxe');
-            slots.find(item => item.slot === 6).count++;
+            if (broken === 'minecraft:stone') {
+              assert.equal(mainHand.id, 'minecraft:wooden_pickaxe');
+              slots.find(item => item.slot === 6).count++;
+            }
             return { broken: true };
           }
           if (tunnel) {
@@ -1041,6 +1057,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
           }
         }
         return { broken: true };
+      }
       case 'place_block':
         assert.equal(String(args.pos), cap);
         assert.equal(mainHand.id, collectDirt ? 'minecraft:dirt' : plank.id);
@@ -1048,7 +1065,7 @@ async function verifyDugoutOpening(ticks, threatsAt, entitiesAt = () => [], {
         sealed = true;
         return { blockAtPos: mainHand.id };
       case 'go_to':
-        if (sealed) tunnel.walks.push(args.pos);
+        if (sealed) (quarry?.steps ?? tunnel.walks).push(args.pos);
         const [x, y, z] = args.pos;
         const mud = terrain.get(String([x, y - 1, z]))?.b === 'minecraft:mud';
         player.position = { x: x + 0.5, y: mud ? y - 0.125 : y, z: z + 0.5 };
@@ -1789,4 +1806,27 @@ test('Ci7xyh: a zombie and skeleton on the top stair are fought before the exit 
     throw error;
   }));
   assert.deepEqual(attacked, [3810]);
+});
+
+test('a dirt dugout steps down under its lid to the stone below (lcm5E0)', async () => {
+  const { planShelterStep, dugoutStone } = await import('./expedition-navigation.mjs');
+  // The trial's shape: floor at y72 in a grass hill, stone from y70 down, stairs leaving toward +x.
+  const terrain = [];
+  for (let x = 477; x <= 485; x++) {
+    for (let z = -84; z <= -76; z++) {
+      for (let y = 66; y <= 74; y++) {
+        if (x === 481 && z === -80 && (y === 72 || y === 73)) continue;
+        terrain.push(cell(x, y, z, y <= 70 ? 'stone' : 'dirt'));
+      }
+    }
+  }
+  const plan = { floor: [481, 72, -80], cap: [481, 74, -80],
+    exit: [[482, 73, -80], [483, 74, -80], [484, 75, -80]].map(landing => ({ landing, clear: [] })) };
+  assert.deepEqual(dugoutStone(terrain, plan), []);
+  const next = planShelterStep(terrain, plan);
+  assert.deepEqual(next.floor, [481, 71, -79]);
+  assert.deepEqual(next.clear, [[481, 73, -79], [481, 72, -79], [481, 71, -79]]);
+  assert.deepEqual(next.exit[0].landing, plan.floor, 'Climb back through the old floor');
+  const wet = terrain.map(c => c.y === 70 ? { ...c, b: 'minecraft:water' } : c);
+  assert.equal(planShelterStep(wet, plan), null, 'Never step down over water');
 });

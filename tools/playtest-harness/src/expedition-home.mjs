@@ -14,7 +14,7 @@ import { withScentTargets } from './expedition-scent-follow.mjs';
 import {
   SWIM_TICKS_PER_BLOCK, WALK_TICKS_PER_BLOCK,
   adjacentCanopyExit, buildingSpotsWithGroundCover, canopyBlock, canopyLanding, CHAMBER_MASONRY, DOORWAY_OBSTRUCTION, dryStepKey, dryWaypoint, exitObstruction, GROUND_COVER, hasDrySupport, hasStrongholdSupport, hasPlacedBed, isolatesLeaf, isWaterColumnBlock, nearbyBuildingSpots, waterSideSpots, workbenchNotches,
-  dugoutStone, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
+  dugoutStone, planShelterStep, gap, MAX_WALK_SEGMENT, overlapsFootprint, straightWalkLength, walkedBetween, missingQuarryExitSupport, nearestCover, pickupNeighbors, planCoveredExit, planEmergencyDugout, powderSnowExit, quarryBlock, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK, TALL_COVER, TERRACOTTA_OR_SANDSTONE,
   hazardClearance, saferHazardStep, seesAnyBlock, scoutingDescent, exposedPillarDirt, pillarDirtSteps, scoutingPillarExit, scoutingStairExit, pillarSummitDig, shoreDropEntries, SWIM_WARNING_DISTANCE, uphillScoutingStep, wadeExit, waterExitWaypoint, waterlineBranch, waterlineStep, withinPickupWidth,
 } from './expedition-navigation.mjs';
 import { craftTorchBatch, craftTorchPlanks } from './expedition-torches.mjs';
@@ -9595,7 +9595,8 @@ export async function leaveEmergencyDugout(action, plan, { report, waitThroughNi
 // sCVsZA: the floor is no longer protected after cutting an exit. Close
 // the entry at eye level first, then replace the roof before waiting.
 async function resealDugout(action, plan) {
-  const first = plan.exit[0];
+  // lcm5E0: steps dug down during the night need no reseal; the entry is the first step that was cut for it.
+  const first = plan.exit.find(({ clear }) => clear.length);
   if (!first?.clear.some(pos => String(pos) === String(first.landing))) return false;
   const stock = await action('get_inventory');
   if (!count(stock, 'minecraft:dirt')) return false;
@@ -9645,21 +9646,53 @@ function stoneForKit(stock, needPick) {
   return (needPick ? 3 : 0) + (count(stock, FURNACE) ? 0 : 8);
 }
 
-async function quarryShelterWalls(action, plan, report) {
-  const stock = await action('get_inventory');
-  const pick = stock.slots.find(item => item.id === PICKAXE);
-  if (!pick) return;
-  const needed = stoneForKit(stock, !count(stock, STONE_PICKAXE)) - count(stock, COBBLESTONE);
-  const cuts = Math.min(needed, durability(pick) - PICKAXE_EXIT_RESERVE);
-  if (cuts <= 0) return;
-  const area = await action('get_blocks', { center: plan.floor, size: [5, 5, 5], format: 'json' });
-  if (!area?.cells || area.stats?.unloadedChunks) return;
-  const walls = dugoutStone(area.cells, plan);
-  if (walls.length) await report?.('Gathering stone for tomorrow without opening the shelter.');
-  for (const pos of walls.slice(0, cuts)) {
+const SHELTER_STAIR_STEPS = 3;
+
+async function quarryShelterWalls(action, plan, { report, wait, onStep }) {
+  const working = async () => {
     const player = await action('observe');
-    if (!safeToLightShelter(player) || player.timeOfDay >= 23_800 || String(dugoutFeet(player)) !== String(plan.floor)) break;
-    await breakVisible(action, pos, undefined, { expectedBlock: 'minecraft:stone' });
+    return safeToLightShelter(player) && player.timeOfDay < 23_800 && String(dugoutFeet(player)) === String(plan.floor)
+      ? player : null;
+  };
+  const survey = async () => {
+    const area = await action('get_blocks', { center: plan.floor, size: [5, 5, 5], format: 'json' });
+    return area?.cells && !area.stats?.unloadedChunks ? area.cells : null;
+  };
+  let reported = false;
+  for (let step = 0; ; step++) {
+    const stock = await action('get_inventory');
+    const pick = stock.slots.find(item => item.id === PICKAXE);
+    if (!pick) return;
+    const needed = stoneForKit(stock, !count(stock, STONE_PICKAXE)) - count(stock, COBBLESTONE);
+    const cuts = Math.min(needed, durability(pick) - PICKAXE_EXIT_RESERVE);
+    if (cuts <= 0) return;
+    let cells = await survey();
+    if (!cells) return;
+    const walls = dugoutStone(cells, plan);
+    if (walls.length && !reported) {
+      reported = true;
+      await report?.('Gathering stone for tomorrow without opening the shelter.');
+    }
+    for (const pos of walls.slice(0, cuts)) {
+      if (!await working()) return;
+      await breakVisible(action, pos, undefined, { expectedBlock: 'minecraft:stone' });
+    }
+    if (walls.length >= needed || step >= SHELTER_STAIR_STEPS) return;
+    // lcm5E0: not enough stone in these walls. Step down under the same lid and look again.
+    cells = walls.length ? await survey() : cells;
+    const next = cells && planShelterStep(cells, plan);
+    const player = next && await working();
+    if (!player) return;
+    await report?.('Digging down a step for stone with the shelter still closed.');
+    for (const pos of next.clear) {
+      if (!await working() || !(await breakVisible(action, pos))?.broken) return;
+    }
+    await action('go_to', { pos: next.floor, stopDistance: 0.3, maxTicks: 35 }, { nativeWalkOnly: true });
+    if (!await settleOnDryStep(action, next.floor, wait, true, player.health, dugoutFeet, { allowNudge: false })
+        && String(dugoutFeet(await action('observe'))) !== String(next.floor)) return;
+    const { clear, ...stepped } = next;
+    plan = stepped;
+    onStep(plan);
   }
 }
 
@@ -9842,7 +9875,7 @@ async function waitForDugoutClearance(action, plan, { report, waitThroughNight, 
     if (waitThroughNight && !triedStone && !daylight && hidden.timeOfDay < 23_800 && safeToLightShelter(hidden)) {
       triedStone = true;
       try {
-        await quarryShelterWalls(action, plan, report);
+        await quarryShelterWalls(action, plan, { report, wait, onStep: next => { plan = next; } });
       } catch (error) {
         await report?.(`Skipped shelter mining: ${error.message}`);
       }
