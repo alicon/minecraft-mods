@@ -280,7 +280,15 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
     if (step && Array.isArray(result?.position) && Math.abs(step[1] - result.position[1]) < 1.5
       && Math.hypot(step[0] + 0.5 - result.position[0], step[2] + 0.5 - result.position[2]) <= 2) {
       const yaw = Math.atan2(-(x + 0.5 - result.position[0]), z + 0.5 - result.position[2]) * 180 / Math.PI;
-      await action('move', { forward: true, yaw, ticks: 8, jump: true });
+      const jumpStart = result.position;
+      const jumped = await action('move', { forward: true, yaw, ticks: 8, jump: true });
+      // ywN13T: a 1/16 sill under the door reported as a step; the jump never moved (z 212.3 four times) because
+      // the open leaf caught the player a fraction off center. No progress means line up across the opening.
+      const after = jumped?.player?.position;
+      const progressed = !Array.isArray(after)
+        || Math.hypot(x + 0.5 - after[0], z + 0.5 - after[2]) < Math.hypot(x + 0.5 - jumpStart[0], z + 0.5 - jumpStart[2]) - 0.3;
+      if (progressed) continue;
+      if (await walkCenteredDoorway(action, door, pos)) return true;
       continue;
     }
     const couldBeDoorway = frame || reason.includes('_door at') || reason.startsWith('timed out');
