@@ -5381,6 +5381,15 @@ export async function ensurePlanks(action, craft, needed, timberSite, { camp } =
   throw new Error('The crafted planks did not arrive in the inventory');
 }
 
+// diKHu7: the stone phase reached the camp with 3 planks and no table, then died on "Missing crafting_table".
+// A player who wants a workbench makes one first: top up to four planks and craft it.
+export async function ensureCarriedWorkbench(action, craft) {
+  const { slots } = await action('get_inventory');
+  if (slots.some(stack => stack.id === 'minecraft:crafting_table')) return;
+  await ensurePlanks(action, craft, 4);
+  await craft('minecraft:crafting_table', 1);
+}
+
 export function carriedWoodInPlanks(inventory) {
   return inventory.slots.reduce((planks, item) => {
     if (item.id.endsWith('_planks')) return planks + item.count;
