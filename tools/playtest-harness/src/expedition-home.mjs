@@ -2238,9 +2238,12 @@ export function meleeTargetInReach(entities, target, range) {
   return adjacent ?? live;
 }
 
-async function engageCloseThreat(action, player, target, { archer = false, pursued = false } = {}) {
+export async function engageCloseThreat(action, player, target, { archer = false, pursued = false } = {}) {
   const range = archer ? CLOSE_ARCHER_RANGE : 12;
   if (player.health < 7) return false;
+  // 5UPXQI (S1-stone): climbing out of the dugout, the player swung at a creeper from 2.6 blocks and 20 HP became 0 in
+  // one blast. A player never trades blows with a creeper; it is backed away from, not fought.
+  if (target?.type === 'minecraft:creeper') return false;
   const inventory = await action('get_inventory');
   if (!await readySword(action, inventory)) return false;
   await action('stop', { closeScreen: Boolean(player.screen) });
