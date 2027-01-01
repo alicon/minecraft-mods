@@ -1525,3 +1525,29 @@ test('b6abVp: a one-block doorstep over the path is jumped, not given up on', as
   await enterShelter(action, { door, inside });
   assert.equal(jumped, true);
 });
+
+test('ywN13T: a jump that does not move the player lines up across the door instead of repeating', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [-335, 104, 211];
+  const inside = [-335, 104, 210];
+  let position = { x: -334.5, y: 103.94, z: 212.3 };
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, threats: [], position, crosshair: {} };
+      case 'look': return {};
+      case 'interact_block': return { success: true };
+      case 'move':
+        moves.push(args);
+        if (args.jump) return { player: { position: [position.x, 104.96, position.z] } };
+        position = { x: -334.5, y: 104, z: 210.5 };
+        return {};
+      case 'go_to': return { arrived: false, reason: 'blocked by minecraft:cobblestone at -335,103,211 (feet); break it or go around',
+        position: [position.x, position.y, position.z] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await enterShelter(action, { door, inside }), true);
+  assert.equal(moves.filter(move => move.jump).length, 1);
+  assert.ok(moves.some(move => move.back));
+});
