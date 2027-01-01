@@ -3608,7 +3608,7 @@ async function waitForCoaching(context) {
   return resumed;
 }
 
-import { countBrokenBlocks } from './count-broken-blocks.mjs';
+import { countBrokenBlocks, handCutClimbLimit } from './count-broken-blocks.mjs';
 
 async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute, planksNeeded) {
   const scanArgs = {
@@ -3660,14 +3660,18 @@ async function collectStarterLogs(bridgeAction, start, toward, chooseTimberRoute
     const picked = stock?.slots?.some(stack => /_pickaxe$/.test(stack.id));
     // vuLXPP: a "retrace the higher route" climb skipped this limit and fist-cut 83 stone blocks (8 s each, 11 minutes)
     // up the same hill three times. The limit counts blocks actually broken, so walking an existing route stays free.
-    if (!picked && handCutClimbs >= HAND_CUT_CLIMB_LIMIT) return false;
+    if (!picked && !enclosedClimber) {
+      const { x, y, z } = player.position;
+      enclosedClimber = Boolean(await underRock(x, y, z));
+    }
+    if (!picked && handCutClimbs >= handCutClimbLimit(enclosedClimber)) return false;
     const { counting, broken } = countBrokenBlocks(action);
     const cut = await cutTimberStair(counting, player, climb, { visited, rejectedSteps: rejected });
     if (!picked) handCutClimbs += broken();
     return cut;
   };
-  const HAND_CUT_CLIMB_LIMIT = 24;
   let handCutClimbs = 0;
+  let enclosedClimber = false;
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const trunkRange = ([tx, , tz], { x, z }) => Math.hypot(tx + 0.5 - x, tz + 0.5 - z);
   const widerRadius = 32;

@@ -11,3 +11,10 @@ test('countBrokenBlocks counts only successful break_block calls', async () => {
   for (const name of names) await counting(name, {});
   assert.equal(broken(), 2);
 });
+
+// zqlqQc: 36 fist-cut blocks up a sealed cave tunnel were abandoned at the 24 limit; rock overhead triples the budget.
+test('handCutClimbLimit gives a scout sealed under rock a longer dig', async () => {
+  const { handCutClimbLimit } = await import('./count-broken-blocks.mjs');
+  assert.equal(handCutClimbLimit(false), 24);
+  assert.ok(36 < handCutClimbLimit(true));
+});
