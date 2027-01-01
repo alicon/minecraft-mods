@@ -19101,6 +19101,17 @@ test('a climb that gains height earns back a timber search step (gyXrqY)', async
   assert.equal(earnedClimbStep(102, undefined), false);
 });
 
+test('a step up or down onto new ground does not spend a timber search step (M20X6Q)', async () => {
+  const { earnedLedgeStep } = await import('./expedition-home.mjs');
+  const from = { x: 16.79, y: 77, z: -231.5 };
+  const trail = [[17, 77, -232], [16, 77, -232]];
+  assert.equal(earnedLedgeStep(trail, from, { x: 16.51, y: 78, z: -232.35 }), true);
+  assert.equal(earnedLedgeStep(trail, from, { x: 17.65, y: 76, z: -231.5 }), false, 'ground already walked');
+  assert.equal(earnedLedgeStep(trail, from, { x: 16.51, y: 77, z: -232.35 }), false, 'flat ground');
+  assert.equal(earnedLedgeStep(trail, from, { x: 16.5, y: 78, z: -242 }), false, 'a full stride');
+  assert.equal(earnedLedgeStep(trail, from, undefined), false);
+});
+
 test('a healthy daylight scout continues on new ground or after gathering wood (liMcEl, T3lv18)', async () => {
   const { canContinueTimberScout } = await import('./expedition-home.mjs');
   const scout = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', timeOfDay: 4020,
