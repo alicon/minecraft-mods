@@ -4383,7 +4383,9 @@ export async function gatherWool(playerAction, descendFromCanopy, chooseRoute, c
       otherFlock ??= sighting.pos;
     }
     let target = sheep;
-    const lookForFood = !meal && player.food <= 15;
+    // xpiLgk: cows stood 10 blocks off with no meat packed and no flock to walk to. The scout passed
+    // them at 18 food and was down to 6, too hungry to sprint, by dusk. Stock a meal while it is in reach.
+    const lookForFood = !meal && (player.food <= 15 || !sheep && !dogMealCount(inventory));
     const scoutRadius = 24;
     const entities = (await action('get_entities', { radius: scoutRadius, max: 64 }))?.entities ?? [];
     // KX2B5y: tridents landing beside us put their thrower in range even outside the short threat list.

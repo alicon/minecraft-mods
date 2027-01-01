@@ -5437,6 +5437,35 @@ test('JfF9C8: keep checking for a village when an escaped meal stays outside hun
   assert.deepEqual(villageChecks, [2, 3, 4, 5], 'keep scouting even after the three-round hunt cooldown');
 });
 
+test('xpiLgk: with no meat packed and no flock in sight, the wool scout takes a cow in reach', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const cow = { id: 13, type: 'minecraft:cow', pos: [142.5, 63, 202.5], distance: 5 };
+  for (const packed of [[], [{ id: 'minecraft:mutton', count: 1 }]]) {
+    const player = { inWorld: true, onGround: true, health: 20, food: 18, position: { x: 147.5, y: 63, z: 202.5 } };
+    const cells = Array.from({ length: 17 }, (_, i) => cell(139 + i, 62, 202));
+    let searches = 0;
+    let hunts = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: searches >= 3 ? [{ id: 'minecraft:white_wool', count: 3 }] : packed };
+        case 'observe': return player;
+        case 'get_entities':
+          if (args.type === cow.type) hunts++; // Out of view once the hunt looks again.
+          if (args.type) return { entities: [] };
+          searches++;
+          return { entities: [cow] };
+        case 'scan_blocks': return { matches: [] };
+        case 'get_blocks': return { cells };
+        case 'look': return {};
+        case 'go_to': return { arrived: true, position: args.pos };
+        default: assert.fail(name);
+      }
+    };
+    await gatherWool(action, async () => false);
+    assert.equal(hunts, packed.length ? 0 : 1);
+  }
+});
+
 test('YbGnpA: only urgent hunger turns the wool scout away from a flock for backup food', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const sheep = { id: 467, type: 'minecraft:sheep', pos: [-45.71, 102, 106.45], distance: 61.74 };
