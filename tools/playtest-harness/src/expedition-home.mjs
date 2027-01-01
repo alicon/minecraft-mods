@@ -5801,6 +5801,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
   const approachVisits = new Map();
   let clearedObstacles = 0;
   let closeIns = 0;
+  let closeMisses = 0;
   let previousDistance = Infinity;
   // z8kHnD: keep the same driver while rechecking a close offer after a miss.
   const mealReason = 'finish and verify Mushroom’s meal';
@@ -5835,7 +5836,11 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120,
           // oz4ed2: Mushroom trotted up to 0.9 blocks, the ray went past him, and he wandered off again before the
           // owner chased him across the camp. A player with a dog at their feet steps back so he is in view.
           if (!inPlace && dog.distance < 1.5 && aimed?.crosshair?.id !== dog.id) {
-            await action('move', { back: true, yaw: aimed.yaw, ticks: 4 });
+            // oYZsdo: a crafting table sat between owner and dog; stepping back 0.4 blocks and walking to the same
+            // tile repeated for 2.5 minutes. After one miss a player steps around the block, alternating sides.
+            closeMisses++;
+            if (closeMisses % 2 === 1) await action('move', { back: true, yaw: aimed.yaw, ticks: 4 });
+            else await action('move', { forward: true, yaw: aimed.yaw + (closeMisses % 4 === 2 ? 90 : -90), ticks: 6 });
           }
           return { meal, aimed };
         }

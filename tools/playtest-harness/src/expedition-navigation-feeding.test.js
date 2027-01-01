@@ -1009,3 +1009,26 @@ test('oz4ed2: step back when Mushroom stands at our feet and the aim misses him'
   assert.ok(calls.includes('move'));
   assert.ok(!calls.includes('go_to'));
 });
+
+test('oYZsdo: sidestep a block between owner and a dog at their feet after the step back missed', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const meal = { id: 'minecraft:mutton', count: 2, slot: 3 };
+  const stock = { mainHand: meal, slots: [meal] };
+  const dog = { id: 2308, uuid: 'original', distance: 1.4, pos: [-102.58, 72.56, 15.62], health: 12 };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return stock;
+    if (name === 'observe') return { onGround: true, health: 20, yaw: 94.8, position: { x: -102.27, y: 72, z: 14.52 },
+      crosshair: moves.some(m => m.forward) ? { id: dog.id } : { type: 'block', pos: [-103, 72, 15], block: 'minecraft:crafting_table' } };
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'look' || name === 'select_slot') return {};
+    if (name === 'move') { moves.push(args); return {}; }
+    if (name === 'go_to') return { arrived: true, ticks: 4 };
+    if (name === 'get_blocks') return { cells: [], stats: {} };
+    if (name === 'interact_entity') { meal.count--; return { success: true }; }
+    throw new Error(`unexpected ${name}`);
+  };
+  assert.equal(await feedAdoptedDog(action, 'original', [-103, 72, 14], 10), true);
+  assert.equal(moves[0].back, true);
+  assert.equal(moves[1].forward, true, 'the second miss walks around the block');
+});
