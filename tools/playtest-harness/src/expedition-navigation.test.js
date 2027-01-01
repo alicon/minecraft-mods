@@ -23344,3 +23344,15 @@ test('5UPXQI: never melee a creeper from the dugout exit', async () => {
   assert.equal(await engageCloseThreat(action, { health: 20 }, creeper, { pursued: true }), false);
   assert.deepEqual(calls, []);
 });
+
+test('Elvftd: never dig out the floor under Mushroom when a drop or lava waits below', async () => {
+  const { cutDropsCompanion } = await import('./expedition-home.mjs');
+  const dog = { type: 'mushroom_yorkie:mushroom_yorkie', pos: [-289.06, 66.95, -76.22] };
+  const cut = (below, entities = [dog], pos = [-289, 66, -77]) => cutDropsCompanion(async (name) => name === 'get_entities'
+    ? { entities } : { cells: below ? [cell(-289, 65, -77, below)] : [], stats: { unloadedChunks: 0 } }, pos);
+  assert.equal(await cut('cave_air'), true, 'real trial: cave air under the cut, lava at 64');
+  assert.equal(await cut('lava'), true);
+  assert.equal(await cut('stone'), false, 'solid floor stays under him');
+  assert.equal(await cut('cave_air', []), false, 'no companion in the column');
+  assert.equal(await cut('cave_air', [{ ...dog, pos: [-287.5, 66.95, -76.2] }]), false, 'standing beside the cut');
+});

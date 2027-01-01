@@ -1363,6 +1363,21 @@ async function cutOrTraverseWalkRoute(action, goal, visited, rejected, preferred
   return false;
 }
 
+// Elvftd: the player mined down two blocks (-289,67,-77 then 66) while Mushroom stood in that column at the edge of a
+// cave; the second cut dropped him onto lava (fall then "tried to swim in lava"). A player does not dig out the floor
+// under a friend unless something solid is right below the cut.
+export async function cutDropsCompanion(action, pos) {
+  const [x, y, z] = pos;
+  const near = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 4 }).catch(() => null);
+  const dog = near?.entities?.find(entity => Array.isArray(entity.pos)
+    && Math.abs(entity.pos[0] - (x + 0.5)) < 0.8 && Math.abs(entity.pos[2] - (z + 0.5)) < 0.8
+    && entity.pos[1] >= y - 0.1 && entity.pos[1] < y + 2.1);
+  if (!dog) return false;
+  const below = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
+  const block = below?.cells?.[0]?.b;
+  return !below?.cells || Boolean(below.stats?.unloadedChunks) || !block || /(?:^|:)(?:(?:cave_|void_)?air|lava|water)$/.test(block);
+}
+
 const WEB_CUTTERS = ['minecraft:shears', 'minecraft:netherite_sword', 'minecraft:diamond_sword', 'minecraft:iron_sword',
   'minecraft:stone_sword', 'minecraft:golden_sword', 'minecraft:wooden_sword'];
 

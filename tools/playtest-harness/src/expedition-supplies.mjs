@@ -26,7 +26,7 @@ import { setTimeout } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, earnedClimbStep, earnedLedgeStep, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, keepPickedTimber, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutScoutingFoothold, cutTimberStair, digDownPillar, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
+  approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, keepPickedTimber, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutDropsCompanion, cutScoutingFoothold, cutTimberStair, digDownPillar, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
   claimTrunkDescent, descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   canStartSurveyedSwim, packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -545,6 +545,9 @@ async function runAction(name, args = {}, { nativeWalkOnly = false, allowPillar,
     }
     if (await cutDetachesPerch(playerAction, lastPlayer, args.pos, probed)) {
       return { broken: false, error: 'This cut would leave no safe footing' };
+    }
+    if (companion && await cutDropsCompanion(playerAction, args.pos)) {
+      return { broken: false, error: 'This cut would drop Mushroom down a hole' };
     }
     if (/infested/.test(probed ?? '') && !avoidedInfested.has(String(args.pos))) {
       avoidedInfested.add(String(args.pos));
