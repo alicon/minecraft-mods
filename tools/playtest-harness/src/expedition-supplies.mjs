@@ -27,7 +27,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, canContinueTimberScout, earnedClimbStep, earnedLedgeStep, canPauseForHealingMeal, finishTimberApproach, canShelterTimberScout, craftCampIronPickaxe, dogMealCount, eatExpeditionMeal, withRecentRangedFire, spareExpeditionMeal, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, breakWithTemporaryTool, canReachStarterWood, chooseDistantStarterLog, keepPickedTimber, chopStarterTrunk, climbQuarry, climbWithEarth, collectLooseLogs, creeperInTheWay, cutDetachesPerch, cutDropsCompanion, cutScoutingFoothold, cutTimberStair, digDownPillar, daylightLoadoutIsVisible, descendQuarry, leaveQuarry, mineVisible,
-  claimTrunkDescent, descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
+  claimTrunkDescent, descendExpeditionCanopy, descendStarterTrunk, ensurePlanks, ensureCarriedWorkbench, escapePowderSnow, finishStarterCanopyDescent, harvestAimedStarterLog, harvestReachableLog, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, leaveSearchedShore, lookAlongWalk,
   canStartSurveyedSwim, packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   ARCHER, ARCHER_WARNING_DISTANCE, giveBearsSpace, NEUTRAL_ATTACKER, quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -2510,6 +2510,7 @@ async function playExpedition(start, stage, continued, takeover, kit) {
     }
     await narrate('Objective', 'Make a stone pickaxe and furnace near camp.');
     if (!checkpoint.camp.table) {
+      await ensureCarriedWorkbench(action, craft);
       checkpoint.camp.table = await placeCampWorkbench(action, checkpoint.camp);
       if (saveProgress) await writeCheckpoint(checkpoint);
     }
