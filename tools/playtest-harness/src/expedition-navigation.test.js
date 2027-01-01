@@ -23335,3 +23335,12 @@ test('MAYIwf: a swimmer in a pit jumps onto a rim one block above the waterline'
   assert.equal(plan.surface, 62);
   assert.deepEqual(plan.rim, [-65, 208]);
 });
+
+test('5UPXQI: never melee a creeper from the dugout exit', async () => {
+  const { engageCloseThreat } = await import('./expedition-home.mjs');
+  const calls = [];
+  const action = async name => { calls.push(name); return {}; };
+  const creeper = { id: 4621, type: 'minecraft:creeper', hostile: true, distance: 2.6, health: 20 };
+  assert.equal(await engageCloseThreat(action, { health: 20 }, creeper, { pursued: true }), false);
+  assert.deepEqual(calls, []);
+});
